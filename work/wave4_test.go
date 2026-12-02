@@ -586,7 +586,7 @@ func TestBarReplay(t *testing.T) {
 	if !r.active {
 		t.Fatal("no replay to end")
 	}
-	click(t, tt, "4小时")
+	pickInterval(t, tt, "4小时")
 	if a.interval != "4h" || r.active || r.picking || r.full != nil {
 		t.Fatalf("on 4h: replay %+v", r.active)
 	}
@@ -614,25 +614,27 @@ func TestReplayPickingEscapeAndMarket(t *testing.T) {
 	}
 }
 
-// The top bar keeps every control in the window with 回放 on it, its words
-// going away with 指标's and 警报's on a narrow one, and no two overlap.
+// The top bar keeps every control left of the window's buttons with 回放
+// on it, no two overlapping, and dragRoom empty to drag the window by,
+// folding as far as it needs to.
 func TestWave4TopBarFits(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, false)
+	limit := func(width int) float32 { return float32(width) - 138 } // newTester's window buttons
 	for _, replaying := range []bool{false, true} {
 		if replaying {
 			click(t, tt, "回放")
 			tt.ClickAt(barX(a, len(a.bars)-40), chartTop(a)+100)
 			tt.Frame()
 		}
-		for _, width := range []int{1320, 1080, 960} {
+		for _, width := range []int{1600, 1320, 1080, 960} {
 			tt.SetSize(width, 820)
 			tt.Frame()
 			tt.Frame()
 			var row []ui.Rect
-			for _, label := range []string{"指标", "警报", "回放", "撤销画线", "重做画线", "图表截图", "自选列表的位置", "图表设置"} {
+			for _, label := range []string{"指标", "警报", "回放", "选择布局", "图表截图", "自选列表的位置", "图表设置"} {
 				r, ok := tt.Find(label)
-				if !ok || r.X < 0 || r.X+r.W > float32(width) || r.Y+r.H > titleBarHeight {
+				if !ok || r.X < 0 || r.X+r.W > limit(width) || r.Y+r.H > titleBarHeight {
 					t.Errorf("%d wide: %s at %+v", width, label, r)
 				}
 				for _, o := range row {
@@ -643,11 +645,18 @@ func TestWave4TopBarFits(t *testing.T) {
 				row = append(row, r)
 			}
 			state := map[bool]string{false: "实时", true: "回放中"}[replaying]
-			if r, ok := tt.Find(state); !ok || r.X+r.W > float32(width) {
+			if r, ok := tt.Find(state); !ok || r.X+r.W > limit(width) {
 				t.Errorf("%d wide: %s at %+v", width, state, r)
 			}
-			if r, _ := tt.Find("回放"); (r.W > 44) != (width >= barWords) {
-				t.Errorf("%d wide: 回放 %v wide, its word shown at %d and up", width, r.W, barWords)
+			last, _ := tt.Find("选择布局")
+			if r, ok := tt.Find("重做画线"); ok {
+				last = r
+			}
+			if next, _ := tt.Find("图表截图"); next.X-(last.X+last.W) < dragRoom {
+				t.Errorf("%d wide: %v left to drag the window by", width, next.X-(last.X+last.W))
+			}
+			if r, _ := tt.Find("回放"); width >= 1320 && r.W < 44 {
+				t.Errorf("%d wide: 回放 without its word", width)
 			}
 		}
 		tt.SetSize(1320, 820)

@@ -266,7 +266,7 @@ func TestPressActivates(t *testing.T) {
 	if a.active != 1 || a.cell != a.cells[1] {
 		t.Fatalf("active %d after a click on the second chart", a.active)
 	}
-	click(t, tt, "5分")
+	pickInterval(t, tt, "5分")
 	if a.cells[1].interval != "5m" || a.cells[0].interval != "1h" {
 		t.Fatalf("the intervals: %s %s", a.cells[0].interval, a.cells[1].interval)
 	}

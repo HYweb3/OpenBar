@@ -80,6 +80,7 @@ type application struct {
 	// edits query, as the watchlist's does.
 	symSearch, symShown bool
 	winW                float32 // the window's width in the content's DIPs, as the last frame had it
+	bar                 barFit  // how much the top bar folds to fit
 	watchBand           ui.Rect // the watchlist's band under the charts, as the last frame had it
 	area                ui.Rect // the charts' area in the window, as the last frame had it
 	clock               int64   // Binance's clock minus this machine's, ms

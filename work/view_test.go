@@ -70,6 +70,13 @@ func newTester(a *application, dark bool) *ui.Tester {
 	return tt
 }
 
+// pickInterval shows the bar size labeled label, from the top bar's menu.
+func pickInterval(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	click(t, tt, "切换周期")
+	click(t, tt, label)
+}
+
 func click(t *testing.T, tt *ui.Tester, s string) {
 	t.Helper()
 	if err := tt.Click(s); err != nil {
@@ -203,7 +210,7 @@ func TestPriceAxis(t *testing.T) {
 	}
 	tt.Scroll(ax, y, 0, notch)
 	tt.Frame()
-	click(t, tt, "4小时")
+	pickInterval(t, tt, "4小时")
 	if a.scale.manual {
 		t.Fatal("another bar size kept the prices set by hand")
 	}
@@ -212,7 +219,7 @@ func TestPriceAxis(t *testing.T) {
 func TestIntervalAndWatchlist(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	click(t, tt, "4小时")
+	pickInterval(t, tt, "4小时")
 	if a.interval != "4h" || a.symbol != "BTCUSDT" || len(a.bars) != 0 {
 		t.Fatalf("after 4小时: %s %s, %d bars", a.symbol, a.interval, len(a.bars))
 	}
@@ -220,16 +227,11 @@ func TestIntervalAndWatchlist(t *testing.T) {
 	if a.symbol != "ETHUSDT" || a.interval != "4h" {
 		t.Fatalf("after ETH: %s %s", a.symbol, a.interval)
 	}
-	r, ok := tt.Find("SOL/USDT")
-	if !ok {
-		t.Fatal("no SOL row")
-	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	click(t, tt, "SOL/USDT")
+	tt.Key(0, ui.KeyDelete)
 	tt.Frame()
-	tt.Frame()
-	click(t, tt, "移出自选")
-	if strings.Contains(strings.Join(a.set.Watch, ","), "SOLUSDT") || a.symbol != "ETHUSDT" {
-		t.Fatalf("after removing SOL: watch %v, showing %s", a.set.Watch, a.symbol)
+	if strings.Contains(strings.Join(a.set.Watch, ","), "SOLUSDT") {
+		t.Fatalf("SOL clicked, then Delete: watch %v", a.set.Watch)
 	}
 }
 

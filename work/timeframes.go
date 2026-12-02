@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -10,52 +11,49 @@ import (
 	"candle/lang"
 )
 
-// The top bar's room: in a window narrower than barStarred (in DIPs) it
-// shows the chart's bar size only, the menu holding the starred ones too,
-// and narrower than barWords its buttons without their words, so that it
-// keeps the watchlist's, the settings' and the stream's in sight down to
-// the window's narrowest.
-const barStarred, barWords = 1300, 1040
-
-func (a *application) narrowBar(below float32) bool { return a.winW > 0 && a.winW < below }
-
-// intervalBar is the top bar's bar sizes, as TradingView's favorites: the
-// starred ones and the chart's when it is not among them, then the menu of
-// them all, where a star pins one to the bar.
+// intervalBar is the chart's bar size on the top bar, one button the same
+// in every width, opening the menu of them all: the starred first, as
+// 常用, then by minutes, hours and days.
 func (a *application) intervalBar(c *ui.Context, t *ui.Theme, k palette) {
-	starred := !a.narrowBar(barStarred)
-	ui.Row(c).Shrink(0).Gap(2).Padding(0, 6, 0, 10).AlignItems(ui.Center).Children(func() {
-		for _, iv := range intervals {
-			if starred && slices.Contains(a.set.FavIntervals, iv.key) || iv.key == a.interval {
-				a.intervalButton(c, t, k, iv)
-			}
-		}
-		a.intervalMenu(c, t, k)
-	})
-}
-
-// intervalMenu is the chevron after the bar sizes and its menu of all of
-// them, by minutes, hours and days.
-func (a *application) intervalMenu(c *ui.Context, t *ui.Theme, k palette) {
-	b := ui.ButtonBase(c.Key("iv-more")).Size(22, 28).Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).
-		Label(lang.T("更多周期")).Tooltip(lang.T("更多周期"))
+	iv, _ := intervalOf(a.interval)
+	b := ui.ButtonBase(c.Key("iv-menu")).Height(28).Shrink(0).Padding(0, 6, 0, 10).Margin(0, 6).Radius(4).Cursor(ui.CursorPointer).
+		Label(lang.T("切换周期")).Tooltip(lang.T("切换周期，也可以在图表上直接打数字，如 5、240"))
 	switch {
 	case a.ivMenu:
 		b.Background(k.chosen)
 	case b.Hovered():
 		b.Background(k.hover)
 	}
-	b.Children(func() { ui.Icon(c, chevronIcon).Size(10, 10).Rotate(90).TextColor(t.TextMuted) })
+	// A width of its own: restyled, a label is laid out again in the width the
+	// last frame left it, which can come out a hair short, and 5分 wrapped.
+	w, _ := c.MeasureText(0, ui.Span{Text: lang.T(iv.label), Size: 13, Weight: 500})
+	b.Children(func() {
+		ui.Row(c).FillHeight().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, lang.T(iv.label)).FontSize(13).FontWeight(500).TextColor(k.accent).SingleLine().Width(float32(math.Ceil(float64(w))) + 1)
+			ui.Icon(c, chevronIcon).Size(10, 10).Shrink(0).Rotate(90).TextColor(t.TextMuted)
+		})
+	})
 	if b.Clicked() {
 		a.ivMenu = !a.ivMenu
 	}
 	ui.Popover(c, b, &a.ivMenu, func() {
 		ui.Column(c).Width(212).Padding(4).Children(func() {
+			heading := func(s string) {
+				ui.Text(c, lang.T(s)).FontSize(11).TextColor(t.TextMuted).Padding(8, 10, 4, 10).SingleLine()
+			}
+			heading("常用")
+			ui.Grid(c).Columns(4).GapX(2).GapY(2).FillWidth().Padding(0, 0, 4, 0).Children(func() {
+				for _, iv := range intervals {
+					if slices.Contains(a.set.FavIntervals, iv.key) {
+						a.intervalChip(c, t, k, iv)
+					}
+				}
+			})
 			group := ""
 			for _, iv := range intervals {
 				if iv.group != group {
 					group = iv.group
-					ui.Text(c, lang.T(group)).FontSize(11).TextColor(t.TextMuted).Padding(8, 10, 4, 10).SingleLine()
+					heading(group)
 				}
 				a.intervalRow(c, t, k, iv)
 			}
@@ -63,9 +61,31 @@ func (a *application) intervalMenu(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-// intervalRow is a bar size in the menu: a click shows it, its star pins it
-// to the top bar or takes it off, the menu staying open. The last starred
-// stays: the top bar keeps one.
+// intervalChip is a starred bar size among 常用, atop the menu: a click
+// shows it.
+func (a *application) intervalChip(c *ui.Context, t *ui.Theme, k palette, iv interval) {
+	chosen := iv.key == a.interval
+	b := ui.ButtonBase(c.Key("iv-chip-" + iv.key)).Height(28).Center().Radius(4).Cursor(ui.CursorPointer).Label(lang.T(iv.label))
+	col := t.Text
+	switch {
+	case chosen:
+		b.Background(k.chosen)
+		col = k.accent
+	case b.Hovered():
+		b.Background(k.hover)
+	}
+	b.Children(func() { ui.Text(c, lang.T(iv.label)).FontSize(13).TextColor(col).SingleLine() })
+	if b.Clicked() {
+		a.ivMenu = false
+		if !chosen {
+			a.openSynced(a.symbol, iv.key)
+		}
+	}
+}
+
+// intervalRow is a bar size in the menu: a click shows it, its star puts
+// it among 常用 or takes it off, the menu staying open. The last starred
+// stays: 常用 keeps one.
 func (a *application) intervalRow(c *ui.Context, t *ui.Theme, k palette, iv interval) {
 	chosen := iv.key == a.interval
 	starred := slices.Contains(a.set.FavIntervals, iv.key)
@@ -82,10 +102,10 @@ func (a *application) intervalRow(c *ui.Context, t *ui.Theme, k palette, iv inte
 	var star ui.Element
 	row.Children(func() {
 		ui.Text(c, lang.T(iv.label)).FontSize(13).TextColor(col).Grow(1).MinWidth(0).SingleLine()
-		label := lang.F("把%s加到顶栏", lang.T(iv.label))
+		label := lang.F("把%s加到常用", lang.T(iv.label))
 		icon, ink := starIcon, t.TextMuted.Alpha(0.6)
 		if starred {
-			label, icon, ink = lang.F("把%s从顶栏移除", lang.T(iv.label)), starFillIcon, k.amber
+			label, icon, ink = lang.F("把%s从常用移除", lang.T(iv.label)), starFillIcon, k.amber
 		}
 		star = ui.ButtonBase(c.Key("iv-star-"+iv.key)).Size(24, 24).Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).Label(label).Tooltip(label)
 		if star.Hovered() {
@@ -107,7 +127,7 @@ func (a *application) intervalRow(c *ui.Context, t *ui.Theme, k palette, iv inte
 	}
 }
 
-// starInterval pins key to the top bar, or takes it off, and saves.
+// starInterval puts key among 常用, or takes it off, and saves.
 func (a *application) starInterval(key string, on bool) {
 	favs := slices.DeleteFunc(slices.Clone(a.set.FavIntervals), func(s string) bool { return s == key })
 	if on {

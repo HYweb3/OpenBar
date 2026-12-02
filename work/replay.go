@@ -193,7 +193,7 @@ func (a *application) replayButton(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	b.Children(func() {
 		ui.Icon(c, replayIcon).Size(18, 18).TextColor(ink)
-		if !a.narrowBar(barWords) {
+		if a.bar.fold < foldWords {
 			fixedText(c, ui.Span{Text: lang.T("回放"), Size: 13.5, Weight: 500, Color: ink})
 		}
 	})

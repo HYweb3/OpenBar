@@ -110,38 +110,92 @@ func (a *application) render(c *ui.Context) {
 	}
 }
 
+// The top bar's folds, each taking more off it so that it fits with
+// dragRoom left empty: the words of 指标, 警报 and 回放, then the stream's
+// state but its dot, the drawings' undo and redo, and a future's ETH and
+// RTH but the one chosen; last the market's name after its code, which
+// the chart's legend shows too.
+const (
+	foldWords = 1 + iota
+	foldMore
+	foldName
+)
+
+// barFit is how far the top bar folds, from the widths its buttons took in
+// the frames before: need[f] is what they took folded f, 0 till seen.
+type barFit struct {
+	fold, shown int
+	need        [foldName + 1]float32
+}
+
+// fit folds the bar as far as it needs to in room, and no further.
+func (b *barFit) fit(room float32) {
+	for b.fold < foldName && b.need[b.fold] > 0 && b.need[b.fold]+dragRoom > room {
+		b.fold++
+	}
+	for b.fold > 0 && b.need[b.fold-1]+dragRoom <= room {
+		b.fold--
+	}
+}
+
 // toolbar sits in the title bar: the market, the bar sizes and the stream's state.
 func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
 	bar := c.TitleBar()
+	lead := max(bar.Left-4, 0)
+	a.bar.fit(a.winW - lead - bar.Right)
+	var left, right ui.Element
 	ui.Row(c).FillWidth().Height(titleBarHeight).Shrink(0).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
 		// No name or logo: the room goes to the market. On macOS the window's
 		// buttons are left of it.
-		ui.Box(c).Width(max(bar.Left-4, 0)).FillHeight().Shrink(0).DragWindow()
-		a.headline(c, t, k)
-		a.drawToolsButton(c, t, k)
-		divider(c, k)
-		a.intervalBar(c, t, k)
-		divider(c, k)
-		a.chartTypeButton(c, t, k)
-		divider(c, k)
-		if in, _ := market.InstrumentOf(a.symbol); in.Future {
-			a.sessionButtons(c, t, k)
-			divider(c, k)
-		}
-		a.indicatorsButton(c, t, k)
-		a.alertsButton(c, t, k)
-		a.replayButton(c, t, k)
-		a.layoutButton(c, t, k)
-		a.undoButtons(c, t, k)
+		ui.Box(c).Width(lead).FillHeight().Shrink(0).DragWindow()
+		left = ui.Row(c.Key("bar-left")).FillHeight().Shrink(0).AlignItems(ui.Center)
+		left.Children(func() { a.toolbarLeft(c, t, k) })
+		// The room to drag the window by: fit keeps dragRoom of it.
 		ui.Box(c).Grow(1).FillHeight().DragWindow()
-		a.updateBadge(c, t, k)
-		a.snapshotButton(c, t, k)
-		a.watchButton(c, t, k)
-		a.gearButton(c, t, k)
-		a.status(c, t, k)
+		right = ui.Row(c.Key("bar-right")).FillHeight().Shrink(0).AlignItems(ui.Center)
+		right.Children(func() {
+			a.updateBadge(c, t, k)
+			a.snapshotButton(c, t, k)
+			a.watchButton(c, t, k)
+			a.gearButton(c, t, k)
+			a.status(c, t, k)
+		})
 		ui.Box(c).Width(bar.Right).Shrink(0)
 	})
+	// The widths are the last frame's, built folded as it was then.
+	if l, r := left.Bounds(), right.Bounds(); l.W > 0 && r.W > 0 {
+		a.bar.need[a.bar.shown] = l.W + r.W
+	}
+	if a.bar.shown != a.bar.fold {
+		a.bar.shown = a.bar.fold
+		c.Invalidate()
+	}
 }
+
+// toolbarLeft is the top bar from the market to the undo and redo.
+func (a *application) toolbarLeft(c *ui.Context, t *ui.Theme, k palette) {
+	a.headline(c, t, k)
+	a.drawToolsButton(c, t, k)
+	divider(c, k)
+	a.intervalBar(c, t, k)
+	divider(c, k)
+	a.chartTypeButton(c, t, k)
+	divider(c, k)
+	if in, _ := market.InstrumentOf(a.symbol); in.Future {
+		a.sessionButtons(c, t, k)
+		divider(c, k)
+	}
+	a.indicatorsButton(c, t, k)
+	a.alertsButton(c, t, k)
+	a.replayButton(c, t, k)
+	a.layoutButton(c, t, k)
+	if a.bar.fold < foldMore {
+		a.undoButtons(c, t, k)
+	}
+}
+
+// dragRoom is the least of the top bar left empty to drag the window by.
+const dragRoom = 80
 
 func divider(c *ui.Context, k palette) { ui.Box(c).Width(1).Height(20).Shrink(0).Background(k.line) }
 
@@ -197,6 +251,10 @@ func (a *application) headline(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		name.Children(func() {
 			a.symIcon(c, a.symbol, 24)
+			if a.bar.fold >= foldName {
+				ui.Text(c, base).FontSize(16).FontWeight(700).SingleLine().Shrink(0)
+				return
+			}
 			ui.RichText(c, ui.Span{Text: base, Size: 16, Weight: 700}, ui.Span{Text: a.after(a.symbol), Size: 13, Color: t.TextMuted}).SingleLine().Shrink(0)
 			if tag := exchangeTag(a.symbol); tag != "" {
 				ui.Text(c, tag).FontSize(12).TextColor(t.TextMuted).Shrink(0).SingleLine()
@@ -220,30 +278,6 @@ func (a *application) headline(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-func (a *application) intervalButton(c *ui.Context, t *ui.Theme, k palette, iv interval) {
-	chosen := iv.key == a.interval
-	b := ui.ButtonBase(c.Key("iv-" + iv.key)).Height(28).PaddingX(10).Center().Radius(4).Cursor(ui.CursorPointer).Label(lang.T(iv.label))
-	switch {
-	case chosen:
-		b.Background(k.chosen)
-	case b.Hovered():
-		b.Background(k.hover)
-	}
-	col := t.TextMuted
-	if chosen {
-		col = k.accent
-	}
-	// A width of its own: restyled, a label is laid out again in the width the
-	// last frame left it, which can come out a hair short, and 5分 wrapped.
-	w, _ := c.MeasureText(0, ui.Span{Text: lang.T(iv.label), Size: 13, Weight: 500})
-	b.Children(func() {
-		ui.Text(c, lang.T(iv.label)).FontSize(13).FontWeight(500).TextColor(col).SingleLine().Width(float32(math.Ceil(float64(w))) + 1)
-	})
-	if b.Clicked() && !chosen {
-		a.openSynced(a.symbol, iv.key)
-	}
-}
-
 // sessionButtons choose a future's trading hours, as TradingView's ETH and
 // RTH do: the whole electronic session, or 9:30 to 16:15 New York time.
 // Days and weeks are the same either way.
@@ -253,6 +287,8 @@ func (a *application) sessionButtons(c *ui.Context, t *ui.Theme, k palette) {
 	open := time.Now().In(ny)
 	open = time.Date(open.Year(), open.Month(), open.Day(), 9, 30, 0, 0, ny)
 	local := open.In(time.Local).Format("15:04") + "–" + open.Add(6*time.Hour+45*time.Minute).In(time.Local).Format("15:04")
+	// Folded, the one chosen only, a click switching to the other.
+	folded := a.bar.fold >= foldMore
 	ui.Row(c).Shrink(0).Gap(2).Padding(0, 10).AlignItems(ui.Center).Children(func() {
 		for _, o := range []struct {
 			label, tip string
@@ -262,6 +298,9 @@ func (a *application) sessionButtons(c *ui.Context, t *ui.Theme, k palette) {
 			{"RTH", lang.F("常规时段：纽约时间 9:30–16:15（你这里 %s），和 TradingView 的 RTH 一样", local), true},
 		} {
 			chosen := a.set.FuturesRTH == o.rth
+			if folded && !chosen {
+				continue
+			}
 			b := ui.ButtonBase(c.Key("session-" + o.label)).Height(28).PaddingX(8).Center().Radius(4).Label(o.label)
 			if daily {
 				b.Disabled(true).Tooltip(lang.T("日线和周线不分时段，两种都一样"))
@@ -282,8 +321,8 @@ func (a *application) sessionButtons(c *ui.Context, t *ui.Theme, k palette) {
 			b.Children(func() {
 				ui.Text(c, o.label).FontSize(12).FontWeight(600).TextColor(col).SingleLine().Width(28).TextAlign(ui.Center)
 			})
-			if b.Clicked() && !chosen && !daily {
-				a.set.FuturesRTH = o.rth
+			if b.Clicked() && (!chosen || folded) && !daily {
+				a.set.FuturesRTH = !a.set.FuturesRTH
 				a.save()
 				a.reopenFutures()
 			}
@@ -296,9 +335,19 @@ func (a *application) status(c *ui.Context, t *ui.Theme, k palette) {
 	if a.replay.active { // the chart is not the market as it is: never to be taken for it
 		text, col = lang.T("回放中"), k.amber
 	}
-	row := ui.Row(c).Width(84).Shrink(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Padding(0, 14, 0, 0).Children(func() {
+	// Folded, its dot only, its word told on hover and to a screen reader.
+	folded := a.bar.fold >= foldMore
+	row := ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Padding(0, 14, 0, 0)
+	if !folded {
+		row.Width(84)
+	} else {
+		row.Height(28).Padding(0, 14, 0, 8).Label(text).Tooltip(text)
+	}
+	row.Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(col)
-		ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		if !folded {
+			ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		}
 	})
 	if d := a.delay(); d > 0 {
 		row.Tooltip(lang.F("%s的行情免费的都晚 %d 分钟：价格是交易所的真实成交，只是晚到", lateWhat(a.symbol), int(d.Minutes())))
@@ -1133,11 +1182,11 @@ const (
 var checkIcon = svg("<path d='m3.5 8.5 3 3 6-7'/>")
 
 // quoteRow is one market: name, last price and move over 24 hours; on the
-// watchlist, its flag on its left edge, its menu of flags and sections, and
-// on hover a button taking it off; in the symbol search, a button watching
-// it. act is a click on either button. A stock's, a future's or an index's
-// name goes under its code, so neither is cut short, as the exchange goes
-// under a pair's.
+// watchlist, its flag on its left edge and its menu of flags and sections
+// and of taking it off, nothing over its numbers; in the symbol search, a
+// button watching it. act is a click on that button. A stock's, a future's
+// or an index's name goes under its code, so neither is cut short, as the
+// exchange goes under a pair's.
 func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string, q market.Ticker, hasQ bool, kind rowKind, amount bool) (open, act bool) {
 	base, _ := a.names(sym)
 	tag, label := exchangeTag(sym), base+a.after(sym)
@@ -1203,16 +1252,6 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 			act = a.watchToggle(c, t, k, sym)
 		case kind == rowWatched:
 			flagged = a.flagRibbon(c, k, sym, hovered)
-			if !hovered {
-				return
-			}
-			// Over the numbers while the pointer is on the row: no column kept empty for it.
-			x := ui.ButtonBase(c.Key("unwatch-"+sym)).Absolute().Right(8).Top(8).Size(22, 22).Center().Radius(11).
-				Background(k.bg).Border(1, k.line).Cursor(ui.CursorPointer).Label(lang.T("移出自选")).Tooltip(lang.T("移出自选"))
-			if x.Hovered() {
-				x.Background(k.hover)
-			}
-			act = x.Children(func() { ui.Icon(c, clearIcon).Size(10, 10).TextColor(t.Text) }).Clicked()
 		}
 	})
 	return row.Clicked() && !act && !flagged, act

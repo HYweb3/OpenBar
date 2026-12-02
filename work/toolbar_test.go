@@ -8,34 +8,23 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Every bar size on the top bar shows its label on one line, whole, chosen
-// or not: not wrapped onto two lines (27 pixels tall), not cut to an
-// ellipsis (2). Those not starred show there while chosen, as whole.
+// The top bar's bar size shows its label on one line, whole, whichever is
+// chosen: not wrapped onto two lines (27 pixels tall), not cut to an
+// ellipsis (2).
 func TestIntervalLabelsStayWhole(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	check := func(when string, labels []string) {
-		for _, label := range labels {
-			r, ok := tt.Find(label)
-			if !ok {
-				t.Fatalf("%s: no %s button", when, label)
-			}
-			if box := inkBox(tt.Image(), r); box[1] < 8 || box[1] > 16 {
-				t.Errorf("%s: %s takes %dx%d pixels", when, label, box[0], box[1])
-			}
-		}
-	}
-	var starred []string
-	for _, key := range a.set.FavIntervals {
-		iv, _ := intervalOf(key)
-		starred = append(starred, iv.label)
-	}
-	check("at the start", starred)
 	for _, iv := range intervals {
 		a.openSynced(a.symbol, iv.key)
 		tt.Frame()
 		tt.Frame()
-		check(iv.label+" chosen", append(starred, iv.label))
+		r, ok := tt.Find(iv.label)
+		if !ok {
+			t.Fatalf("%s chosen: not on the top bar", iv.label)
+		}
+		if box := inkBox(tt.Image(), r); box[1] < 8 || box[1] > 16 {
+			t.Errorf("%s chosen: it takes %dx%d pixels", iv.label, box[0], box[1])
+		}
 	}
 }
 

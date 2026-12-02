@@ -31,7 +31,7 @@ var intervals = []interval{
 	{"1M", "月线", "天 · 周 · 月", 30 * 86_400_000},
 }
 
-// defaultFavIntervals are the bar sizes the top bar shows until starred
+// defaultFavIntervals are the bar sizes the menu's 常用 shows until starred
 // otherwise.
 var defaultFavIntervals = []string{"1m", "5m", "15m", "1h", "4h", "1d", "1w"}
 

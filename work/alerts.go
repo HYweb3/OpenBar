@@ -201,7 +201,7 @@ func (a *application) alertsButton(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	b.Children(func() {
 		ui.Icon(c, alarmIcon).Size(18, 18).TextColor(t.Text)
-		if !a.narrowBar(barWords) {
+		if a.bar.fold < foldWords {
 			fixedText(c, ui.Span{Text: lang.T("警报"), Size: 13.5, Weight: 500, Color: t.Text})
 		}
 		if n := a.activeAlertCount(); n > 0 {

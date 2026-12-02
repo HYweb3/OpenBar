@@ -27,23 +27,24 @@ func noticeHas(a *application, s string) bool {
 	return slices.ContainsFunc(a.notices, func(n notice) bool { return strings.Contains(n.text, s) })
 }
 
-// The menu beside the bar sizes lists all twelve by minutes, hours and
-// days; a click shows one, which then shows on the top bar too, and a star
-// pins one there or takes it off, the menu staying open, kept between runs.
+// The top bar's bar size opens the menu of all twelve, 常用 first, then by
+// minutes, hours and days; a click shows one, on the top bar's button too,
+// and a star puts one among 常用 or takes it off, the menu staying open,
+// kept between runs.
 func TestFavoriteIntervals(t *testing.T) {
 	a := savedApp(t)
 	tt := newTester(a, false)
 	if !slices.Equal(a.set.FavIntervals, defaultFavIntervals) || tt.HasText("3分") {
 		t.Fatalf("starred at first: %v, 3分 on the top bar %v", a.set.FavIntervals, tt.HasText("3分"))
 	}
-	click(t, tt, "更多周期")
+	click(t, tt, "切换周期")
 	for _, s := range []string{"分钟", "小时", "天 · 周 · 月", "3分", "30分", "2小时", "12小时", "月线"} {
 		if !tt.HasText(s) {
 			t.Fatalf("the menu lacks %s", s)
 		}
 	}
-	click(t, tt, "把3分加到顶栏")
-	click(t, tt, "把1分从顶栏移除")
+	click(t, tt, "把3分加到常用")
+	click(t, tt, "把1分从常用移除")
 	if want := []string{"3m", "5m", "15m", "1h", "4h", "1d", "1w"}; !slices.Equal(a.set.FavIntervals, want) || !a.ivMenu {
 		t.Fatalf("after the stars: %v, menu open %v", a.set.FavIntervals, a.ivMenu)
 	}
@@ -53,7 +54,7 @@ func TestFavoriteIntervals(t *testing.T) {
 	for _, key := range []string{"30m", "2h", "12h", "1M", "3m"} {
 		iv, _ := intervalOf(key)
 		if !a.ivMenu {
-			click(t, tt, "更多周期")
+			click(t, tt, "切换周期")
 		}
 		if err := tt.Click(lang.T(iv.label)); err != nil {
 			t.Fatal(err)
@@ -562,16 +563,13 @@ func TestTopBarFitsNarrowWindows(t *testing.T) {
 		tt.SetSize(width, 820)
 		tt.Frame()
 		tt.Frame()
-		for _, label := range []string{"图表设置", "自选列表的位置", "图表截图", "警报", "指标", "更多周期", "1小时", "时区", "转到日期"} {
+		for _, label := range []string{"图表设置", "自选列表的位置", "图表截图", "警报", "指标", "切换周期", "1小时", "时区", "转到日期"} {
 			if r, ok := tt.Find(label); !ok || r.X+r.W > float32(width) {
 				t.Errorf("%d wide: %s at %+v", width, label, r)
 			}
 		}
 		if r, ok := tt.Find("实时"); !ok || r.X+r.W > float32(width) {
 			t.Errorf("%d wide: the stream's state at %+v", width, r)
-		}
-		if _, ok := tt.Find("5分"); ok != (width >= barStarred) {
-			t.Errorf("%d wide: the starred 5分 on the bar %v", width, ok)
 		}
 	}
 }
@@ -618,7 +616,7 @@ func TestWave3Shots(t *testing.T) {
 	}
 	a := wave3App()
 	tt := newTester(a, false)
-	click(t, tt, "更多周期")
+	click(t, tt, "切换周期")
 	shot(t, tt, "intervals-popover-light")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -657,7 +655,7 @@ func TestWave3English(t *testing.T) {
 		}
 	}
 	look("chart")
-	click(t, tt, "More intervals")
+	click(t, tt, "Change interval")
 	look("intervals menu")
 	tt.Key(0, ui.KeyEscape)
 	click(t, tt, "Chart type")

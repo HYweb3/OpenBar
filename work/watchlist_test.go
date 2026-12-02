@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"candle/market"
 )
 
@@ -203,22 +205,20 @@ func TestWatchColumn(t *testing.T) {
 	tt.Move(400, 400) // off the rows, on the chart
 	tt.Frame()
 	tt.Frame()
-	if _, ok := tt.Find("移出自选"); ok {
-		t.Fatal("a remove button with no row hovered")
+	// Delete after a click on the chart leaves the list as it is: it is the
+	// drawings' key there. After a click on a row, it takes that row off.
+	tt.ClickAt(400, 400)
+	tt.Frame()
+	tt.Key(0, ui.KeyDelete)
+	tt.Frame()
+	if !slices.Contains(a.set.Watch, a.symbol) {
+		t.Fatalf("Delete over the chart took %s off: %v", a.symbol, a.set.Watch)
 	}
-	row, _ := tt.Find("ETH/USDT")
-	tt.Move(row.X+20, row.Y+row.H/2)
+	click(t, tt, "ETH/USDT")
+	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
-	tt.Frame()
-	x, ok := tt.Find("移出自选")
-	if !ok || x.X < row.X+row.W-60 {
-		t.Fatalf("the remove button at %+v, want at the right of %+v", x, row)
-	}
-	tt.ClickAt(x.X+x.W/2, x.Y+x.H/2)
-	tt.Frame()
-	tt.Frame()
-	if slices.Contains(a.set.Watch, "ETHUSDT") || a.symbol == "ETHUSDT" {
-		t.Fatalf("ETH still watched %v, or opened: %s", a.set.Watch, a.symbol)
+	if slices.Contains(a.set.Watch, "ETHUSDT") {
+		t.Fatalf("ETH clicked, then Backspace: still watched %v", a.set.Watch)
 	}
 }
 

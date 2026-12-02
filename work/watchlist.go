@@ -584,7 +584,7 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 	if a.watchSort.col != "" || a.flagFilter != "" { // sorted, a drag would move a row it puts back; filtered, among rows hidden
 		l.Reorder = nil
 	}
-	var drop, open, folding string
+	var open, folding string
 	var moved [2]string
 	row := func(i int) {
 		r := rows[i]
@@ -597,16 +597,26 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 			return
 		}
 		q, ok := a.quotes[r.sym]
-		o, rm := a.quoteRow(c, t, k, r.sym, q, ok, rowWatched, amount)
-		switch {
-		case rm:
-			drop = r.sym
-		case o && r.sym != a.symbol:
+		if o, _ := a.quoteRow(c, t, k, r.sym, q, ok, rowWatched, amount); o && r.sym != a.symbol {
 			open = r.sym
 		}
 	}
+	// Delete or Backspace, the list having the focus, takes the chart's
+	// market off it: the row a click or the arrows chose.
+	unwatch := func(e ui.Element) {
+		e.TabStop(false) // a click on a row gives it the focus, Tab passing over it
+		for _, key := range []ui.Key{ui.KeyDelete, ui.KeyBackspace} {
+			e.OnShortcut(0, key, func() {
+				if a.watched(a.symbol) {
+					a.unwatch(a.symbol)
+				}
+			})
+		}
+	}
 	if cols > 1 {
-		ui.Scroll(c.Key("watch-grid")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+		grid := ui.Scroll(c.Key("watch-grid")).Grow(1).FillWidth().MinHeight(0)
+		unwatch(grid)
+		grid.Children(func() {
 			ui.Grid(c).Columns(cols).GapX(16).FillWidth().Padding(0, 8, 8, 0).Children(func() {
 				for i, r := range rows {
 					if r.sym == "" {
@@ -618,11 +628,9 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 			})
 		})
 	} else {
-		ui.List(c.Key("watch"), l, len(rows), row).Grow(1).FillWidth().MinHeight(0)
+		unwatch(ui.List(c.Key("watch"), l, len(rows), row).Grow(1).FillWidth().MinHeight(0))
 	}
 	switch {
-	case drop != "":
-		a.unwatch(drop)
 	case open != "":
 		a.open(open, a.interval)
 	case folding != "":
