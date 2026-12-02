@@ -13,7 +13,8 @@
 ## Canonical URLs
 - [Homepage (Chinese / Default)](https://margbug01.github.io/OpenBar/): Product overview, supported markets table, feature breakdown, TradingView comparison, download links, and FAQ.
 - [Homepage (English)](https://margbug01.github.io/OpenBar/en.html): English product overview, markets table, features, comparison, downloads, and FAQ.
-- [GitHub Repository & README](https://github.com/margbug01/OpenBar): Full technical documentation, keyboard shortcuts, indicator formulas, Pine Script compatibility, and build instructions.
+- [GitHub Repository & Chinese README](https://github.com/margbug01/OpenBar): Full Chinese technical documentation, keyboard shortcuts, indicator formulas, Pine Script compatibility, and build instructions.
+- [English README](https://github.com/margbug01/OpenBar/blob/main/README.en.md): Complete English technical documentation, benchmarks, shortcuts, and build instructions.
 - [Latest Release Downloads (v0.10.0)](https://github.com/margbug01/OpenBar/releases/latest): Prebuilt macOS Apple Silicon DMG, Windows x64 ZIP/EXE, and signed delta update manifests.
 - [Changelog](https://github.com/margbug01/OpenBar/blob/main/CHANGELOG.md): Version-by-version release notes.
 

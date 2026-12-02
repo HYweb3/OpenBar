@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"candle/lang"
 	"candle/market"
 )
 
@@ -72,6 +73,11 @@ func TestReadmeShots(t *testing.T) {
 	if dir == "" {
 		t.Skip("CANDLE_README names no folder")
 	}
+	en := os.Getenv("CANDLE_README_LANG") == "en"
+	if en {
+		lang.Set("en")
+		t.Cleanup(func() { lang.Set("") })
+	}
 	shoot := func(name string, a *application, dark bool, act func(tt *ui.Tester)) {
 		t.Helper()
 		tt := ui.NewTester(a.render, 1460, 880)
@@ -130,20 +136,20 @@ func TestReadmeShots(t *testing.T) {
 
 	a = readmeApp()
 	a.view.spacing = 10
-	a.set.Drawings = map[string][]drawing{"BTCUSDT": readmeDrawings(a.bars)}
+	a.set.Drawings = map[string][]drawing{"BTCUSDT": readmeDrawings(a.bars, en)}
 	a.nextID, a.sel = 10, 4
 	shoot("drawings-light", a, false, away)
 
 	a = readmeApp("ma", "macd")
 	shoot("indicators-list-dark", a, true, func(tt *ui.Tester) {
-		click(t, tt, "指标")
+		click(t, tt, lang.T("指标"))
 		away(tt)
 	})
 
 	a = readmeApp("ema", "rsi")
 	shoot("settings-light", a, false, func(tt *ui.Tester) {
-		click(t, tt, "图表设置")
-		click(t, tt, "坐标")
+		click(t, tt, lang.T("图表设置"))
+		click(t, tt, lang.T("坐标"))
 		away(tt)
 	})
 }
@@ -151,7 +157,7 @@ func TestReadmeShots(t *testing.T) {
 // readmeDrawings are drawings on the last 88 bars, about what spacing 10 shows: a
 // ray along the falling highs, the support at the lowest low with its name,
 // and a long position taken three bars after it.
-func readmeDrawings(b []market.Bar) []drawing {
+func readmeDrawings(b []market.Bar, en bool) []drawing {
 	n := len(b)
 	hi, lo := n-88, n-88
 	for i := n - 88; i < n; i++ {
@@ -171,10 +177,14 @@ func readmeDrawings(b []market.Bar) []drawing {
 	pt := func(i int, p float64) point { return point{T: b[i].T, P: p} }
 	entry := b[lo+3].C
 	stop := b[lo].L * 0.998
+	note := "前低支撑"
+	if en {
+		note = "Prior low support"
+	}
 	return []drawing{
 		{ID: 1, Kind: "ray", Pts: []point{pt(hi, b[hi].H), pt(j, b[j].H)}, Width: 2},
 		{ID: 2, Kind: "hline", Pts: []point{pt(lo, b[lo].L)}, Width: 1, Color: hexColor(ui.Hex("#ab47bc"))},
-		{ID: 3, Kind: "text", Pts: []point{pt(n-62, b[lo].L*1.004)}, Width: 2, Text: "前低支撑", Color: hexColor(ui.Hex("#ab47bc"))},
+		{ID: 3, Kind: "text", Pts: []point{pt(n-62, b[lo].L*1.004)}, Width: 2, Text: note, Color: hexColor(ui.Hex("#ab47bc"))},
 		{ID: 4, Kind: "long", Width: 1, Account: 10000, Pts: []point{pt(lo+3, entry), pt(lo+3, entry+2*(entry-stop)), pt(lo+3, stop), {T: b[lo+3].T + positionBars*(b[1].T-b[0].T), P: entry}}},
 	}
 }

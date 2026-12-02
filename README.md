@@ -4,10 +4,9 @@
 
 # OpenBar
 
-**Open-source native desktop candlestick &amp; market charting app for Windows and macOS**
 **开源原生跨平台 K 线与行情看盘软件（Windows / macOS）**
 
-[官网 / Website](https://margbug01.github.io/OpenBar/) · [English Site](https://margbug01.github.io/OpenBar/en.html) · [下载最新版 / Releases](https://github.com/margbug01/OpenBar/releases/latest) · [更新记录 / Changelog](CHANGELOG.md)
+**简体中文** · [English](README.en.md) · [官网](https://margbug01.github.io/OpenBar/) · [下载最新版](https://github.com/margbug01/OpenBar/releases/latest) · [更新记录](CHANGELOG.md)
 
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-23272e?style=flat-square&logo=windows&logoColor=white)](https://github.com/margbug01/OpenBar/releases/latest)
 [![macOS 12+ Apple Silicon](https://img.shields.io/badge/macOS-12%2B%20Apple%20Silicon-23272e?style=flat-square&logo=apple&logoColor=white)](https://github.com/margbug01/OpenBar/releases/latest)
@@ -21,8 +20,6 @@
 </div>
 
 > **OpenBar**（0.6.1 及以前曾叫 Candle）是一款用 **Go + MyGo** 原生编译的开源桌面 K 线看盘与技术分析软件，面向加密货币、期货、外汇与股票交易者。免登录账号、免 API Key、无 Electron / WebView 网页壳，直接在一个轻量本地程序（macOS DMG 5.5 MB / Windows ZIP 7.2 MB）里提供 TradingView 级别的 K 线交互、28 个内置指标、Pine Script v5/v6、全套画线与盈亏比、41 种多图布局、后台桌面价格警报和 K 线历史回放。
->
-> **In English:** OpenBar (formerly Candle through v0.6.1) is a free, MIT-licensed native desktop charting application for Windows 10/11 and macOS 12+ (Apple Silicon). Built with Go and MyGo with zero browser runtime, login wall, or API key requirement, it combines multi-market public feeds, 12 timeframes, 28 built-in + Pine Script v5/v6 indicators, drawing & risk/reward tools, 41 multi-chart layouts, desktop price alerts, and interactive bar replay.
 
 ## 目录
 
@@ -306,7 +303,7 @@ CME 实时行情需要交易所付费授权，公开免费源（Yahoo、TradingV
   - `CANDLE_LIVE=1 go test -run TestYahooForexLive ./market`（Yahoo 外汇，需代理）
   - `CANDLE_LIVE=1 go test -run TestTencentLive -v ./market`（东财/腾讯双源与自动兜底）
 - **多语言校验**：所有中文文案通过 `lang.T` / `lang.F` 翻译至 `work/lang/en.go`，`go test ./lang` 与 `TestEnglishShowsNoChinese` 会强制拦截漏翻。
-- **刷新官网与 README 截图**：`cd work && CANDLE_README=<目录> go test -run TestReadmeShots .`，回到仓库根目录运行 `python tools/shots.py <目录> docs/screenshots`（需 Pillow，可用 `uv run --with pillow python ...`）。
+- **刷新官网与 README 截图**：中文截图运行 `cd work && CANDLE_README=<目录> go test -run TestReadmeShots .` 与 `python tools/shots.py <目录> docs/screenshots`；英文截图加上 `CANDLE_README_LANG=en` 并输出到 `docs/screenshots/en`（需 Pillow，可用 `uv run --with pillow python ...`）。
 
 ### 更新 Windows 资源与 macOS 图标
 
@@ -347,9 +344,9 @@ go run tools/macicon.go docs/icon-macos.svg work/assets/icon-macos.png
 
 私钥仅保存在发版机上（权限 600，绝不提交到仓库），公钥配置在 `work/mygo.json` 的 `updates.publicKey`。
 
-### Website / 官网维护
+### 官网维护
 
-GitHub Pages 官网直接从 `main` 分支的 `docs/` 发布（零构建步骤）。修改产品能力时保持 [docs/index.html](docs/index.html)、[docs/en.html](docs/en.html)、[docs/llms.txt](docs/llms.txt) 和 [docs/sitemap.xml](docs/sitemap.xml) 同步。
+GitHub Pages 官网直接从 `main` 分支的 `docs/` 发布（零构建步骤）。修改产品能力时保持 [README.md](README.md)、[README.en.md](README.en.md)、[docs/index.html](docs/index.html)、[docs/en.html](docs/en.html)、[docs/llms.txt](docs/llms.txt) 和 [docs/sitemap.xml](docs/sitemap.xml) 同步。
 
 ---
 
@@ -363,4 +360,4 @@ GitHub Pages 官网直接从 `main` 分支的 `docs/` 发布（零构建步骤�
 
 OpenBar 以 [MIT](LICENSE) 协议开源。内置的第三方开源许可文本位于 [`licenses/`](licenses/)。本项目与 TradingView、Binance、Bybit、MEXC 无隶属关系，不构成任何投资建议。
 
-**同作者的其他 MyGo 应用 / More MyGo apps**：[Mami](https://github.com/margbug01/mami) · [MySpotify](https://github.com/margbug01/MySpotify) · [MyShoes](https://github.com/margbug01/ShoesGUI) · [OpenBar](https://github.com/margbug01/OpenBar)
+**同作者的其他 MyGo 应用**：[Mami](https://github.com/margbug01/mami) · [MySpotify](https://github.com/margbug01/MySpotify) · [MyShoes](https://github.com/margbug01/ShoesGUI) · [OpenBar](https://github.com/margbug01/OpenBar)
