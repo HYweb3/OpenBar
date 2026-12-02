@@ -29,7 +29,7 @@
 - Korea KOSPI & VIX: KRX stocks (20-min delayed) and Cboe VIX (15-min delayed)
 
 ## Core Capabilities
-- 12 timeframes (1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 12h, 1d, 1w, 1M) with favorite stars and 1–9 quick switcher
+- 12 timeframes (1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 12h, 1d, 1w, 1M) with favorite stars, plus any custom interval typed over the chart (6m, 90m, 2D, 3M), as in TradingView
 - Global UI zoom (⌘=/⌘-/⌘0), 2× PNG snapshot, bottom range presets, Go to Date (Alt+G), and intraday drill-down
 - 28 built-in TradingView-aligned indicators (~9 ms full compute across 3,000 bars, ~5 µs per live tick) plus Pine Script v5/v6 hot-reload
 - Full drawing toolkit (trendline, ray, channel, 8-grip rectangle, Fibonacci, arrows, callout, brush, Long/Short risk-reward position sizer), Shift+drag measure ruler, and Object Tree (Alt+O)

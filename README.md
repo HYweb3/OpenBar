@@ -42,7 +42,7 @@
 
 Most "TradingView alternatives" either wrap a heavy browser tab in Electron, lock basic features (multi-chart layouts, >2 indicators, intraday bar replay, multiple alerts) behind monthly subscriptions, or drop Pine Script compatibility altogether. **OpenBar** solves all three directly at the native desktop level:
 
-- **Zero paywalls on core charting**: All **41 multi-chart layouts** (2–8 panes), unlimited simultaneous indicators, all **12 timeframes** (`1m` to `1M`), full-history **Bar Replay**, and background **Desktop Price Alerts** work out of the box for free under the MIT license.
+- **Zero paywalls on core charting**: All **41 multi-chart layouts** (2–8 panes), unlimited simultaneous indicators, all **12 timeframes** (`1m` to `1M`) plus any custom one (`6m`, `90m`, `2D`…), full-history **Bar Replay**, and background **Desktop Price Alerts** work out of the box for free under the MIT license.
 - **True native performance**: Compiled in Go + MyGo with no Chromium/WebView runtime. In headless benchmarks across 3,000 bars with all 28 built-in indicators enabled simultaneously, full recomputation takes **~9 ms** and each live tick updates incrementally in **~5 µs**.
 - **Pine Script v5/v6 + TradingView muscle memory**: Pan, wheel zoom, crosshair sync, risk/reward position sizing, 5-color watchlist flags, custom watchlists, global <kbd>⌘K</kbd> search, Shift-drag measure ruler, and Object Tree match TradingView workflows, and you can paste TradingView Pine Script indicators directly from your clipboard.
 - **Tiny, private, local-first**: **5.5 MB** macOS Apple Silicon DMG and **7.2 MB** Windows x64 ZIP, zero accounts, zero API keys, zero telemetry, and Ed25519-signed delta updates (~1.3–1.6 MB per release).
@@ -81,12 +81,13 @@ OpenBar combines **8 global asset classes** in one instant symbol search (<kbd>�
 ## Core Capabilities
 
 ### 1. TradingView-Grade Charting, 12 Timeframes & Intraday Drill-Down
-- **All 12 timeframes**: `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `12h`, `1d`, `1w`, and `1M`, with star-pinned top-bar favorites and instant numeric typing (<kbd>1</kbd>–<kbd>9</kbd>; 3+ non-interval digits automatically hand off to Symbol Search).
+- **All 12 timeframes plus custom ones**: `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `12h`, `1d`, `1w`, and `1M` in one top-bar menu with starred favorites on top. Type a number or `3h`, `2D`, `2W`, `3M` over the chart to switch to any interval, as in TradingView (minutes 1–1440, hours 1–24, days 1–365, weeks 1–52, months 1–12); one the menu lacks is added to it on Enter and removed with its ×. Digits starting with 0, five or more digits, or more than 1440 (as `6007`) open Symbol Search.
+- **Narrow windows stay tidy**: As the window narrows, the top bar folds by measured width (button words, the stream's word, undo/redo, the unchosen ETH/RTH, the market's long name), always keeping empty room to drag the window by.
 - **Global UI zoom & quick navigation bars**: Scale the entire desktop interface with <kbd>⌘=</kbd>, <kbd>⌘-</kbd>, <kbd>⌘0</kbd>, the View menu, or live preview in Settings. Includes bottom range presets (`1D 5D 1M 3M 6M YTD 1Y All`), Go to Date (<kbd>Alt+G</kbd>), live timezone clock switcher, chart type selector, drawing undo/redo, and one-click **2× PNG snapshots** (copy to clipboard or save).
 - **Multi-day intraday chart**: Double-click any daily bar column (or single-click if enabled in Settings) to open an intraday overlay with VWAP, previous close, price/percent axes, <kbd>PageUp</kbd>/<kbd>PageDown</kbd> day stepping, and wheel-expanded multi-day stitching (up to 10 days). Visible range high/low prices label directly beside their wicks.
 
 ### 2. TradingView-Style Watchlist, 5-Color Flags & Global Symbol Search
-- **Resizable watchlist & symbol details panel**: Defaults to 380px with drag resizing (280–640px), dockable on the right, multi-column below the chart, or hidden. Includes 4-column click sorting (Symbol / Last price / Change / Change %), thousands commas, hover-only remove buttons, 22px asset badges, CME/CN/HK badges, delayed `D` indicators, and a collapsible bottom symbol details card.
+- **Resizable watchlist & symbol details panel**: Defaults to 380px with drag resizing (280–640px), dockable on the right, multi-column below the chart, or hidden. Includes 4-column click sorting (Symbol / Last price / Change / Change %), thousands commas, remove with <kbd>Delete</kbd> after clicking a row or from the right-click menu (nothing covers the numbers on hover), 22px asset badges, CME/CN/HK badges, delayed `D` indicators, and a collapsible bottom symbol details card.
 - **5-color flags & custom watchlists**: Flag rows in red, blue, green, orange, or purple and filter from the header; copy the default list or create multiple custom watchlists with named sections and drag reordering; step through symbols with <kbd>Space</kbd>/<kbd>↓</kbd> and <kbd>Shift+Space</kbd>/<kbd>↑</kbd>.
 - **Global symbol search modal**: Click the top-left symbol title, press <kbd>⌘K</kbd>, or start typing letters directly on the chart even when the watchlist is hidden.
 
@@ -170,7 +171,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg
 | **Chart navigation** | Drag / Scroll wheel | Pan time / Zoom anchored at cursor across all panes |
 | **Price scale** | Wheel or drag price axis / Double-click axis | Manual price scaling / Reset to auto scale |
 | **Latest & intraday** | Double-click empty chart / Double-click daily bar column | Jump to latest bar / Open intraday chart (<kbd>PageUp</kbd>/<kbd>PageDown</kbd> changes day, wheel stitches up to 10 days) |
-| **Timeframes & date** | Keys <kbd>1</kbd>–<kbd>9</kbd> / <kbd>Alt+G</kbd> | Quick interval switcher (3+ non-interval digits open Symbol Search) / Go to Date |
+| **Timeframes & date** | Keys <kbd>1</kbd>–<kbd>9</kbd> / <kbd>Alt+G</kbd> | Quick interval switcher; an interval the menu lacks (`6`, `90`, `2D`) joins it on Enter; digits starting with 0, 5+ digits or over 1440 open Symbol Search / Go to Date |
 | **UI zoom** | <kbd>⌘=</kbd> / <kbd>⌘-</kbd> / <kbd>⌘0</kbd> | Zoom interface in, out, or reset to 100% |
 | **Search & watchlist** | <kbd>⌘K</kbd> / Click symbol title / Type letters | Open global symbol search; <kbd>Space</kbd>/<kbd>↓</kbd>/<kbd>↑</kbd> steps through watchlist |
 | **Watchlist layout** | Drag left edge / Top-bar watchlist button | Resize width / Dock right, bottom multi-column, or hide; click left ribbon to flag & filter |
@@ -247,6 +248,13 @@ Recursive indicators (EMA, RSI, MACD) depend on warmup depth and converge as mor
 </details>
 
 ---
+
+<details>
+<summary><b>How are custom intervals (6m, 90m, 2D) made?</b></summary>
+
+From the longest bar size the exchange has that divides them: Binance's 6 minutes from its 3, 7 minutes from its 1. Crypto minutes and hours restart at midnight UTC each day, the day's last bar shorter where they do not divide a day (7m, 5h), as in TradingView; stocks and futures count from the start of each trading session. Multi-day bars: calendar days for crypto, trading days for stocks and futures (a 2D bar is two sessions, one short over a holiday); weeks count from Monday, months from January. How far back they go is how far back their source goes: CN/HK 1- and 5-minute bars cover days to about six weeks, Yahoo's 1-minute bars 30 days. Binance's 8h, 3D and 6h bars built this way match Binance's own bar for bar, OHLC and volume.
+
+</details>
 
 ## Development, Testing & Release
 
