@@ -1,0 +1,364 @@
+<div align="center">
+
+<img src="work/assets/icon.png" width="128" height="128" alt="OpenBar 应用图标">
+
+# OpenBar
+
+**替代 TradingView 最好的开源原生桌面看图软件（Windows / macOS）**
+
+[English](README.md) · **简体中文** · [中文官网](https://margbug01.github.io/OpenBar/zh.html) · [English Site](https://margbug01.github.io/OpenBar/) · [下载最新版](https://github.com/margbug01/OpenBar/releases/latest) · [更新记录](CHANGELOG.md)
+
+[![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-23272e?style=flat-square&logo=windows&logoColor=white)](https://github.com/margbug01/OpenBar/releases/latest)
+[![macOS 12+ Apple Silicon](https://img.shields.io/badge/macOS-12%2B%20Apple%20Silicon-23272e?style=flat-square&logo=apple&logoColor=white)](https://github.com/margbug01/OpenBar/releases/latest)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-23272e?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
+[![UI MyGo](https://img.shields.io/badge/UI-MyGo-15624a?style=flat-square)](https://github.com/egoist/mygo)
+[![License MIT](https://img.shields.io/badge/license-MIT-15624a?style=flat-square)](LICENSE)
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/candle)
+
+<img src="docs/screenshots/hero.webp" width="900" alt="OpenBar v0.10.0 浅色与深色界面：BTC/USDT K 线主图、MA、成交量与 MACD 副图、价格警报、K 线回放与右侧自选栏">
+
+</div>
+
+> **OpenBar**（0.6.1 及以前曾叫 Candle）致力于成为**替代 TradingView 最好的开源原生桌面看图软件**，基于 **Go + MyGo** 原生编译，支持 Windows 10/11 与 macOS 12+（Apple 芯片）。无需 Electron / WebView 网页壳、免登录账号、免付费订阅、免 API Key，在一个轻量本地客户端（macOS DMG 5.5 MB / Windows ZIP 7.2 MB）里完整提供 TradingView 级别的 K 线交互、28 个内置指标、Pine Script v5/v6、全套画线与盈亏比、41 种多图布局、后台桌面价格警报和全周期 K 线回放。
+
+## 目录
+
+- [为什么 OpenBar 是替代 TradingView 最好的桌面看图软件](#为什么-openbar-是替代-tradingview-最好的桌面看图软件)
+- [支持哪些市场与数据源](#支持哪些市场与数据源)
+- [核心看盘能力](#核心看盘能力)
+- [OpenBar 与 TradingView 桌面版对比](#openbar-与-tradingview-桌面版对比)
+- [界面截图](#界面截图)
+- [下载安装与快速开始](#下载安装与快速开始)
+- [快捷键与常用操作](#快捷键与常用操作)
+- [内置指标公式与 Pine Script 支持](#内置指标公式与-pine-script-支持)
+- [已知边界与限制](#已知边界与限制)
+- [常见问题](#常见问题)
+- [构建、开发与发版](#构建开发与发版)
+- [致谢与许可证](#致谢与许可证)
+
+---
+
+## 为什么 OpenBar 是替代 TradingView 最好的桌面看图软件
+
+市面上多数所谓 TradingView 替代工具，要么用 Electron 套一层笨重的网页，要么把多图布局、多指标、日内回放、多条警报锁进按月收费墙，要么完全不支持 Pine Script。**OpenBar** 直接在原生桌面层把这些痛点一次解决：
+
+- **核心看图能力零付费墙**：TradingView 全部 **41 种多图布局**（2–8 图）、无限同屏指标、**12 个完整周期**（`1m` 到 `1M`）、全周期 **K 线回放**与后台**桌面价格警报**全部开源免费（MIT 协议）。
+- **真正原生编译的速度**：Go + MyGo 直接渲染，无浏览器内存占用。离屏基准测试中，3000 根 K 线同时开启全部 28 个内置指标，全量计算约 **9 毫秒**，实时行情推送增量重算约 **5 微秒**。
+- **TradingView 肌肉记忆 + Pine Script v5/v6**：平移缩放、多图十字线同步、多空盈亏比算仓、五色彩旗自选、自定义清单、<kbd>⌘K</kbd> 全局搜索、Shift 拖拽测量尺与对象树均对标 TradingView，并且支持从剪贴板直接导入 TradingView 的 Pine Script 指标。
+- **轻量、安静、数据完全本地**：macOS DMG 仅 **5.5 MB**，Windows ZIP 仅 **7.2 MB**，免账号、免 API Key、无遥测，支持 Ed25519 签名校验的二进制增量更新（每次升级约 1.3–1.6 MB）。
+
+---
+
+## 支持哪些市场与数据源
+
+OpenBar 在同一个全局搜索框（<kbd>⌘K</kbd> 或直接打字）和自选栏中整合了 **8 大类全球市场**，支持代码、英文名、汉字与拼音首字母（如 `ywd` 英伟达、`pg` 苹果、`nz` 纳指、`oymy` 欧元美元）即时搜索：
+
+| 市场分类 | 代码写法示例 | 公开数据源 | 延迟与特性说明 |
+|---|---|---|---|
+| **加密货币现货** | `BTCUSDT`、`BYBIT:ETHUSDT`、`MEXC:SOLUSDT` | Binance (`data-api.binance.vision`) / Bybit v5 / MEXC | 实时 WebSocket，含 1300+ 币安现货，可自定义日线/涨跌起点 |
+| **USDT 永续合约** | `BTCUSDT.P`、`BYBIT:BTCUSDT.P`、`MEXC:ETHUSDT.P` | Binance (`fapi.binance.com`) / Bybit / MEXC | 实时推送，图例显示标记价、资金费率与下次结算倒计时（大陆需代理） |
+| **CME 期货** | `CME:NQ`、`CME:MNQ`、`CME:ES`、`CME:MES`、`CME:MGC`、`CME:MCL`、`CME:SI` | Yahoo Finance 公开接口 | 交易所真实成交价，晚 10 分钟，支持 **ETH 全时段 / RTH 常规时段**切换 |
+| **外汇（18 对）** | `FX:EURUSD`、`FX:USDJPY`、`FX:USDCNH` | Yahoo Finance（主要/交叉/人民币货币对） | 按伦敦 0 点切日，小时线拼日线（730 天），无成交量柱 |
+| **美股与 ETF** | `US:NVDA`、`US:AAPL`、`US:QQQ` | Nasdaq 本机全量清单 + Yahoo Finance | 盘中价格，本机秒出结果，内置 90+ 常用中文名与公开公司图标 |
+| **沪深 A 股与指数** | `SSE:600795`、`SSE:000001`、`SZSE:399006` | **东方财富优先 + 腾讯行情自动兜底** | 国内直连、前复权，报价与 K 线分域限流冷却，东财拒连自动切换腾讯 |
+| **港股与指数** | `HKEX:00700`、`HKEX:HSI`、`HKEX:HSTECH` | **东方财富优先 + 腾讯行情自动兜底** | 国内直连、前复权，小时线按港交所开盘时段对齐 |
+| **韩股与 VIX** | `KRX:000660`、`CBOE:VIX` | Yahoo Finance | KOSPI 主板晚 20 分钟，Cboe VIX 晚 15 分钟 |
+
+<details>
+<summary>展开查看各数据源细节、代理规则与缓存目录</summary>
+
+- **Binance 现货**：`data-api.binance.vision` 与 `data-stream.binance.vision`，无需 API Key，币种图标来自 `www.binance.com` / `bin.bnbstatic.com` 并本地缓存。
+- **币安永续、Bybit、MEXC、Yahoo（期货/外汇/美股/韩股/VIX）**：在中国大陆访问需开启系统代理（Windows「设置 › 网络和 Internet › 代理」、macOS「系统设置 › 网络 › 代理」或 `HTTPS_PROXY` / `HTTP_PROXY` 环境变量）。OpenBar 会自动重读系统代理，无需重启。
+- **美股与中文名**：美股代码清单每周从 `www.nasdaqtrader.com` 缓存到本机；其他美股、A 股与港股中文名按需查询 `searchapi.eastmoney.com`（国内直连）；美股图标来自 Financial Modeling Prep 公开 logo 并缓存一次。
+- **A 股与港股双源机制**：优先使用东方财富（`push2his.eastmoney.com` K 线与 `push2.eastmoney.com` 报价），两台服务器独立限流冷却；当东财拒连、报错或进入冷却期时，OpenBar 自动无缝切换到腾讯行情（`web.ifzq.gtimg.cn` / `ifzq.gtimg.cn` / `qt.gtimg.cn`），保证 K 线、实时轮询、报价和品种信息不断档。东财恢复后自动回切。
+- **配置与缓存位置**：
+  - 设置、自选、画线、警报与布局：Windows `%APPDATA%\OpenBar\settings.json`，macOS `~/Library/Application Support/OpenBar/settings.json`。
+  - 图标与清单缓存：Windows `%LOCALAPPDATA%\OpenBar`，macOS `~/Library/Caches/OpenBar`。
+
+</details>
+
+---
+
+## 核心看盘能力
+
+### 1. TradingView 级图表交互、12 周期与分时图
+- **全套 12 个周期**：`1m`、`3m`、`5m`、`15m`、`30m`、`1h`、`2h`、`4h`、`12h`、`1d`、`1w`、`1M`，下拉菜单可点星自定义顶栏收藏，直接按数字键 <kbd>1</kbd>–<kbd>9</kbd> 弹出快切框（输入 3 位以上非周期代码如 `600` 自动转品种搜索）。
+- **界面整体缩放与快捷底栏**：支持 <kbd>⌘=</kbd>、<kbd>⌘-</kbd>、<kbd>⌘0</kbd>、「显示」菜单与设置弹窗实时缩放整窗；底栏提供 `1天 5天 1个月 3个月 6个月 YTD 1年 全部` 区间预设、转到日期（<kbd>Alt+G</kbd>）与快捷时区时钟；顶栏支持图表类型切换、画线撤销/重做与一键 **2 倍清晰度 PNG 截图**（复制到剪贴板或另存）。
+- **同花顺风格多日分时图**：日线上双击 K 线所在列（设置里可改为单击）弹出当天分时图，带十字光标、均价线、昨收基准、左右价格/涨跌幅双轴，<kbd>PageUp</kbd>/<kbd>PageDown</kbd> 切日期，滚轮可拼接最多 10 天分时。可见范围高低点默认直接标注在对应 K 线旁。
+
+### 2. TradingView 风格自选栏、五色彩旗与全局搜索
+- **可调宽自选栏与底部详情卡片**：默认宽度 380px 并支持拖拽拉宽（280–640px），也可切换至图表下方多列铺排或一键隐藏；支持 4 列点击排序（自选/最新价/涨跌/涨跌%）、千分位报价、悬浮删除按钮、22px 大图标、CME/沪深/港股角标与延迟 `D` 标识；A 股/港股中文名两行排布不截断；底部集成可折叠、可调高的标的详情卡片。
+- **五色彩旗与自定义清单**：支持红/蓝/绿/橙/紫五色彩旗标记与顶部过滤；可复制默认列表、创建多套自定义自选清单与分区并跨区拖拽排序；支持 <kbd>Space</kbd>/<kbd>↓</kbd> 与 <kbd>Shift+Space</kbd>/<kbd>↑</kbd> 快速顺序切标。
+- **全局品种搜索**：无论自选栏是否隐藏，点击左上角品种名、按 <kbd>⌘K</kbd> 或在图表区直接打字母都能立即唤出搜索弹窗。
+
+### 3. 28 个内置技术指标与 Pine Script v5/v6
+- **28 个标准指标**：涵盖均线、通道、趋势、震荡、波动、成交量，全部按 TradingView 公式校准（EMA 首值 SMA、RSI Wilder 平滑、BOLL 总体标准差），支持叠加多个同类型指标、自定义源/偏移/配色与模板一键保存/追加。
+- **自带 Pine Script 引擎与编辑器**：直接从 TradingView 复制指标代码「从剪贴板导入」，或在自带高亮编辑器里编写，或让 AI Agent 将 `.pine` 文件写入本机 `indicators/` 文件夹实现每 1.5 秒热重载。
+
+### 4. 全套画线、多空盈亏比、测量尺与对象树
+- **完整画线与样式弹窗**：趋势线、射线、水平线、水平射线、垂直线、平行通道、8 控点矩形、斐波那契回撤（每档可开关/改色/反转）、价格区间、文字、向上/向下箭头、带指引线标注气泡、自由画笔，以及**多头/空头盈亏比**（按账户资金和风险比例自动算开仓数量与目标/止损盈亏）。所有画线锚点按时间戳保存，跨周期自动对齐，支持悬停直接拖端点、刚画完即拖不误触发设置、磁吸、常用工具栏置顶与「存为默认」。
+- **测量尺与对象树**：左栏尺子图标或光标模式下 <kbd>Shift</kbd>+点击/拖拽即刻测量涨跌幅、K 线数、时长与累计成交量；左栏新增「保持绘图模式」「锁定全部画线」与**对象树**（<kbd>Alt+O</kbd> 或右键打开，在一个弹窗里集中控制当前图表的指标、画线顺序/显隐/锁定与警报）。
+
+### 5. 后台桌面价格警报与 41 种多图布局
+- **价格警报**：在价格轴悬浮点 `⊕`、右键图表价位或按 <kbd>Alt+A</kbd> 创建穿过/上穿/下穿警报；图表显示琥珀色虚线与铃铛价签，即使切换到其他品种，已设警报的标的也会在后台持续监控，触发时推送系统原生桌面通知。
+- **41 种多图布局**：支持 2 到 8 图自由网格、拖拽分屏、单图最大化、十字线/时间/品种/周期同步，以及多套命名布局一键保存与覆盖，同品种同周期多窗共享数据不重复请求。
+
+### 6. 交互式 K 线回放（Bar Replay）
+- 点击顶栏「回放」进入蓝线选点预览（未来 K 线半透明淡化），点击任意历史 K 线即可切入复盘。底部浮动控制条提供「切到此处」、退一步、播放/暂停、步进（<kbd>Shift+→</kbd>）、`0.5x`–`10x` 倍速与退出回放。
+- 回放期间顶栏显示琥珀色「回放中」并隐藏倒计时，实时到达的新 K 线静默并入隐藏全量历史且不误触发警报，退出瞬间无缝回到最新行情。
+
+---
+
+## OpenBar 与 TradingView 桌面版对比
+
+| 对比维度 | OpenBar（v0.10.0） | TradingView 桌面版（免费档） |
+|---|---|---|
+| **底层架构与体积** | Go + MyGo 原生编译（DMG 5.5 MB / ZIP 7.2 MB） | Electron / Chromium 封装，体积与内存占用较大 |
+| **账号与订阅费用** | MIT 开源免费，免登录、免 API Key、无广告 | 需注册账号，多项核心功能需按月付费订阅 |
+| **多图布局与同屏指标** | 41 种布局（最多 8 图）与指标数无付费限制 | 免费档限制单图与同屏指标数量 |
+| **Pine Script 支持** | 支持 Pine v5/v6 大部分指标绘图与数组语法，本机热加载 | 完整官方 Pine Script、策略回测与社区脚本库 |
+| **K 线回放与价格警报** | 全周期免费本地回放 + 后台桌面通知警报 | 日内回放与多条云端警报需付费档位 |
+| **A 股 / 港股稳定性** | 东方财富优先 + 腾讯行情自动兜底，国内直连 | 全球交易所更全，支持购买交易所官方实时数据 |
+| **券商下单与云端同步** | 不支持下单与云同步，配置全部保存在本机 | 支持券商直连下单与多设备云端同步 |
+
+---
+
+## 界面截图
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/indicators-dark.webp" alt="OpenBar 深色模式：BOLL、RSI 与 KDJ 多窗格指标联动"></td>
+    <td width="50%"><img src="docs/screenshots/drawings-light.webp" alt="OpenBar 浅色模式：趋势射线、支撑线与多头盈亏比仓位计算"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/settings-light.webp" alt="OpenBar 图表与坐标设置弹窗"></td>
+    <td width="50%"><img src="docs/screenshots/indicators-list-dark.webp" alt="OpenBar 指标搜索、Pine Script 导入与模板管理"></td>
+  </tr>
+</table>
+
+---
+
+## 下载安装与快速开始
+
+到 [GitHub Releases](https://github.com/margbug01/OpenBar/releases/latest) 下载最新版本（`v0.10.0`）：
+
+- **macOS 12 及以上（Apple 芯片）**：下载 `OpenBar-v0.10.0-macos-arm64.dmg`，将 `OpenBar.app` 拖进「应用程序」再打开。
+- **Windows 10 / 11（x64）**：下载 `OpenBar-v0.10.0-windows-x64.zip`，解压到有写入权限的文件夹（如桌面或 `D:\OpenBar`，勿放 `Program Files` 以免影响自动更新），双击 `OpenBar.exe` 即可运行。
+- **界面语言与自动更新**：默认随系统语言自动切换简体中文或 English（「设置 › 版面 › 语言」可手动改）。软件启动及每 12 小时自动检查 GitHub 新版，支持在「设置 › 关于」一键校验签名并增量更新重启。
+
+### 从源码编译
+
+需要 [Go](https://go.dev/dl/)（低于 1.27.3 会自动拉取对应工具链）：
+
+```sh
+git clone https://github.com/margbug01/OpenBar
+cd OpenBar/work
+go test ./...
+
+# Windows (x64)
+go build -trimpath -ldflags="-H windowsgui -s -w" -o ../outputs/OpenBar.exe .
+
+# macOS (Apple Silicon)
+go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg
+```
+
+macOS 去掉 `-skip-dmg` 会一并打包 DMG；未配 Apple 开发者证书时使用 ad-hoc 签名，本机可直接运行。
+
+---
+
+## 快捷键与常用操作
+
+| 分类 | 操作 / 快捷键 | 作用 |
+|---|---|---|
+| **图表导航** | 拖动图表 / 滚轮 | 平移时间 / 以鼠标所在 K 线为中心缩放全部窗格 |
+| **坐标缩放** | 价格轴滚轮或上下拖 / 双击价格轴 | 手动缩放价格轴 / 恢复自动缩放 |
+| **回最新与分时** | 双击空白处 / 日线上双击 K 线列 | 回到最新 K 线 / 打开当天分时图（分时图内 <kbd>PageUp</kbd>/<kbd>PageDown</kbd> 换日期、滚轮最多连看 10 天） |
+| **周期与日期** | 数字键 <kbd>1</kbd>–<kbd>9</kbd> / <kbd>Alt+G</kbd> | 快速切换 K 线周期（3 位以上代码转搜索）/ 转到指定日期；底栏支持区间预设与时区切换 |
+| **界面缩放** | <kbd>⌘=</kbd> / <kbd>⌘-</kbd> / <kbd>⌘0</kbd> | 放大、缩小、重置整个应用界面缩放（Windows / macOS 均支持，也可在设置里调整） |
+| **搜索与自选** | <kbd>⌘K</kbd> / 点品种名 / 直接打字 | 打开全局品种搜索弹窗；<kbd>Space</kbd>/<kbd>↓</kbd>/<kbd>↑</kbd> 在自选里顺序切标 |
+| **自选栏布局** | 拖自选栏左沿 / 顶栏自选按钮 | 调整自选栏宽度 / 切换右侧、图表下方多列或隐藏；点行左侧彩旗丝带打标并筛选 |
+| **画线与编辑** | 顶栏「画图」/ 双击画线 / <kbd>Esc</kbd> | 展开或收起左栏 / 打开画线设置 / 退出工具与取消选中；支持 <kbd>⌘Z</kbd>/<kbd>⇧⌘Z</kbd>、<kbd>⌘C</kbd>/<kbd>⌘V</kbd>、<kbd>Delete</kbd> |
+| **测量与对象树** | <kbd>Shift</kbd>+点击或拖拽 / <kbd>Alt+O</kbd> | 临时测量涨跌幅、K 线数、时长与成交量 / 打开对象树统一管理指标、画线与警报 |
+| **警报与回放** | <kbd>Alt+A</kbd> / 价格轴悬浮 `⊕` / 顶栏「回放」 | 添加与管理价格警报 / 选点切入 K 线回放（<kbd>Shift+→</kbd> 步进） |
+| **多图与期货** | 顶栏布局按钮 / 顶栏 `ETH` `RTH` / <kbd>⌘,</kbd> | 切换 1–8 图布局与同步、保存布局 / 切换期货全时段与常规时段 / 打开设置 |
+
+---
+
+## 内置指标公式与 Pine Script 支持
+
+<details>
+<summary>展开查看 28 个内置指标的默认参数与算法口径</summary>
+
+| 指标 | 默认参数 | 算法 |
+|---|---|---|
+| MA | 5 | 源（默认收盘价）的简单平均 |
+| EMA | 12 | α = 2/(n+1)，第一个值是前 n 根的 SMA |
+| BOLL | 20, 2 | 中轨 = SMA(20)；上下轨 = 中轨 ± 2 × 总体标准差 |
+| MACD | 12, 26, 9 | DIF = EMA(12) − EMA(26)；DEA = EMA(DIF, 9)；柱 = DIF − DEA |
+| RSI | 14 | 涨幅、跌幅各做 Wilder 平滑（RMA，α = 1/n，首值是 SMA） |
+| KDJ | 9, 3, 3 | RSV 是收盘价在 9 根最高最低之间的位置；K、D 从 0 起逐级平滑（同 TradingView 社区脚本）；J = 3K − 2D |
+| VOL | 20 | 成交量和它的 20 根均量 |
+
+MA、EMA、BOLL、MACD、RSI 支持换源（开、高、低、收、hl2、hlc3、ohlc4），MA、EMA、BOLL 支持偏移。以下 21 个内置指标以 Pine Script 实现（源码位于 `work/indicators`），默认值与 TradingView 一致：
+
+| 分组 | 指标 |
+|---|---|
+| 均线 | WMA（9）、HMA（9）、VWMA（20） |
+| 通道 | 肯特纳通道 KC（20, 2, ATR 10）、唐奇安通道 DC（20） |
+| 趋势 | 一目均衡表（9, 26, 52, 26）、SAR（0.02, 0.02, 0.2）、SuperTrend（10, 3）、DMI（14, 14）、Aroon（14）、Pivots HL 枢轴高低点（10, 10，标价格） |
+| 震荡 | StochRSI（3, 3, 14, 14）、CCI（20）、WR（14）、ROC（9）、TRIX（18）、BIAS（6, 12, 24） |
+| 波动 | ATR（14，RMA） |
+| 成交量 | VWAP（按交易日重算，可开标准差带）、OBV、MFI（14）、CMF（20） |
+
+VWAP、`timeframe.change("D")` 等按交易日计算的规则：加密货币按 UTC 0 点切日（与 TradingView 一致），美股/A 股/港股按开盘时间，CME 期货按纽约 18:00。
+
+</details>
+
+### 自定义 Pine Script 指标目录与能力边界
+
+指标文件夹位于设置旁（Windows `%APPDATA%\OpenBar\indicators`，macOS `~/Library/Application Support/OpenBar/indicators`），一个 `.pine` 文件即一个独立指标：
+
+- **热加载与 AI 友好**：OpenBar 每 1.5 秒监听一次指标文件夹，新增或修改 `.pine` 自动生效并带语法检查；目录内附带 `README.md` 与 `_status.json`，方便让 Coding Agent 直接生成并校验自定义指标。
+- **已支持语法**：`indicator` / `study`、`input.*`、`var`、`:=`、`if` / `for` / `while` / `switch`、自定义函数、`x[n]`、`ta.*`、`math.*`、`color.*`、`plot`、`hline`、`fill`、`bgcolor`、`plotshape`、`plotchar`、`plotarrow`、数组（`array.*`）、`label`、`line`、`box`（`new`、`delete`、`copy`、`get_*`、`set_*`、延伸、箭头、对齐、`max_*_count`）与 `chart.point`。
+- **暂不支持**：`request.security`（跨品种/跨周期数据）、策略回测、`map` / `matrix`、字符串数组、自定义类型；`table`、`polyline`、`linefill` 会跳过并提示。
+
+---
+
+## 已知边界与限制
+
+- **仅用于看盘与分析**：不连接券商账户，不支持下单交易，也不提供投资建议。
+- **部分市场覆盖与延迟**：未接入北交所、韩国 KOSDAQ、币安交割/币本位合约以及 Bybit/MEXC 的 USDC 永续；CME 期货晚 10 分钟、韩股晚 20 分钟、VIX 晚 15 分钟；外汇来自 Yahoo 公开源，无成交量，周日开盘头几小时缺失，日线最多回看 730 天。
+- **A 股 / 港股分钟历史上限**：东方财富分钟线约 1.5 个月（1m 仅当日）；触发腾讯兜底时 5m/15m 最多 320 根、1h 最多 400 根、1m 最多 800 根、港股分钟线最多 5 个交易日。
+- **平台范围**：macOS 预编译包当前仅支持 Apple Silicon（arm64），未打包 Intel x64。
+
+---
+
+## 常见问题
+
+<details>
+<summary><b>指标数值和国内软件或别的平台略有差异？</b></summary>
+
+EMA、RSI、MACD 均为递推计算，开头几十根受起点影响，往左多加载历史后会迅速收敛。KDJ 的差异来自起点定义：同花顺/通达信的 K、D 从 50 起算，TradingView 社区脚本与 OpenBar 从 0 起算，数根之后会收拢一致。
+
+</details>
+
+<details>
+<summary><b>K 线一直加载不出来怎么办？</b></summary>
+
+先确认浏览器能访问 `https://data-api.binance.vision/api/v3/ping`。若访问受限，请开启代理软件的「系统代理」后重试；OpenBar 会自动重读系统代理（Windows 每次连接都读，macOS 最多隔 3 秒），无需重启。当前不支持 PAC 脚本；SOCKS 代理仅 macOS 支持。A 股与港股国内直连且自带腾讯兜底。
+
+</details>
+
+<details>
+<summary><b>期货为什么晚 10 分钟？ETH 和 RTH 有什么区别？</b></summary>
+
+CME 实时行情需要交易所付费授权，公开免费源（Yahoo、TradingView 免费版）均延迟 10 分钟，OpenBar 采用 Yahoo 返回的交易所真实成交价（精确落到最小跳动，如 NQ 0.25）。看期货时顶栏可切 **ETH**（电子盘全时段，纽约 18:00–次日 17:00）和 **RTH**（常规时段，纽约 9:30–16:15，只影响日内周期）。
+
+</details>
+
+<details>
+<summary><b>期货、美股的历史能往前拖多远？</b></summary>
+
+取决于 Yahoo 返回上限：1m 最近 30 天，5m/15m 最近 60 天，1h/4h 最近 730 天，日线/周线/月线全量（外汇日线由小时线合成，730 天）。RTH 的 1h/4h 由半小时线拼出，最多 60 天。
+
+</details>
+
+<details>
+<summary><b>交易日分隔线与「一天的起点」怎么设置？</b></summary>
+
+在「设置 › 版面 › 交易日分隔线」可开关并调整颜色、线型与线宽。期货（纽约 18:00）、美股（纽约 9:30）、外汇（伦敦 0:00）按各自交易时段画线；加密货币可在「设置 › 商品 › 一天的起点」选择按图表时区 0 点或 UTC 0 点切日。
+
+</details>
+
+<details>
+<summary><b>macOS 提示「无法打开」或 Windows 弹出 SmartScreen？</b></summary>
+
+个人开源项目未购置商业代码签名证书。macOS 请先把 `OpenBar.app` 拖入「应用程序」，再到「系统设置 › 隐私与安全性」点击「仍要打开」，或执行 `xattr -dr com.apple.quarantine /Applications/OpenBar.app`；Windows 点击「更多信息」再点「仍要运行」即可。
+
+</details>
+
+<details>
+<summary><b>更新装不上怎么办？</b></summary>
+
+应用内更新需要写入程序所在目录：macOS 必须拖到「应用程序」后运行（不要直接在 DMG 里启动），Windows 解压到非 `Program Files` 目录。连 GitHub 同样走系统代理；实在不行可直接到 Releases 下载新版覆盖，设置和画线均存放在用户数据目录不会丢失。
+
+</details>
+
+<details>
+<summary><b>为什么不把字体打包进去？</b></summary>
+
+样式声明了 `MiSans, system-ui`：系统装了 [MiSans](https://hyperos.mi.com/font/zh/download/) 会自动启用，未安装时使用系统默认字体，以保持安装包精简。
+
+</details>
+
+---
+
+## 构建、开发与发版
+
+### 测试与截图脚本
+
+- **离屏 UI 测试**：使用 MyGo `ui.Tester` 在不联网状态下验证真实点击、拖拽与布局；设置 `CANDLE_SHOTS=<目录> go test` 可导出画面 PNG。
+- **实网行情回归**：
+  - `CANDLE_LIVE=1 go test -run TestLive .`（Binance 加载、推送、翻页与指标增量校验）
+  - `CANDLE_LIVE=1 go test -run TestExchangesLive ./market`（Bybit / MEXC，需代理）
+  - `CANDLE_LIVE=1 go test -run TestYahooForexLive ./market`（Yahoo 外汇，需代理）
+  - `CANDLE_LIVE=1 go test -run TestTencentLive -v ./market`（东财/腾讯双源与自动兜底）
+- **多语言校验**：所有中文文案通过 `lang.T` / `lang.F` 翻译至 `work/lang/en.go`，`go test ./lang` 与 `TestEnglishShowsNoChinese` 会强制拦截漏翻。
+- **刷新官网与 README 截图**：英文截图运行 `cd work && CANDLE_README=<目录> CANDLE_README_LANG=en go test -run TestReadmeShots .` 与 `python tools/shots.py <目录> docs/screenshots/en`；中文截图去掉 `CANDLE_README_LANG=en` 输出到 `docs/screenshots`（需 Pillow，可用 `uv run --with pillow python ...`）。
+
+### 更新 Windows 资源与 macOS 图标
+
+图标母版位于 [docs/icon.svg](docs/icon.svg) 与 [docs/icon-macos.svg](docs/icon-macos.svg)。改版本或图标后重新生成两份 `.syso`：
+
+```powershell
+go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon assets/icon.png --manifest gui --product-name OpenBar --file-description "OpenBar K 线图" --product-version 0.10.0 --file-version 0.10.0 --original-filename OpenBar.exe
+cd cmd/candleshim
+go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon ../../assets/icon.png --manifest gui --product-name OpenBar --file-description "OpenBar（原 Candle）" --product-version 0.10.0 --file-version 0.10.0 --original-filename Candle.exe
+```
+
+重新生成 macOS 图标：
+
+```sh
+go run tools/macicon.go docs/icon-macos.svg work/assets/icon-macos.png
+```
+
+### 发版流程
+
+两个平台都在 macOS 上一次签名构建。应用内更新只认更新私钥签名的包，必须用 `mygo build` 带私钥打包：
+
+1. 若改动了 `work/go.mod`，在根目录运行 `go run tools/licenses.go` 同步 `licenses/`。
+2. 更新版本号：`work/mygo.json` 的 `version`、上面两条 `go-winres` 命令并重新生成两份 `.syso`。
+3. 在 [`CHANGELOG.md`](CHANGELOG.md) 顶部写好该版本说明（「设置 › 关于」直接读取它，缺失会导致 `mygo build` 中止）。
+4. 在干净的工作区编译转接程序并签名打包（注意将 Homebrew 的 `makensis` 移出 `PATH`，避免 NSIS 3.13 崩溃）：
+
+   ```sh
+   cd work
+   GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -H=windowsgui" -o resources/windows-amd64/Candle.exe ./cmd/candleshim
+   MYGO_UPDATER_PRIVATE_KEY="$(cat "$HOME/Library/Application Support/mygo/update-keys/Candle/mygo-update.key")" \
+     go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -platform darwin/arm64,windows/amd64
+   ```
+
+   第一行编译的 `Candle.exe` 用于帮助 0.6.1 及以前的 Windows 旧版用户平滑转接到 `OpenBar.exe`。
+5. 在 GitHub 创建 `v<版本>` **草稿 Release**，上传全部 13 个附件确认完整后再公开并设为 Latest：
+   - `outputs/darwin-arm64/`：改名为 `OpenBar-v<版本>-macos-arm64.dmg` 的 DMG、`openbar-<版本>-darwin-arm64.tar.gz`、`*.delta`、`update-darwin-arm64.json`
+   - `outputs/windows-amd64/`：将 `OpenBar.exe`、`LICENSE` 与 `licenses/` 放进 `OpenBar/` 打成 `OpenBar-v<版本>-windows-x64.zip`（不含 `Candle.exe`），另附单独的 `OpenBar.exe`、`openbar-<版本>-windows-amd64.tar.gz`、`*.delta`、`update-windows-amd64.json`
+
+私钥仅保存在发版机上（权限 600，绝不提交到仓库），公钥配置在 `work/mygo.json` 的 `updates.publicKey`。
+
+### 官网维护
+
+GitHub Pages 官网直接从 `main` 分支的 `docs/` 发布（零构建步骤）。修改产品能力时保持 [README.md](README.md)（英文默认）、[README.zh-CN.md](README.zh-CN.md)（中文）、[docs/index.html](docs/index.html)（英文默认）、[docs/zh.html](docs/zh.html)（中文）、[docs/llms.txt](docs/llms.txt) 和 [docs/sitemap.xml](docs/sitemap.xml) 同步。
+
+---
+
+## 致谢与许可证
+
+- [MyGo](https://github.com/egoist/mygo)：原生跨平台界面库
+- [coder/websocket](https://github.com/coder/websocket)：实时行情 WebSocket
+- [Binance](https://developers.binance.com/docs/binance-spot-api-docs)、[Bybit](https://bybit-exchange.github.io/docs/v5/intro)、[MEXC](https://mexcdevelop.github.io/apidocs/)：公开行情接口
+- [TradingView](https://www.tradingview.com/)：图表交互与指标口径参照
+- [MiSans](https://hyperos.mi.com/font/zh/download/)：可选字体（未随包分发）
+
+OpenBar 以 [MIT](LICENSE) 协议开源。内置的第三方开源许可文本位于 [`licenses/`](licenses/)。本项目与 TradingView、Binance、Bybit、MEXC 无隶属关系，不构成任何投资建议。
+
+**同作者的其他 MyGo 应用**：[Mami](https://github.com/margbug01/mami) · [MySpotify](https://github.com/margbug01/MySpotify) · [MyShoes](https://github.com/margbug01/ShoesGUI) · [OpenBar](https://github.com/margbug01/OpenBar)
