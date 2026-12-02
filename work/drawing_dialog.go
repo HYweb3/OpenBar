@@ -546,10 +546,10 @@ func (a *application) timeInput(c *ui.Context, d *drawing, i int, name string) {
 
 func (a *application) drawVisibilityPage(c *ui.Context, t *ui.Theme, d *drawing) {
 	ui.Text(c, lang.T("在这些周期上显示：")).FontSize(13).Padding(8, 0)
-	for _, iv := range intervals {
+	for _, iv := range a.allIntervals() {
 		on := !hiddenOn(d, iv.key)
 		ui.Row(c).FillWidth().MinHeight(34).AlignItems(ui.Center).Children(func() {
-			ui.Checkbox(c.Key("画线可见 "+iv.key), &on, lang.T(iv.label)).Label(lang.F("%s 显示", lang.T(iv.label)))
+			ui.Checkbox(c.Key("画线可见 "+iv.key), &on, iv.name()).Label(lang.F("%s 显示", iv.name()))
 		})
 		switch {
 		case on && hiddenOn(d, iv.key):

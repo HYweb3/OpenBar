@@ -53,6 +53,12 @@ func (p Perp) ws() string {
 
 // Klines returns up to limit bars opening at or before end, as Binance.Klines.
 func (p Perp) Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error) {
+	if g, ok, err := groupingOf(interval, binanceLengths, time.UTC); err != nil || ok {
+		if err != nil {
+			return nil, err
+		}
+		return g.klines(ctx, p, symbol, end, limit, 1000)
+	}
 	q := url.Values{"symbol": {perpSymbol(symbol)}, "interval": {interval}, "limit": {strconv.Itoa(limit)}}
 	if end > 0 {
 		q.Set("endTime", strconv.FormatInt(end, 10))
@@ -66,6 +72,12 @@ func (p Perp) Klines(ctx context.Context, symbol, interval string, end int64, li
 
 // Stream follows the current bar as Binance.Stream does.
 func (p Perp) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
+	if g, ok, err := groupingOf(interval, binanceLengths, time.UTC); err != nil || ok {
+		if err != nil {
+			return err
+		}
+		return g.stream(ctx, p, symbol, fn)
+	}
 	err := streamFrom(ctx, p.HTTP, p.ws()+"/market/ws/"+strings.ToLower(perpSymbol(symbol))+"@kline_"+interval, func(data []byte) error {
 		bar, closed, at, err := parseKlineEvent(data)
 		if err == nil {

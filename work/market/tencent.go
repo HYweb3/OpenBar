@@ -75,7 +75,7 @@ func (in Instrument) tencentLot() float64 {
 // tencentKlines are Klines' bars from Tencent, the ones after end not yet
 // left out.
 func (e Eastmoney) tencentKlines(ctx context.Context, in Instrument, interval string, end int64, limit int) ([]Bar, error) {
-	p, ok := tencentPlans[interval]
+	p, ok := tencentPlanOf(interval)
 	if !ok {
 		return nil, fmt.Errorf("tencent: no %s bars", interval)
 	}
@@ -120,6 +120,25 @@ var tencentPlans = map[string]tencentPlan{
 	"1d":  {days: "day"},
 	"1w":  {days: "week"},
 	"1M":  {days: "month"},
+}
+
+// tencentPlanOf is interval's tencentPlan: tencentPlans', or for minutes or
+// hours of the user's own, of 5 minutes where they divide it, else of
+// minutes, from each part of the day's open.
+func tencentPlanOf(interval string) (tencentPlan, bool) {
+	if p, ok := tencentPlans[interval]; ok {
+		return p, true
+	}
+	iv, ok := ParseInterval(interval)
+	if !ok || !iv.Intraday() {
+		return tencentPlan{}, false
+	}
+	unit := "m1"
+	if iv.Ms()%300_000 == 0 {
+		unit = "m5"
+	}
+	step := time.Duration(iv.Ms()) * time.Millisecond
+	return tencentPlan{unit: unit, step: step, hkStep: step, n: 1}, true
 }
 
 // tencentGet asks Tencent's bars for path, and returns what it has of code.

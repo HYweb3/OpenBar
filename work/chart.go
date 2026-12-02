@@ -14,9 +14,10 @@ import (
 	"candle/market"
 )
 
-// interval is a bar size the toolbar offers, as Binance names it, in the
-// group the menu of them lists it under. A month is 30 days to the chart:
-// its bars' places, not their closes (barClose).
+// interval is a bar size, as Binance names it, in the group the menu of
+// them lists it under: one of intervals, or one of the user's own, typed
+// over the chart. A month is 30 days to the chart: its bars' places, not
+// their closes (barClose).
 type interval struct {
 	key, label, group string
 	ms                int64
@@ -35,12 +36,72 @@ var intervals = []interval{
 // otherwise.
 var defaultFavIntervals = []string{"1m", "5m", "15m", "1h", "4h", "1d", "1w"}
 
+// intervalGroups are the menu's groups of bar sizes, in order.
+var intervalGroups = []string{"分钟", "小时", "天 · 周 · 月"}
+
+// intervalOf is the bar size key names: one of intervals, or any other
+// TradingView takes, "6m", "3h", "2d", "2w", "3M".
 func intervalOf(key string) (interval, bool) {
-	i := slices.IndexFunc(intervals, func(iv interval) bool { return iv.key == key })
-	if i < 0 {
+	if i := slices.IndexFunc(intervals, func(iv interval) bool { return iv.key == key }); i >= 0 {
+		return intervals[i], true
+	}
+	m, ok := market.ParseInterval(key)
+	if !ok {
 		return interval{}, false
 	}
-	return intervals[i], true
+	iv := interval{key: key, group: intervalGroups[2], ms: m.Ms()}
+	switch m.Unit {
+	case 'm':
+		iv.label, iv.group = fmt.Sprintf("%d分", m.N), intervalGroups[0]
+	case 'h':
+		iv.label, iv.group = fmt.Sprintf("%d小时", m.N), intervalGroups[1]
+	case 'd':
+		iv.label = fmt.Sprintf("%d日线", m.N)
+	case 'w':
+		iv.label = fmt.Sprintf("%d周", m.N)
+	case 'M':
+		iv.label = fmt.Sprintf("%d个月", m.N)
+	}
+	return iv, true
+}
+
+// custom is whether iv is one of the user's own, not one of intervals.
+func (iv interval) custom() bool {
+	return !slices.ContainsFunc(intervals, func(p interval) bool { return p.key == iv.key })
+}
+
+// name is iv's label in the user's language.
+func (iv interval) name() string {
+	m, _ := market.ParseInterval(iv.key)
+	if !iv.custom() {
+		return lang.T(iv.label)
+	}
+	switch m.Unit {
+	case 'm':
+		return lang.F("%d分", m.N)
+	case 'h':
+		return lang.F("%d小时", m.N)
+	case 'd':
+		return lang.F("%d日线", m.N)
+	case 'w':
+		return lang.F("%d周", m.N)
+	}
+	return lang.F("%d个月", m.N)
+}
+
+// intervalsWith are intervals and those of custom that are bar sizes, by
+// group, then by length.
+func intervalsWith(custom []string) []interval {
+	out := slices.Clone(intervals)
+	for _, k := range custom {
+		if iv, ok := intervalOf(k); ok && iv.custom() && !slices.ContainsFunc(out, func(o interval) bool { return o.key == k }) {
+			out = append(out, iv)
+		}
+	}
+	slices.SortStableFunc(out, func(x, y interval) int {
+		return cmp.Or(cmp.Compare(slices.Index(intervalGroups, x.group), slices.Index(intervalGroups, y.group)), cmp.Compare(x.ms, y.ms))
+	})
+	return out
 }
 
 // parseInterval reads a bar size typed as TradingView takes it: minutes as
@@ -86,8 +147,8 @@ func parseInterval(s string) (interval, bool) {
 // barClose is when a bar of iv opening at t (Unix ms) closes: a month's on
 // the 1st of the next, in UTC as the exchanges count them.
 func barClose(t int64, iv interval) int64 {
-	if iv.key == "1M" {
-		return time.UnixMilli(t).UTC().AddDate(0, 1, 0).UnixMilli()
+	if m, ok := market.ParseInterval(iv.key); ok && m.Unit == 'M' {
+		return time.UnixMilli(t).UTC().AddDate(0, m.N, 0).UnixMilli()
 	}
 	return t + iv.ms
 }

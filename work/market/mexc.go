@@ -30,12 +30,15 @@ type Mexc struct{ HTTP *http.Client }
 // Klines returns up to limit bars opening at or before end, as
 // Binance.Klines, asking for them a page at a time from the newest.
 func (m Mexc) Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error) {
+	if g, ok, err := groupingOf(interval, mexcLengths, time.UTC); err != nil || ok {
+		if err != nil {
+			return nil, err
+		}
+		return g.klines(ctx, m, symbol, end, limit, 1<<30)
+	}
 	iv, err := barLengthOf(interval)
 	if err != nil {
 		return nil, err
-	}
-	if iv.mexcOf != "" {
-		return klinesGrouped(ctx, m, symbol, iv, end, limit, limit*iv.mexcN)
 	}
 	if end <= 0 {
 		end = time.Now().UnixMilli()
@@ -145,12 +148,15 @@ func mexcSubscription(channels ...string) []any {
 // Stream follows the current bar as Binance.Stream does. MEXC does not say
 // when a bar closes: closed is always false.
 func (m Mexc) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
+	if g, ok, err := groupingOf(interval, mexcLengths, time.UTC); err != nil || ok {
+		if err != nil {
+			return err
+		}
+		return g.stream(ctx, m, symbol, fn)
+	}
 	iv, err := barLengthOf(interval)
 	if err != nil {
 		return err
-	}
-	if iv.mexcOf != "" {
-		return streamGrouped(ctx, m, symbol, iv, fn)
 	}
 	subs := mexcSubscription("spot@public.kline.v3.api.pb@" + Code(symbol) + "@" + iv.mexcFull)
 	err = subscribe(ctx, m.HTTP, mexcWS, subs, mexcPing, func(data []byte) error {

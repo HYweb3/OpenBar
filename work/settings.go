@@ -64,8 +64,10 @@ type settings struct {
 	Workspaces []workspace   `json:",omitempty"`
 	Workspace  string        `json:",omitempty"` // the one opened or saved last
 	// FavIntervals are the bar sizes starred as 常用, first in the top
-	// bar's menu of them, in the order of intervals.
-	FavIntervals []string
+	// bar's menu of them, in its order; CustomIntervals those of the
+	// user's own, typed over the chart, which the menu has too.
+	FavIntervals    []string
+	CustomIntervals []string `json:",omitempty"`
 	// Alerts are the price alerts, of every market: see alerts.go.
 	Alerts []priceAlert `json:",omitempty"`
 }
@@ -163,17 +165,24 @@ func loadSettings(file string) settings {
 		return drop
 	})
 	s.FavX, s.FavY = min(max(s.FavX, 0), 1), min(max(s.FavY, 0), 1)
-	s.FavIntervals = favIntervals(s.FavIntervals)
+	s.CustomIntervals = slices.DeleteFunc(s.CustomIntervals, func(k string) bool {
+		iv, ok := intervalOf(k)
+		return !ok || !iv.custom()
+	})
+	slices.Sort(s.CustomIntervals)
+	s.CustomIntervals = slices.Compact(s.CustomIntervals)
+	s.FavIntervals = favIntervals(s.FavIntervals, s.CustomIntervals)
 	s.Alerts = slices.DeleteFunc(s.Alerts, func(al priceAlert) bool { return !al.valid() })
 	fixKept(&s)
 	return s
 }
 
-// favIntervals is keys as the menu's 常用 shows them: known bar sizes, once
-// each, in the order of intervals; none starred, the default ones.
-func favIntervals(keys []string) []string {
+// favIntervals is keys as the menu's 常用 shows them: bar sizes of
+// intervals or custom, once each, in the menu's order; none starred, the
+// default ones.
+func favIntervals(keys, custom []string) []string {
 	var out []string
-	for _, iv := range intervals {
+	for _, iv := range intervalsWith(custom) {
 		if slices.Contains(keys, iv.key) {
 			out = append(out, iv.key)
 		}

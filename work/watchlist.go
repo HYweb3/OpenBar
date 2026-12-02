@@ -966,7 +966,7 @@ func (a *application) detailStats(from float64, moved bool) (out [][2]string) {
 	}
 	if bars := a.live(); len(bars) > 0 && hasVolume(sym) && bars[len(bars)-1].V > 0 { // the market's now, in a replay too
 		iv, _ := intervalOf(a.interval)
-		out = append(out, [2]string{lang.F("%s成交量", lang.T(iv.label)), strings.TrimSpace(formatVolume(bars[len(bars)-1].V) + " " + a.volumeUnit(sym))})
+		out = append(out, [2]string{lang.F("%s成交量", iv.name()), strings.TrimSpace(formatVolume(bars[len(bars)-1].V) + " " + a.volumeUnit(sym))})
 	}
 	return out[:min(len(out), 4)]
 }

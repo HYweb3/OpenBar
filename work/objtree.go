@@ -36,7 +36,7 @@ func (a *application) treeDialog(c *ui.Context, t *ui.Theme, k palette) {
 			dialogHeader(c, t, k, "对象树", "关闭对象树", func() { a.treeOpen = false })
 			base, _ := a.names(a.symbol)
 			iv, _ := intervalOf(a.interval)
-			ui.Text(c, base+a.after(a.symbol)+" · "+lang.T(iv.label)).FontSize(12).TextColor(t.TextMuted).Padding(0, 24, 8, 24).SingleLine()
+			ui.Text(c, base+a.after(a.symbol)+" · "+iv.name()).FontSize(12).TextColor(t.TextMuted).Padding(0, 24, 8, 24).SingleLine()
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
 			ui.Scroll(c.Key("tree-rows")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 16, 0).Children(func() {

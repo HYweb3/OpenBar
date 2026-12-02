@@ -75,10 +75,12 @@ func TestFavoriteIntervals(t *testing.T) {
 }
 
 // A digit typed over the chart opens 切换周期 with it, showing the bar size
-// it reads as; Enter switches to it. Three digits or more that are no bar
-// size are a stock's code, which the symbol search takes over.
+// it reads as; Enter switches to it, one the menu lacks, as 7 minutes, kept
+// in the menu, whose × deletes it. Digits that are no bar size, more
+// minutes than a day (6007 on the way to 600795), are a stock's code,
+// which the symbol search takes over.
 func TestQuickInterval(t *testing.T) {
-	a := testApp()
+	a := savedApp(t)
 	tt := newTester(a, false)
 	quick := func(key ui.Key, digit, more string) {
 		t.Helper()
@@ -118,8 +120,34 @@ func TestQuickInterval(t *testing.T) {
 		}
 	}
 	quick(ui.Key7, "7", "")
+	if !tt.HasText("7分") || !tt.HasText("回车切换，并加进周期菜单") {
+		t.Fatal("7: not read as 7 minutes to keep")
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	tt.Frame()
+	if a.interval != "7m" || !slices.Equal(a.set.CustomIntervals, []string{"7m"}) {
+		t.Fatalf("7 and Enter: showing %s, kept %v", a.interval, a.set.CustomIntervals)
+	}
+	if got := loadSettings(a.file).CustomIntervals; !slices.Equal(got, []string{"7m"}) {
+		t.Fatalf("saved %v", got)
+	}
+	click(t, tt, "切换周期")
+	if _, ok := tt.Find("删除自定义周期7分"); !ok {
+		t.Fatal("7分 not in the menu to delete")
+	}
+	if _, ok := tt.Find("删除自定义周期5分"); ok {
+		t.Fatal("5分, not the user's own, can be deleted")
+	}
+	click(t, tt, "删除自定义周期7分")
+	if len(a.set.CustomIntervals) != 0 {
+		t.Fatalf("deleted 7分: kept %v", a.set.CustomIntervals)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	quick(ui.Key2, "2", "5h")
 	if !tt.HasText("没有这个周期") {
-		t.Fatal("7: no word that there is no such bar size")
+		t.Fatal("25h: no word that there is no such bar size")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -127,8 +155,14 @@ func TestQuickInterval(t *testing.T) {
 		t.Fatal("Escape left it open")
 	}
 	quick(ui.Key6, "6", "00")
-	if a.ivq.open || !a.symSearch || a.query != "600" {
-		t.Fatalf("600: interval box open %v, symbol search open %v with %q", a.ivq.open, a.symSearch, a.query)
+	if !a.ivq.open || !tt.HasText("10小时") {
+		t.Fatal("600: not read as 10 hours")
+	}
+	tt.Type("7")
+	tt.Frame()
+	tt.Frame()
+	if a.ivq.open || !a.symSearch || a.query != "6007" {
+		t.Fatalf("6007: interval box open %v, symbol search open %v with %q", a.ivq.open, a.symSearch, a.query)
 	}
 	for range 2 { // the first empties the search, the second closes it
 		tt.Key(0, ui.KeyEscape)

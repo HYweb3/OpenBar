@@ -181,7 +181,7 @@ func (a *application) snapshot() ([]byte, error) {
 				a.drawChart(p, rr, k, -1, -1, false)
 				base, quote := a.names(a.symbol)
 				iv, _ := intervalOf(a.interval)
-				title := span(base+suffix(quote)+" · "+lang.T(iv.label)+" · "+venue(a.symbol), 13, k.text, 600)
+				title := span(base+suffix(quote)+" · "+iv.name()+" · "+venue(a.symbol), 13, k.text, 600)
 				w, h := p.MeasureText(0, title)
 				p.Fill(ui.Rect{X: rr.X + 8, Y: rr.Y + 6, W: w + 12, H: h + 6}, a.set.Chart.Background.or(k.bg).Alpha(0.85), 4)
 				p.RichText(rr.X+14, rr.Y+9, 0, title)

@@ -213,8 +213,17 @@ func (y Yahoo) plan(in Instrument, interval string) (barPlan, bool) {
 		p.src = yahooIntervals["1wk"]
 	case "1M":
 		p.src = yahooIntervals["1mo"]
-	default:
-		return barPlan{}, false
+	default: // minutes or hours of the user's own: of the longest of Yahoo's that divides them
+		iv, ok := ParseInterval(interval)
+		if !ok || !iv.Intraday() {
+			return barPlan{}, false
+		}
+		for _, name := range []string{"1h", "30m", "15m", "5m", "1m"} {
+			if s := yahooIntervals[name]; iv.Ms()%s.ms == 0 {
+				p.src, p.group = s, int(iv.Ms()/s.ms)
+				break
+			}
+		}
 	}
 	if !y.RTH || !in.Future || p.src.ms >= 86_400_000 {
 		return p, true
@@ -239,6 +248,15 @@ var newYork = func() *time.Location {
 	}
 	return l
 }()
+
+// clock is where in's days are told: New York for the US stocks and the
+// CME's futures, which leave Loc out.
+func (in Instrument) clock() *time.Location {
+	if in.Loc != nil {
+		return in.Loc
+	}
+	return newYork
+}
 
 // SessionStart is when the session holding t (Unix ms) began: a stock's at
 // 9:30 New York time that day, a future's at 18:00 the evening before, and
@@ -271,6 +289,9 @@ func (y Yahoo) Klines(ctx context.Context, symbol, interval string, end int64, l
 	if !ok || !IsYahoo(symbol) {
 		return nil, fmt.Errorf("yahoo: no market %q", symbol)
 	}
+	if g, ok := calendarGrouping(interval, in.clock()); ok {
+		return g.klines(ctx, y, symbol, end, limit, 5000)
+	}
 	p, ok := y.plan(in, interval)
 	if !ok {
 		return nil, fmt.Errorf("yahoo: no %s bars", interval)
@@ -291,7 +312,9 @@ func (y Yahoo) Klines(ctx context.Context, symbol, interval string, end int64, l
 		return nil, nil
 	}
 	want := limit * p.group
-	span := time.Duration(want) * time.Duration(yi.ms) * time.Millisecond * 2
+	// Counted in milliseconds, no further back than floor: a thousand bars
+	// of three months, as a Duration, would be longer than one holds.
+	span := time.Duration(min(int64(want)*yi.ms*2, to.Sub(floor).Milliseconds())) * time.Millisecond
 	var base []Bar // Yahoo's bars from from onwards, oldest first
 	var out []Bar
 	for {
@@ -388,6 +411,9 @@ func (y Yahoo) chart(ctx context.Context, in Instrument, yi yahooInterval, from,
 // first time, so that a closed market has its last bar too.
 func (y Yahoo) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
 	in, ok := InstrumentOf(symbol)
+	if g, cal := calendarGrouping(interval, in.clock()); ok && cal {
+		return g.stream(ctx, y, symbol, fn)
+	}
 	p, ok2 := y.plan(in, interval)
 	if !ok || !ok2 || !IsYahoo(symbol) {
 		return fmt.Errorf("yahoo: no %s bars of %q", interval, symbol)

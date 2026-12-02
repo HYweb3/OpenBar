@@ -62,7 +62,7 @@ func TestMexcGroupsWhatItLacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Bar{{T: t0, O: 1, H: 3.5, L: 1, C: 3, V: 3}, {T: t0 + 180_000, O: 4, H: 4.5, L: 4, C: 4, V: 1}}
-	if !slices.Equal(bars, want) || !strings.Contains(asked[0], "limit=30&") {
+	if !slices.Equal(bars, want) || !strings.Contains(asked[0], "limit=33&") {
 		t.Fatalf("3m of 1m: %+v, asked %v", bars, asked)
 	}
 
@@ -83,6 +83,47 @@ func TestMexcGroupsWhatItLacks(t *testing.T) {
 	k := asked[len(asked)-1]
 	if !strings.Contains(k, "interval=Min60") || !strings.Contains(k, fmt.Sprintf("start=%d", (t0+7_200_000-2000*3_600_000)/1000+1)) {
 		t.Fatalf("asked %s: at most 2000 hours", k)
+	}
+}
+
+// A bar size of the user's own is made of the longest the exchange has that
+// divides it: Binance's 6 minutes of its 3, its 7 of its 1 from midnight
+// UTC, the day's last 7 minutes shorter (1440 is 205 of them and 5).
+func TestBarsOfYourOwn(t *testing.T) {
+	ctx := context.Background()
+	day := int64(1795651200000) // midnight UTC
+	if day%86_400_000 != 0 {
+		t.Fatal("not midnight")
+	}
+	var rows []string
+	for i := range 20 { // 23:50 to 00:09
+		at := day - 10*60_000 + int64(i)*60_000
+		rows = append(rows, fmt.Sprintf(`[%d,"1","2","0.5","1.5","1",%d,"1"]`, at, at+59_999))
+	}
+	var asked []string
+	c := answers(&asked, "/klines", "["+strings.Join(rows, ",")+"]")
+	bars, err := Binance{HTTP: c}.Klines(ctx, "BTCUSDT", "7m", 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opens []int64
+	for _, b := range bars {
+		opens = append(opens, (b.T-day)/60_000)
+	}
+	// 23:55 opens the day's last, 5 minutes long; 23:48's, its first two
+	// minutes missing, is left out.
+	if !strings.Contains(asked[0], "interval=1m&") || !slices.Equal(opens, []int64{-5, 0, 7}) {
+		t.Fatalf("7m of 1m: opens %v minutes from midnight, asked %v", opens, asked)
+	}
+	if bars[0].V != 5 || bars[1].V != 7 || bars[2].V != 3 {
+		t.Fatalf("7m of 1m: %+v", bars)
+	}
+	asked = nil
+	if _, err := (Binance{HTTP: c}).Klines(ctx, "BTCUSDT", "6m", 0, 10); err != nil || !strings.Contains(asked[0], "interval=3m&") {
+		t.Fatalf("6m: asked %v, %v", asked, err)
+	}
+	if _, err := (Binance{HTTP: c}).Klines(ctx, "BTCUSDT", "60m", 0, 10); err == nil {
+		t.Fatal("60m taken: it is 1h")
 	}
 }
 
@@ -116,7 +157,8 @@ func TestStreamGrouped(t *testing.T) {
 		updates: []Bar{{T: t0 + 60_000, O: 2, H: 3, L: 2, C: 3, V: 1}, {T: t0 + 60_000, O: 2, H: 4, L: 0.5, C: 3.5, V: 2}, {T: t0 + 180_000, O: 3.5, H: 3.6, L: 3.4, C: 3.5, V: 1}},
 	}
 	var got []Bar
-	streamGrouped(context.Background(), f, "MEXC:BTCUSDT", barLengths["3m"], func(b Bar, _ bool, _ int64) { got = append(got, b) })
+	g := grouping{iv: Interval{3, 'm'}, base: "1m", n: 3, loc: time.UTC}
+	g.stream(context.Background(), f, "MEXC:BTCUSDT", func(b Bar, _ bool, _ int64) { got = append(got, b) })
 	want := []Bar{
 		{T: t0, O: 1, H: 3, L: 1, C: 3, V: 2},
 		{T: t0, O: 1, H: 4, L: 0.5, C: 3.5, V: 3}, // the minute updated, not added twice

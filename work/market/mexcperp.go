@@ -77,12 +77,15 @@ func (m MexcPerp) size(ctx context.Context, contract string) (float64, error) {
 // Klines returns up to limit (at most 2000) bars opening at or before end,
 // as Binance.Klines.
 func (m MexcPerp) Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error) {
+	if g, ok, err := groupingOf(interval, mexcLengths, time.UTC); err != nil || ok {
+		if err != nil {
+			return nil, err
+		}
+		return g.klines(ctx, m, symbol, end, limit, 2000)
+	}
 	iv, err := barLengthOf(interval)
 	if err != nil {
 		return nil, err
-	}
-	if iv.mexcOf != "" {
-		return klinesGrouped(ctx, m, symbol, iv, end, limit, min(limit*iv.mexcN, 2000))
 	}
 	c := mexcContract(symbol)
 	size, err := m.size(ctx, c)
@@ -241,12 +244,15 @@ func parseMexcPerpMessage(data []byte) (mexcPerpMessage, error) {
 // Stream follows the current bar as Binance.Stream does. MEXC does not say
 // when a bar closes: closed is always false.
 func (m MexcPerp) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
+	if g, ok, err := groupingOf(interval, mexcLengths, time.UTC); err != nil || ok {
+		if err != nil {
+			return err
+		}
+		return g.stream(ctx, m, symbol, fn)
+	}
 	iv, err := barLengthOf(interval)
 	if err != nil {
 		return err
-	}
-	if iv.mexcOf != "" {
-		return streamGrouped(ctx, m, symbol, iv, fn)
 	}
 	c := mexcContract(symbol)
 	size, err := m.size(ctx, c)

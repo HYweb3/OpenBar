@@ -164,6 +164,24 @@ var eastPlans = map[string]eastPlan{
 	"1M":  {klt: 103},
 }
 
+// eastPlanOf is interval's eastPlan: eastPlans', or for minutes or hours
+// of the user's own, of 5 minutes where they divide it, else of minutes,
+// from each part of the day's open.
+func eastPlanOf(interval string) (eastPlan, bool) {
+	if p, ok := eastPlans[interval]; ok {
+		return p, true
+	}
+	iv, ok := ParseInterval(interval)
+	if !ok || !iv.Intraday() {
+		return eastPlan{}, false
+	}
+	klt := 1
+	if iv.Ms()%300_000 == 0 {
+		klt = 5
+	}
+	return eastPlan{klt: klt, step: time.Duration(iv.Ms()) * time.Millisecond, n: 1}, true
+}
+
 // eastMinutes is how many minute bars of a klt are asked for at once: all
 // there are, a day of 1 minute (240 in Shanghai, 330 in Hong Kong), a
 // month and a half of 5, 15 and 30 (about 1,600, 550 and 280 in Hong
@@ -186,7 +204,10 @@ func (e Eastmoney) Klines(ctx context.Context, symbol, interval string, end int6
 	if err != nil {
 		return nil, err
 	}
-	p, ok := eastPlans[interval]
+	if g, ok := calendarGrouping(interval, in.Loc); ok {
+		return g.klines(ctx, e, symbol, end, limit, 5000)
+	}
+	p, ok := eastPlanOf(interval)
 	if !ok {
 		return nil, fmt.Errorf("eastmoney: no %s bars", interval)
 	}
@@ -363,7 +384,10 @@ func (e Eastmoney) Stream(ctx context.Context, symbol, interval string, fn func(
 	if err != nil {
 		return err
 	}
-	p, ok := eastPlans[interval]
+	if g, ok := calendarGrouping(interval, in.Loc); ok {
+		return g.stream(ctx, e, symbol, fn)
+	}
+	p, ok := eastPlanOf(interval)
 	if !ok {
 		return fmt.Errorf("eastmoney: no %s bars", interval)
 	}

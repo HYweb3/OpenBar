@@ -28,6 +28,12 @@ type Binance struct{ HTTP *http.Client }
 // Klines returns up to limit (at most 1000) bars opening at or before end, oldest
 // first. end is Unix ms, 0 for now. To page back, pass the first bar's T-1.
 func (b Binance) Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error) {
+	if g, ok, err := groupingOf(interval, binanceLengths, time.UTC); err != nil || ok {
+		if err != nil {
+			return nil, err
+		}
+		return g.klines(ctx, b, symbol, end, limit, 1000)
+	}
 	q := url.Values{"symbol": {symbol}, "interval": {interval}, "limit": {strconv.Itoa(limit)}}
 	if end > 0 {
 		q.Set("endTime", strconv.FormatInt(end, 10))
@@ -202,6 +208,12 @@ func parseKlines(body []byte) ([]Bar, error) {
 // connection after 24 hours, so callers reconnect. The same T keeps arriving
 // with new values until closed is true. at is Binance's event time in Unix ms.
 func (b Binance) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
+	if g, ok, err := groupingOf(interval, binanceLengths, time.UTC); err != nil || ok {
+		if err != nil {
+			return err
+		}
+		return g.stream(ctx, b, symbol, fn)
+	}
 	err := b.stream(ctx, "/ws/"+strings.ToLower(symbol)+"@kline_"+interval, func(data []byte) error {
 		bar, closed, at, err := parseKlineEvent(data)
 		if err == nil {

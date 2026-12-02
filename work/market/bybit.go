@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Bybit's v5 API serves its spot pairs and its perpetuals alike, a category
@@ -66,6 +67,12 @@ func parseBybit(body []byte, result any) error {
 // Klines returns up to limit (at most 1000) bars opening at or before end,
 // as Binance.Klines.
 func (b Bybit) Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error) {
+	if g, ok, err := groupingOf(interval, bybitLengths, time.UTC); err != nil || ok {
+		if err != nil {
+			return nil, err
+		}
+		return g.klines(ctx, b, symbol, end, limit, 1000)
+	}
 	iv, err := barLengthOf(interval)
 	if err != nil {
 		return nil, err
@@ -275,6 +282,12 @@ func parseBybitMessage(data []byte) (bybitMessage, error) {
 // Stream follows the current bar as Binance.Stream does, its updates about
 // every second.
 func (b Bybit) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
+	if g, ok, err := groupingOf(interval, bybitLengths, time.UTC); err != nil || ok {
+		if err != nil {
+			return err
+		}
+		return g.stream(ctx, b, symbol, fn)
+	}
 	iv, err := barLengthOf(interval)
 	if err != nil {
 		return err

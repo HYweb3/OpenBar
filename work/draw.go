@@ -512,7 +512,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	if st.Watermark {
 		base, quote := a.names(a.symbol)
 		iv, _ := intervalOf(a.interval)
-		wm := ui.Span{Text: base + suffix(quote) + " · " + lang.T(iv.label), Size: 56, Weight: 700, Color: k.text.Alpha(0.07)}
+		wm := ui.Span{Text: base + suffix(quote) + " · " + iv.name(), Size: 56, Weight: 700, Color: k.text.Alpha(0.07)}
 		w, h := p.MeasureText(0, wm)
 		p.RichText(plot.X+(plot.W-w)/2, plot.Y+(plot.H-h)/2, 0, wm)
 	}
@@ -780,7 +780,7 @@ func (a *application) legendSpans(k palette, i int) (title, spans []ui.Span) {
 		title = []ui.Span{
 			{Text: base, Size: 14, Weight: 600, Color: k.text},
 			{Text: a.after(a.symbol), Size: 12, Color: k.muted},
-			{Text: "  ·  " + lang.T(iv.label) + "  ·  " + venue(a.symbol) + map[bool]string{true: " · RTH"}[a.rth()], Size: 12, Color: k.muted}}
+			{Text: "  ·  " + iv.name() + "  ·  " + venue(a.symbol) + map[bool]string{true: " · RTH"}[a.rth()], Size: 12, Color: k.muted}}
 		if !market.IsListed(a.symbol) { // a pair reads as one name: BTC/USDT
 			title[1].Size, title[1].Weight, title[1].Color = 14, 600, k.text
 		}
