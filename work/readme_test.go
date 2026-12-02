@@ -54,8 +54,10 @@ func readmeApp(keys ...string) *application {
 		{"SUIUSDT", 0.9106, 0.0312, 0.0001}, {"ADAUSDT", 0.2031, -0.0136, 0.0001},
 	} {
 		base := q.sym[:len(q.sym)-4]
+		open := q.last / (1 + q.move)
 		a.infos[q.sym] = market.Symbol{Name: q.sym, Base: base, Quote: "USDT", Tick: q.tick}
-		a.quotes[q.sym] = market.Ticker{Symbol: q.sym, Open: q.last / (1 + q.move), Last: q.last, QuoteVolume: 1e8}
+		a.quotes[q.sym] = market.Ticker{Symbol: q.sym, Open: open, Last: q.last, QuoteVolume: 1e8}
+		a.dayOpens[q.sym] = dayOpen{day: a.dayStart(time.Now()), price: open}
 	}
 	return a
 }
@@ -72,7 +74,7 @@ func TestReadmeShots(t *testing.T) {
 	}
 	shoot := func(name string, a *application, dark bool, act func(tt *ui.Tester)) {
 		t.Helper()
-		tt := ui.NewTester(a.render, 1320, 820)
+		tt := ui.NewTester(a.render, 1460, 880)
 		tt.SetScale(2)
 		tt.SetTitleBar(ui.TitleBar{Height: titleBarHeight, Right: 138})
 		tt.SetDark(dark)
@@ -90,7 +92,7 @@ func TestReadmeShots(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	away := func(tt *ui.Tester) { tt.Move(1319, 819) } // no hover in the picture
+	away := func(tt *ui.Tester) { tt.Move(1459, 879) } // no hover in the picture
 
 	for _, dark := range []bool{false, true} {
 		a := readmeApp("ma", "ma", "vol", "macd")
@@ -172,7 +174,7 @@ func readmeDrawings(b []market.Bar) []drawing {
 	return []drawing{
 		{ID: 1, Kind: "ray", Pts: []point{pt(hi, b[hi].H), pt(j, b[j].H)}, Width: 2},
 		{ID: 2, Kind: "hline", Pts: []point{pt(lo, b[lo].L)}, Width: 1, Color: hexColor(ui.Hex("#ab47bc"))},
-		{ID: 3, Kind: "text", Pts: []point{pt(n-80, b[lo].L*1.004)}, Width: 2, Text: "前低支撑", Color: hexColor(ui.Hex("#ab47bc"))},
+		{ID: 3, Kind: "text", Pts: []point{pt(n-62, b[lo].L*1.004)}, Width: 2, Text: "前低支撑", Color: hexColor(ui.Hex("#ab47bc"))},
 		{ID: 4, Kind: "long", Width: 1, Account: 10000, Pts: []point{pt(lo+3, entry), pt(lo+3, entry+2*(entry-stop)), pt(lo+3, stop), {T: b[lo+3].T + positionBars*(b[1].T-b[0].T), P: entry}}},
 	}
 }
