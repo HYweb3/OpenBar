@@ -36,6 +36,7 @@ const (
 	dragDrawing  // a drawing, or one of its points
 	dragSep      // the line above an indicator's pane
 	dragPaneAxis // an indicator's pane's price axis
+	dragMeasure  // the measure being stretched
 )
 
 // application is the window's state. Everything here belongs to the main
@@ -65,9 +66,23 @@ type application struct {
 	splitHeld  string                 // the line between charts being dragged
 	layoutMenu bool                   // the layout menu is open
 	watchMenu  bool                   // the menu of where the watchlist goes is open
-	watchBand  ui.Rect                // the watchlist's band under the charts, as the last frame had it
-	area       ui.Rect                // the charts' area in the window, as the last frame had it
-	clock      int64                  // Binance's clock minus this machine's, ms
+	ivMenu     bool                   // the menu of every bar size is open
+	typeMenu   bool                   // the menu of chart types is open
+	zoneMenu   bool                   // the bottom bar's menu of time zones is open
+	shotMenu   bool                   // the snapshot's menu is open
+	pal        palette                // the colors the last frame drew with, for a snapshot
+	ivq        ivQuick                // the box a digit typed opens, to switch the bar size
+	watchSort  sortBy                 // how the watchlist's sections are sorted, by a click on a column's name
+	flagFilter string                 // the watchlist's markets shown: "" all, "any" those with a flag, or a flag's key
+	naming     naming                 // a list's or a section's name being typed
+	reveal     string                 // the market the watchlist scrolls to, stepped to by the keys
+	// The symbol search over the charts: open, and shown last frame. It
+	// edits query, as the watchlist's does.
+	symSearch, symShown bool
+	winW                float32 // the window's width in the content's DIPs, as the last frame had it
+	watchBand           ui.Rect // the watchlist's band under the charts, as the last frame had it
+	area                ui.Rect // the charts' area in the window, as the last frame had it
+	clock               int64   // Binance's clock minus this machine's, ms
 
 	// The watchlist and the search.
 	infos      map[string]market.Symbol
@@ -107,6 +122,11 @@ type application struct {
 	nextID  int64
 	clip    *drawing // what Ctrl+C copied, and on which market
 	clipSym string
+	// The column's text tools under 文字: the one shown, and their menu.
+	textTool string
+	textMenu bool
+	// The object tree: open.
+	treeOpen bool
 
 	// The indicators: the list to add them from and the dialog setting one,
 	// with it as it was, for 取消. later is what the frame being built
@@ -159,6 +179,29 @@ type application struct {
 
 	intra    *intraday // the days' minutes, double-clicked open; nil closed
 	onCharts bool      // the pointer is over the charts, no dialog on top of them
+
+	// The price alerts: the dialog and its form, the ⊕ by the price axis,
+	// each market's last price heard, for telling a crossing, and the
+	// last alert's ID.
+	alertsOpen bool
+	af         alertForm
+
+	// 转到日期: open, the date typed, what is wrong with it, and whether
+	// its field takes the focus.
+	gotoOpen  bool
+	gotoText  string
+	gotoErr   string
+	gotoFocus bool
+	plus      plusState
+	alertPrev map[string]float64
+	alertID   int64
+
+	// What leaves the window, main.go's: a desktop notification, a PNG
+	// put on the clipboard, and one saved where the user picks, name
+	// suggested ("" when canceled). The tests keep them in.
+	notifyDesktop func(title, body string)
+	copyImage     func(png []byte) error
+	saveImage     func(name string, png []byte) (string, error)
 }
 
 func newApplication(set settings, file string, bin market.Binance, post func(func())) *application {
@@ -166,17 +209,22 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		bin: bin, yahoo: market.Yahoo{HTTP: bin.HTTP}, east: market.Eastmoney{HTTP: bin.HTTP}, post: post, file: file, set: set,
 		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, priced: map[string]time.Time{}, dayOpens: map[string]dayOpen{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
-		usFetch: func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
-		spawn:   func(f func()) { go f() },
-		infos:   map[string]market.Symbol{},
-		quotes:  map[string]market.Ticker{},
-		picks:   map[string]*choice[string]{},
-		colors:  map[string]*choice[ui.Color]{},
-		ptTimes: map[string]*string{},
-		feeds:   map[string]*sharedFeed{},
-		nextID:  maxDrawingID(set.Drawings),
-		icons:   newIcons("", bin.Icons, bin.Icon),
-		lang:    ownLanguage(),
+		usFetch:       func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
+		spawn:         func(f func()) { go f() },
+		infos:         map[string]market.Symbol{},
+		quotes:        map[string]market.Ticker{},
+		picks:         map[string]*choice[string]{},
+		colors:        map[string]*choice[ui.Color]{},
+		ptTimes:       map[string]*string{},
+		feeds:         map[string]*sharedFeed{},
+		nextID:        maxDrawingID(set.Drawings),
+		alertID:       maxAlertID(set.Alerts),
+		alertPrev:     map[string]float64{},
+		notifyDesktop: func(string, string) {},
+		copyImage:     func([]byte) error { return errors.New("no clipboard") },
+		saveImage:     func(string, []byte) (string, error) { return "", nil },
+		icons:         newIcons("", bin.Icons, bin.Icon),
+		lang:          ownLanguage(),
 	}
 	for _, cs := range set.Charts {
 		a.cells = append(a.cells, newCell(cs, set.Chart))
@@ -253,10 +301,12 @@ func (a *application) open(sym, iv string) {
 	}
 	a.symbol, a.interval = sym, iv
 	a.bars, a.loading, a.older, a.atStart, a.err, a.stream, a.drag = nil, true, false, false, "", connecting, dragNone
+	a.replay, a.ruler = replayState{speed: a.replay.speed}, ruler{} // a replay is of the bars it cut
 	a.scale = prices{}
 	clear(a.paneViews)
 	a.sel, a.creating = 0, nil
 	a.olderFailed = time.Time{}
+	a.pendingFit, a.gotoAt = "", 0
 	a.view.offset = a.home()
 	a.save()
 	key := a.feedKey(sym, iv)
@@ -340,6 +390,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 					a.stream = live
 					a.addBars([]market.Bar{bar})
 				})
+				a.checkAlerts(sym, bar.C)
 			})
 		})
 		if ctx.Err() != nil {
@@ -360,8 +411,10 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		if got, err := feed.Klines(ctx, sym, iv, 0, 1000); err == nil && len(got) > 0 {
 			a.post(func() {
 				a.each(f, func() {
-					// Away longer than a page: start over rather than leave a hole.
-					if n := len(a.bars); n == 0 || got[0].T > a.bars[n-1].T {
+					// Away longer than a page: start over rather than leave a
+					// hole, the replay of the bars before it too.
+					if live := a.live(); len(live) == 0 || got[0].T > live[len(live)-1].T {
+						a.replay = replayState{speed: a.replay.speed}
 						a.bars, a.atStart, a.view.offset = slices.Clone(got), len(got) < 1000, a.home()
 						return
 					}
@@ -373,8 +426,13 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 }
 
 // addBars merges bars from the stream or a refetch. Looking at the past, the
-// view stays put; looking at the newest bar, it follows new ones.
+// view stays put; looking at the newest bar, it follows new ones. In a
+// replay they go behind the cut, shown once it ends.
 func (a *application) addBars(got []market.Bar) {
+	if a.replay.active {
+		a.replay.full, _ = merge(a.replay.full, got)
+		return
+	}
 	var added int
 	a.bars, added = merge(a.bars, got)
 	if a.view.offset < 0 {
@@ -398,10 +456,11 @@ func holdPrices(sc *prices, shown prices) bool {
 	return true
 }
 
-// loadOlder fetches the page before the first bar once the view nears it.
+// loadOlder fetches the page before the first bar once the view nears it;
+// not in a replay, whose cut counts from the first bar.
 func (a *application) loadOlder() {
 	n := len(a.bars)
-	if n == 0 || a.loading || a.older || a.atStart || a.plotW <= 0 || time.Since(a.olderFailed) < 5*time.Second {
+	if n == 0 || a.replay.active || a.loading || a.older || a.atStart || a.plotW <= 0 || time.Since(a.olderFailed) < 5*time.Second {
 		return
 	}
 	if from, _ := a.view.span(a.plotW, n); from > 200 {
@@ -423,6 +482,9 @@ func (a *application) loadOlder() {
 // olderCame puts the page before the first bar in front of it.
 func (a *application) olderCame(got []market.Bar, err error) {
 	a.older = false
+	if a.replay.active { // asked before the cut: asked again after the replay
+		return
+	}
 	if err != nil {
 		a.olderFailed = time.Now()
 		return
@@ -434,13 +496,14 @@ func (a *application) olderCame(got []market.Bar, err error) {
 	a.bars = append(got, a.bars...)
 }
 
-// watchQuotes follows the watchlist's prices, restarting when it changes:
-// Binance's pairs on its stream, futures and stocks from Yahoo.
+// watchQuotes follows the watchlist's prices and those alerts watch,
+// restarting when they change: Binance's pairs on its stream, futures and
+// stocks from Yahoo.
 func (a *application) watchQuotes() {
 	if a.stopWatch != nil {
 		a.stopWatch()
 	}
-	list := slices.Clone(a.set.Watch)
+	list := a.quotedSymbols()
 	if len(list) == 0 {
 		return
 	}
@@ -474,7 +537,12 @@ func (a *application) follow(ctx context.Context, feed market.Feed, list []strin
 		pending, timer = map[string]market.Ticker{}, nil
 		mu.Unlock()
 		if len(batch) > 0 {
-			a.post(func() { maps.Copy(a.quotes, batch) })
+			a.post(func() {
+				maps.Copy(a.quotes, batch)
+				for _, t := range batch {
+					a.checkAlerts(t.Symbol, t.Last)
+				}
+			})
 		}
 	}
 	pause := time.Second
@@ -948,24 +1016,82 @@ func (a *application) syncClock() {
 // pick shows sym and keeps it on the watchlist, at the top when it is new.
 func (a *application) pick(sym string) {
 	a.clearSearch()
-	if i := slices.Index(a.set.Folded, sectionOf(sym)); i >= 0 { // to show where it went
-		a.set.Folded = slices.Delete(slices.Clone(a.set.Folded), i, i+1)
-		a.save()
-	}
-	if !slices.Contains(a.set.Watch, sym) {
-		a.set.Watch = slices.Insert(slices.Clone(a.set.Watch), 0, sym)
-		a.save()
-		a.watchQuotes()
-	}
+	a.watch(sym)
 	if sym != a.symbol {
 		a.openSynced(sym, a.interval)
 	}
 }
 
-func (a *application) unwatch(sym string) {
-	a.set.Watch = slices.DeleteFunc(slices.Clone(a.set.Watch), func(s string) bool { return s == sym })
+// watch keeps sym on the watchlist shown, new at the top of its market's
+// section, or in a list of the user's own of its first, and opens the
+// section it is in, to show where it went.
+func (a *application) watch(sym string) {
+	sec := sectionOf(sym)
+	d := a.deck()
+	if d != nil {
+		if len(d.Groups) == 0 {
+			d.Groups = []watchGroup{{Name: lang.T("自选")}}
+		}
+		sec = d.Groups[0].Name
+		for _, g := range d.Groups {
+			if slices.Contains(g.Symbols, sym) {
+				sec = g.Name
+				break
+			}
+		}
+	}
+	if f := a.foldedList(); slices.Contains(*f, sec) {
+		*f = slices.DeleteFunc(slices.Clone(*f), func(s string) bool { return s == sec })
+		a.save()
+	}
+	if a.watched(sym) {
+		return
+	}
+	if d != nil {
+		groups := cloneGroups(d.Groups)
+		groups[0].Symbols = slices.Insert(groups[0].Symbols, 0, sym)
+		d.Groups = groups
+	} else {
+		a.set.Watch = slices.Insert(slices.Clone(a.set.Watch), 0, sym)
+	}
 	a.save()
 	a.watchQuotes()
+}
+
+// unwatch takes sym off the watchlist shown, from every section of it.
+func (a *application) unwatch(sym string) {
+	drop := func(s string) bool { return s == sym }
+	if d := a.deck(); d != nil {
+		groups := cloneGroups(d.Groups)
+		for i := range groups {
+			groups[i].Symbols = slices.DeleteFunc(groups[i].Symbols, drop)
+		}
+		d.Groups = groups
+	} else {
+		a.set.Watch = slices.DeleteFunc(slices.Clone(a.set.Watch), drop)
+	}
+	a.save()
+	a.watchQuotes()
+}
+
+// openSymSearch opens the symbol search over the charts, typed seed in it.
+func (a *application) openSymSearch(seed string) {
+	if a.symSearch {
+		return
+	}
+	a.clearSearch()
+	a.query, a.symSearch = seed, true
+	a.qb.seed, a.qb.seeded = seed, time.Now()
+}
+
+// choose shows sym on the chart from the symbol search, which closes,
+// leaving the watchlist as it is.
+func (a *application) choose(sym string) {
+	a.symSearch = false
+	a.clearSearch()
+	if sym != a.symbol {
+		a.openSynced(sym, a.interval)
+	}
 }
 
 // names splits a market's name into what it trades and what it is priced in,

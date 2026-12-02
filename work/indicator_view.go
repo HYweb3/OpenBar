@@ -71,8 +71,10 @@ func (a *application) indicatorsButton(c *ui.Context, t *ui.Theme, k palette) {
 		b.Background(k.hover)
 	}
 	b.Children(func() {
-		ui.Icon(c, fxIcon).Size(16, 16).TextColor(t.Text)
-		fixedText(c, ui.Span{Text: lang.T("指标"), Size: 13, Weight: 500, Color: t.Text})
+		ui.Icon(c, fxIcon).Size(18, 18).TextColor(t.Text)
+		if !a.narrowBar(barWords) {
+			fixedText(c, ui.Span{Text: lang.T("指标"), Size: 13.5, Weight: 500, Color: t.Text})
+		}
 	})
 	if b.Clicked() {
 		a.indList, a.indFocus, a.indQuery = true, true, ""
@@ -84,11 +86,15 @@ func (a *application) indicatorsButton(c *ui.Context, t *ui.Theme, k palette) {
 // its row.
 func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 	title, values := a.legendSpans(k, i)
-	a.fitLegend(ui.Column(c.Key("legend")).Absolute().Top(8).Left(10).Gap(2).PassThrough()).Children(func() {
+	legend := a.fitLegend(ui.Column(c.Key("legend")).Absolute().Top(8).Left(10).Gap(2).PassThrough())
+	if b := legend.Bounds(); b.W > 0 { // in the chart, for the marks of the highs and lows to keep clear of
+		a.legendBox = ui.Rect{X: b.X - a.bounds.X, Y: b.Y - a.bounds.Y, W: b.W, H: b.H}
+	}
+	legend.Children(func() {
 		if len(title) > 0 {
 			ui.Row(c).Gap(6).Margin(0, 0, 2, 4).AlignItems(ui.Center).PassThrough().Children(func() {
 				if a.set.Chart.Logo {
-					a.symIcon(c, a.symbol, 18).PassThrough()
+					a.symIcon(c, a.symbol, 20).PassThrough()
 				}
 				fixedText(c, title...).PassThrough()
 			})
@@ -96,10 +102,17 @@ func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 		if len(values) > 0 {
 			fixedText(c, values...).Margin(0, 0, 2, 4).PassThrough()
 		}
+		over := 0
 		for j := range a.indicators {
 			if kind, ok := kindOf(a.indicators[j].Kind); ok && !kind.pane {
-				a.legendRow(c, t, k, &a.indicators[j], kind, i)
+				over++
+				if !a.indCollapsed {
+					a.legendRow(c, t, k, &a.indicators[j], kind, i)
+				}
 			}
+		}
+		if over > 0 {
+			a.legendFold(c, t, k, over)
 		}
 	})
 	_, panes := a.layout(a.boxH - timeH)
@@ -117,7 +130,7 @@ func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 // grey and keeps the button to show it.
 func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indicator, kind *indKind, i int) {
 	id := ind.ID
-	row := ui.Row(c.Key(fmt.Sprintf("ind-%d", id))).Height(20).Padding(0, 4).Gap(2).AlignItems(ui.Center).Radius(4).
+	row := ui.Row(c.Key(fmt.Sprintf("ind-%d", id))).Height(22).Padding(0, 4).Gap(2).AlignItems(ui.Center).Radius(4).
 		Label(strings.TrimSpace(kind.short + " " + ind.paramText()))
 	hovered := row.Hovered()
 	if hovered {
@@ -198,13 +211,37 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 	})
 }
 
-func legendButton(c *ui.Context, t *ui.Theme, k palette, key, label string, icon *ui.SVG) ui.Element {
-	label = lang.T(label)
-	b := ui.ButtonBase(c.Key(key)).Size(20, 20).Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).Label(label).Tooltip(label)
+// legendFold, under the rows of the indicators over the candles, folds
+// them away to leave the candles room, as TradingView's ^ does, and opens
+// them again; folded, it says how many there are.
+func (a *application) legendFold(c *ui.Context, t *ui.Theme, k palette, n int) {
+	label, angle := "收起指标", float32(-90)
+	if a.indCollapsed {
+		label, angle = "展开指标", 90
+	}
+	b := ui.ButtonBase(c.Key("ind-fold")).AlignSelf(ui.Start).Height(20).PaddingX(5).Gap(4).Margin(0, 0, 0, 4).Center().Radius(4).
+		Background(a.set.Chart.Background.or(k.bg).Alpha(0.85)).Border(1, k.line).Cursor(ui.CursorPointer).Label(lang.T(label)).Tooltip(lang.T(label))
 	if b.Hovered() {
 		b.Background(k.hover)
 	}
-	return b.Children(func() { ui.Icon(c, icon).Size(13, 13).TextColor(t.TextMuted) })
+	b.Children(func() {
+		ui.Icon(c, chevronIcon).Size(11, 11).TextColor(t.TextMuted).Rotate(angle)
+		if a.indCollapsed {
+			ui.Text(c, strconv.Itoa(n)).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+		}
+	})
+	if b.Clicked() {
+		a.indCollapsed = !a.indCollapsed
+	}
+}
+
+func legendButton(c *ui.Context, t *ui.Theme, k palette, key, label string, icon *ui.SVG) ui.Element {
+	label = lang.T(label)
+	b := ui.ButtonBase(c.Key(key)).Size(22, 22).Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).Label(label).Tooltip(label)
+	if b.Hovered() {
+		b.Background(k.hover)
+	}
+	return b.Children(func() { ui.Icon(c, icon).Size(15, 15).TextColor(t.TextMuted) })
 }
 
 // dialogHeader is a dialog's title and its close button, named closeLabel,

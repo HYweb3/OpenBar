@@ -156,6 +156,10 @@ func TestIntradayFromTheColumn(t *testing.T) {
 	}
 
 	a.view.spacing /= 2 // zoomed out
+	// Room right of the newest wider than the ⊕ by the price axis, which
+	// the pointer brings within 24 DIPs of it.
+	a.set.Chart.RightBars = 20
+	a.view.offset = a.home()
 	tt.Frame()
 	tt.Advance(time.Second)
 	x, y := at(a, n-1, b.C)
@@ -247,7 +251,7 @@ func TestIntradayCrosshairStaysInTheDialog(t *testing.T) {
 	tt.Frame()
 	after := tt.Image()
 	changed := 0
-	for y := 740; y < 820; y++ { // the chart's bottom and time axis, below the dialog
+	for y := int(chartBottom(a)) - 80; y < int(chartBottom(a)); y++ { // the chart's bottom and time axis, below the dialog
 		for x := 0; x < 960; x++ {
 			if before.RGBAAt(x, y) != after.RGBAAt(x, y) {
 				changed++

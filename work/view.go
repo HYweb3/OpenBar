@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -15,7 +17,13 @@ import (
 
 const (
 	titleBarHeight = 44
-	watchW         = 330 // the watchlist's column on the right
+	watchW         = 380 // the watchlist's column on the right, as it starts
+	watchMinW      = 280 // and as narrow and wide as it drags
+	watchMaxW      = 640
+	chartMinW      = 360 // the charts beside it at the narrowest
+	amountMinW     = 340 // a row this wide shows the move in price too
+	detailMinH     = 120 // the market's detail under the watchlist, as low and high as it drags
+	detailMaxH     = 320
 	watchMinH      = 120 // its band under the charts at the lowest
 	watchCellW     = 300 // a market's row in the band at the narrowest
 	chartMinH      = 200 // the charts over the band at the lowest
@@ -23,6 +31,9 @@ const (
 	zoomPerNotch   = 1.12
 	axisDrag       = 150 // DIPs dragged down the price axis to widen the prices e times
 )
+
+// The watchlist's columns of numbers.
+const priceColW, amountColW, pctColW = 92, 70, 64
 
 func svg(body string) *ui.SVG {
 	return ui.MustParseSVG([]byte("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'>" + body + "</svg>"))
@@ -36,15 +47,25 @@ var (
 )
 
 func (a *application) render(c *ui.Context) {
+	c.SetZoom(float32(a.uiZoom()))
+	a.winW, _ = c.Size()
 	theme := *c.Theme()
 	k := paletteFor(theme.Dark)
 	k.up, k.down = a.set.Chart.Up.or(k.up), a.set.Chart.Down.or(k.down)
 	k = k.withInk(&a.set.Chart, a.set.Chart.Background.or(k.bg))
 	k.apply(&theme)
 	c.SetTheme(&theme)
+	a.pal = k
 	t := &theme
 	a.cell = a.activeCell()
-	a.drawingShortcuts(c) // window-wide: declared before anything is built in
+	a.replayShortcuts(c) // window-wide: declared before anything is built in
+	a.drawingShortcuts(c)
+	a.zoomShortcuts(c)
+	a.navShortcuts(c)
+	// The shortcuts heard whether the search box had the focus last frame;
+	// this one says so again only where it builds the box, which the
+	// symbol search closed, or the watchlist hidden, does not.
+	a.qb.focused = false
 	ui.Column(c).FillWidth().FillHeight().Background(k.bg).Children(func() {
 		a.toolbar(c, t, k)
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
@@ -53,6 +74,7 @@ func (a *application) render(c *ui.Context) {
 			}
 			ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
 				a.chartArea(c, t, k)
+				a.bottomBar(c, t, k)
 				if a.set.Chart.Watchlist == "bottom" {
 					a.watchBandView(c, t, k)
 				}
@@ -63,11 +85,16 @@ func (a *application) render(c *ui.Context) {
 		})
 		// The moves of the watchlist's markets and the headline's, the list
 		// shown or not.
-		a.askDayOpens(append(slices.Clone(a.set.Watch), a.symbol))
+		a.askDayOpens(append(a.watchedSymbols(), a.symbol))
+		a.symbolSearch(c, t, k)
+		a.intervalQuick(c, t, k)
+		a.alertsDialog(c, t, k)
+		a.gotoDialog(c, t, k)
 		a.settingsDialog(c, t, k)
 		a.indicatorsDialog(c, t, k)
 		a.indicatorDialog(c, t, k)
 		a.drawingDialog(c, t, k)
+		a.treeDialog(c, t, k)
 		a.editorDialog(c, t, k)
 		a.intradayDialog(c, t, k)
 	})
@@ -93,20 +120,22 @@ func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
 		a.headline(c, t, k)
 		a.drawToolsButton(c, t, k)
 		divider(c, k)
-		ui.Row(c).Shrink(0).Gap(2).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-			for _, iv := range intervals {
-				a.intervalButton(c, t, k, iv)
-			}
-		})
+		a.intervalBar(c, t, k)
+		divider(c, k)
+		a.chartTypeButton(c, t, k)
 		divider(c, k)
 		if in, _ := market.InstrumentOf(a.symbol); in.Future {
 			a.sessionButtons(c, t, k)
 			divider(c, k)
 		}
 		a.indicatorsButton(c, t, k)
+		a.alertsButton(c, t, k)
+		a.replayButton(c, t, k)
 		a.layoutButton(c, t, k)
+		a.undoButtons(c, t, k)
 		ui.Box(c).Grow(1).FillHeight().DragWindow()
 		a.updateBadge(c, t, k)
+		a.snapshotButton(c, t, k)
 		a.watchButton(c, t, k)
 		a.gearButton(c, t, k)
 		a.status(c, t, k)
@@ -116,38 +145,77 @@ func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
 
 func divider(c *ui.Context, k palette) { ui.Box(c).Width(1).Height(20).Shrink(0).Background(k.line) }
 
+// uiZoom is how much the window's content is zoomed, 1 for none.
+func (a *application) uiZoom() float64 { return cmp.Or(a.set.Chart.Zoom, 1) }
+
+// zoom zooms the window a step in, for dir 1, out for -1, or back to its
+// size for 0, as ⌘= ⌘- and ⌘0 do in a browser.
+func (a *application) zoom(dir int) {
+	a.set.Chart.Zoom = zoomed(a.set.Chart.Zoom, dir)
+	a.save()
+}
+
+// zoomShortcuts are the zoom's keys. On macOS the menu's 放大, 缩小 and 实际大小
+// take them first; on Windows, with no menu, these do.
+func (a *application) zoomShortcuts(c *ui.Context) {
+	for _, s := range []struct {
+		mods ui.Modifiers
+		key  ui.Key
+		dir  int
+	}{{ui.Cmd, ui.KeyEqual, 1}, {ui.Cmd | ui.Shift, ui.KeyEqual, 1}, {ui.Cmd, ui.KeyMinus, -1}, {ui.Cmd, ui.Key0, 0}} {
+		c.OnWindowShortcut(s.mods, s.key, func() { a.zoom(s.dir) })
+	}
+}
+
+// lastPrice is the chart's market's last price, the price its move counts
+// from (the day's open or the last close) and the move as a fraction, as
+// the top bar and the market's detail show them: the market's now, in a
+// replay too.
+func (a *application) lastPrice() (last, from, chg float64, ok, moved bool) {
+	q, hasQ := a.quotes[a.symbol]
+	last, ok = q.Last, hasQ
+	// The newest bar, closer to the moment than the quote, but in the
+	// regular hours only, not once they are over.
+	if bars := a.live(); len(bars) > 0 && !(a.rth() && hasQ) {
+		last, ok = bars[len(bars)-1].C, true
+	}
+	chg, moved = a.change(a.symbol, q)
+	return last, q.Last / (1 + chg), chg, ok, moved && hasQ
+}
+
 // headline is the market's name, its last price and its move over 24 hours.
 // The numbers keep a fixed width: MyGo lays a frame out with the widths of
 // the one before, and a number growing would be squeezed for a frame.
 func (a *application) headline(c *ui.Context, t *ui.Theme, k palette) {
 	base, _ := a.names(a.symbol)
-	ui.Row(c).Shrink(0).Gap(10).Padding(0, 16).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			a.symIcon(c, a.symbol, 22)
-			ui.RichText(c, ui.Span{Text: base, Size: 16, Weight: 600}, ui.Span{Text: a.after(a.symbol), Size: 13, Color: t.TextMuted}).SingleLine().Shrink(0)
+	ui.Row(c).Shrink(0).Gap(10).Padding(0, 16, 0, 10).AlignItems(ui.Center).Children(func() {
+		// The market's name opens the symbol search, as TradingView's does.
+		name := ui.Row(c.Key("headline-symbol")).Shrink(0).Height(32).PaddingX(6).Gap(8).Radius(6).AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).Label(lang.T("切换品种")).Tooltip(lang.F("切换品种（%sK）", cmdKey))
+		if name.Hovered() {
+			name.Background(k.hover)
+		}
+		name.Children(func() {
+			a.symIcon(c, a.symbol, 24)
+			ui.RichText(c, ui.Span{Text: base, Size: 16, Weight: 700}, ui.Span{Text: a.after(a.symbol), Size: 13, Color: t.TextMuted}).SingleLine().Shrink(0)
 			if tag := exchangeTag(a.symbol); tag != "" {
 				ui.Text(c, tag).FontSize(12).TextColor(t.TextMuted).Shrink(0).SingleLine()
 			}
 		})
-		q, hasQ := a.quotes[a.symbol]
-		last, ok := q.Last, hasQ
-		// The newest bar, closer to the moment than the quote, but in the
-		// regular hours only, not once they are over.
-		if n := len(a.bars); n > 0 && !(a.rth() && hasQ) {
-			last, ok = a.bars[n-1].C, true
+		if name.Clicked() {
+			a.openSymSearch("")
 		}
+		last, _, chg, ok, moved := a.lastPrice()
 		if !ok {
 			return
 		}
 		col := t.Text
-		chg, moved := a.change(a.symbol, q)
-		moved = moved && hasQ
 		if moved {
 			col = k.move(chg)
 		}
-		ui.Text(c, a.priceText(a.symbol, last)).FontSize(15).FontWeight(600).FontFeatures("tnum").TextColor(col).Width(96).Shrink(0).SingleLine()
+		ui.Text(c, a.commaPrice(a.symbol, last)).FontSize(15.5).FontWeight(600).FontFeatures("tnum").TextColor(col).Width(110).Shrink(0).SingleLine()
 		if moved {
-			ui.Text(c, fmt.Sprintf("%+.2f%%", chg*100)).FontSize(12).FontFeatures("tnum").TextColor(col).Width(60).Shrink(0)
+			ui.Text(c, fmt.Sprintf("%+.2f%%", chg*100)).FontSize(13).FontFeatures("tnum").TextColor(col).Width(64).Shrink(0)
 		}
 	})
 }
@@ -224,6 +292,22 @@ func (a *application) sessionButtons(c *ui.Context, t *ui.Theme, k palette) {
 }
 
 func (a *application) status(c *ui.Context, t *ui.Theme, k palette) {
+	text, col := a.streamState(t, k)
+	if a.replay.active { // the chart is not the market as it is: never to be taken for it
+		text, col = lang.T("回放中"), k.amber
+	}
+	row := ui.Row(c).Width(84).Shrink(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Padding(0, 14, 0, 0).Children(func() {
+		ui.Box(c).Size(7, 7).Radius(3.5).Background(col)
+		ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).SingleLine()
+	})
+	if d := a.delay(); d > 0 {
+		row.Tooltip(lang.F("%s的行情免费的都晚 %d 分钟：价格是交易所的真实成交，只是晚到", lateWhat(a.symbol), int(d.Minutes())))
+	}
+}
+
+// streamState is how the chart's prices come, in a word and a color: 实时,
+// 晚 10 分, 连接中.
+func (a *application) streamState(t *ui.Theme, k palette) (string, ui.Color) {
 	text, col := lang.T("连接中"), k.muted
 	switch {
 	case a.err != "":
@@ -235,13 +319,7 @@ func (a *application) status(c *ui.Context, t *ui.Theme, k palette) {
 	case a.stream == reconnecting:
 		text, col = lang.T("重连中"), k.amber
 	}
-	row := ui.Row(c).Width(84).Shrink(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Padding(0, 14, 0, 0).Children(func() {
-		ui.Box(c).Size(7, 7).Radius(3.5).Background(col)
-		ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).SingleLine()
-	})
-	if d := a.delay(); d > 0 {
-		row.Tooltip(lang.F("%s的行情免费的都晚 %d 分钟：价格是交易所的真实成交，只是晚到", lateWhat(a.symbol), int(d.Minutes())))
-	}
+	return text, col
 }
 
 // chartArea is the charts as the layout has them.
@@ -265,6 +343,7 @@ func (a *application) chartArea(c *ui.Context, t *ui.Theme, k palette) {
 // It reports whether the pointer went down outside it since the last frame.
 func (a *application) cellBox(c *ui.Context, t *ui.Theme, k palette, i int, box ui.Element) (outside bool) {
 	a.on(a.cells[i], func() {
+		a.seekPending()
 		if st := &a.set.Chart; st.Scale != a.scaleMode { // the prices refit on another scale
 			a.scaleMode, a.scale = st.Scale, prices{}
 		}
@@ -289,29 +368,43 @@ func (a *application) cellBox(c *ui.Context, t *ui.Theme, k palette, i int, box 
 // switch for scaling the prices automatically.
 func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 	box := ui.Box(c.Key("chart")).FillWidth().FillHeight()
-	hx, hy, over := box.PointerPosition()
-	over = over && a.onCharts
+	hx, hy, in := box.PointerPosition()
+	over := in && a.onCharts
 	a.bounds = box.Bounds()
 	cursor := ui.CursorCrosshair
+	// The system's hands are big, the more so with the pointer made larger
+	// in its settings: on a grip, dragging a drawing and panning, the
+	// pointer hides and the chart draws a dot where it is, as TradingView's
+	// dot cursor. Dragged off the chart, it is the arrow.
+	dot := false
 	switch {
 	case a.drag == dragSep || a.drag == dragNone && over && len(a.bars) > 0 && a.sepAt(hy) >= 0:
 		cursor = ui.CursorResizeRow
-	case a.drag == dragChart || (a.drag == dragDrawing && a.handle < 0):
-		cursor = ui.CursorGrabbing
-	case a.drag == dragDrawing:
-		cursor = ui.CursorMove
+	case a.drag == dragDrawing || a.drag == dragChart && math.Hypot(float64(hx-a.pressX), float64(hy-a.pressY)) > 3:
+		dot = true
 	case a.drag == dragAxis || a.drag == dragPaneAxis || (len(a.bars) > 0 && hx > a.plotW && hy < a.boxH-timeH):
 		cursor = ui.CursorResizeNS
 	case len(a.bars) == 0 || hx > a.plotW:
 		cursor = ui.CursorDefault
 	case a.tool == "" && a.creating == nil && over && hy < a.plotH && a.mapReady():
 		if d, h := a.hitDrawing(a.mapper(), hx, hy); h >= 0 {
-			cursor = ui.CursorMove
+			dot = true
 		} else if d != nil {
 			cursor = ui.CursorPointer
 		}
 	}
+	if dot {
+		cursor = ui.CursorNone
+		if !in {
+			cursor, dot = ui.CursorDefault, false
+		}
+	}
 	cl := a.cell // the handlers run once the frame is built
+	// The price right-clicked, for an alert there; NaN off the candles.
+	menuPrice := math.NaN()
+	if over && hx >= 0 && hx < a.plotW && hy >= 0 && hy < a.plotH && a.shown.hi > a.shown.lo {
+		menuPrice = a.roundPrice(a.symbol, a.shown.at(hy, a.axis))
+	}
 	box.Cursor(cursor).
 		HandleInput(func(ev ui.InputEvent) bool {
 			return a.onCell(cl, func() bool {
@@ -323,8 +416,13 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 				return took
 			})
 		}).
-		ContextMenu(func(m *ui.Menu) { a.on(cl, func() { a.chartMenu(m) }) }).
-		Draw(func(p *ui.Painter, r ui.Rect) { a.on(cl, func() { a.drawChart(p, r, k, hx, hy, over) }) })
+		ContextMenu(func(m *ui.Menu) { a.on(cl, func() { a.chartMenu(m, menuPrice) }) }).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			a.on(cl, func() { a.drawChart(p, r, k, hx, hy, over) })
+			if dot {
+				pointerDot(p, r.X+hx, r.Y+hy, k)
+			}
+		})
 	switch {
 	case len(a.bars) == 0 && a.err != "":
 		overlay(c).Children(func() {
@@ -346,10 +444,19 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		a.legends(c, t, k, a.legendBar(hx, hy, over))
 		a.scaleButtons(c, k, over && hx > a.plotW)
 		a.drawingBar(c, t, k)
+		a.plusButton(c, k, hx, hy, over)
+		a.replayBar(c, t, k)
 	}
 	if a.older {
 		ui.Text(c, lang.T("正在加载更早的 K 线…")).Absolute().Left(14).Bottom(timeH + 10).FontSize(12).TextColor(t.TextMuted).PassThrough()
 	}
+}
+
+// pointerDot is the pointer where it hides over the chart: a small dot,
+// ringed in the background to show on lines and candles.
+func pointerDot(p *ui.Painter, x, y float32, k palette) {
+	p.Fill(ui.Rect{X: x - 4, Y: y - 4, W: 8, H: 8}, k.bg, 4)
+	p.Fill(ui.Rect{X: x - 2.75, Y: y - 2.75, W: 5.5, H: 5.5}, k.text, 2.75)
 }
 
 // noticeBar shows, above the time axis, what came into the indicators
@@ -453,11 +560,15 @@ func cornerButton(c *ui.Context, k palette, text, tip string, on bool) ui.Elemen
 	return b.Children(func() { ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(col).SingleLine() })
 }
 
-// chartMenu is the chart's right-click menu.
-func (a *application) chartMenu(m *ui.Menu) {
+// chartMenu is the chart's right-click menu; price is where it was
+// right-clicked on the candles, NaN elsewhere.
+func (a *application) chartMenu(m *ui.Menu, price float64) {
 	st := &a.set.Chart
 	if m.Item(lang.T("重置图表")).Chosen() {
 		a.resetView()
+	}
+	if !math.IsNaN(price) && m.Item(lang.F("在 %s 添加警报…", a.commaPrice(a.symbol, price))).Chosen() {
+		a.openAlerts(price)
 	}
 	if a.shownCells() > 1 {
 		label := "最大化这个图表"
@@ -495,6 +606,9 @@ func (a *application) chartMenu(m *ui.Menu) {
 	if n := len(a.set.Drawings[a.symbol]); n > 0 && m.Item(lang.F("删除全部画线（%d）", n)).Chosen() {
 		a.clearDrawings()
 	}
+	if m.Item(lang.T("对象树…")).Chosen() {
+		a.openTree()
+	}
 	m.Separator()
 	if m.Item(lang.T("设置…")).Chosen() {
 		a.openSettings()
@@ -529,6 +643,11 @@ func (a *application) chartInput(ev ui.InputEvent) bool {
 	onAxis := ev.X > a.plotW
 	corner := onAxis && ev.Y >= a.boxH-timeH // under the price axes, the auto switch's
 	paneAxis := onAxis && !inMain && !corner
+	// Picking the bar to replay from: a click anywhere over the bars.
+	if a.replay.picking && ev.Kind == ui.InputPointerDown && ev.Button == 0 && !onAxis && ev.Y < a.boxH-timeH {
+		a.cutAt(a.hoverBar(ev.X, ev.Y, true))
+		return true
+	}
 	if a.paneInput(ev) || a.drawInput(ev, !onAxis && inMain) {
 		return true
 	}
@@ -617,15 +736,49 @@ func (a *application) chartInput(ev ui.InputEvent) bool {
 // watchlist is the column on the right: the search, and the watched markets
 // or what the search finds.
 func (a *application) watchlist(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Column(c).Width(watchW).FillHeight().Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(k.line).Children(func() {
-		ui.Box(c).FillWidth().Shrink(0).Padding(12).Children(func() { a.searchBox(c, t, k) })
-		if a.searchQuery() != "" {
+	w := a.watchWidth()
+	ui.Column(c.Key("watch-column")).Width(w).FillHeight().Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(k.line).Children(func() {
+		ui.Box(c).FillWidth().Shrink(0).Padding(12, 12, 4, 12).Children(func() { a.columnSearch(c, t, k) })
+		a.watchBar(c, t, k)
+		if a.searchQuery() != "" && !a.symSearch {
 			a.results(c, t, k)
-			return
+		} else {
+			a.columnsHeader(c, t, k, "自选", "涨跌%", w >= amountMinW, true)
+			a.watchlistRows(c, t, k, 1, w >= amountMinW)
+			a.watchDetail(c, t, k)
 		}
-		header(c, t, "自选", "涨跌")
-		a.watchlistRows(c, t, k, 1)
+		a.watchSplitter(c, k, w)
 	})
+}
+
+// watchWidth is the watchlist's column as wide as the settings have it, but
+// narrower where the window would leave the charts less than chartMinW.
+func (a *application) watchWidth() float32 {
+	return min(max(float32(cmp.Or(a.set.Chart.WatchW, watchW)), watchMinW), a.watchMaxWidth())
+}
+
+func (a *application) watchMaxWidth() float32 {
+	if a.winW <= 0 { // not built yet
+		return watchMaxW
+	}
+	return min(watchMaxW, max(a.winW-chartMinW, watchMinW))
+}
+
+// watchSplitter is the column's left edge, dragged to make it wider or
+// narrower, as TradingView's.
+func (a *application) watchSplitter(c *ui.Context, k palette, w float32) {
+	grip := ui.Box(c.Key("watch-splitter")).Absolute().Left(0).Top(0).Bottom(0).Width(5).Cursor(ui.CursorResizeColumn).
+		Label(lang.T("拖动调整自选列表的宽度"))
+	if grip.Hovered() || grip.Dragging() {
+		grip.Children(func() { ui.Box(c).Width(3).FillHeight().Background(k.accent.Alpha(0.6)) })
+	}
+	if dx, _, ok := grip.Dragged(); ok && dx != 0 {
+		a.set.Chart.WatchW = float64(min(max(w-dx, watchMinW), a.watchMaxWidth()))
+		c.Invalidate()
+	}
+	if _, _, ended := grip.DragEnded(); ended {
+		a.save()
+	}
 }
 
 // watchBandView is the watchlist in a band under the charts, as wide as
@@ -655,15 +808,22 @@ func (a *application) watchBandView(c *ui.Context, t *ui.Theme, k palette) {
 		if _, _, ended := grip.DragEnded(); ended {
 			a.save()
 		}
-		ui.Box(c).Width(watchW).Shrink(0).Padding(2, 12, 8, 12).Children(func() { a.searchBox(c, t, k) })
+		sw := a.watchWidth()
+		ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Width(sw).Shrink(0).Padding(2, 12, 8, 12).Children(func() { a.columnSearch(c, t, k) })
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() { a.watchBar(c, t, k) })
+		})
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			if a.searchQuery() != "" {
-				ui.Column(c).Width(watchW).FillHeight().Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(k.line).Children(func() {
+			left := a.watchBand.W
+			if a.searchQuery() != "" && !a.symSearch {
+				ui.Column(c).Width(sw).FillHeight().Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(k.line).Children(func() {
 					a.results(c, t, k)
 				})
-				cols = max(int((a.watchBand.W-watchW)/watchCellW), 1)
+				left -= sw
+				cols = max(int(left/watchCellW), 1)
 			}
-			ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() { a.watchlistRows(c, t, k, cols) })
+			cellW := (left - 8 - 16*float32(cols-1)) / float32(cols) // the grid's padding and gaps
+			ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() { a.watchlistRows(c, t, k, cols, cellW >= amountMinW) })
 		})
 	})
 }
@@ -680,7 +840,7 @@ var (
 // on the right, under the charts or nowhere, which it brings back from.
 func (a *application) watchButton(c *ui.Context, t *ui.Theme, k palette) {
 	st := &a.set.Chart
-	b := ui.ButtonBase(c.Key("watch-place")).Size(30, 30).Shrink(0).Margin(0, 4, 0, 0).Center().Radius(6).Cursor(ui.CursorPointer).
+	b := ui.ButtonBase(c.Key("watch-place")).Size(32, 32).Shrink(0).Margin(0, 4, 0, 0).Center().Radius(6).Cursor(ui.CursorPointer).
 		Label(lang.T("自选列表的位置")).Tooltip(lang.T("自选列表：放在右边、下方，或者隐藏"))
 	switch {
 	case a.watchMenu:
@@ -688,7 +848,7 @@ func (a *application) watchButton(c *ui.Context, t *ui.Theme, k palette) {
 	case b.Hovered():
 		b.Background(k.hover)
 	}
-	b.Children(func() { ui.Icon(c, watchIcons[st.Watchlist]).Size(16, 16).TextColor(t.TextMuted) })
+	b.Children(func() { ui.Icon(c, watchIcons[st.Watchlist]).Size(19, 19).TextColor(t.TextMuted) })
 	if b.Clicked() {
 		a.watchMenu = !a.watchMenu
 	}
@@ -720,20 +880,76 @@ func (a *application) watchButton(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-func header(c *ui.Context, t *ui.Theme, title, change string) {
-	// Its right padding lines the columns up with the rows: 6 of padding, 20
-	// for the remove button and 6 of gap.
-	ui.Row(c).FillWidth().Shrink(0).Padding(2, 32, 6, 12).Gap(6).Children(func() {
-		ui.Text(c, lang.T(title)).FontSize(12).TextColor(t.TextMuted).Grow(1)
-		ui.Text(c, lang.T("最新价")).FontSize(12).TextColor(t.TextMuted).Width(92).TextAlign(ui.End)
-		ui.Text(c, lang.T(change)).FontSize(12).TextColor(t.TextMuted).Width(58).TextAlign(ui.End)
+// columnsHeader names the columns of quoteRow's: the market, its last
+// price, with amount its move in price, and its move in percent. Sortable,
+// a click on one sorts the watchlist's sections by it, high to low, then
+// low to high, then as dragged, as TradingView's do.
+func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title, pct string, amount, sortable bool) {
+	ui.Row(c).FillWidth().Height(28).Shrink(0).Padding(0, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+		col := func(key, label string, w float32) {
+			label = lang.T(label)
+			b := ui.Row(c.Key("sort-" + key)).FillHeight().Gap(3).AlignItems(ui.Center)
+			if w > 0 {
+				b.Width(w).Shrink(0).Justify(ui.End)
+			} else {
+				b.Grow(1).MinWidth(0)
+			}
+			on := sortable && a.watchSort.col == key
+			fg := t.TextMuted
+			if sortable {
+				b.Cursor(ui.CursorPointer).Label(lang.F("按%s排序", label))
+				if on || b.Hovered() {
+					fg = t.Text
+				}
+			}
+			b.Children(func() {
+				chevron := func() {
+					if on {
+						ui.Icon(c, chevronIcon).Size(9, 9).Shrink(0).TextColor(fg).Rotate(map[bool]float32{true: 90, false: -90}[a.watchSort.desc])
+					}
+				}
+				if w > 0 { // the numbers right-aligned under their names
+					chevron()
+				}
+				ui.Text(c, label).FontSize(12).TextColor(fg).SingleLine().MinWidth(0)
+				if w == 0 {
+					chevron()
+				}
+			})
+			if sortable && b.Clicked() {
+				a.watchSort = a.watchSort.next(key)
+			}
+		}
+		col("sym", title, 0)
+		col("last", "最新价", priceColW)
+		if amount {
+			col("chg", "涨跌", amountColW)
+		}
+		col("pct", pct, pctColW)
+		if !sortable && a.symSearch { // over the rows' button that watches
+			ui.Box(c).Width(26).Shrink(0)
+		}
 	})
 }
 
-func (a *application) searchBox(c *ui.Context, t *ui.Theme, k palette) {
+// columnSearch is the watchlist's search box; while the symbol search is
+// open over the charts, which edits the same query, it waits, empty.
+func (a *application) columnSearch(c *ui.Context, t *ui.Theme, k palette) {
+	if !a.symSearch {
+		a.searchBox(c, t, k)
+		return
+	}
+	ui.Row(c.Key("search-idle")).FillWidth().Height(32).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Radius(6).Background(k.field).Children(func() {
+		ui.Icon(c, searchIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+	})
+}
+
+// searchBox is the search: its icon, the field, which it returns, and a
+// button clearing it.
+func (a *application) searchBox(c *ui.Context, t *ui.Theme, k palette) (field ui.Element) {
 	ui.Row(c.Key("search")).FillWidth().Height(32).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Radius(6).Background(k.field).Children(func() {
 		ui.Icon(c, searchIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-		a.searchField(c, t, k)
+		field = a.searchField(c, t, k)
 		if a.query == "" && a.qb.compose == "" {
 			return
 		}
@@ -745,9 +961,11 @@ func (a *application) searchBox(c *ui.Context, t *ui.Theme, k palette) {
 			a.clearSearch()
 		}
 	})
+	return field
 }
 
-// results lists what the search finds; picking one shows it and watches it.
+// results lists what the search finds; picking one shows it and watches it,
+// or, in the symbol search, shows it only, a button on its row watching it.
 // The search shows the first few of each section, the section with the best
 // match first; a section's 全部 shows all of it, up to searchWhole.
 const (
@@ -794,8 +1012,13 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 		}
 	}
 	a.priceHits(q, shown)
-	header(c, t, "搜索结果", "24h")
-	var picked, expand string
+	kind := rowFound
+	if a.symSearch {
+		kind = rowPicker
+	}
+	amount := a.watchWidth() >= amountMinW || a.symSearch
+	a.columnsHeader(c, t, k, "搜索结果", "24h", amount, false)
+	var picked, expand, toggled string
 	back := false
 	ui.Scroll(c.Key("results")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 		for i, g := range groups {
@@ -818,7 +1041,10 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 				if !market.IsListed(h.Symbol) {
 					qt, hasQ = h, true // Binance's list has the day's move
 				}
-				if open, _ := a.quoteRow(c, t, k, h.Symbol, qt, hasQ, false); open {
+				switch open, act := a.quoteRow(c, t, k, h.Symbol, qt, hasQ, kind, amount); {
+				case act:
+					toggled = h.Symbol
+				case open:
 					picked = h.Symbol
 				}
 			}
@@ -835,6 +1061,12 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 		}
 	})
 	switch {
+	case toggled != "" && a.watched(toggled):
+		a.unwatch(toggled)
+	case toggled != "":
+		a.watch(toggled)
+	case picked != "" && a.symSearch:
+		a.choose(picked)
 	case picked != "":
 		a.pick(picked)
 	case expand != "":
@@ -887,15 +1119,37 @@ func (a *application) hitGroupHeading(c *ui.Context, t *ui.Theme, k palette, g h
 	return clicked
 }
 
-// quoteRow is one market: name, last price and move over 24 hours, and, on
-// hover, a button taking it off the watchlist.
-func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string, q market.Ticker, hasQ, removable bool) (open, remove bool) {
+// What a quoteRow is: a market the watchlist's search found, which a click
+// watches; one on the watchlist, which wears a flag and comes off; or one
+// the symbol search found, whose button watches it or takes it off.
+type rowKind int
+
+const (
+	rowFound rowKind = iota
+	rowWatched
+	rowPicker
+)
+
+var checkIcon = svg("<path d='m3.5 8.5 3 3 6-7'/>")
+
+// quoteRow is one market: name, last price and move over 24 hours; on the
+// watchlist, its flag on its left edge, its menu of flags and sections, and
+// on hover a button taking it off; in the symbol search, a button watching
+// it. act is a click on either button. A stock's, a future's or an index's
+// name goes under its code, so neither is cut short, as the exchange goes
+// under a pair's.
+func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string, q market.Ticker, hasQ bool, kind rowKind, amount bool) (open, act bool) {
 	base, _ := a.names(sym)
 	tag, label := exchangeTag(sym), base+a.after(sym)
 	if tag != "" {
 		label += "  " + tag
 	}
-	row := ui.Row(c.Key("row-"+sym)).FillWidth().Height(40).Shrink(0).Padding(0, 6, 0, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
+	head, sub := a.after(sym), tag
+	if market.IsListed(sym) {
+		head, sub = "", strings.TrimSpace(a.after(sym))
+	}
+	in, _ := market.InstrumentOf(sym)
+	row := ui.Row(c.Key("row-"+sym)).FillWidth().Height(38).Shrink(0).Padding(0, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
 	hovered := row.Hovered()
 	switch {
 	case sym == a.symbol:
@@ -903,47 +1157,104 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 	case hovered:
 		row.Background(k.hover)
 	}
+	if kind == rowWatched {
+		row.ContextMenu(func(m *ui.Menu) { a.rowMenu(m, sym) })
+		if sym == a.reveal { // stepped to by the keys
+			row.ScrollIntoView()
+			a.reveal = ""
+		}
+	}
+	flagged := false
 	row.Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			a.symIcon(c, sym, 20)
-			name := func() {
-				ui.RichText(c, ui.Span{Text: base, Size: 13, Weight: 600}, ui.Span{Text: a.after(sym), Size: 11, Color: t.TextMuted}).
-					Grow(1).MinWidth(0).SingleLine()
-			}
-			if tag == "" {
-				name()
-				return
-			}
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() { // the exchange under the name, the name kept whole
-				name()
-				ui.Text(c, tag).FontSize(10).TextColor(t.TextMuted).SingleLine()
+			a.symIcon(c, sym, 22)
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				ui.Row(c).FillWidth().Gap(2).AlignItems(ui.Start).Children(func() {
+					ui.RichText(c, ui.Span{Text: base, Size: 14, Weight: 600, Color: k.text}, ui.Span{Text: head, Size: 12, Color: t.TextMuted}).
+						Shrink(1).MinWidth(0).SingleLine()
+					if in.Delay > 0 { // TradingView's D, high beside the name
+						ui.Text(c, "D").FontSize(9).FontWeight(700).TextColor(k.amber).Shrink(0).SingleLine()
+					}
+				})
+				if sub != "" {
+					ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+				}
 			})
 		})
-		price, change, col := "—", "", t.TextMuted
+		price, move, pct, col := "—", "", "", t.TextMuted
 		if hasQ {
-			price = a.priceText(sym, q.Last)
+			price = a.commaPrice(sym, q.Last)
 			// The watchlist's moves count from when the day began, the search's over 24 hours.
 			chg, ok := q.Change(), true
-			if removable {
+			if kind == rowWatched {
 				chg, ok = a.change(sym, q)
 			}
 			if ok {
-				change, col = fmt.Sprintf("%+.2f%%", chg*100), k.move(chg)
+				move, pct, col = a.signedPrice(sym, q.Last-q.Last/(1+chg)), fmt.Sprintf("%+.2f%%", chg*100), k.move(chg)
 			}
 		}
-		ui.Text(c, price).FontSize(13).FontFeatures("tnum").Width(92).Shrink(0).TextAlign(ui.End).SingleLine()
-		ui.Text(c, change).FontSize(12).FontFeatures("tnum").TextColor(col).Width(58).Shrink(0).TextAlign(ui.End)
-		if !removable || !hovered {
-			ui.Box(c).Size(20, 20).Shrink(0)
-			return
+		ui.Text(c, price).FontSize(14).FontWeight(500).FontFeatures("tnum").TextColor(k.text).Width(priceColW).Shrink(0).TextAlign(ui.End).SingleLine()
+		if amount {
+			ui.Text(c, move).FontSize(13).FontFeatures("tnum").TextColor(col).Width(amountColW).Shrink(0).TextAlign(ui.End).SingleLine()
 		}
-		x := ui.ButtonBase(c.Key("unwatch-"+sym)).Size(20, 20).Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).Label(lang.T("移出自选"))
-		if x.Hovered() {
-			x.Background(k.hover)
+		ui.Text(c, pct).FontSize(13).FontFeatures("tnum").TextColor(col).Width(pctColW).Shrink(0).TextAlign(ui.End).SingleLine()
+		switch {
+		case kind == rowPicker:
+			act = a.watchToggle(c, t, k, sym)
+		case kind == rowWatched:
+			flagged = a.flagRibbon(c, k, sym, hovered)
+			if !hovered {
+				return
+			}
+			// Over the numbers while the pointer is on the row: no column kept empty for it.
+			x := ui.ButtonBase(c.Key("unwatch-"+sym)).Absolute().Right(8).Top(8).Size(22, 22).Center().Radius(11).
+				Background(k.bg).Border(1, k.line).Cursor(ui.CursorPointer).Label(lang.T("移出自选")).Tooltip(lang.T("移出自选"))
+			if x.Hovered() {
+				x.Background(k.hover)
+			}
+			act = x.Children(func() { ui.Icon(c, clearIcon).Size(10, 10).TextColor(t.Text) }).Clicked()
 		}
-		remove = x.Children(func() { ui.Icon(c, clearIcon).Size(10, 10).TextColor(t.TextMuted) }).Clicked()
 	})
-	return row.Clicked() && !remove, remove
+	return row.Clicked() && !act && !flagged, act
+}
+
+// flagRibbon is a watchlist row's flag, on its left edge as TradingView's:
+// in its color while the market wears one, a click taking it off; faint
+// while the pointer is on a row without, a click putting the red one on. It
+// reports a click.
+func (a *application) flagRibbon(c *ui.Context, k palette, sym string, hovered bool) bool {
+	f, flagged := flagColorOf(a.set.Flags[sym])
+	if !flagged && !hovered {
+		return false
+	}
+	label, col, key := lang.T("加红旗"), k.muted.Alpha(0.5), flagColors[0].key
+	if flagged {
+		label, col, key = lang.F("清除%s", lang.T(f.label)), f.color, ""
+	}
+	b := ui.ButtonBase(c.Key("flag-"+sym)).Absolute().Left(0).Top(9).Size(14, 20).Center().Cursor(ui.CursorPointer).Label(label).Tooltip(label)
+	if !flagged && b.Hovered() {
+		col = flagColors[0].color.Alpha(0.75)
+	}
+	b.Children(func() { ui.Icon(c, flagIcon).Size(10, 14).TextColor(col) })
+	if !b.Clicked() {
+		return false
+	}
+	a.later = append(a.later, func() { a.setFlag(sym, key) })
+	return true
+}
+
+// watchToggle is the symbol search's button that watches a market, or
+// takes it off the watchlist, a tick showing it is on. It reports a click.
+func (a *application) watchToggle(c *ui.Context, t *ui.Theme, k palette, sym string) bool {
+	label, icon, col := lang.T("加入自选"), plusIcon, t.TextMuted
+	if a.watched(sym) {
+		label, icon, col = lang.T("已在自选，点一下移出"), checkIcon, k.accent
+	}
+	b := ui.ButtonBase(c.Key("watch-toggle-"+sym)).Size(26, 26).Shrink(0).Center().Radius(13).Cursor(ui.CursorPointer).Label(label).Tooltip(label)
+	if b.Hovered() {
+		b.Background(k.hover)
+	}
+	return b.Children(func() { ui.Icon(c, icon).Size(13, 13).TextColor(col) }).Clicked()
 }
 
 // priceText is a price in a list: at the market's step once known, else as
@@ -953,4 +1264,59 @@ func (a *application) priceText(sym string, p float64) string {
 		return formatPrice(p, decimals(tick))
 	}
 	return strconv.FormatFloat(p, 'f', -1, 64)
+}
+
+// commaPrice is priceText with its thousands apart, as the watchlist, the
+// top bar and the market's detail read: 80,076.68.
+func (a *application) commaPrice(sym string, p float64) string { return commas(a.priceText(sym, p)) }
+
+// signedPrice is a move in price, signed: +7.22, -214.50.
+func (a *application) signedPrice(sym string, d float64) string {
+	if d < 0 {
+		return "-" + a.commaPrice(sym, -d)
+	}
+	return "+" + a.commaPrice(sym, d)
+}
+
+// commas puts a comma between each three digits of a number's whole part.
+func commas(s string) string {
+	sign := ""
+	if s != "" && (s[0] == '-' || s[0] == '+') {
+		sign, s = s[:1], s[1:]
+	}
+	whole, frac, dot := strings.Cut(s, ".")
+	if len(whole) <= 3 || strings.ContainsAny(whole, "eE") {
+		return sign + s
+	}
+	var b strings.Builder
+	b.WriteString(sign)
+	for i := range len(whole) {
+		if i > 0 && (len(whole)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte(whole[i])
+	}
+	if dot {
+		b.WriteString("." + frac)
+	}
+	return b.String()
+}
+
+// sortBy is how the watchlist's sections are sorted: by col ("sym", "last",
+// "chg", "pct"), high to low when desc; "" as dragged.
+type sortBy struct {
+	col  string
+	desc bool
+}
+
+// next is the sort after a click on col's name: high to low, low to high,
+// then as dragged.
+func (s sortBy) next(col string) sortBy {
+	switch {
+	case s.col != col:
+		return sortBy{col, true}
+	case s.desc:
+		return sortBy{col, false}
+	}
+	return sortBy{}
 }

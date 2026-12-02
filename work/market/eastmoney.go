@@ -26,6 +26,10 @@ type Eastmoney struct {
 	His   string        // the bars'; "" Eastmoney's
 	Push  string        // the prices'; "" Eastmoney's
 	Every time.Duration // how often Stream and Watch ask again; 0, every 5 seconds
+	// Tencent's bars and prices, both at one URL (a test's server), asked
+	// when Eastmoney does not answer; "" Tencent's own while His and Push are
+	// Eastmoney's, and none when they are not.
+	Tencent string
 }
 
 const (

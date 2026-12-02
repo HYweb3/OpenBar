@@ -33,6 +33,12 @@ type settings struct {
 	// (crypto, futures, us); Folded those folded away.
 	Sections []string `json:",omitempty"`
 	Folded   []string `json:",omitempty"`
+	// Flags are the colored flags on the watchlist's markets, by market:
+	// a key of flagColors. WatchDecks are the watchlists of the user's own
+	// sections, ActiveDeck the one shown, "" for Watch by market.
+	Flags      map[string]string `json:",omitempty"`
+	WatchDecks []watchDeck       `json:",omitempty"`
+	ActiveDeck string            `json:",omitempty"`
 	// FavTools are the drawing tools on the bar of favorites, which floats
 	// over the chart, its top left FavX and FavY of the way across and down
 	// it; FavBar shows it.
@@ -42,6 +48,13 @@ type settings struct {
 	// DrawTools shows the column of drawing tools left of the charts,
 	// switched by 画图 beside the market's name; it starts folded away.
 	DrawTools bool `json:",omitempty"`
+
+	// StayDrawing keeps a drawing tool in hand once it has drawn, for the
+	// next one; LockDrawings keeps every drawing put, each one's own lock
+	// kept for when it is off. Both are switched in the column of tools.
+	StayDrawing  bool `json:",omitzero"`
+	LockDrawings bool `json:",omitzero"`
+
 	// DrawDefaults are how the tools draw, by kind, as kept with 存为默认 in
 	// a drawing's settings: its look, not its points.
 	DrawDefaults map[string]drawing `json:",omitempty"`
@@ -50,6 +63,11 @@ type settings struct {
 	Templates  []indTemplate `json:",omitempty"`
 	Workspaces []workspace   `json:",omitempty"`
 	Workspace  string        `json:",omitempty"` // the one opened or saved last
+	// FavIntervals are the bar sizes starred to show on the top bar, in
+	// the order of intervals; the rest are in the menu beside them.
+	FavIntervals []string
+	// Alerts are the price alerts, of every market: see alerts.go.
+	Alerts []priceAlert `json:",omitempty"`
 }
 
 // chartSettings are a chart's: its market, its bars and its indicators.
@@ -70,16 +88,17 @@ type savedSettings struct {
 
 func defaultSettings() settings {
 	return settings{
-		Charts:     []chartSettings{{Symbol: "BTCUSDT", Interval: "1h"}},
-		Sync:       syncSettings{Crosshair: true},
-		Watch:      []string{"BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "SUIUSDT", "ADAUSDT"},
-		Chart:      defaultStyle(),
-		Magnet:     true,
-		AutoUpdate: true,
-		FavTools:   []string{"trend", "hline", "rect", "fib", "long", "short"},
-		FavBar:     true,
-		FavX:       1,
-		FavY:       0.01,
+		Charts:       []chartSettings{{Symbol: "BTCUSDT", Interval: "1h"}},
+		Sync:         syncSettings{Crosshair: true},
+		Watch:        []string{"BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "SUIUSDT", "ADAUSDT"},
+		Chart:        defaultStyle(),
+		Magnet:       true,
+		AutoUpdate:   true,
+		FavTools:     []string{"trend", "hline", "rect", "fib", "long", "short"},
+		FavBar:       true,
+		FavX:         1,
+		FavY:         0.01,
+		FavIntervals: slices.Clone(defaultFavIntervals),
 	}
 }
 
@@ -130,6 +149,9 @@ func loadSettings(file string) settings {
 	for sym, ds := range s.Drawings { // what a damaged file holds that cannot be drawn
 		s.Drawings[sym] = slices.DeleteFunc(ds, func(d drawing) bool {
 			t, ok := toolOf(d.Kind)
+			if t.points == 0 { // a brush's stroke: two samples at least
+				return !ok || len(d.Pts) < 2
+			}
 			return !ok || len(d.Pts) != t.points
 		})
 	}
@@ -141,8 +163,25 @@ func loadSettings(file string) settings {
 		return drop
 	})
 	s.FavX, s.FavY = min(max(s.FavX, 0), 1), min(max(s.FavY, 0), 1)
+	s.FavIntervals = favIntervals(s.FavIntervals)
+	s.Alerts = slices.DeleteFunc(s.Alerts, func(al priceAlert) bool { return !al.valid() })
 	fixKept(&s)
 	return s
+}
+
+// favIntervals is keys as the top bar shows them: known bar sizes, once
+// each, in the order of intervals; none starred, the default ones.
+func favIntervals(keys []string) []string {
+	var out []string
+	for _, iv := range intervals {
+		if slices.Contains(keys, iv.key) {
+			out = append(out, iv.key)
+		}
+	}
+	if len(out) == 0 {
+		return slices.Clone(defaultFavIntervals)
+	}
+	return out
 }
 
 // fix gives a chart missing its market or its bars the default ones.

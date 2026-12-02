@@ -36,6 +36,16 @@ func (a *application) setMenu() {
 			}
 		})
 	}
+	// The window's zoom, as a browser's: not while the settings preview theirs.
+	zoom := func(dir int) func(*mygo.MenuItem, *mygo.Window) {
+		return func(*mygo.MenuItem, *mygo.Window) {
+			a.post(func() {
+				if !a.dialog {
+					a.zoom(dir)
+				}
+			})
+		}
+	}
 	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "OpenBar", Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleAbout, Label: lang.T("关于 OpenBar")},
@@ -52,6 +62,10 @@ func (a *application) setMenu() {
 			{Role: mygo.RoleQuit, Label: lang.T("退出 OpenBar")},
 		}},
 		{Label: lang.T("显示"), Submenu: []*mygo.MenuItem{
+			{Label: lang.T("放大"), Accelerator: "CmdOrCtrl+=", Click: zoom(1)},
+			{Label: lang.T("缩小"), Accelerator: "CmdOrCtrl+-", Click: zoom(-1)},
+			{Label: lang.T("实际大小"), Accelerator: "CmdOrCtrl+0", Click: zoom(0)},
+			mygo.Separator(),
 			{Role: mygo.RoleToggleFullScreen, Label: lang.T("进入全屏幕")},
 		}},
 		{Label: lang.T("窗口"), Submenu: []*mygo.MenuItem{

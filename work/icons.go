@@ -20,6 +20,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	xdraw "golang.org/x/image/draw"
 
+	"candle/lang"
 	"candle/market"
 )
 
@@ -35,11 +36,11 @@ const (
 	iconListAge  = 7 * 24 * time.Hour // the list is asked for again after a week
 	iconRetry    = 10 * time.Minute   // what did not come is asked for again after this
 	iconParallel = 4                  // downloads at once: a search shows 50 coins
-	// iconPixels is the most an icon keeps across: they show at 22 DIPs
-	// at most, 44 pixels on a Retina screen. A bitmap keeps its pixels and
+	// iconPixels is the most an icon keeps across: they show at 26 DIPs
+	// at most, 52 pixels on a Retina screen, more zoomed in. A bitmap keeps its pixels and
 	// halvings for good, and some logos come at 1534×1225 (SanDisk's):
 	// 10 MB kept to draw 44 pixels.
-	iconPixels = 64
+	iconPixels = 96
 )
 
 // icons is where the icons are at. Like the rest of application it belongs
@@ -208,10 +209,41 @@ func (a *application) symIcon(c *ui.Context, sym string, size float32) ui.Elemen
 			return logoDisc(c, b, size, a.icons.light[sym])
 		}
 		return letterDisc(c, base, size)
+	case badges[sym].text != "":
+		b := badges[sym]
+		return badgeDisc(c, lang.T(b.text), ui.Hex(b.color), size)
 	case market.IsListed(sym):
 		return letterDisc(c, base, size)
 	}
 	return a.coinIcon(c, iconCoin(base), size)
+}
+
+// badges are the marks of the futures and indices, as TradingView has them:
+// the index a contract follows, or its metal, on a color of its own, where
+// a letter would make NQ and MNQ, or ES and the S&P, look alike.
+var badges = map[string]struct{ text, color string }{
+	"CME:ES": {"500", "#e03131"}, "CME:MES": {"500", "#e03131"},
+	"CME:NQ": {"100", "#2962ff"}, "CME:MNQ": {"100", "#2962ff"},
+	"CME:YM": {"30", "#1e3a8a"}, "CME:MYM": {"30", "#1e3a8a"},
+	"CME:RTY": {"2K", "#7c3aed"}, "CME:M2K": {"2K", "#7c3aed"},
+	"CME:GC": {"Au", "#c99a06"}, "CME:MGC": {"Au", "#c99a06"},
+	"CME:SI": {"Ag", "#64748b"},
+	"CME:CL": {"OIL", "#374151"}, "CME:MCL": {"OIL", "#374151"},
+	"SSE:000001": {"上证", "#1d4ed8"}, "HKEX:HSI": {"恒指", "#d92d20"}, "CBOE:VIX": {"VIX", "#d97706"},
+}
+
+// badgeDisc is text on a disc of bg, smaller the longer it is.
+func badgeDisc(c *ui.Context, text string, bg ui.Color, size float32) ui.Element {
+	fs := size * 0.5
+	switch n := len([]rune(text)); {
+	case n >= 3:
+		fs = size * 0.34
+	case n == 2:
+		fs = size * 0.4
+	}
+	return ui.Box(c).Size(size, size).Radius(size / 2).Shrink(0).Center().Background(bg).Children(func() {
+		ui.Text(c, text).FontSize(float32(math.Round(float64(fs)*2) / 2)).FontWeight(700).TextColor(onColor(bg)).SingleLine().PassThrough()
+	})
 }
 
 // iconCoin is the coin whose icon a market's goes by: a perpetual counted in

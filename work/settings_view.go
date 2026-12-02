@@ -93,11 +93,11 @@ var languages = []option{{"", "跟随系统"}, {"zh-Hans", "简体中文"}, {"en
 
 // gearButton opens the settings.
 func (a *application) gearButton(c *ui.Context, t *ui.Theme, k palette) {
-	b := ui.ButtonBase(c.Key("gear")).Size(30, 30).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).Label(lang.T("图表设置")).Tooltip(lang.T("图表设置"))
+	b := ui.ButtonBase(c.Key("gear")).Size(32, 32).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).Label(lang.T("图表设置")).Tooltip(lang.T("图表设置"))
 	if b.Hovered() {
 		b.Background(k.hover)
 	}
-	if b.Children(func() { ui.Icon(c, gearIcon).Size(16, 16).TextColor(t.TextMuted) }).Clicked() {
+	if b.Children(func() { ui.Icon(c, gearIcon).Size(19, 19).TextColor(t.TextMuted) }).Clicked() {
 		a.openSettings()
 	}
 }
@@ -336,6 +336,10 @@ func (a *application) canvasPage(c *ui.Context, t *ui.Theme, k palette) {
 	row(c, "自选列表", func() {
 		a.dropdown(c, "自选列表", watchPlaces, st.Watchlist, func(v string) { st.Watchlist = v }).
 			Tooltip(lang.T("搜索框和自选列表放在哪里；顶栏右边的按钮也能换，放在下方时拖它的上沿调高度"))
+	})
+	row(c, "界面缩放", func() {
+		a.dropdown(c, "界面缩放", zooms, strconv.FormatFloat(a.uiZoom(), 'f', -1, 64), func(v string) { st.Zoom, _ = strconv.ParseFloat(v, 64) }).
+			Tooltip(lang.T("整个窗口的文字、图标和图表一起放大缩小；也可以按 ⌘= 和 ⌘-，⌘0 回到实际大小"))
 	})
 	section(c, t, "图表")
 	row(c, "主题", func() {

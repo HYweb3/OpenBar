@@ -116,7 +116,7 @@ func TestMoveTheBar(t *testing.T) {
 		t.Fatalf("past the corner: %v, %v", a.set.FavX, a.set.FavY)
 	}
 	bar, _ := tt.Find("常用工具栏")
-	if bar.X+bar.W > chartLeft(a)+a.plotW+1 || bar.Y+bar.H > 820-timeH+1 {
+	if bar.X+bar.W > chartLeft(a)+a.plotW+1 || bar.Y+bar.H > chartBottom(a)-timeH+1 {
 		t.Fatalf("the bar %+v is off the chart", bar)
 	}
 	click(t, tt, "常用工具栏")

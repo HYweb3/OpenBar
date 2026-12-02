@@ -3,6 +3,7 @@ package main
 import (
 	"runtime"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -33,6 +34,11 @@ type searchBox struct {
 	svc           ui.Services
 	undo, redo    []searchEdit // the query before each edit, and after each undo
 	lastEdit      string       // the kind of the last edit, typing running into one step
+	// seed is the letter whose key opened the symbol search, typed in it
+	// at seeded: the key's own text, should it come after, is not typed
+	// again.
+	seed   string
+	seeded time.Time
 }
 
 // A searchEdit is the query as it was, for Undo.
@@ -191,6 +197,11 @@ func (a *application) searchInput(ev ui.InputEvent) bool {
 	switch ev.Kind {
 	case ui.InputText:
 		b.compose, b.composeCaret = "", 0
+		seed := b.seed
+		b.seed = ""
+		if seed != "" && ev.Text == seed && a.query == seed && time.Since(b.seeded) < 100*time.Millisecond {
+			return true
+		}
 		// Enter, Tab and Backspace come as characters too on Windows,
 		// after their keys did what they do.
 		if strings.TrimFunc(ev.Text, unicode.IsControl) != "" {
@@ -277,7 +288,10 @@ func (a *application) searchKey(ev ui.InputEvent) bool {
 	cmd := ev.Mods&ui.Cmd != 0
 	switch ev.Key {
 	case ui.KeyEnter:
-		if sym := a.firstFinding(); sym != "" {
+		switch sym := a.firstFinding(); {
+		case sym != "" && a.symSearch:
+			a.choose(sym)
+		case sym != "":
 			a.pick(sym)
 		}
 	case ui.KeyEscape:

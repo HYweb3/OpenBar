@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +71,13 @@ type style struct {
 	// "hidden" nowhere.
 	Watchlist string
 	WatchH    float64
+	// WatchW is the column's width on the right, dragged by its left edge;
+	// WatchDetail shows the chart's market under it, WatchDetailH high.
+	WatchW       float64
+	WatchDetail  bool
+	WatchDetailH float64
+	// Zoom zooms the whole window, as a browser zooms a page: 0 is 1.
+	Zoom float64
 }
 
 func defaultStyle() style {
@@ -77,8 +85,8 @@ func defaultStyle() style {
 		Body: true, Borders: true, Wick: true, Volume: true, Precision: -1,
 		Title: true, Values: true, Change: true, VolumeValue: true, Logo: true,
 		NoOverlap: true, IndValues: true, Countdown: true, HighLowMarks: true, Weekday: true, DateFormat: "2006-01-02",
-		VertGrid: true, HorzGrid: true, BreakWidth: 1, TextSize: 11, TopMargin: 8, BottomMargin: 22, RightBars: 6,
-		WatchH: 220,
+		VertGrid: true, HorzGrid: true, BreakWidth: 1, TextSize: 12, TopMargin: 8, BottomMargin: 22, RightBars: 6,
+		WatchH: 220, WatchW: watchW, WatchDetail: true, WatchDetailH: 176,
 	}
 }
 
@@ -114,7 +122,55 @@ func (st *style) fix() {
 	if st.WatchH < watchMinH || st.WatchH > 4000 {
 		st.WatchH = d.WatchH
 	}
+	if st.WatchW == 0 {
+		st.WatchW = d.WatchW
+	}
+	st.WatchW = min(max(st.WatchW, watchMinW), watchMaxW)
+	if st.WatchDetailH == 0 {
+		st.WatchDetailH = d.WatchDetailH
+	}
+	st.WatchDetailH = min(max(st.WatchDetailH, detailMinH), detailMaxH)
+	if st.Zoom != 0 {
+		st.Zoom = min(max(st.Zoom, zoomSteps[0]), zoomSteps[len(zoomSteps)-1])
+	}
 }
+
+// zoomSteps are the zooms 放大 and 缩小 step through, as a browser's.
+var zoomSteps = []float64{0.85, 0.9, 1.0, 1.1, 1.15, 1.25, 1.35, 1.5, 1.75, 2.0}
+
+// zoomed is the next of zoomSteps from z, up for dir 1, down for -1, or
+// back to 1 for 0.
+func zoomed(z float64, dir int) float64 {
+	if z == 0 {
+		z = 1
+	}
+	switch {
+	case dir > 0:
+		for _, s := range zoomSteps {
+			if s > z+0.001 {
+				return s
+			}
+		}
+		return zoomSteps[len(zoomSteps)-1]
+	case dir < 0:
+		for i := len(zoomSteps) - 1; i >= 0; i-- {
+			if zoomSteps[i] < z-0.001 {
+				return zoomSteps[i]
+			}
+		}
+		return zoomSteps[0]
+	}
+	return 1
+}
+
+// zooms are zoomSteps as the settings' drop-down offers them.
+var zooms = func() []option {
+	var out []option
+	for _, z := range zoomSteps {
+		out = append(out, option{strconv.FormatFloat(z, 'f', -1, 64), strconv.Itoa(int(math.Round(z*100))) + "%"})
+	}
+	return out
+}()
 
 // colors sets the bars' colors as a quick scheme of the settings does:
 // bodies up and down, borders and wicks edge or, unset, the bodies', and
@@ -272,7 +328,7 @@ var (
 	watchPlaces = []option{{"", "放在图表右边"}, {"bottom", "放在图表下方"}, {"hidden", "隐藏"}}
 	crossStyles = []option{{"", "虚线"}, {"dotted", "点线"}, {"solid", "实线"}}
 	lineWidths  = []option{{"1", "1 像素"}, {"2", "2 像素"}, {"3", "3 像素"}, {"4", "4 像素"}}
-	textSizes   = []option{{"10", "10"}, {"11", "11"}, {"12", "12"}, {"13", "13"}, {"14", "14"}}
+	textSizes   = []option{{"10", "10"}, {"11", "11"}, {"12", "12"}, {"13", "13"}, {"14", "14"}, {"15", "15"}, {"16", "16"}}
 	timeZones   = []option{
 		{"", "本机时区"}, {"UTC", "UTC"}, {"Asia/Shanghai", "上海"}, {"Asia/Tokyo", "东京"}, {"Asia/Singapore", "新加坡"},
 		{"Europe/London", "伦敦"}, {"America/New_York", "纽约"}, {"America/Los_Angeles", "洛杉矶"},

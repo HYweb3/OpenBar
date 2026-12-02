@@ -429,8 +429,8 @@ func TestPlan(t *testing.T) {
 			t.Errorf("%s %s rth %v: from %s × %d, filtered %v", c.in.Code, c.iv, c.rth, p.src.name, p.group, p.keep != nil)
 		}
 	}
-	if _, ok := (Yahoo{}).plan(nq, "3m"); ok {
-		t.Error("3-minute bars planned")
+	if _, ok := (Yahoo{}).plan(nq, "7m"); ok {
+		t.Error("7-minute bars planned")
 	}
 	ny := func(h, m int) int64 { return time.Date(2026, 10, 28, h, m, 0, 0, newYork).UnixMilli() }
 	for at, want := range map[int64]bool{ny(9, 29): false, ny(9, 30): true, ny(16, 14): true, ny(16, 15): false, ny(18, 0): false, ny(3, 0): false} {

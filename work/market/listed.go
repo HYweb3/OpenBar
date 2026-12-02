@@ -188,13 +188,13 @@ func (in Instrument) Minutes() int {
 	return int(d / time.Minute)
 }
 
-// hourStarts are the times of day in's hour bars begin: an hour from each
-// part's open, the last of a part shorter (Hong Kong's 11:30, which ends at
-// noon); every fourth of them begins a 4-hour bar.
-func (in Instrument) hourStarts(n int) []time.Duration {
+// starts are the times of day in's bars of step begin: step from each part's
+// open, the last of a part shorter (Hong Kong's hour from 11:30, which ends
+// at noon); every nth of them begins a bar of n (4 hours of four hours).
+func (in Instrument) starts(step time.Duration, n int) []time.Duration {
 	var out []time.Duration
 	for _, s := range in.sessions() {
-		for t := s.open; t < s.close; t += time.Hour {
+		for t := s.open; t < s.close; t += step {
 			out = append(out, t)
 		}
 	}

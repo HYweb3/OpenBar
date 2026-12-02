@@ -52,7 +52,8 @@ type cell struct {
 	creating       *drawing
 	stage          int
 	sel            int64
-	handle         int
+	handle         int   // the grip being dragged, -1 for the whole drawing
+	justDrawn      int64 // the drawing the last click finished, till the next press
 	pressX, pressY float32
 	dragged        bool
 	orig           []point
@@ -67,11 +68,22 @@ type cell struct {
 	undo, redo     [][]drawing // the market's drawings before each change, and after each undo
 	lastEdit       string      // the key of the last remembered change
 	dragBefore     []drawing   // the drawings as a drag of one began
+	ruler          ruler       // the measure across the chart, kept with no drawing
+
+	// The bar replay: the chart cut at a bar of the past and stepped on.
+	replay replayState
+
+	// What waits for the bars: a range of the bottom bar's to fit, by
+	// key, and a time to go to (Unix ms, 0 for none).
+	pendingFit string
+	gotoAt     int64
 
 	// The indicators, each chart its own, and their values and panes.
-	indicators []indicator
-	series     map[int64]*series
-	paneViews  map[int64]*paneView // the indicators' panes' prices
+	indicators   []indicator
+	series       map[int64]*series
+	paneViews    map[int64]*paneView // the indicators' panes' prices
+	indCollapsed bool                // the rows of those over the candles folded away
+	legendBox    ui.Rect             // the legend over the candles in the chart, as the last frame had it
 }
 
 func newCell(cs chartSettings, st style) *cell {
@@ -187,7 +199,7 @@ func (a *application) joinFeed(key string) bool {
 		if peer == a.cell || peer.loading {
 			continue
 		}
-		a.bars, a.atStart, a.err, a.stream = slices.Clone(peer.bars), peer.atStart, peer.err, peer.stream
+		a.bars, a.atStart, a.err, a.stream = slices.Clone(peer.live()), peer.atStart, peer.err, peer.stream
 		a.funding, a.fundingOf = peer.funding, peer.fundingOf
 		a.loading = false
 		break

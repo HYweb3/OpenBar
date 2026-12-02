@@ -34,6 +34,9 @@ func (m Mexc) Klines(ctx context.Context, symbol, interval string, end int64, li
 	if err != nil {
 		return nil, err
 	}
+	if iv.mexcOf != "" {
+		return klinesGrouped(ctx, m, symbol, iv, end, limit, limit*iv.mexcN)
+	}
 	if end <= 0 {
 		end = time.Now().UnixMilli()
 	}
@@ -145,6 +148,9 @@ func (m Mexc) Stream(ctx context.Context, symbol, interval string, fn func(bar B
 	iv, err := barLengthOf(interval)
 	if err != nil {
 		return err
+	}
+	if iv.mexcOf != "" {
+		return streamGrouped(ctx, m, symbol, iv, fn)
 	}
 	subs := mexcSubscription("spot@public.kline.v3.api.pb@" + Code(symbol) + "@" + iv.mexcFull)
 	err = subscribe(ctx, m.HTTP, mexcWS, subs, mexcPing, func(data []byte) error {

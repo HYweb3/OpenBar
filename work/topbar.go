@@ -1,0 +1,196 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"image/png"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+)
+
+// The chart types' icons, by style.Type.
+var chartTypeIcons = map[string]*ui.SVG{
+	"":       candleIcon,
+	"hollow": svg("<path d='M5 1.5v3M5 11v3.5M11 3v3M11 10.5V13'/><rect x='3' y='4.5' width='4' height='6.5' rx='.6'/><rect x='9' y='6' width='4' height='4.5' rx='.6'/>"),
+	"bars":   svg("<path d='M5 2v12M3 5h2M5 11h2M11 3v10M9 9h2M11 5h2'/>"),
+	"line":   svg("<path d='M1.5 12l4-5 3 3 6-7'/>"),
+	"area":   svg("<path d='M1.5 12l4-5 3 3 6-7v11.5h-13z' fill='currentColor' opacity='.25' stroke='none'/><path d='M1.5 12l4-5 3 3 6-7'/>"),
+}
+
+var (
+	undoIcon   = svg("<path d='M5 3.5 2 6.5l3 3'/><path d='M2 6.5h7.5a3.5 3.5 0 0 1 0 7H7'/>")
+	redoIcon   = svg("<path d='M11 3.5l3 3-3 3'/><path d='M14 6.5H6.5a3.5 3.5 0 0 0 0 7H9'/>")
+	cameraIcon = svg("<path d='M2 5.5a1 1 0 0 1 1-1h2l1-1.5h4l1 1.5h2a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z'/><circle cx='8' cy='8.5' r='2.3'/>")
+	saveIcon   = svg("<path d='M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11v2.5h11V11'/>")
+)
+
+// chartTypeButton shows the chart type's icon, and a menu of them all.
+func (a *application) chartTypeButton(c *ui.Context, t *ui.Theme, k palette) {
+	st := &a.set.Chart
+	b := ui.ButtonBase(c.Key("chart-type")).Size(32, 28).Shrink(0).Margin(0, 6).Center().Radius(4).Cursor(ui.CursorPointer).
+		Label(lang.T("图表类型")).Tooltip(lang.T("图表类型"))
+	switch {
+	case a.typeMenu:
+		b.Background(k.chosen)
+	case b.Hovered():
+		b.Background(k.hover)
+	}
+	b.Children(func() { ui.Icon(c, chartTypeIcons[st.Type]).Size(18, 18).TextColor(t.Text) })
+	if b.Clicked() {
+		a.typeMenu = !a.typeMenu
+	}
+	ui.Popover(c, b, &a.typeMenu, func() {
+		ui.Column(c).Width(176).Padding(4).Gap(2).Children(func() {
+			for _, o := range chartTypes {
+				chosen := st.Type == o.key
+				row := ui.Row(c.Key("chart-type-"+o.key)).FillWidth().Height(32).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(4).
+					Cursor(ui.CursorPointer).Label(lang.T(o.label))
+				col := t.Text
+				switch {
+				case chosen:
+					row.Background(k.chosen)
+					col = k.accent
+				case row.Hovered():
+					row.Background(k.hover)
+				}
+				row.Children(func() {
+					ui.Icon(c, chartTypeIcons[o.key]).Size(16, 16).TextColor(col)
+					ui.Text(c, lang.T(o.label)).FontSize(13).TextColor(col).Grow(1).SingleLine()
+					if chosen {
+						ui.Icon(c, checkIcon).Size(14, 14).TextColor(col)
+					}
+				})
+				if row.Clicked() {
+					a.typeMenu = false
+					st.Type = o.key
+					a.save()
+				}
+			}
+		})
+	})
+}
+
+// undoButtons are 撤销 and 重做 for the drawings, as the keys and the
+// chart's menu do them, faint with nothing to take back or do again.
+func (a *application) undoButtons(c *ui.Context, t *ui.Theme, k palette) {
+	ui.Row(c).Shrink(0).Gap(2).Margin(0, 6, 0, 0).AlignItems(ui.Center).Children(func() {
+		for _, o := range []struct {
+			key, label, tip string
+			icon            *ui.SVG
+			none            bool
+			do              func()
+		}{
+			{"undo", "撤销画线", lang.F("撤销画线（%sZ）", cmdKey), undoIcon, len(a.undo) == 0, a.undoDrawings},
+			{"redo", "重做画线", lang.T("重做画线"), redoIcon, len(a.redo) == 0, a.redoDrawings},
+		} {
+			b := ui.ButtonBase(c.Key(o.key)).Size(28, 28).Shrink(0).Center().Radius(4).Label(lang.T(o.label)).Tooltip(o.tip)
+			ink := t.TextMuted
+			if o.none {
+				b.Disabled(true)
+				ink = ink.Alpha(0.4)
+			} else {
+				b.Cursor(ui.CursorPointer)
+				if b.Hovered() {
+					b.Background(k.hover)
+				}
+			}
+			b.Children(func() { ui.Icon(c, o.icon).Size(17, 17).TextColor(ink) })
+			if b.Clicked() && !o.none {
+				o.do()
+				a.save()
+			}
+		}
+	})
+}
+
+// snapshotButton, by the watchlist's, copies the chart as a picture or
+// saves it to a file, as TradingView's camera does.
+func (a *application) snapshotButton(c *ui.Context, t *ui.Theme, k palette) {
+	b := ui.ButtonBase(c.Key("snapshot")).Size(32, 32).Shrink(0).Margin(0, 4, 0, 0).Center().Radius(6).Cursor(ui.CursorPointer).
+		Label(lang.T("图表截图")).Tooltip(lang.T("图表截图"))
+	switch {
+	case a.shotMenu:
+		b.Background(k.chosen)
+	case b.Hovered():
+		b.Background(k.hover)
+	}
+	b.Children(func() { ui.Icon(c, cameraIcon).Size(19, 19).TextColor(t.TextMuted) })
+	if b.Clicked() {
+		a.shotMenu = !a.shotMenu
+	}
+	ui.Popover(c, b, &a.shotMenu, func() {
+		ui.Column(c).Width(200).Padding(4).Gap(2).Children(func() {
+			if menuItem(c, k, "shot-copy", copyIcon, lang.T("复制图表图片")) {
+				a.shotMenu = false
+				a.later = append(a.later, func() { a.post(a.copySnapshot) })
+			}
+			if menuItem(c, k, "shot-save", saveIcon, lang.T("保存图表图片…")) {
+				a.shotMenu = false
+				a.later = append(a.later, func() { a.post(a.saveSnapshot) })
+			}
+		})
+	})
+}
+
+func (a *application) copySnapshot() {
+	data, err := a.snapshot()
+	if err == nil {
+		err = a.copyImage(data)
+	}
+	if err != nil {
+		a.notify(lang.F("图表图片没复制上：%s", err), "")
+		return
+	}
+	a.notify(lang.T("已复制图表图片到剪贴板"), "")
+}
+
+func (a *application) saveSnapshot() {
+	data, err := a.snapshot()
+	if err != nil {
+		a.notify(lang.F("图表图片没保存上：%s", err), "")
+		return
+	}
+	cl := a.activeCell()
+	sym := strings.NewReplacer(":", "-", "/", "-").Replace(cl.symbol)
+	name := sym + "-" + cl.interval + "-" + time.Now().In(a.set.Chart.loc()).Format("20060102-150405") + ".png"
+	switch path, err := a.saveImage(name, data); {
+	case err != nil:
+		a.notify(lang.F("图表图片没保存上：%s", err), "")
+	case path != "":
+		a.notify(lang.F("已保存图表图片：%s", path), "")
+	}
+}
+
+// snapshot is the chart the toolbar acts on as a PNG at twice its size,
+// drawn again as it shows, without the pointer's crosshair, its market and
+// bar size written in its top left corner.
+func (a *application) snapshot() ([]byte, error) {
+	cl := a.activeCell()
+	r := cl.bounds
+	if r.W < 1 || r.H < 1 || len(cl.bars) == 0 {
+		return nil, errors.New(lang.T("图表还没画出来"))
+	}
+	k := a.pal
+	img := ui.Render(func(c *ui.Context) {
+		ui.Box(c).FillWidth().FillHeight().Draw(func(p *ui.Painter, rr ui.Rect) {
+			a.on(cl, func() {
+				a.drawChart(p, rr, k, -1, -1, false)
+				base, quote := a.names(a.symbol)
+				iv, _ := intervalOf(a.interval)
+				title := span(base+suffix(quote)+" · "+lang.T(iv.label)+" · "+venue(a.symbol), 13, k.text, 600)
+				w, h := p.MeasureText(0, title)
+				p.Fill(ui.Rect{X: rr.X + 8, Y: rr.Y + 6, W: w + 12, H: h + 6}, a.set.Chart.Background.or(k.bg).Alpha(0.85), 4)
+				p.RichText(rr.X+14, rr.Y+9, 0, title)
+			})
+		})
+	}, int(r.W), int(r.H), 2)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}

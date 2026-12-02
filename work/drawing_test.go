@@ -52,7 +52,7 @@ func TestSnapMagnet(t *testing.T) {
 
 // win is where x, y of the plot is in a test window.
 func win(a *application, x, y float32) (float32, float32) {
-	return chartLeft(a) + x, 820 - timeH - a.plotH + y
+	return chartLeft(a) + x, chartTop(a) + y
 }
 
 func drawApp(t *testing.T) (*application, *ui.Tester) {

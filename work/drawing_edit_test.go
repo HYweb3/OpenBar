@@ -5,7 +5,9 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -244,4 +246,143 @@ func TestBarShots(t *testing.T) {
 		png.Encode(f, img)
 		f.Close()
 	}
+}
+
+// drawTrend draws a trend line from 300, 300 to 500, 200 and lets go of it,
+// past the time a second click would make a double click.
+func drawTrend(t *testing.T) (*application, *ui.Tester) {
+	a, tt := drawApp(t)
+	click(t, tt, "趋势线")
+	clickPlot(tt, a, 300, 300)
+	clickPlot(tt, a, 500, 200)
+	press(tt, 0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	return a, tt
+}
+
+// Pressing at once where the click that drew a line landed drags its end,
+// as TradingView does, instead of taking the two for a double click that
+// opens the settings; a double click later still opens them.
+func TestPressOnJustDrawnDrags(t *testing.T) {
+	a, tt := drawApp(t)
+	click(t, tt, "趋势线")
+	clickPlot(tt, a, 300, 300)
+	clickPlot(tt, a, 500, 200)
+	before := slices.Clone(drawings(a)[0].Pts)
+	dragPlot(tt, a, 500, 200, 0, 60)
+	after := drawings(a)[0].Pts
+	if a.drawDialog || after[0] != before[0] || after[1].P == before[1].P {
+		t.Fatalf("pressing the end just drawn: settings open %v, points %+v -> %+v", a.drawDialog, before, after)
+	}
+	tt.Advance(time.Second)
+	clickPlot(tt, a, 300, 300)
+	clickPlot(tt, a, 300, 300)
+	if !a.drawDialog {
+		t.Fatal("a double click on the line did not open its settings")
+	}
+}
+
+// An end of a line not selected moves on its own when dragged, its grips
+// showing under the pointer as TradingView's do.
+func TestDragEndUnselected(t *testing.T) {
+	a, tt := drawTrend(t)
+	before := slices.Clone(drawings(a)[0].Pts)
+	dragPlot(tt, a, 500, 200, 0, 60)
+	after := drawings(a)[0].Pts
+	if after[0] != before[0] || after[1].T != before[1].T || after[1].P >= before[1].P {
+		t.Fatalf("dragging the end down: %+v -> %+v", before, after)
+	}
+}
+
+// A rectangle has eight grips: dragging the corner it was not drawn by
+// moves the two edges there, an edge's middle that edge alone.
+func TestRectangleGrips(t *testing.T) {
+	a, tt := drawApp(t)
+	click(t, tt, "矩形")
+	clickPlot(tt, a, 300, 150)
+	clickPlot(tt, a, 500, 300)
+	tt.Advance(time.Second)
+	b := slices.Clone(drawings(a)[0].Pts)
+	dragPlot(tt, a, 500, 150, 40, -30) // the top right corner
+	c := slices.Clone(drawings(a)[0].Pts)
+	if c[0].T != b[0].T || c[1].P != b[1].P || c[1].T <= b[1].T || c[0].P <= b[0].P {
+		t.Fatalf("the top right corner dragged out: %+v -> %+v", b, c)
+	}
+	tt.Advance(time.Second)
+	m := a.mapper()
+	dragPlot(tt, a, (m.x(c[0].T)+m.x(c[1].T))/2, m.y(c[1].P), 0, 40) // the bottom edge's middle
+	d := drawings(a)[0].Pts
+	if d[0] != c[0] || d[1].T != c[1].T || d[1].P >= c[1].P {
+		t.Fatalf("the bottom edge dragged down: %+v -> %+v", c, d)
+	}
+}
+
+// Inside a rectangle without a background the chart pans, as on the
+// chart; with one, and between a channel's lines with one, the drawing moves.
+func TestInsideFollowsBackground(t *testing.T) {
+	a, tt := drawApp(t)
+	click(t, tt, "矩形")
+	clickPlot(tt, a, 100, 60)
+	clickPlot(tt, a, 700, 400)
+	press(tt, 0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	before := slices.Clone(drawings(a)[0].Pts)
+	dragPlot(tt, a, 400, 230, -120, 0)
+	if moved := drawings(a)[0].Pts; moved[0] == before[0] {
+		t.Fatal("inside a rectangle with a background the drag did not move it")
+	}
+	tt.Advance(time.Second)
+	a.set.Drawings[a.symbol][0].Back = triOff
+	before, offset := slices.Clone(drawings(a)[0].Pts), a.view.offset
+	dragPlot(tt, a, 400, 230, -120, 0)
+	if drawings(a)[0].Pts[0] != before[0] || a.view.offset == offset {
+		t.Fatal("inside an empty rectangle the drag did not pan the chart")
+	}
+
+	a, tt = drawApp(t)
+	click(t, tt, "平行通道")
+	clickPlot(tt, a, 200, 300)
+	clickPlot(tt, a, 600, 200)
+	clickPlot(tt, a, 400, 150)
+	press(tt, 0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	before = slices.Clone(drawings(a)[0].Pts)
+	dragPlot(tt, a, 400, 200, 0, 40)
+	if drawings(a)[0].Pts[0] == before[0] {
+		t.Fatal("between a channel's lines, on its background, the drag did not move it")
+	}
+}
+
+// The system's hands are big: on a grip and while dragging, over the
+// chart, the pointer hides for a dot the chart draws; dragged off the
+// chart it is the arrow. On a line it is the pointing hand, as TradingView's.
+func TestPointerOverDrawings(t *testing.T) {
+	a, tt := drawTrend(t)
+	at := func(x, y float32, want ui.Cursor, what string) {
+		t.Helper()
+		wx, wy := win(a, x, y)
+		tt.Move(wx, wy)
+		tt.Frame()
+		if got := tt.Cursor(); got != want {
+			t.Fatalf("%s: the cursor is %v, want %v", what, got, want)
+		}
+	}
+	at(400, 250, ui.CursorPointer, "on the line")
+	at(400, 100, ui.CursorCrosshair, "on the chart")
+	at(500, 200, ui.CursorNone, "on the line's end")
+	wx, wy := win(a, 500, 200)
+	tt.Press(wx, wy)
+	at(500, 240, ui.CursorNone, "dragging the end")
+	tt.Move(chartLeft(a)+a.plotW+axisW+40, wy)
+	tt.Frame()
+	if got := tt.Cursor(); got != ui.CursorDefault {
+		t.Fatalf("dragged off the chart: the cursor is %v", got)
+	}
+	tt.Release(chartLeft(a)+a.plotW+axisW+40, wy)
+	tt.Frame()
+	tt.Advance(time.Second)
+	wx, wy = win(a, 400, 100)
+	tt.Press(wx, wy)
+	at(380, 100, ui.CursorNone, "panning")
+	tt.Release(wx-20, wy)
 }

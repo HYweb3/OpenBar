@@ -67,7 +67,14 @@ func TestSearchChinese(t *testing.T) {
 		{"btb", 10, []string{"BTCUSDT", "BTCUSDT.P", "US:IBIT", "BTCTRY"}},
 		{"bitebi", 10, []string{"BTCUSDT", "BTCUSDT.P", "US:IBIT", "BTCTRY"}},
 		{"hailishi", 10, []string{"SKHYNIXUSDT.P", "US:SKHY"}},
-		{"黄金", 10, []string{"XAUUSDT.P", "CME:GC", "US:GLD"}},
+		{"黄金", 10, []string{"XAUUSDT.P", "CME:GC", "CME:MGC", "US:GLD"}},
+		// The micro gold, oil and silver of a TradingView watchlist.
+		{"mgc", 1, []string{"CME:MGC"}},
+		{"微型黄金", 1, []string{"CME:MGC"}},
+		{"wxhj", 1, []string{"CME:MGC"}},
+		{"mcl", 1, []string{"CME:MCL"}},
+		{"wxyy", 1, []string{"CME:MCL"}},
+		{"白银", 1, []string{"CME:SI"}},
 		{"腾讯", 10, []string{"HK0700USDT.P", "TENCENTUSDT.P", "US:TME"}},
 	} {
 		if got := ids(c.q, c.n); !slices.Equal(got, c.want) {

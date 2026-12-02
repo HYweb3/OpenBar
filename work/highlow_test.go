@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image/color"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -36,8 +37,12 @@ func TestHighLowMarksStayOnTheChart(t *testing.T) {
 			price float64
 		}{{hi, a.bars[hi].H}, {lo, a.bars[lo].L}} {
 			x, y := left+a.view.x(m.i, a.plotW, n), top+a.shown.y(m.price, a.axis)
+			// Against the chart's background: a sample of the strip's own
+			// can land on the wick or the label's arrow.
+			k := paletteFor(c.dark)
+			bg := color.RGBA{k.bg.R, k.bg.G, k.bg.B, 255}
 			strip := func(x0, x1 float32) int {
-				return inkBox(img, ui.Rect{X: x0, Y: y - 7, W: x1 - x0, H: 14})[0]
+				return inkBoxOn(img, ui.Rect{X: x0, Y: y - 7, W: x1 - x0, H: 14}, bg)[0]
 			}
 			lw, rw := strip(left+1, x-2), strip(x+2, left+a.plotW-1)
 			if lw > 0 == (rw > 0) || max(lw, rw) < 40 {
@@ -47,5 +52,43 @@ func TestHighLowMarksStayOnTheChart(t *testing.T) {
 				t.Errorf("%s: the newest bar's label is on its right, off the chart", c.name)
 			}
 		}
+	}
+}
+
+// A high under the legend has its label below the legend, not on it; the
+// legend's ^ folds the rows of the indicators over the candles away, and
+// opens them again.
+func TestHighLowMarkClearsTheLegend(t *testing.T) {
+	a := withIndicators("ma")
+	tt := newTester(a, false)
+	n := len(a.bars)
+	from, _ := a.view.span(a.plotW, n)
+	hi := from + 1 // under the legend, with no room on its left
+	a.bars[hi].H *= 1.1
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "highlow-legend")
+	legend := a.legendBox
+	legend.X, legend.Y = legend.X+a.bounds.X, legend.Y+a.bounds.Y
+	x, y := chartLeft(a)+a.view.x(hi, a.plotW, n), chartTop(a)+a.shown.y(a.bars[hi].H, a.axis)
+	if y < legend.Y || y > legend.Y+legend.H || x > legend.X+legend.W {
+		t.Fatalf("the high's tip at %v, %v is not under the legend %+v", x, y, legend)
+	}
+	below := ui.Rect{X: x + 10, Y: legend.Y + legend.H + 1, W: 90, H: 16}
+	if w := inkBox(tt.Image(), below)[0]; w < 40 {
+		t.Fatalf("the high's label is not below the legend: %v wide there", w)
+	}
+
+	if !tt.HasText("MA") {
+		t.Fatal("no MA row in the legend")
+	}
+	h := a.legendBox.H
+	click(t, tt, "收起指标")
+	if !a.indCollapsed || a.legendBox.H >= h || tt.HasText("MA ") {
+		t.Fatalf("folded %v, legend %v high (was %v)", a.indCollapsed, a.legendBox.H, h)
+	}
+	click(t, tt, "展开指标")
+	if a.indCollapsed || a.legendBox.H != h {
+		t.Fatalf("opened %v, legend %v high, want %v", !a.indCollapsed, a.legendBox.H, h)
 	}
 }

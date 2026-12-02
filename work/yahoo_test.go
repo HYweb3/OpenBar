@@ -263,7 +263,7 @@ func TestSessionButtons(t *testing.T) {
 		t.Fatal("the legend does not say RTH")
 	}
 	// After the regular hours the last bar is old: the top bar has the quote.
-	if !tt.HasText("29677.75") {
+	if !tt.HasText("29,677.75") {
 		t.Fatal("the top bar shows the regular hours' last close, not the price now")
 	}
 	shot(t, tt, "future-rth")

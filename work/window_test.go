@@ -71,7 +71,7 @@ func TestWatchlistGoesWhereChosen(t *testing.T) {
 
 	place("放在图表下方", "bottom")
 	tt.Frame()
-	under := func() float32 { return a.area.Y + a.area.H }
+	under := func() float32 { return a.area.Y + a.area.H + bottomBarH } // the charts and the bar under them
 	if a.area.W != 1320 || under() != 820-float32(a.set.Chart.WatchH) {
 		t.Fatalf("the charts at %+v over a band %v high", a.area, a.set.Chart.WatchH)
 	}

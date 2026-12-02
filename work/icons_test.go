@@ -288,9 +288,9 @@ func TestWhiteLogo(t *testing.T) {
 // and color kept, and a small one as it came.
 func TestIconsKeptSmall(t *testing.T) {
 	for _, c := range []struct{ w, h, wantW, wantH int }{
-		{1534, 1225, 64, 51}, // SanDisk's
-		{250, 250, 64, 64},
-		{100, 400, 16, 64},
+		{1534, 1225, 96, 76}, // SanDisk's
+		{250, 250, 96, 96},
+		{100, 400, 24, 96},
 		{32, 32, 32, 32},
 	} {
 		img := image.NewRGBA(image.Rect(0, 0, c.w, c.h))

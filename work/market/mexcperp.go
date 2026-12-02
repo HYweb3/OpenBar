@@ -81,6 +81,9 @@ func (m MexcPerp) Klines(ctx context.Context, symbol, interval string, end int64
 	if err != nil {
 		return nil, err
 	}
+	if iv.mexcOf != "" {
+		return klinesGrouped(ctx, m, symbol, iv, end, limit, min(limit*iv.mexcN, 2000))
+	}
 	c := mexcContract(symbol)
 	size, err := m.size(ctx, c)
 	if err != nil {
@@ -241,6 +244,9 @@ func (m MexcPerp) Stream(ctx context.Context, symbol, interval string, fn func(b
 	iv, err := barLengthOf(interval)
 	if err != nil {
 		return err
+	}
+	if iv.mexcOf != "" {
+		return streamGrouped(ctx, m, symbol, iv, fn)
 	}
 	c := mexcContract(symbol)
 	size, err := m.size(ctx, c)

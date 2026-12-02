@@ -260,7 +260,7 @@ func TestEastmoneyGroupsOnlyWholeHours(t *testing.T) {
 	for _, s := range []string{"10:05", "10:10", "10:30", "10:35", "13:00"} {
 		bars = append(bars, Bar{T: localAt(shanghai, "2026-10-29 "+s), O: 1, H: 1, L: 1, C: 1, V: 1})
 	}
-	if got := times(in.eastGroup(bars, 1), shanghai); !slices.Equal(got, []string{"10-29 10:30", "10-29 13:00"}) {
+	if got := times(in.group(bars, in.starts(time.Hour, 1)), shanghai); !slices.Equal(got, []string{"10-29 10:30", "10-29 13:00"}) {
 		t.Fatalf("groups: %v", got)
 	}
 }

@@ -80,7 +80,10 @@ var Futures = []Instrument{
 	future("RTY", "罗素 2000 E-mini", "luo su", 0.1),
 	future("M2K", "微型罗素 2000", "wei xing luo su", 0.1),
 	future("GC", "黄金", "huang jin", 0.1),
+	future("MGC", "微型黄金", "wei xing huang jin", 0.1),
+	future("SI", "白银", "bai yin", 0.005),
 	future("CL", "原油 WTI", "yuan you", 0.01),
+	future("MCL", "微型原油", "wei xing yuan you", 0.01),
 }
 
 func future(code, name, pinyin string, tick float64) Instrument {
@@ -135,6 +138,7 @@ var yahooIntervals = map[string]yahooInterval{
 	"1h":  {"1h", 3_600_000, 729 * day, 0},
 	"1d":  {"1d", 86_400_000, 0, 0},
 	"1wk": {"1wk", 604_800_000, 0, 0},
+	"1mo": {"1mo", 30 * 86_400_000, 0, 0},
 }
 
 // A barPlan is how OpenBar's bars of a size are made from Yahoo's: from its
@@ -177,8 +181,9 @@ func rthStart(t int64) int64 {
 	return time.Date(n.Year(), n.Month(), n.Day(), 9, 30, 0, 0, newYork).UnixMilli()
 }
 
-// plan is how y makes in's bars of interval: as Yahoo has them, 4 hours of
-// four from the session's start, and for a future's regular hours bars
+// plan is how y makes in's bars of interval: as Yahoo has them, or grouped
+// from the session's start (3 minutes of 1, 2, 4 and 12 hours of hours),
+// and for a future's regular hours bars
 // opening from 9:30 on, from Yahoo's that divide both (its hours open on
 // the hour: an hour from 9:30 is two half hours, which go back 60 days).
 //
@@ -189,10 +194,16 @@ func rthStart(t int64) int64 {
 func (y Yahoo) plan(in Instrument, interval string) (barPlan, bool) {
 	p := barPlan{group: 1, start: in.SessionStart}
 	switch interval {
-	case "1m", "5m", "15m", "1h":
+	case "1m", "5m", "15m", "30m", "1h":
 		p.src = yahooIntervals[interval]
+	case "3m":
+		p.src, p.group = yahooIntervals["1m"], 3
+	case "2h":
+		p.src, p.group = yahooIntervals["1h"], 2
 	case "4h":
 		p.src, p.group = yahooIntervals["1h"], 4
+	case "12h":
+		p.src, p.group = yahooIntervals["1h"], 12
 	case "1d":
 		p.src = yahooIntervals["1d"]
 		if in.FX {
@@ -200,6 +211,8 @@ func (y Yahoo) plan(in Instrument, interval string) (barPlan, bool) {
 		}
 	case "1w":
 		p.src = yahooIntervals["1wk"]
+	case "1M":
+		p.src = yahooIntervals["1mo"]
 	default:
 		return barPlan{}, false
 	}
@@ -268,7 +281,9 @@ func (y Yahoo) Klines(ctx context.Context, symbol, interval string, end int64, l
 	if end > 0 {
 		to = time.UnixMilli(end + 1)
 	}
-	floor := time.Unix(0, 0) // nothing older than this to ask for
+	// Nothing older than this to ask for: 1970, a second in, as chart asks
+	// from a second before.
+	floor := time.Unix(1, 0)
 	if yi.back > 0 {
 		floor = now.Add(-yi.back)
 	}
@@ -387,7 +402,10 @@ func (y Yahoo) Stream(ctx context.Context, symbol, interval string, fn func(bar 
 	for {
 		now := time.Now()
 		from := now.Add(-4 * day).UnixMilli()
-		if yi.ms >= 86_400_000 {
+		switch {
+		case yi.name == "1mo": // two months, whatever the day: this one opened up to 31 days ago
+			from = now.Add(-62 * day).UnixMilli()
+		case yi.ms >= 86_400_000:
 			from = now.Add(-30 * day).UnixMilli()
 		}
 		if last > 0 {
@@ -736,6 +754,8 @@ func granularity(name string) int64 {
 		return 86400
 	case "1wk":
 		return 7 * 86400
+	case "1mo":
+		return 28 * 86400 // the shortest
 	}
 	return 0
 }

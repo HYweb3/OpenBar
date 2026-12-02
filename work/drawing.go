@@ -27,9 +27,10 @@ type drawing struct {
 	Pts    []point
 	Color  hexColor // unset, the accent
 	Width  float64
-	Text   string  // a text's
-	Size   float64 // a text's, 0 for 14
+	Text   string  // a text's, a callout's, an arrow's label
+	Size   float64 // a text's, 0 for 14; an arrow's height, 0 for 18
 	Locked bool    // kept from being moved
+	Hidden bool    `json:",omitzero"` // hidden from the chart by the object tree's eye
 
 	// A position's account and what the stop-loss loses of it: in percent,
 	// or with RiskAmt in money; 0 for the defaults.
@@ -78,7 +79,7 @@ func textSize(d *drawing) float64 {
 }
 
 // drawTool is a tool on the left of the chart: what it draws and how many
-// points that takes.
+// points that takes, 0 for a brush's as many as the pointer leaves.
 type drawTool struct {
 	kind, label string
 	points      int
@@ -98,6 +99,15 @@ var drawTools = []drawTool{
 	{"text", "文字", 1, svg("<path d='M3 3.5h10M8 3.5v10M6 13.5h4'/>")},
 	{"long", "多头盈亏比", 4, svg("<rect x='2' y='2.5' width='12' height='11' rx='1'/><path d='M2 9.5h12M8 7.5v-3M6.3 6 8 4.3 9.7 6'/>")},
 	{"short", "空头盈亏比", 4, svg("<rect x='2' y='2.5' width='12' height='11' rx='1'/><path d='M2 6.5h12M8 8.5v3M6.3 10 8 11.7 9.7 10'/>")},
+	{"arrow_up", "向上箭头", 1, svg("<path d='M8 2.5 13 8h-3v5.5H6V8H3z'/>")},
+	{"arrow_down", "向下箭头", 1, svg("<path d='M8 13.5 13 8h-3V2.5H6V8H3z'/>")},
+	{"callout", "标注", 2, svg("<path d='M3.5 2.5h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H8l-3 3v-3H3.5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z'/><path d='M5.5 5.5h5'/>")},
+	{"brush", "画笔", 0, svg("<path d='M13.5 2.5 7.8 8.2'/><path d='M7.2 8.8c-1.6-.3-3 .7-3.1 2.2-.1 1.3-.9 2-1.6 2.5 2.4.5 5.5-.3 5.9-2.8z'/>")},
+}
+
+// arrowKind reports whether kind is an arrow marker, and which way it points.
+func arrowKind(kind string) (up, ok bool) {
+	return kind == "arrow_up", kind == "arrow_up" || kind == "arrow_down"
 }
 
 func toolOf(kind string) (drawTool, bool) {
@@ -201,6 +211,12 @@ func (m mapper) snap(x, y float32, magnet bool) point {
 	return pt
 }
 
+// free is the anchor at x, y as it is, between bars too, with no magnet:
+// a freehand stroke's, smooth however the chart is zoomed.
+func (m mapper) free(x, y float32) point {
+	return point{T: m.timeAt(float64(m.v.index(x, m.w, len(m.bars)))), P: m.sc.at(y, m.ax)}
+}
+
 // move is d's anchors, as at the start of a drag, moved by whole bars and dy DIPs.
 func (m mapper) move(orig []point, bars int, dy float32) []point {
 	out := make([]point, len(orig))
@@ -260,21 +276,48 @@ func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 		return x >= x0-hitTolerance && math.Abs(float64(y-y0)) <= hitTolerance
 	case "vline":
 		return math.Abs(float64(x-x0)) <= hitTolerance
-	case "text":
+	case "text", "arrow_up", "arrow_down":
 		r, ok := a.textBox[d.ID]
 		return ok && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
+	case "brush":
+		for i := 1; i < len(d.Pts); i++ {
+			x1, y1 := m.xy(d.Pts[i])
+			if near(x0, y0, x1, y1) {
+				return true
+			}
+			x0, y0 = x1, y1
+		}
+		return false
 	}
 	x1, y1 := m.xy(d.Pts[1])
 	switch d.Kind {
+	case "callout": // its bubble, or the leader from it to what it points at
+		r, ok := a.textBox[d.ID]
+		return ok && (x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H || near(x0, y0, r.X+r.W/2, r.Y+r.H/2))
 	case "trend", "ray":
 		return near(extended(d, x0, y0, x1, y1))
 	case "channel":
 		off := channelOffset(m, d)
 		ax0, ay0, ax1, ay1 := extended(d, x0, y0, x1, y1)
-		return near(ax0, ay0, ax1, ay1) || near(ax0, ay0+off, ax1, ay1+off)
+		if near(ax0, ay0, ax1, ay1) || near(ax0, ay0+off, ax1, ay1+off) {
+			return true
+		}
+		// Between its lines where its background shows, as a rectangle's.
+		if !backOn(d) || ax0 == ax1 || x < min(ax0, ax1) || x > max(ax0, ax1) {
+			return false
+		}
+		yl := ay0 + (ay1-ay0)*(x-ax0)/(ax1-ax0)
+		return y >= min(yl, yl+off) && y <= max(yl, yl+off)
 	case "rect":
+		// Inside it where its background shows, else on its edges and
+		// middle line: an empty one lets the chart pan inside it.
 		l, r := spanX(d, 0, m.w, x0, x1)
-		return inside(l, y0, r, y1)
+		if backOn(d) {
+			return inside(l, y0, r, y1)
+		}
+		ym := (y0 + y1) / 2
+		return near(l, y0, r, y0) || near(l, y1, r, y1) || near(l, y0, l, y1) || near(r, y0, r, y1) ||
+			midOn(d) && near(l, ym, r, ym)
 	case "range":
 		return inside(x0, y0, x1, y1)
 	case "long", "short":
@@ -298,39 +341,122 @@ func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 	return false
 }
 
-// handleRadius is the radius, in DIPs, of the circles that move a selected
-// drawing's points.
+// handleRadius is the radius, in DIPs, of the grips that move a drawing's
+// points.
 const handleRadius = 5
 
-// hitDrawing is the drawing at x, y, the topmost, and which of its points is
-// there when it is the selected one (-1 for none of them).
+// grip is a handle that moves a drawing's points: it sets the time of
+// Pts[T] and the price of Pts[P], -1 for neither, and stands midway between
+// the first two points along the axis it leaves.
+type grip struct{ T, P int }
+
+// rectGrips are a rectangle's, as TradingView's: its corners, and its
+// edges' middles, which move one edge.
+var rectGrips = []grip{{0, 0}, {1, 1}, {0, 1}, {1, 0}, {0, -1}, {1, -1}, {-1, 0}, {-1, 1}}
+
+// pointGrips are a grip on each of n points.
+func pointGrips(n int) []grip {
+	g := make([]grip, n)
+	for i := range g {
+		g[i] = grip{i, i}
+	}
+	return g
+}
+
+// brushGrips are a brush stroke's ends: dragging either moves the whole
+// stroke, as reshaping a freehand line one sample at a time would not.
+func brushGrips(d *drawing) []grip {
+	return []grip{{0, 0}, {len(d.Pts) - 1, len(d.Pts) - 1}}
+}
+
+func grips(d *drawing) []grip {
+	switch d.Kind {
+	case "rect":
+		return rectGrips
+	case "brush":
+		return brushGrips(d)
+	}
+	return pointGrips(len(d.Pts))
+}
+
+// edge reports whether g moves one edge, drawn square.
+func (g grip) edge() bool { return g.T < 0 || g.P < 0 }
+
+func (g grip) xy(m mapper, d *drawing) (float32, float32) {
+	x0, y0 := m.xy(d.Pts[0])
+	x, y := x0, y0
+	if g.T >= 0 {
+		x = m.x(d.Pts[g.T].T)
+	} else {
+		x = (x0 + m.x(d.Pts[1].T)) / 2
+	}
+	if g.P >= 0 {
+		y = m.y(d.Pts[g.P].P)
+	} else {
+		y = (y0 + m.y(d.Pts[1].P)) / 2
+	}
+	return x, y
+}
+
+// set moves what g holds of d to pt.
+func (g grip) set(d *drawing, pt point) {
+	if g.T >= 0 {
+		d.Pts[g.T].T = pt.T
+	}
+	if g.P >= 0 {
+		d.Pts[g.P].P = pt.P
+	}
+}
+
+// gripAt is d's grip nearest x, y within reach, -1 for none: a locked
+// drawing has none.
+func (a *application) gripAt(m mapper, d *drawing, x, y float32) int {
+	if a.drawingLocked(d) {
+		return -1
+	}
+	at, best := -1, float64(handleRadius+3)
+	for i, g := range grips(d) {
+		gx, gy := g.xy(m, d)
+		if r := math.Hypot(float64(x-gx), float64(y-gy)); r <= best {
+			at, best = i, r
+		}
+	}
+	return at
+}
+
+// hitDrawing is the drawing at x, y, the topmost, and which of its grips is
+// there (-1 for none): the selected one's, or, as TradingView shows them on
+// hover, those of the one under the pointer, which take a drag unselected.
 func (a *application) hitDrawing(m mapper, x, y float32) (*drawing, int) {
 	if a.hide {
 		return nil, -1
 	}
-	ds := a.set.Drawings[a.symbol]
-	if d := a.selected(); d != nil && !d.Locked && a.visible(d) {
-		for i, pt := range d.Pts {
-			px, py := m.xy(pt)
-			if math.Hypot(float64(x-px), float64(y-py)) <= handleRadius+3 {
-				return d, i
-			}
+	if d := a.selected(); d != nil && a.visible(d) {
+		if g := a.gripAt(m, d, x, y); g >= 0 {
+			return d, g
 		}
 	}
+	ds := a.set.Drawings[a.symbol]
 	for i := len(ds) - 1; i >= 0; i-- {
-		if a.visible(&ds[i]) && a.hits(m, &ds[i], x, y) {
-			return &ds[i], -1
+		if d := &ds[i]; a.visible(d) && a.hits(m, d, x, y) {
+			return d, a.gripAt(m, d, x, y)
 		}
 	}
 	return nil, -1
 }
 
-// visible reports whether d shows on the chart's bars.
-func (a *application) visible(d *drawing) bool { return !hiddenOn(d, a.interval) }
+// visible reports whether d shows on the chart's bars: not hidden by the
+// object tree's eye, nor on this bar size.
+func (a *application) visible(d *drawing) bool { return !d.Hidden && !hiddenOn(d, a.interval) }
+
+// drawingLocked reports whether d stays put: locked itself, or all of them
+// by the column's padlock, which leaves each one's own lock as it was.
+func (a *application) drawingLocked(d *drawing) bool { return a.set.LockDrawings || d.Locked }
 
 // drawDrawings paints the market's drawings, and the one being drawn, on
-// the plot; the caller clips to it.
-func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k palette) {
+// the plot, and the grips of the selected one and of the one under the
+// pointer at hx, hy; the caller clips to it.
+func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k palette, hx, hy float32, over bool) {
 	clear(a.textBox)
 	if a.hide {
 		return
@@ -344,23 +470,50 @@ func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k pale
 	if a.creating != nil {
 		a.drawOne(p, plot, m, k, a.creating)
 	}
-	sel := a.selected()
-	if a.creating != nil {
-		sel = a.creating
-	}
-	if sel == nil || sel.Locked || !a.visible(sel) { // a locked drawing shows no points to drag
+	if d := a.creating; d != nil { // its points so far; a stroke shows none
+		if d.Kind != "brush" {
+			a.drawGrips(p, plot, m, k, d, pointGrips(len(d.Pts)), -1)
+		}
 		return
 	}
-	for _, pt := range sel.Pts {
-		x, y := m.xy(pt)
+	var hov *drawing
+	lit := -1 // the grip under the pointer, or being dragged
+	switch {
+	case a.drag == dragDrawing:
+		hov, lit = a.selected(), a.handle
+	case over && a.tool == "" && a.drag == dragNone:
+		hov, lit = a.hitDrawing(m, hx, hy)
+	}
+	sel := a.selected()
+	if sel != nil && sel != hov && !a.drawingLocked(sel) && a.visible(sel) {
+		a.drawGrips(p, plot, m, k, sel, grips(sel), -1)
+	}
+	if hov != nil && !a.drawingLocked(hov) { // a locked drawing shows no grips
+		a.drawGrips(p, plot, m, k, hov, grips(hov), lit)
+	}
+}
+
+// drawGrips draws gs of d, the grip lit filled.
+func (a *application) drawGrips(p *ui.Painter, plot ui.Rect, m mapper, k palette, d *drawing, gs []grip, lit int) {
+	col := drawColor(d, k)
+	for i, g := range gs {
+		x, y := g.xy(m, d)
 		c := ui.Rect{X: plot.X + x - handleRadius, Y: plot.Y + y - handleRadius, W: 2 * handleRadius, H: 2 * handleRadius}
-		p.Fill(c, k.bg, handleRadius)
-		p.Stroke(c, sel.Color.or(k.accent), handleRadius, 1.5)
+		radius := float32(handleRadius)
+		if g.edge() {
+			radius = 1.5
+		}
+		fill := k.bg
+		if i == lit {
+			fill = col
+		}
+		p.Fill(c, fill, radius)
+		p.Stroke(c, col, radius, 1.5)
 	}
 }
 
 func (a *application) drawOne(p *ui.Painter, plot ui.Rect, m mapper, k palette, d *drawing) {
-	col, w, style := d.Color.or(k.accent), lineWidth(d), d.Style
+	col, w, style := drawColor(d, k), lineWidth(d), d.Style
 	at := func(pt point) (float32, float32) {
 		x, y := m.xy(pt)
 		return plot.X + x, plot.Y + y
@@ -399,9 +552,32 @@ func (a *application) drawOne(p *ui.Painter, plot ui.Rect, m mapper, k palette, 
 		p.RichText(x0, y0-th/2, 0, sp)
 		a.textBox[d.ID] = ui.Rect{X: box.X - plot.X, Y: box.Y - plot.Y, W: box.W, H: box.H}
 		return
+	case "arrow_up", "arrow_down":
+		box := drawArrow(p, d, x0, y0, col)
+		a.textBox[d.ID] = ui.Rect{X: box.X - plot.X, Y: box.Y - plot.Y, W: box.W, H: box.H}
+		return
+	case "brush":
+		l := liner{p: p, w: w, c: col}
+		if style != lineSolid { // dashes along a freehand stroke, segment by segment
+			for i := 1; i < len(d.Pts); i++ {
+				x1, y1 := at(d.Pts[i])
+				strokeLine(p, x0, y0, x1, y1, w, col, style)
+				x0, y0 = x1, y1
+			}
+			return
+		}
+		l.moveTo(x0, y0)
+		for _, pt := range d.Pts[1:] {
+			l.lineTo(at(pt))
+		}
+		l.flush()
+		return
 	}
 	x1, y1 := at(d.Pts[1])
 	switch d.Kind {
+	case "callout":
+		box := drawCallout(p, d, x0, y0, x1, y1, col, a.set.Chart.Background.or(k.bg), k.text)
+		a.textBox[d.ID] = ui.Rect{X: box.X - plot.X, Y: box.Y - plot.Y, W: box.W, H: box.H}
 	case "trend", "ray":
 		ex0, ey0, ex1, ey1 := extendedIn(d, left, right, x0, y0, x1, y1)
 		strokeLine(p, ex0, ey0, ex1, ey1, w, col, style)
@@ -625,7 +801,7 @@ func (a *application) drawDrawingLabels(p *ui.Painter, plot ui.Rect, m mapper, k
 		if !labelsOn(d) || !a.visible(d) || !hasLabels(d.Kind) {
 			continue
 		}
-		col := d.Color.or(k.accent)
+		col := drawColor(d, k)
 		pts := d.Pts
 		if d.Kind == "hline" || d.Kind == "hray" || d.Kind == "vline" {
 			pts = pts[:1]
@@ -652,4 +828,84 @@ func (a *application) drawDrawingLabels(p *ui.Painter, plot ui.Rect, m mapper, k
 			label(p, bx+8, bottom+timeH/2, ts, alignStart)
 		}
 	}
+}
+
+// drawColor is d's color as set, else its kind's: an arrow up rises in the
+// up color, one down falls in the down color, the rest take the accent.
+func drawColor(d *drawing, k palette) ui.Color {
+	switch d.Kind {
+	case "arrow_up":
+		return d.Color.or(k.up)
+	case "arrow_down":
+		return d.Color.or(k.down)
+	}
+	return d.Color.or(k.accent)
+}
+
+// arrowSize is an arrow marker's height in DIPs.
+func arrowSize(d *drawing) float32 {
+	if d.Size > 0 {
+		return float32(d.Size)
+	}
+	return 18
+}
+
+// drawArrow draws an arrow marker with its tip at x, y, pointing up from
+// below or down from above, and its label past its tail. It returns the
+// box it covers, for a click to take it.
+func drawArrow(p *ui.Painter, d *drawing, x, y float32, col ui.Color) ui.Rect {
+	up, _ := arrowKind(d.Kind)
+	h := arrowSize(d)
+	w, sw, head := h*0.8, h*0.36, h*0.5
+	dir := float32(1) // from the tip toward the tail
+	if !up {
+		dir = -1
+	}
+	var path ui.Path
+	path.MoveTo(x, y).LineTo(x+w/2, y+dir*head).LineTo(x+sw/2, y+dir*head).LineTo(x+sw/2, y+dir*h).
+		LineTo(x-sw/2, y+dir*h).LineTo(x-sw/2, y+dir*head).LineTo(x-w/2, y+dir*head).Close()
+	p.FillPath(&path, col)
+	box := ui.Rect{X: x - w/2, Y: min(y, y+dir*h), W: w, H: h}
+	if d.Text == "" {
+		return box
+	}
+	sp := span(d.Text, 12, textColor(d, col), 600)
+	sp.Italic = d.Italic
+	tw, th := p.MeasureText(0, sp)
+	ty := y + h + 3
+	if !up {
+		ty = y - h - 3 - th
+	}
+	p.RichText(x-tw/2, ty, 0, sp)
+	l, r := min(box.X, x-tw/2), max(box.X+box.W, x+tw/2)
+	t, b := min(box.Y, ty), max(box.Y+box.H, ty+th)
+	return ui.Rect{X: l, Y: t, W: r - l, H: b - t}
+}
+
+// drawCallout draws a callout: its text in a rounded bubble centered on
+// x1, y1, edged in its color, and a leader from the bubble to the dot at
+// x0, y0 it points at. It returns the bubble.
+func drawCallout(p *ui.Painter, d *drawing, x0, y0, x1, y1 float32, col, bg, ink ui.Color) ui.Rect {
+	sp := textSpan(d, d.Text, d.TextColor.or(ink))
+	if d.Text == "" { // what to type, till it is
+		sp = textSpan(d, lang.T("标注"), d.TextColor.or(ink).Alpha(0.45))
+	}
+	tw, th := p.MeasureText(0, sp)
+	tw, th = max(tw, 16), max(th, float32(textSize(d))*1.2)
+	box := ui.Rect{X: x1 - tw/2 - 10, Y: y1 - th/2 - 6, W: tw + 20, H: th + 12}
+	// The leader runs from the dot to where it meets the bubble's edge.
+	if t0, _ := clipSeg(x0, y0, x1, y1, box.X, box.Y, box.X+box.W, box.Y+box.H); t0 > 0 {
+		strokeLine(p, x0, y0, x0+(x1-x0)*t0, y0+(y1-y0)*t0, 1.5, col, lineSolid)
+	}
+	p.Fill(ui.Rect{X: x0 - 3.5, Y: y0 - 3.5, W: 7, H: 7}, col, 3.5)
+	if backOn(d) {
+		fill := bg.Mix(col, 0.12)
+		if d.Fill.set() {
+			fill = ui.Color(d.Fill)
+		}
+		p.Fill(box, fill, 6)
+	}
+	p.Stroke(box, col, 6, 1.5)
+	p.RichText(x1-tw/2, y1-th/2, 0, sp)
+	return box
 }

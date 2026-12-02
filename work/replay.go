@@ -1,0 +1,396 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/market"
+)
+
+// The bar replay, after TradingView's: 回放 on the top bar, then a click on
+// a bar of the past cuts the chart there, bars after it hidden as though
+// they had not happened yet, and a bar over the chart steps on through them,
+// back, or plays them at a speed. The live bars keep coming meanwhile, kept
+// behind the cut and not shown: leaving the replay shows them all again at
+// once. Indicators work from the bars shown; drawings keep to their times.
+
+var (
+	replayIcon  = svg("<path d='M7.5 4 2.5 8l5 4zM13.5 4l-5 4 5 4z'/>")
+	scissorIcon = svg("<circle cx='4' cy='4.5' r='2'/><circle cx='4' cy='11.5' r='2'/><path d='M5.6 5.6 14 12.5M5.6 10.4 14 3.5'/>")
+	backIcon    = svg("<path d='M4 3.5v9M13 3.5 6.5 8l6.5 4.5z'/>")
+	stepIcon    = svg("<path d='M12 3.5v9M3 3.5 9.5 8 3 12.5z'/>")
+	playIcon    = svg("<path d='M4.5 3v10l8.5-5z' fill='currentColor'/>")
+	pauseIcon   = svg("<path d='M5 3.5v9M11 3.5v9' stroke-width='2.4'/>")
+)
+
+// replaySpeeds are the bars a second the replay plays at.
+var replaySpeeds = []float64{0.5, 1, 2, 5, 10}
+
+// replayState is a chart's replay. picking and active go together while a
+// new bar is picked during a replay, whose cut stays till one is.
+type replayState struct {
+	picking bool         // the next click on the chart picks the bar to cut at
+	active  bool         // the chart shows full up to cut
+	playing bool         // stepping on by itself, at speed
+	speed   float64      // bars a second, 0 for 1
+	full    []market.Bar // every bar: the live ones go on here
+	cut     int          // the newest bar shown, in full
+	next    time.Time    // when playing steps next
+	menu    bool         // the menu of speeds is open
+}
+
+func (r *replayState) rate() float64 {
+	if r.speed > 0 {
+		return r.speed
+	}
+	return 1
+}
+
+// live is the cell's bars as the market has them: behind the cut in a
+// replay.
+func (c *cell) live() []market.Bar {
+	if c.replay.active {
+		return c.replay.full
+	}
+	return c.bars
+}
+
+// startPicking shows every bar, a replay's too, for a click to pick the
+// one to cut at.
+func (a *application) startPicking() {
+	r := &a.replay
+	if len(a.live()) < 2 {
+		return
+	}
+	a.clearRuler()
+	a.tool, a.creating, a.textMenu = "", nil, false
+	r.picking, r.playing, r.menu = true, false, false
+	if r.active { // the bars past the cut come back to pick from, those in sight staying
+		a.bars = slices.Clone(r.full)
+		a.view.offset -= float32(len(r.full) - 1 - r.cut)
+	}
+}
+
+// cancelPicking goes back to the replay as it was, or to none.
+func (a *application) cancelPicking() {
+	r := &a.replay
+	r.picking = false
+	if r.active {
+		a.bars = slices.Clone(r.full[:r.cut+1])
+		a.view.offset += float32(len(r.full) - 1 - r.cut)
+	}
+}
+
+// cutAt starts the replay at bar i of those shown, a bar before the newest
+// at most, so that there is one to step to.
+func (a *application) cutAt(i int) {
+	r := &a.replay
+	if !r.active {
+		r.full = a.bars
+	}
+	if len(r.full) < 2 {
+		return
+	}
+	r.cut = min(max(i, 0), len(r.full)-2)
+	r.active, r.picking, r.playing = true, false, false
+	a.bars = slices.Clone(r.full[:r.cut+1])
+	a.view.offset, a.scale = a.home(), prices{}
+	for _, pv := range a.paneViews {
+		pv.scale = prices{}
+	}
+	a.creating = nil
+}
+
+// replayStep shows by bars more, or fewer for a negative by; false where
+// there are none.
+func (a *application) replayStep(by int) bool {
+	r := &a.replay
+	cut := min(max(r.cut+by, 0), len(r.full)-1)
+	if !r.active || cut == r.cut {
+		return false
+	}
+	if cut > r.cut {
+		a.bars = append(a.bars, r.full[r.cut+1:cut+1]...)
+	} else {
+		a.bars = a.bars[:cut+1]
+	}
+	r.cut = cut
+	return true
+}
+
+// exitReplay shows the market as it is now, every bar that came meanwhile
+// too, at the newest.
+func (a *application) exitReplay() {
+	r := &a.replay
+	if r.active {
+		a.bars = r.full
+		a.view.offset, a.scale = a.home(), prices{}
+	}
+	a.replay = replayState{speed: r.speed}
+}
+
+// togglePlay plays the replay, or pauses it.
+func (a *application) togglePlay(now time.Time) {
+	r := &a.replay
+	if r.playing {
+		r.playing = false
+		return
+	}
+	if r.cut >= len(r.full)-1 {
+		return
+	}
+	r.playing = true
+	r.next = now.Add(time.Duration(float64(time.Second) / r.rate()))
+}
+
+// playReplay steps a playing replay on when its time comes, and asks for
+// a frame then.
+func (a *application) playReplay(c *ui.Context) {
+	r := &a.replay
+	if !r.playing {
+		return
+	}
+	now := c.Now()
+	if !now.Before(r.next) {
+		if !a.replayStep(1) || r.cut >= len(r.full)-1 {
+			r.playing = false
+			a.notify(lang.T("已回放到最新 K 线"), "")
+			return
+		}
+		r.next = now.Add(time.Duration(float64(time.Second) / r.rate()))
+	}
+	c.After(r.next.Sub(now))
+}
+
+// replayButton, beside 警报, starts picking the bar to replay from, or
+// leaves the replay.
+func (a *application) replayButton(c *ui.Context, t *ui.Theme, k palette) {
+	r := &a.replay
+	none := len(a.live()) < 2
+	tip := "回放：选一根K线，从那里一根根往后放"
+	if r.active {
+		tip = "退出回放"
+	}
+	b := ui.Row(c.Key("replay")).Height(28).Padding(0, 10).Gap(6).Shrink(0).AlignItems(ui.Center).Radius(4).
+		Label(lang.T("回放")).Tooltip(lang.T(tip))
+	ink := t.Text
+	if !none {
+		b.Cursor(ui.CursorPointer)
+	}
+	switch {
+	case none:
+		ink = ink.Alpha(0.4)
+	case r.picking || r.active:
+		b.Background(k.chosen)
+		ink = k.accent
+	case b.Hovered():
+		b.Background(k.hover)
+	}
+	b.Children(func() {
+		ui.Icon(c, replayIcon).Size(18, 18).TextColor(ink)
+		if !a.narrowBar(barWords) {
+			fixedText(c, ui.Span{Text: lang.T("回放"), Size: 13.5, Weight: 500, Color: ink})
+		}
+	})
+	if !b.Clicked() || none {
+		return
+	}
+	switch {
+	case r.picking:
+		a.cancelPicking()
+	case r.active:
+		a.exitReplay()
+	default:
+		a.startPicking()
+	}
+}
+
+// drawPicking, while a bar is being picked, washes out the bars past the
+// one under the pointer, as they would be hidden, and marks the cut with a
+// line down the chart and, on the time axis, its time by a pair of
+// scissors.
+func (a *application) drawPicking(p *ui.Painter, plot ui.Rect, bottom float32, v view, k palette, size float32, hx, hy float32, over bool) {
+	n := len(a.bars)
+	if !a.replay.picking || !over || hx < 0 || hx >= plot.W || hy < 0 || plot.Y+hy >= bottom {
+		return
+	}
+	i := min(a.hoverBar(hx, hy, over), n-2)
+	x := plot.X + v.x(i, plot.W, n)
+	edge := x + v.spacing/2
+	if edge < plot.X+plot.W {
+		bg := a.set.Chart.Background.or(k.bg)
+		p.Fill(ui.Rect{X: edge, Y: plot.Y, W: plot.X + plot.W - edge, H: bottom - plot.Y}, bg.Alpha(0.65), 0)
+	}
+	p.Line(x, plot.Y, x, bottom, 1.5, k.accent)
+	ts := span(a.set.Chart.crossTime(a.bars[i].T, a.intervalMs()), size+0.5, onColor(k.accent), 0)
+	w, _ := p.MeasureText(0, ts)
+	tw := w + 16 + 18 // the time and the scissors before it
+	bx := min(max(x-tw/2, plot.X), plot.X+plot.W-tw)
+	p.Fill(ui.Rect{X: bx, Y: bottom + 3, W: tw, H: timeH - 6}, k.accent, 2)
+	scissors(p, bx+12, bottom+timeH/2, onColor(k.accent))
+	label(p, bx+26, bottom+timeH/2, ts, alignStart)
+}
+
+// scissors draws a small pair of scissors centered on x, y.
+func scissors(p *ui.Painter, x, y float32, c ui.Color) {
+	p.Stroke(ui.Rect{X: x - 5, Y: y - 5, W: 4, H: 4}, c, 2, 1.2)
+	p.Stroke(ui.Rect{X: x - 5, Y: y + 1, W: 4, H: 4}, c, 2, 1.2)
+	strokeLine(p, x-1.3, y-1.5, x+5, y+4, 1.2, c, lineSolid) // Line draws no slant
+	strokeLine(p, x-1.3, y+1.5, x+5, y-4, 1.2, c, lineSolid)
+}
+
+// replayBar floats over the chart's bottom while picking or replaying: what
+// to do while picking; the replay's steps, speed and progress, and the way
+// out of it, while replaying.
+func (a *application) replayBar(c *ui.Context, t *ui.Theme, k palette) {
+	r := &a.replay
+	if !r.picking && !r.active {
+		return
+	}
+	a.playReplay(c)
+	ui.Row(c.Key("replay-lane")).Absolute().Left(0).Right(axisW).Bottom(timeH + 12).Justify(ui.Center).PassThrough().Children(func() {
+		ui.Row(c.Key("replay-bar")).Height(40).Padding(0, 6).Gap(2).AlignItems(ui.Center).Radius(8).
+			Background(k.field).Border(1, k.line).Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.25)).Label(lang.T("回放控制")).Children(func() {
+			if r.picking {
+				ui.Icon(c, scissorIcon).Size(16, 16).TextColor(k.accent).Margin(0, 4, 0, 6)
+				ui.Text(c, lang.T("点击一根 K 线开始回放")).FontSize(13).SingleLine().Margin(0, 8, 0, 0)
+				if ui.Button(c.Key("replay-cancel"), lang.T("取消")).Label(lang.T("取消选择回放起点")).Clicked() {
+					a.afterBuild(a.cancelPicking)
+				}
+				return
+			}
+			a.replayTextButton(c, t, k, "replay-cut", "切到此处", "重新选一根K线开始回放", scissorIcon, a.startPicking)
+			replayDivider(c, k)
+			if a.replayIconButton(c, t, k, "replay-back", "退一步", "退一步", backIcon, r.cut <= 0) {
+				r.playing = false
+				a.replayStep(-1)
+			}
+			playLabel, icon := "播放", playIcon
+			if r.playing {
+				playLabel, icon = "暂停", pauseIcon
+			}
+			if a.replayIconButton(c, t, k, "replay-play", playLabel, playLabel, icon, !r.playing && r.cut >= len(r.full)-1) {
+				a.togglePlay(c.Now())
+			}
+			if a.replayIconButton(c, t, k, "replay-step", "步进", "步进（Shift+→）", stepIcon, r.cut >= len(r.full)-1) {
+				r.playing = false
+				a.replayStep(1)
+			}
+			replayDivider(c, k)
+			a.speedButton(c, t, k)
+			progress := fmt.Sprintf("%d/%d", r.cut+1, len(r.full))
+			fixedText(c, ui.Span{Text: progress, Size: 12, Color: t.TextMuted, Features: "tnum"}).Margin(0, 8).Tooltip(lang.T("回放到第几根 / 一共几根"))
+			replayDivider(c, k)
+			a.replayTextButton(c, t, k, "replay-exit", "退出回放", "退出回放，回到实时行情", clearIcon, a.exitReplay)
+		})
+	})
+}
+
+func replayDivider(c *ui.Context, k palette) {
+	ui.Box(c).Width(1).Height(20).Shrink(0).Margin(0, 4).Background(k.line)
+}
+
+// replayIconButton is a step of the replay's bar; it reports a click, none
+// while it is off.
+func (a *application) replayIconButton(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, off bool) bool {
+	b := ui.ButtonBase(c.Key(key)).Size(30, 30).Shrink(0).Center().Radius(6).Label(lang.T(label)).Tooltip(lang.T(tip))
+	ink := t.Text
+	switch {
+	case off:
+		b.Disabled(true)
+		ink = t.TextMuted.Alpha(0.5)
+	case b.Hovered():
+		b.Background(k.hover)
+	}
+	if !off {
+		b.Cursor(ui.CursorPointer)
+	}
+	return b.Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(ink) }).Clicked() && !off
+}
+
+// replayTextButton is an icon and its word on the replay's bar.
+func (a *application) replayTextButton(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, do func()) {
+	b := ui.Row(c.Key(key)).Height(30).Padding(0, 10, 0, 8).Gap(6).Shrink(0).AlignItems(ui.Center).Radius(6).
+		Cursor(ui.CursorPointer).Label(lang.T(label)).Tooltip(lang.T(tip))
+	if b.Hovered() {
+		b.Background(k.hover)
+	}
+	b.Children(func() {
+		ui.Icon(c, icon).Size(15, 15).TextColor(t.Text)
+		fixedText(c, ui.Span{Text: lang.T(label), Size: 13, Weight: 500, Color: t.Text})
+	})
+	if b.Clicked() {
+		a.afterBuild(do) // on this chart of the layout, once the frame is built
+	}
+}
+
+// speedButton shows the replay's speed, and a menu of the speeds.
+func (a *application) speedButton(c *ui.Context, t *ui.Theme, k palette) {
+	r := &a.replay
+	b := ui.ButtonBase(c.Key("replay-speed")).Height(30).PaddingX(8).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
+		Label(lang.T("回放速度")).Tooltip(lang.T("回放速度：每秒几根K线"))
+	switch {
+	case r.menu:
+		b.Background(k.chosen)
+	case b.Hovered():
+		b.Background(k.hover)
+	}
+	b.Children(func() {
+		fixedText(c, ui.Span{Text: speedText(r.rate()), Size: 13, Weight: 600, Color: t.Text, Features: "tnum"})
+	})
+	if b.Clicked() {
+		r.menu = !r.menu
+	}
+	ui.Popover(c, b, &r.menu, func() {
+		ui.Column(c).Width(96).Padding(4).Gap(2).Children(func() {
+			for _, s := range replaySpeeds {
+				row := ui.Row(c.Key("replay-speed-"+speedText(s))).FillWidth().Height(28).Padding(0, 10).AlignItems(ui.Center).Radius(4).
+					Cursor(ui.CursorPointer).Label(speedText(s))
+				ink := t.Text
+				switch {
+				case s == r.rate():
+					row.Background(k.chosen)
+					ink = k.accent
+				case row.Hovered():
+					row.Background(k.hover)
+				}
+				row.Children(func() {
+					ui.Text(c, speedText(s)).FontSize(13).FontFeatures("tnum").TextColor(ink).Grow(1).SingleLine()
+					if s == r.rate() {
+						ui.Icon(c, checkIcon).Size(14, 14).TextColor(ink)
+					}
+				})
+				if row.Clicked() {
+					r.speed, r.menu = s, false
+					if r.playing { // the next step at the new speed
+						r.next = c.Now().Add(time.Duration(float64(time.Second) / r.rate()))
+					}
+				}
+			}
+		})
+	})
+}
+
+func speedText(s float64) string { return strconv.FormatFloat(s, 'f', -1, 64) + "x" }
+
+// replayShortcuts: Escape stops picking; Shift+→ steps the replay on.
+func (a *application) replayShortcuts(c *ui.Context) {
+	if a.modalOpen() || a.typing() {
+		return
+	}
+	r := &a.replay
+	if r.picking {
+		c.OnShortcut(0, ui.KeyEscape, a.cancelPicking)
+	}
+	if r.active && !r.picking {
+		c.OnShortcut(ui.Shift, ui.KeyRight, func() {
+			r.playing = false
+			a.replayStep(1)
+		})
+	}
+}

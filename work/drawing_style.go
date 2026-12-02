@@ -192,7 +192,7 @@ func textV(d *drawing) int {
 // textSpan is d's text, as its settings have it, in c.
 func textSpan(d *drawing, text string, c ui.Color) ui.Span {
 	w := 400
-	if d.Kind == "text" {
+	if d.Kind == "text" || d.Kind == "callout" {
 		w = 500
 	}
 	if d.Bold {
@@ -205,20 +205,28 @@ func textSpan(d *drawing, text string, c ui.Color) ui.Span {
 
 // The settings each kind takes.
 
-func hasLineStyle(kind string) bool { return kind != "text" && kind != "range" && !isPosition(kind) }
+func hasLineStyle(kind string) bool {
+	_, arrow := arrowKind(kind)
+	return kind != "text" && kind != "range" && kind != "callout" && !arrow && !isPosition(kind)
+}
 func hasExtend(kind string) bool {
 	return kind == "trend" || kind == "ray" || kind == "channel" || kind == "rect" || kind == "fib"
 }
 func hasBack(kind string) bool {
-	return kind == "rect" || kind == "channel" || kind == "fib" || kind == "text" || kind == "range"
+	return kind == "rect" || kind == "channel" || kind == "fib" || kind == "text" || kind == "range" || kind == "callout"
 }
 func hasMid(kind string) bool { return kind == "channel" || kind == "rect" }
 func hasLabels(kind string) bool {
 	return kind == "trend" || kind == "ray" || kind == "hline" || kind == "hray" || kind == "vline" || kind == "rect"
 }
 func hasText(kind string) bool {
-	return kind == "trend" || kind == "ray" || kind == "hline" || kind == "hray" || kind == "vline" || kind == "rect" || kind == "text"
+	_, arrow := arrowKind(kind)
+	return kind == "trend" || kind == "ray" || kind == "hline" || kind == "hray" || kind == "vline" || kind == "rect" || kind == "text" || kind == "callout" || arrow
 }
+
+// textFirst reports whether a drawing of kind is its text: drawn, its text
+// is what to type next.
+func textFirst(kind string) bool { return kind == "text" || kind == "callout" }
 
 // hiddenOn reports whether d is hidden on bars of interval iv.
 func hiddenOn(d *drawing, iv string) bool { return slices.Contains(d.HideOn, iv) }

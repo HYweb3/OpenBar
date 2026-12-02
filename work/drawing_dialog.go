@@ -37,8 +37,14 @@ func drawTabs(kind string) []string {
 	if hasText(kind) {
 		tabs = append(tabs, "文字")
 	}
-	return append(tabs, "坐标|画线", "可见性")
+	if kind != "brush" { // a stroke's points are its samples: it moves whole
+		tabs = append(tabs, "坐标|画线")
+	}
+	return append(tabs, "可见性")
 }
+
+// arrowSizes are the heights an arrow marker can take.
+var arrowSizes = []option{{"12", "12"}, {"18", "18"}, {"24", "24"}, {"32", "32"}, {"40", "40"}}
 
 func (a *application) drawingByID(id int64) *drawing {
 	ds := a.set.Drawings[a.symbol]
@@ -199,7 +205,7 @@ func (a *application) intChoice(c *ui.Context, key string, opts []option, v *int
 func (a *application) drawStylePage(c *ui.Context, t *ui.Theme, k palette, d *drawing) {
 	id := strconv.FormatInt(d.ID, 10)
 	key := func(s string) string { return "画线设置 " + s + " " + id }
-	col := d.Color.or(k.accent)
+	col := drawColor(d, k)
 	lineRow := func(name string) {
 		row(c, name, func() {
 			a.well(c, key("颜色"), col, func(h hexColor) { d.Color = h }).Label(lang.F("%s颜色", lang.T(name))).Tooltip(lang.T("颜色"))
@@ -207,7 +213,20 @@ func (a *application) drawStylePage(c *ui.Context, t *ui.Theme, k palette, d *dr
 			a.dropdown(c, "线型", lineStyles, strconv.Itoa(d.Style), func(v string) { d.Style, _ = strconv.Atoi(v) }).Width(96).MinWidth(96)
 		})
 	}
+	_, arrow := arrowKind(d.Kind)
 	switch {
+	case arrow:
+		row(c, "颜色", func() {
+			a.well(c, key("颜色"), col, func(h hexColor) { d.Color = h }).Label(lang.T("箭头颜色")).Tooltip(lang.T("颜色"))
+		})
+		row(c, "大小", func() {
+			a.dropdown(c, "箭头大小", arrowSizes, strconv.Itoa(int(arrowSize(d))), func(v string) { d.Size, _ = strconv.ParseFloat(v, 64) }).Width(96).MinWidth(96)
+		})
+		return
+	case d.Kind == "callout":
+		row(c, "边框", func() {
+			a.well(c, key("颜色"), col, func(h hexColor) { d.Color = h }).Label(lang.T("边框颜色")).Tooltip(lang.T("颜色"))
+		})
 	case d.Kind == "range":
 		row(c, "颜色", func() {
 			a.well(c, key("上涨"), d.Color.or(ui.Hex(barUp)), func(h hexColor) { d.Color = h }).Label(lang.T("上涨颜色")).Tooltip(lang.T("向上"))
@@ -375,14 +394,27 @@ func (a *application) fibSettings(c *ui.Context, t *ui.Theme, k palette, d *draw
 func (a *application) drawTextPage(c *ui.Context, t *ui.Theme, k palette, d *drawing) {
 	id := strconv.FormatInt(d.ID, 10)
 	key := func(s string) string { return "画线设置 " + s + " " + id }
-	col := d.Color.or(k.accent)
+	col := drawColor(d, k)
+	if _, arrow := arrowKind(d.Kind); arrow { // a short label past its tail, the arrow sets its size
+		ui.TextInput(c.Key(key("文字")), &d.Text).FillWidth().FontSize(13).Placeholder(lang.T("箭头旁边的文字，可以不写")).Label(lang.T("文字内容"))
+		ui.Box(c).Height(8)
+		row(c, "样式", func() {
+			a.well(c, key("文字颜色"), textColor(d, col), func(h hexColor) { d.TextColor = h }).Label(lang.T("文字颜色")).Tooltip(lang.T("颜色"))
+			ui.Checkbox(c.Key(key("斜体")), &d.Italic, lang.T("斜体")).Label(lang.T("斜体"))
+		})
+		return
+	}
 	ui.TextArea(c.Key(key("文字")), &d.Text).FillWidth().Height(84).FontSize(13).Placeholder(lang.T("在画线旁边写点什么")).Label(lang.T("文字内容"))
 	ui.Box(c).Height(8)
 	row(c, "样式", func() {
 		if d.Kind == "text" {
 			a.well(c, key("文字颜色"), col, func(h hexColor) { d.Color = h }).Label(lang.T("文字颜色")).Tooltip(lang.T("颜色"))
 		} else {
-			a.well(c, key("文字颜色"), textColor(d, col), func(h hexColor) { d.TextColor = h }).Label(lang.T("文字颜色")).Tooltip(lang.T("颜色"))
+			ink := col // a callout's text reads on its bubble, in the text's color
+			if d.Kind == "callout" {
+				ink = k.text
+			}
+			a.well(c, key("文字颜色"), textColor(d, ink), func(h hexColor) { d.TextColor = h }).Label(lang.T("文字颜色")).Tooltip(lang.T("颜色"))
 		}
 		a.dropdown(c, "文字字号", drawTextSizes, strconv.Itoa(int(textSize(d))), func(v string) { d.Size, _ = strconv.ParseFloat(v, 64) }).Width(80).MinWidth(80).Tooltip(lang.T("字号"))
 		ui.Checkbox(c.Key(key("粗体")), &d.Bold, lang.T("粗体")).Label(lang.T("粗体"))
@@ -402,6 +434,8 @@ func (a *application) drawTextPage(c *ui.Context, t *ui.Theme, k palette, d *dra
 			ui.Checkbox(c.Key(key("边框")), &d.Border, lang.T("边框")).Label(lang.T("文字边框")).Width(150).Shrink(0)
 			a.well(c, key("边框色"), d.Color2.or(col), func(h hexColor) { d.Color2 = h }).Label(lang.T("边框颜色"))
 		})
+	case "callout": // its text is the bubble's, centered
+		ui.Text(c, lang.T("标注的框和背景在「样式」里改。")).FontSize(12).TextColor(t.TextMuted).Padding(8, 0)
 	case "vline":
 		row(c, "位置", func() {
 			a.intChoice(c, "文字位置", vlineTextH, &d.TextH, textH(d))
@@ -430,8 +464,10 @@ func pointNames(d *drawing) (names []string, price, when []bool) {
 		return []string{lang.T("价格")}, []bool{true}, []bool{false}
 	case "vline":
 		return []string{lang.T("时间")}, []bool{false}, []bool{true}
-	case "hray", "text":
+	case "hray", "text", "arrow_up", "arrow_down":
 		return []string{lang.T("位置")}, []bool{true}, []bool{true}
+	case "callout":
+		return []string{lang.T("指向"), lang.T("文字框")}, []bool{true, true}, []bool{true, true}
 	}
 	for i := range d.Pts {
 		names = append(names, lang.F("点 %d", i+1))

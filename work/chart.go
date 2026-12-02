@@ -14,17 +14,26 @@ import (
 	"candle/market"
 )
 
-// interval is a bar size the toolbar offers, as Binance names it.
+// interval is a bar size the toolbar offers, as Binance names it, in the
+// group the menu of them lists it under. A month is 30 days to the chart:
+// its bars' places, not their closes (barClose).
 type interval struct {
-	key, label string
-	ms         int64
+	key, label, group string
+	ms                int64
 }
 
 var intervals = []interval{
-	{"1m", "1分", 60_000}, {"5m", "5分", 300_000}, {"15m", "15分", 900_000},
-	{"1h", "1小时", 3_600_000}, {"4h", "4小时", 14_400_000},
-	{"1d", "日线", 86_400_000}, {"1w", "周线", 604_800_000},
+	{"1m", "1分", "分钟", 60_000}, {"3m", "3分", "分钟", 180_000}, {"5m", "5分", "分钟", 300_000},
+	{"15m", "15分", "分钟", 900_000}, {"30m", "30分", "分钟", 1_800_000},
+	{"1h", "1小时", "小时", 3_600_000}, {"2h", "2小时", "小时", 7_200_000},
+	{"4h", "4小时", "小时", 14_400_000}, {"12h", "12小时", "小时", 43_200_000},
+	{"1d", "日线", "天 · 周 · 月", 86_400_000}, {"1w", "周线", "天 · 周 · 月", 604_800_000},
+	{"1M", "月线", "天 · 周 · 月", 30 * 86_400_000},
 }
+
+// defaultFavIntervals are the bar sizes the top bar shows until starred
+// otherwise.
+var defaultFavIntervals = []string{"1m", "5m", "15m", "1h", "4h", "1d", "1w"}
 
 func intervalOf(key string) (interval, bool) {
 	i := slices.IndexFunc(intervals, func(iv interval) bool { return iv.key == key })
@@ -32,6 +41,55 @@ func intervalOf(key string) (interval, bool) {
 		return interval{}, false
 	}
 	return intervals[i], true
+}
+
+// parseInterval reads a bar size typed as TradingView takes it: minutes as
+// a number (5, 60, 240), or a number and a unit, the number 1 left out:
+// 4h, 1d or d, 1w or w, 1M or M. A lowercase m is minutes, an uppercase M
+// months.
+func parseInterval(s string) (interval, bool) {
+	s = strings.TrimSpace(s)
+	num := strings.TrimRightFunc(s, func(r rune) bool { return r < '0' || r > '9' })
+	unit := s[len(num):]
+	n := 1
+	if num != "" {
+		v, err := strconv.Atoi(num)
+		if err != nil || v <= 0 {
+			return interval{}, false
+		}
+		n = v
+	}
+	var key string
+	switch unit {
+	case "", "m":
+		if num == "" {
+			return interval{}, false
+		}
+		key = strconv.Itoa(n) + "m"
+		if n%60 == 0 {
+			key = strconv.Itoa(n/60) + "h"
+		}
+	case "h", "H":
+		key = strconv.Itoa(n) + "h"
+	case "d", "D":
+		key = strconv.Itoa(n) + "d"
+	case "w", "W":
+		key = strconv.Itoa(n) + "w"
+	case "M":
+		key = strconv.Itoa(n) + "M"
+	default:
+		return interval{}, false
+	}
+	return intervalOf(key)
+}
+
+// barClose is when a bar of iv opening at t (Unix ms) closes: a month's on
+// the 1st of the next, in UTC as the exchanges count them.
+func barClose(t int64, iv interval) int64 {
+	if iv.key == "1M" {
+		return time.UnixMilli(t).UTC().AddDate(0, 1, 0).UnixMilli()
+	}
+	return t + iv.ms
 }
 
 const (

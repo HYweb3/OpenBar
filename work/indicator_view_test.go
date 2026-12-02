@@ -22,8 +22,11 @@ func withIndicators(keys ...string) *application {
 	return a
 }
 
-// chartTop is where the chart starts in a test window: under the title bar.
-func chartTop(a *application) float32 { return 820 - a.boxH }
+// chartTop and chartBottom are where the chart starts and ends in a test
+// window, as the last frame laid it out: under the title bar, over the
+// bottom bar.
+func chartTop(a *application) float32    { return a.bounds.Y }
+func chartBottom(a *application) float32 { return a.bounds.Y + a.bounds.H }
 
 // hoverRow puts the pointer on the legend row of the indicator named name,
 // for its buttons.
@@ -262,7 +265,7 @@ func TestPaneInput(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	img := tt.Image()
-	timeRow := ui.Rect{X: x - 30, Y: 820 - timeH + 2, W: 60, H: timeH - 4}
+	timeRow := ui.Rect{X: x - 30, Y: chartBottom(a) - timeH + 2, W: 60, H: timeH - 4}
 	if box := inkBox(img, timeRow); box[0] < 40 {
 		t.Fatalf("no time under the crosshair in the pane: ink %v", box)
 	}
@@ -277,7 +280,7 @@ func TestPaneInput(t *testing.T) {
 func TestTimeAxisUnderThePanes(t *testing.T) {
 	a := withIndicators("macd", "rsi")
 	tt := newTester(a, true)
-	if box := inkBox(tt.Image(), ui.Rect{X: chartLeft(a), Y: 820 - timeH + 2, W: a.plotW, H: timeH - 4}); float32(box[0]) < a.plotW/2 {
+	if box := inkBox(tt.Image(), ui.Rect{X: chartLeft(a), Y: chartBottom(a) - timeH + 2, W: a.plotW, H: timeH - 4}); float32(box[0]) < a.plotW/2 {
 		t.Fatalf("the time axis holds ink %v", box)
 	}
 }
@@ -369,7 +372,7 @@ func TestIndicatorShots(t *testing.T) {
 	}
 	a := withIndicators("ma", "ma", "boll", "macd", "rsi")
 	tt := newTester(a, true)
-	tt.Move(chartLeft(a)+500, 820-timeH-40)
+	tt.Move(chartLeft(a)+500, chartBottom(a)-timeH-40)
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "indicators-dark")

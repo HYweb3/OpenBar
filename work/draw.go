@@ -400,8 +400,10 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	showLine := st.LastPrice == "" || st.LastPrice == "line"
 	ly := min(max(mid(y(last.C)), plot.Y+10), plot.Y+plot.H-24)
 	now := time.Now().UnixMilli() + a.clock
-	closeAt := last.T + ivMs
-	running := showValue && st.Countdown && now >= last.T && now < closeAt && a.countsDown(ivMs)
+	iv, _ := intervalOf(a.interval)
+	closeAt := barClose(last.T, iv)
+	// No countdown in a replay: its newest bar closed long ago.
+	running := showValue && st.Countdown && now >= last.T && now < closeAt && a.countsDown(ivMs) && !a.replay.active
 	lh := float32(20)
 	if running {
 		lh = 34
@@ -433,6 +435,13 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 				fixed = append(fixed, fixedLabel{yy - 10, yy + 10, yy})
 			}
 		}
+	}
+	// The alerts watching, their labels on the axis too.
+	alerts := a.alertLevels(plot, func(v float64) float32 { return mid(y(v)) })
+	for _, v := range alerts {
+		yy := mid(y(v))
+		taken = append(taken, [2]float32{yy - 10, yy + 10})
+		fixed = append(fixed, fixedLabel{yy - 10, yy + 10, yy})
 	}
 	tags := a.overlayTags(func(v float64) float32 { return mid(y(v)) }, priceText, plot.Y, plot.Y+plot.H, fixed)
 	taken = append(taken, tagSpans(tags)...)
@@ -539,15 +548,21 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		for _, e := range extremes {
 			dash(p, plot.X, mid(y(e)), plot.X+plot.W, mid(y(e)), px, k.cross, "dotted")
 		}
+		for _, v := range alerts {
+			dash(p, plot.X, mid(y(v)), plot.X+plot.W, mid(y(v)), px, k.amber, "")
+		}
 		if st.HighLowMarks {
+			legend := a.legendBox // clear of it: TradingView's own lies on the legend
+			legend.X, legend.Y = legend.X+r.X, legend.Y+r.Y
 			for _, m := range []struct {
 				i     int
 				price float64
 			}{{hiI, a.bars[hiI].H}, {loI, a.bars[loI].L}} {
-				extremeMark(p, plot, mid(xAt(m.i)), snap(y(m.price)), span(priceText(m.price), size, k.text, 0), k.muted, px)
+				extremeMark(p, plot, mid(xAt(m.i)), snap(y(m.price)), span(priceText(m.price), size, k.text, 0), k.muted, px, legend)
 			}
 		}
-		a.drawDrawings(p, plot, dm, k)
+		a.drawDrawings(p, plot, dm, k, hx, hy, over)
+		a.drawMeasure(p, plot, dm, k)
 	})
 
 	drawTags(p, plot.X+plot.W, tags, size+0.5) // under the last price's label
@@ -555,6 +570,9 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		yy := mid(y(e))
 		p.Fill(ui.Rect{X: plot.X + plot.W, Y: yy - 10, W: axisW, H: 20}, k.label, 2)
 		label(p, axisX, yy, span(priceText(e), size+0.5, k.onLabel, 0), alignStart)
+	}
+	for _, v := range alerts {
+		alertTag(p, plot.X+plot.W, mid(y(v)), span(priceText(v), size+0.5, alertInk, 0), k)
 	}
 	if showValue {
 		p.Fill(ui.Rect{X: plot.X + plot.W, Y: ly - 10, W: axisW, H: lh}, lastCol, 2)
@@ -601,6 +619,8 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		label(p, bx+8, bottom+timeH/2, ts, alignStart)
 	}
 
+	a.drawPicking(p, plot, bottom, v, k, size, hx, hy, over)
+
 	// The crosshair on another chart of the layout: down this one at its
 	// time, and across at its price on the same market.
 	if i, ok := a.syncedBar(); ok && !over {
@@ -627,20 +647,42 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 
 // extremeMark labels the wick's tip at x, y in plot with sp, on the right
 // of it or, where the label would run off the plot, on the left, a short
-// arrow pointing back at the tip. Off the plot, as on a scale held by hand,
-// it is left out.
-func extremeMark(p *ui.Painter, plot ui.Rect, x, y float32, sp ui.Span, line ui.Color, px float32) {
+// arrow pointing back at the tip. A label that would lie on the legend,
+// avoid, goes to the other side or, there too, down below it. Off the plot,
+// as on a scale held by hand, it is left out.
+func extremeMark(p *ui.Painter, plot ui.Rect, x, y float32, sp ui.Span, line ui.Color, px float32, avoid ui.Rect) {
 	if y < plot.Y || y > plot.Y+plot.H {
 		return
 	}
 	const gap, lead, pad = 3, 14, 4 // from the tip to the arrow, the arrow, the arrow to the text
 	w, h := p.MeasureText(0, sp)
 	reach := gap + lead + pad + w
+	fits := func(dir float32) bool {
+		if dir > 0 {
+			return x+reach <= plot.X+plot.W-2
+		}
+		return x-reach >= plot.X+2
+	}
 	dir := float32(1)
-	if x+reach > plot.X+plot.W-2 && x-reach >= plot.X+2 {
+	if !fits(1) && fits(-1) {
 		dir = -1
 	}
 	ty := min(max(y, plot.Y+h/2+1), plot.Y+plot.H-h/2-1) // a tip by the edge keeps its text whole
+	box := func(dir, ty float32) ui.Rect {
+		x1 := x + dir*(gap+lead)
+		if dir > 0 {
+			return ui.Rect{X: min(x1+pad, plot.X+plot.W-2-w), Y: ty - h/2, W: w, H: h}
+		}
+		return ui.Rect{X: x1 - pad - w, Y: ty - h/2, W: w, H: h}
+	}
+	if meets(box(dir, ty), avoid) {
+		switch below := avoid.Y + avoid.H + h/2 + 2; {
+		case fits(-dir) && !meets(box(-dir, ty), avoid):
+			dir = -dir
+		case below <= plot.Y+plot.H-h/2-1:
+			ty = below
+		}
+	}
 	x0, x1 := x+dir*gap, x+dir*(gap+lead)
 	var head ui.Path
 	head.MoveTo(x0, y).LineTo(x0+dir*6, y-3.5).LineTo(x0+dir*6, y+3.5).Close()

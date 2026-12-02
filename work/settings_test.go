@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"os"
@@ -46,7 +47,7 @@ func TestLoadSettingsKeepsNewDefaults(t *testing.T) {
 	some := filepath.Join(dir, "some.json")
 	os.WriteFile(some, []byte(`{"Chart":{"Type":"line","Up":"#ff0000","TextSize":99,"Volume":false}}`), 0o644)
 	s := loadSettings(some)
-	if s.Chart.Type != "line" || s.Chart.Up.or(ui.Color{}) != ui.Hex("#ff0000") || s.Chart.Volume || !s.Chart.Body || s.Chart.TextSize != 11 {
+	if s.Chart.Type != "line" || s.Chart.Up.or(ui.Color{}) != ui.Hex("#ff0000") || s.Chart.Volume || !s.Chart.Body || s.Chart.TextSize != defaultStyle().TextSize {
 		t.Fatalf("partial file: %+v", s.Chart)
 	}
 }
@@ -116,7 +117,7 @@ func TestSettingsReset(t *testing.T) {
 func TestScaleButtonsShowNearTheAxis(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	corner := ui.Rect{X: 1320 - watchW - axisW + 3, Y: 820 - timeH + 4, W: axisW - 6, H: 20}
+	corner := ui.Rect{X: 1320 - watchW - axisW + 3, Y: chartBottom(a) - timeH + 4, W: axisW - 6, H: 20}
 	shows := func(x, y float32) bool {
 		tt.Move(x, y)
 		tt.Frame()
@@ -336,4 +337,52 @@ func TestAppDirMovesCandles(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(base, "Candle")); err != nil {
 		t.Fatal("with both, Candle's folder was touched")
 	}
+}
+
+// ⌘= and ⌘- zoom the whole window a step, ⌘0 back to its size, kept at
+// once; the settings' 界面缩放 zooms it while the dialog is open, 取消 puts
+// it back and 确认 keeps it.
+func TestZoom(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	tt := newTester(a, false)
+	zoomed := func(how string, want float64) {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		// Laid out in a window 1/z as wide, shown z times larger.
+		if a.uiZoom() != want || math.Abs(float64(a.winW)-1320/want) > 0.5 {
+			t.Fatalf("%s: zoom %v, laid out %v wide; want %v, %v", how, a.uiZoom(), a.winW, want, 1320/want)
+		}
+	}
+	saved := func(how string, want float64) {
+		t.Helper()
+		if z := cmp.Or(loadSettings(a.file).Chart.Zoom, 1); z != want {
+			t.Fatalf("%s: saved zoom %v, want %v", how, z, want)
+		}
+	}
+	for _, k := range []struct {
+		mods ui.Modifiers
+		key  ui.Key
+		want float64
+	}{{ui.Cmd, ui.KeyEqual, 1.1}, {ui.Cmd, ui.KeyEqual, 1.15}, {ui.Cmd, ui.KeyMinus, 1.1}, {ui.Cmd, ui.Key0, 1}} {
+		tt.Key(k.mods, k.key)
+		zoomed("a key", k.want)
+		saved("a key", k.want)
+	}
+
+	openSettings(t, tt, "版面")
+	click(t, tt, "100%")
+	click(t, tt, "125%")
+	zoomed("125% picked", 1.25)
+	click(t, tt, "取消")
+	zoomed("取消", 1)
+	saved("取消", 1)
+
+	openSettings(t, tt, "版面")
+	click(t, tt, "100%")
+	click(t, tt, "150%")
+	click(t, tt, "确认")
+	zoomed("确认", 1.5)
+	saved("确认", 1.5)
 }

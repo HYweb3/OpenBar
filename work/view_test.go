@@ -156,7 +156,7 @@ func TestPriceAxis(t *testing.T) {
 	a := testApp()
 	a.set.Chart.Buttons = "always"
 	tt := newTester(a, true)
-	top := float32(820) - timeH - a.plotH // where the chart starts in the window
+	top := chartTop(a)
 	ax, y := chartLeft(a)+a.plotW+30, float32(300)
 	if a.scale.manual {
 		t.Fatal("the prices start out by hand")

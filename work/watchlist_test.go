@@ -1,6 +1,8 @@
 package main
 
 import (
+	"math"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -142,5 +144,150 @@ func TestWatchlistOnScreen(t *testing.T) {
 	a.pick("CME:ES")
 	if len(a.set.Folded) != 0 || a.set.Watch[0] != "CME:ES" {
 		t.Fatalf("picked ES: folded %v, watch %v", a.set.Folded, a.set.Watch)
+	}
+}
+
+// The watchlist's left edge drags it wider or narrower, kept in the
+// settings; narrower than amountMinW, the move in price goes, the percent
+// stays. Its rows keep no room for the remove button, which shows over the
+// numbers on hover.
+func TestWatchColumn(t *testing.T) {
+	a := mixedApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	tt := newTester(a, false)
+	edge, ok := tt.Find("拖动调整自选列表的宽度")
+	if !ok || math.Abs(float64(edge.X-(1320-watchW))) > 1 {
+		t.Fatalf("the column's edge at %+v, want at %v", edge, 1320-watchW)
+	}
+	drag := func(dx float32) {
+		t.Helper()
+		x, y := edge.X+edge.W/2, edge.Y+edge.H/2
+		tt.Press(x, y)
+		for i := 1; i <= 4; i++ {
+			tt.Move(x+dx*float32(i)/4, y)
+			tt.Frame()
+		}
+		tt.Release(x+dx, y)
+		tt.Frame()
+		tt.Frame()
+		edge, _ = tt.Find("拖动调整自选列表的宽度")
+	}
+	drag(-60)
+	if a.set.Chart.WatchW != watchW+60 || loadSettings(a.file).Chart.WatchW != watchW+60 || math.Abs(float64(edge.X-(1320-watchW-60))) > 1 {
+		t.Fatalf("dragged 60 left: %v wide, saved %v, edge at %v", a.set.Chart.WatchW, loadSettings(a.file).Chart.WatchW, edge.X)
+	}
+	if _, ok := tt.Find("按涨跌排序"); !ok {
+		t.Fatal("no column of moves in price, wide")
+	}
+	drag(400) // as narrow as it goes
+	if a.set.Chart.WatchW != watchMinW {
+		t.Fatalf("dragged far right: %v wide, want %v", a.set.Chart.WatchW, watchMinW)
+	}
+	if _, ok := tt.Find("按涨跌排序"); ok {
+		t.Fatal("the moves in price still show, narrow")
+	}
+	if _, ok := tt.Find("按涨跌%排序"); !ok {
+		t.Fatal("no column of moves in percent, narrow")
+	}
+	// A narrow window keeps the charts chartMinW wide.
+	a.set.Chart.WatchW = watchMaxW
+	tt.SetSize(900, 820)
+	tt.Frame()
+	tt.Frame()
+	if w := a.watchWidth(); w != 900-chartMinW {
+		t.Fatalf("in a window 900 wide the column is %v, want %v", w, 900-chartMinW)
+	}
+
+	tt.SetSize(1320, 820)
+	a.set.Chart.WatchW = watchW
+	tt.Move(400, 400) // off the rows, on the chart
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("移出自选"); ok {
+		t.Fatal("a remove button with no row hovered")
+	}
+	row, _ := tt.Find("ETH/USDT")
+	tt.Move(row.X+20, row.Y+row.H/2)
+	tt.Frame()
+	tt.Frame()
+	x, ok := tt.Find("移出自选")
+	if !ok || x.X < row.X+row.W-60 {
+		t.Fatalf("the remove button at %+v, want at the right of %+v", x, row)
+	}
+	tt.ClickAt(x.X+x.W/2, x.Y+x.H/2)
+	tt.Frame()
+	tt.Frame()
+	if slices.Contains(a.set.Watch, "ETHUSDT") || a.symbol == "ETHUSDT" {
+		t.Fatalf("ETH still watched %v, or opened: %s", a.set.Watch, a.symbol)
+	}
+}
+
+// A click on a column's name sorts each section by it, high to low, then
+// low to high, then back as dragged; sorted, the rows do not drag.
+func TestWatchSorts(t *testing.T) {
+	a := mixedApp()
+	a.quotes["CME:NQ"] = market.Ticker{Symbol: "CME:NQ", Open: 100, Last: 200}
+	tt := newTester(a, false)
+	futures := func() []string {
+		var out []string
+		for _, r := range a.watchRows() {
+			if r.sec.key == "futures" && r.sym != "" {
+				out = append(out, r.sym)
+			}
+		}
+		return out
+	}
+	for _, want := range [][]string{{"CME:NQ", "CME:MNQ"}, {"CME:MNQ", "CME:NQ"}, {"CME:NQ", "CME:MNQ"}} {
+		click(t, tt, "按最新价排序")
+		if got := futures(); !slices.Equal(got, want) {
+			t.Fatalf("sorted %+v: %v, want %v", a.watchSort, got, want)
+		}
+		if sorted := a.watchSort.col != ""; sorted != (a.watchList.Reorder == nil) {
+			t.Fatalf("sorted %v, rows drag %v", sorted, a.watchList.Reorder != nil)
+		}
+	}
+	if a.watchSort.col != "" {
+		t.Fatalf("three clicks leave it sorted %+v", a.watchSort)
+	}
+}
+
+// Under the watchlist, the chart's market: what it is and where it trades,
+// its price, how it comes; its button folds it to a line and opens it, its
+// top edge drags it higher. Futures read late, with TradingView's D and
+// the badge of the index they follow.
+func TestWatchDetail(t *testing.T) {
+	a := mixedApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	tt := newTester(a, false)
+	shot(t, tt, "watch-detail")
+	if !tt.HasText(a.describe(a.symbol)) || !tt.HasText("24 小时成交额") {
+		t.Fatalf("no %q or turnover in the detail", a.describe(a.symbol))
+	}
+	if _, ok := tt.Find("D"); !ok {
+		t.Fatal("no D on the late futures")
+	}
+	if _, ok := tt.Find("100"); !ok {
+		t.Fatal("no Nasdaq 100 badge on NQ")
+	}
+	grip, _ := tt.Find("拖动调整商品详情的高度")
+	gy := grip.Y + grip.H/2
+	tt.Press(grip.X+40, gy)
+	tt.Move(grip.X+40, gy-20)
+	tt.Frame()
+	tt.Move(grip.X+40, gy-40)
+	tt.Frame()
+	tt.Release(grip.X+40, gy-40)
+	tt.Frame()
+	tt.Frame()
+	if a.set.Chart.WatchDetailH != 176+40 || loadSettings(a.file).Chart.WatchDetailH != 176+40 {
+		t.Fatalf("dragged 40 up: %v high, saved %v", a.set.Chart.WatchDetailH, loadSettings(a.file).Chart.WatchDetailH)
+	}
+	click(t, tt, "收起商品详情")
+	if a.set.Chart.WatchDetail || loadSettings(a.file).Chart.WatchDetail || tt.HasText(a.describe(a.symbol)) {
+		t.Fatal("not folded")
+	}
+	click(t, tt, "展开商品详情")
+	if !a.set.Chart.WatchDetail || !tt.HasText(a.describe(a.symbol)) {
+		t.Fatal("not opened again")
 	}
 }

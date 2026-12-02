@@ -38,6 +38,20 @@ func main() {
 	})
 	a.upd = myGoUpdates()
 	a.icons.dir = iconDir()
+	a.notifyDesktop = func(title, body string) {
+		mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body}).Show()
+	}
+	a.copyImage = mygo.Clipboard.WriteImage
+	a.saveImage = func(name string, png []byte) (string, error) {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent: win, Title: lang.T("保存图表图片"), DefaultPath: name,
+			Filters: []mygo.FileFilter{{Name: "PNG", Extensions: []string{"png"}}},
+		})
+		if err != nil || path == "" {
+			return "", err
+		}
+		return path, os.WriteFile(path, png, 0o644)
+	}
 	// English for those who read no Chinese; Traditional Chinese readers
 	// get OpenBar's Simplified, and MyGo's own controls in Traditional.
 	mygo.App.SetLanguages("en", "zh-Hans", "zh-Hant")

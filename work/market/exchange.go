@@ -1,9 +1,11 @@
 package market
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -73,22 +75,107 @@ func (ex Exchange) Feed(c *http.Client, id string) Crypto {
 }
 
 // barLength is one of OpenBar's bar lengths ("1h"), as the exchanges whose
-// names for them are not Binance's write it.
+// names for them are not Binance's write it. MEXC has no 3 minutes, 2 hours
+// or 12 hours: those are made of mexcN of its mexcOf bars, from midnight UTC
+// as Binance's are.
 type barLength struct {
 	ms       int64
 	bybit    string // "60"
 	mexc     string // MEXC's spot REST API: "60m"
 	mexcFull string // its spot streams and its perpetuals: "Min60"
+	mexcOf   string // what MEXC's are made of where it has none: "1h"
+	mexcN    int
 }
 
 var barLengths = map[string]barLength{
-	"1m":  {60_000, "1", "1m", "Min1"},
-	"5m":  {300_000, "5", "5m", "Min5"},
-	"15m": {900_000, "15", "15m", "Min15"},
-	"1h":  {3_600_000, "60", "60m", "Min60"},
-	"4h":  {14_400_000, "240", "4h", "Hour4"},
-	"1d":  {86_400_000, "D", "1d", "Day1"},
-	"1w":  {604_800_000, "W", "1W", "Week1"},
+	"1m":  {ms: 60_000, bybit: "1", mexc: "1m", mexcFull: "Min1"},
+	"3m":  {ms: 180_000, bybit: "3", mexcOf: "1m", mexcN: 3},
+	"5m":  {ms: 300_000, bybit: "5", mexc: "5m", mexcFull: "Min5"},
+	"15m": {ms: 900_000, bybit: "15", mexc: "15m", mexcFull: "Min15"},
+	"30m": {ms: 1_800_000, bybit: "30", mexc: "30m", mexcFull: "Min30"},
+	"1h":  {ms: 3_600_000, bybit: "60", mexc: "60m", mexcFull: "Min60"},
+	"2h":  {ms: 7_200_000, bybit: "120", mexcOf: "1h", mexcN: 2},
+	"4h":  {ms: 14_400_000, bybit: "240", mexc: "4h", mexcFull: "Hour4"},
+	"12h": {ms: 43_200_000, bybit: "720", mexcOf: "4h", mexcN: 3},
+	"1d":  {ms: 86_400_000, bybit: "D", mexc: "1d", mexcFull: "Day1"},
+	"1w":  {ms: 604_800_000, bybit: "W", mexc: "1W", mexcFull: "Week1"},
+	// The shortest month: MEXC reads a page's window from its start, so one
+	// holding more than a page of bars would leave the newest out.
+	"1M": {ms: 28 * 86_400_000, bybit: "M", mexc: "1M", mexcFull: "Month1"},
+}
+
+// groupUTC merges bars into bars of size ms from midnight UTC, leaving out
+// a first group whose first bars are missing.
+func groupUTC(bars []Bar, size int64) []Bar {
+	var out []Bar
+	partial := int64(-1)
+	for i, b := range bars {
+		key := b.T / size * size
+		if i == 0 && key < b.T {
+			partial = key
+		}
+		if key == partial {
+			continue
+		}
+		if k := len(out) - 1; k >= 0 && out[k].T == key {
+			out[k] = joinBar(out[k], b)
+			continue
+		}
+		b.T = key
+		out = append(out, b)
+	}
+	return out
+}
+
+func joinBar(o, b Bar) Bar {
+	o.H, o.L, o.C, o.V = max(o.H, b.H), min(o.L, b.L), b.C, o.V+b.V
+	return o
+}
+
+// grouper follows the newest group of size ms as its bars stream in, for
+// a stream of MEXC's shorter bars: seeded with the group's bars so far, it
+// turns each bar into the group holding it.
+type grouper struct {
+	size  int64
+	parts []Bar // the newest group's, by open
+}
+
+func (g *grouper) add(b Bar) Bar {
+	key := b.T / g.size * g.size
+	g.parts = slices.DeleteFunc(g.parts, func(p Bar) bool { return p.T/g.size*g.size != key || p.T == b.T })
+	g.parts = append(g.parts, b)
+	slices.SortFunc(g.parts, func(x, y Bar) int { return cmp.Compare(x.T, y.T) })
+	out := g.parts[0]
+	for _, p := range g.parts[1:] {
+		out = joinBar(out, p)
+	}
+	out.T = key
+	return out
+}
+
+// klinesGrouped are f's Klines of iv made of its shorter bars: want of
+// those, grouped, the newest limit kept.
+func klinesGrouped(ctx context.Context, f Feed, symbol string, iv barLength, end int64, limit, want int) ([]Bar, error) {
+	src, err := f.Klines(ctx, symbol, iv.mexcOf, end, want)
+	if err != nil {
+		return nil, err
+	}
+	bars := groupUTC(src, iv.ms)
+	return bars[max(len(bars)-limit, 0):], nil
+}
+
+// streamGrouped follows f's bars of iv made of its shorter ones: the newest
+// group's bars so far first, then each update of them.
+func streamGrouped(ctx context.Context, f Feed, symbol string, iv barLength, fn func(bar Bar, closed bool, at int64)) error {
+	seed, err := f.Klines(ctx, symbol, iv.mexcOf, 0, iv.mexcN)
+	if err != nil {
+		return err
+	}
+	g := grouper{size: iv.ms}
+	for _, b := range seed {
+		g.add(b)
+	}
+	return f.Stream(ctx, symbol, iv.mexcOf, func(b Bar, _ bool, at int64) { fn(g.add(b), false, at) })
 }
 
 func barLengthOf(interval string) (barLength, error) {
