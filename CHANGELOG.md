@@ -6,6 +6,9 @@
 
 - 自定义 Pine 指标支持 `linefill`，导入绘制通道的脚本时能画出两条线之间的填充（#8）
 - 手动画线时，按住 macOS 的 ⌘ 或 Windows 的 Ctrl 可临时切换磁吸，放开后恢复（#8）
+- 自定义 Pine 指标支持自定义类型（`type`）和方法（`method`）：`pivot.new(…)` 建对象，`p.price` 读字段、`p.price := x` 改字段，字段可以是数组、线框、别的自定义类型，`array<pivot>` 放对象，`p.touch(x)` 调方法。用了 `type` 的指标不再一导入就报错（#8）
+- 自定义 Pine 指标：一行可以用逗号写几条语句（`a = 0, b = 0`）；数组多了 `slice`
+- 修：Pine 指标在 `if` 里写 `bar_index[n]`、`time[n]` 取到的是 na，枢轴点一类的脚本因此画不出东西
 
 ## 0.12.0
 

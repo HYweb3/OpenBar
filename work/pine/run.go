@@ -32,10 +32,11 @@ type Script struct {
 	carry    []bool // by buffer: a var's, which a bar starts with as the last one ended
 	nstr     int
 	arrays   bool  // it makes arrays
-	arrSlots []int // the var buffers that hold arrays: what they hold lives on to the next bar
-	objects  bool  // it makes labels, lines, boxes or points
+	arrSlots []int // the var buffers that hold arrays: what they reach lives on to the next bar
+	objects  bool  // it makes labels, lines, boxes, points or objects of its own types
 	points   bool  // points
-	ptSlots  []int // the var buffers that hold points
+	udts     bool  // objects of its own types
+	objSlots []int // the var buffers that hold points or objects of its own types
 }
 
 // Input is a setting the script asks for. Its value is a number: a bool's
@@ -299,11 +300,8 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 			m.saved, m.savedOb, m.savedAt = m.arrs.clone(), m.obj.clone(), i
 		}
 		runBlock(m, s.run)
-		if s.arrays {
-			m.arrs.sweep(m, s.arrSlots)
-		}
-		if s.points {
-			m.sweepPoints(s.ptSlots)
+		if s.arrays || s.points || s.udts {
+			m.sweep()
 		}
 	}
 	return m

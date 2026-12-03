@@ -25,8 +25,8 @@ const readme = `<!-- ` + readmeVersion + ` -->
 
 - 声明：indicator(title, shorttitle, overlay, format, precision)。study() 也认。
 - 输入（会出现在指标设置里，用户能改）：input.int、input.float（minval、maxval、step、options）、input.bool、input.source、input.string（带 options 是下拉框）、input.color，以及 input()。
-- 语法：变量、var / varip、:= 和 += -= *= /=、if / else if / else、for i = a to b by s、while、break / continue、switch（有值和无值两种）、if 和 switch 当表达式用、三元 ?:、历史引用 x[n]、自定义函数（单行和多行，可以返回 [a, b]）、[a, b] = f() 解构、类型写法（float x = na）。
-- 数组：var array<float> a = array.new<float>()（也认 float[] a、array.new_float、array.from），a.push(x) 这样的方法写法，for x in a 和 for [i, x] in a；函数有 new_* from size get set push pop shift unshift insert remove clear first last indexof lastindexof includes min max sum avg median stdev variance range sort reverse fill copy concat，下标可以是负数（从尾数）。元素可以是数、颜色、真假，不能是文字。
+- 语法：变量、var / varip、:= 和 += -= *= /=、if / else if / else、for i = a to b by s、while、break / continue、switch（有值和无值两种）、if 和 switch 当表达式用、三元 ?:、历史引用 x[n]、自定义函数（单行和多行，可以返回 [a, b]）、[a, b] = f() 解构、类型写法（float x = na）、一行写几条（a = 0, b = 0）。
+- 数组：var array<float> a = array.new<float>()（也认 float[] a、array.new_float、array.from），a.push(x) 这样的方法写法，for x in a 和 for [i, x] in a；函数有 new_* from size get set push pop shift unshift insert remove clear first last indexof lastindexof includes min max sum avg median stdev variance range sort reverse fill copy concat slice，下标可以是负数（从尾数）。slice 给的是一份拷贝，改它不影响原数组。元素可以是数、颜色、真假、画的对象、chart.point 和自定义类型的对象，不能是文字。
 - 数据：open high low close volume hl2 hlc3 ohlc4 hlcc4 time time_close bar_index last_bar_index，barstate.*、syminfo.mintick / ticker、timeframe.period / isintraday / isdaily…、timeframe.change("D")、time("D")、year month dayofmonth dayofweek hour minute（按交易所时区：加密货币是 UTC，美股纽约，期货芝加哥，外汇伦敦）。
 - ta：sma ema rma wma vwma hma alma swma linreg stdev variance dev median percentrank highest lowest highestbars lowestbars range change mom roc rsi cci stoch mfi cmo tsi wpr tr atr bb bbw kc kcw macd dmi sar supertrend vwap obv accdist cum max min cross crossover crossunder rising falling barssince valuewhen pivothigh pivotlow correlation nvi pvi。
 - math：abs max min avg sum sqrt pow exp log log10 round floor ceil sign sin cos tan asin acos atan todegrees toradians round_to_mintick pi e。
@@ -38,11 +38,13 @@ const readme = `<!-- ` + readmeVersion + ` -->
 - box：box.new(left, top, right, bottom, border_color, border_width, border_style, extend, xloc, bgcolor, text, text_size, text_color, text_halign, text_valign)、delete、copy、get_left / right / top / bottom / text、set_*（left right top bottom lefttop rightbottom xloc extend border_color border_width border_style bgcolor text text_color text_size text_halign text_valign）；text.align_*；max_boxes_count。
 - chart.point：chart.point.new / now / from_index / from_time / copy，p.index、p.time、p.price；label.new、line.new、box.new 都能用点来定位。
 - label.all、line.all、box.all，和 array<line> 这类放对象的数组（for l in lines、l.delete() 都行）。
+- 自定义类型：type pivot 下面每行一个字段（float price、int bar = bar_index、line ln、array<float> xs，也可以是别的自定义类型），pivot.new(…) 按顺序或字段名给值，没给的用默认值（每次 new 时现算），bool 默认 false；p.price 读，p.price := x、+= 改，p.ln.delete()、pivots.get(0).price 这样连着写也行；pivot.copy(p) 或 p.copy() 复制。var 拿着的对象一直留着，它字段里、数组里的对象和数组也留着。
+- 方法：method touch(pivot this, float x) => …，用 p.touch(x) 调用；第一个参数可以是自定义类型、array<…>、line 这些，同名方法按第一个参数的类型选。
 
 ## 不支持什么
 
 - request.security 这类拿别的品种、别的周期的数据：会报错。
-- strategy（策略回测）、library、import、type、method、matrix / map、文字的数组（array<string>）：会报错。
+- strategy（策略回测）、library、import、enum、matrix / map、文字的数组（array<string>，所以 str.split 也不行）：会报错。
 - table、polyline：不报错，但会跳过不画（warnings 里会写）。
 - plotcandle、plotbar、barcolor、alertcondition：跳过。
 

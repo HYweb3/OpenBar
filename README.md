@@ -214,8 +214,8 @@ The remaining 21 built-in indicators are written in Pine Script (`work/indicator
 
 Place `.pine` files in `%APPDATA%\OpenBar\indicators` (Windows) or `~/Library/Application Support/OpenBar/indicators` (macOS). OpenBar watches the directory every 1.5s, writes parse/runtime diagnostics into `_status.json`, and ships an agent-friendly `README.md` inside the folder.
 
-- **Supported**: `indicator`/`study`, `input.*`, `var`, `:=`, `if`/`for`/`while`/`switch`, user functions, `x[n]`, `ta.*`, `math.*`, `color.*`, `plot`, `hline`, `fill`, `bgcolor`, `plotshape`, `plotchar`, `plotarrow`, `array.*`, `label`, `line`, `box` (`new`, `delete`, `copy`, `get_*`, `set_*`, styles, extend, arrows, `max_*_count`), `linefill`, and `chart.point`.
-- **Not yet supported**: `request.security`, strategy backtesting, `map`/`matrix`, string arrays, user-defined types; `table` and `polyline` are skipped with a notice.
+- **Supported**: `indicator`/`study`, `input.*`, `var`, `:=`, `if`/`for`/`while`/`switch`, user functions, user-defined types (`type`) and methods (`method`), `x[n]`, `ta.*`, `math.*`, `color.*`, `plot`, `hline`, `fill`, `bgcolor`, `plotshape`, `plotchar`, `plotarrow`, `array.*`, `label`, `line`, `box` (`new`, `delete`, `copy`, `get_*`, `set_*`, styles, extend, arrows, `max_*_count`), `linefill`, and `chart.point`.
+- **Not yet supported**: `request.security`, strategy backtesting, `map`/`matrix`, string arrays, `enum`; `table` and `polyline` are skipped with a notice.
 
 ---
 

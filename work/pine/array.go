@@ -1,6 +1,7 @@
 package pine
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -10,36 +11,20 @@ import (
 
 // arrays are a machine's arrays by id. A variable holding an array holds
 // its id; ids are never used again, so an id kept from a bar whose arrays
-// are gone finds nothing.
+// are gone finds nothing. An array lives while a var reaches it (see
+// sweep).
 type arrays struct {
 	byID map[int][]float64
+	refs map[int]bool // those of chart.points or objects of the script's own types, which live while they do
 	next int
 }
 
 func (a arrays) clone() arrays {
-	out := arrays{byID: make(map[int][]float64, len(a.byID)), next: a.next}
+	out := arrays{byID: make(map[int][]float64, len(a.byID)), refs: maps.Clone(a.refs), next: a.next}
 	for id, v := range a.byID {
 		out.byID[id] = slices.Clone(v)
 	}
 	return out
-}
-
-// sweep drops, as a bar ends, the arrays no var holds.
-func (a arrays) sweep(m *Machine, slots []int) {
-	if len(a.byID) == 0 {
-		return
-	}
-	keep := make(map[int]bool, len(slots))
-	for _, s := range slots {
-		if v := m.buf[s][m.i]; !math.IsNaN(v) {
-			keep[int(v)] = true
-		}
-	}
-	for id := range a.byID {
-		if !keep[id] {
-			delete(a.byID, id)
-		}
-	}
 }
 
 // maxArray is Pine's limit on an array's size.
@@ -49,12 +34,18 @@ func (m *Machine) runErr(format string, args ...any) {
 	panic(&RunError{Bar: m.i, Msg: lang.F(format, args...)})
 }
 
-func (m *Machine) newArray(v []float64) float64 {
+func (m *Machine) newArray(v []float64, refs bool) float64 {
 	if len(v) > maxArray {
 		m.runErr("数组最多 %d 个元素", maxArray)
 	}
 	m.arrs.next++
 	m.arrs.byID[m.arrs.next] = v
+	if refs {
+		if m.arrs.refs == nil {
+			m.arrs.refs = map[int]bool{}
+		}
+		m.arrs.refs[m.arrs.next] = true
+	}
 	return float64(m.arrs.next)
 }
 
@@ -83,7 +74,8 @@ func (m *Machine) index(i float64, n int, upto int) int {
 type arrOp struct {
 	params []string
 	gives  vkind // kFloat a value, kVoid nothing
-	newArr bool  // the value is an array's id
+	newArr bool  // the value is an array's id, of what the array holds
+	elem   bool  // the value is one of its elements
 	run    func(m *Machine, id float64, a []float64, v []float64) float64
 }
 
@@ -135,7 +127,7 @@ func eqNa(a, b float64) bool { return a == b || math.IsNaN(a) && math.IsNaN(b) }
 
 var arrOps = map[string]arrOp{
 	"size": {gives: kFloat, run: func(_ *Machine, _ float64, a, _ []float64) float64 { return float64(len(a)) }},
-	"get": {params: []string{"index"}, gives: kFloat, run: func(m *Machine, _ float64, a, v []float64) float64 {
+	"get": {params: []string{"index"}, gives: kFloat, elem: true, run: func(m *Machine, _ float64, a, v []float64) float64 {
 		return a[m.index(v[0], len(a), len(a))]
 	}},
 	"set": {params: []string{"index", "value"}, gives: kVoid, run: func(m *Machine, _ float64, a, v []float64) float64 {
@@ -154,17 +146,17 @@ var arrOps = map[string]arrOp{
 		store(m, id, slices.Insert(a, m.index(v[0], len(a), len(a)+1), v[1]))
 		return nan
 	}},
-	"pop": {gives: kFloat, run: func(m *Machine, id float64, a, _ []float64) float64 {
+	"pop": {gives: kFloat, elem: true, run: func(m *Machine, id float64, a, _ []float64) float64 {
 		k := m.index(-1, len(a), len(a))
 		store(m, id, a[:k])
 		return a[k]
 	}},
-	"shift": {gives: kFloat, run: func(m *Machine, id float64, a, _ []float64) float64 {
+	"shift": {gives: kFloat, elem: true, run: func(m *Machine, id float64, a, _ []float64) float64 {
 		x := a[m.index(0, len(a), len(a))]
 		store(m, id, slices.Delete(a, 0, 1))
 		return x
 	}},
-	"remove": {params: []string{"index"}, gives: kFloat, run: func(m *Machine, id float64, a, v []float64) float64 {
+	"remove": {params: []string{"index"}, gives: kFloat, elem: true, run: func(m *Machine, id float64, a, v []float64) float64 {
 		k := m.index(v[0], len(a), len(a))
 		x := a[k]
 		store(m, id, slices.Delete(a, k, k+1))
@@ -174,8 +166,8 @@ var arrOps = map[string]arrOp{
 		store(m, id, a[:0])
 		return nan
 	}},
-	"first": {gives: kFloat, run: func(m *Machine, _ float64, a, _ []float64) float64 { return a[m.index(0, len(a), len(a))] }},
-	"last":  {gives: kFloat, run: func(m *Machine, _ float64, a, _ []float64) float64 { return a[m.index(-1, len(a), len(a))] }},
+	"first": {gives: kFloat, elem: true, run: func(m *Machine, _ float64, a, _ []float64) float64 { return a[m.index(0, len(a), len(a))] }},
+	"last":  {gives: kFloat, elem: true, run: func(m *Machine, _ float64, a, _ []float64) float64 { return a[m.index(-1, len(a), len(a))] }},
 	"indexof": {params: []string{"value"}, gives: kFloat, run: func(_ *Machine, _ float64, a, v []float64) float64 {
 		return float64(slices.IndexFunc(a, func(x float64) bool { return eqNa(x, v[0]) }))
 	}},
@@ -274,8 +266,17 @@ var arrOps = map[string]arrOp{
 		}
 		return nan
 	}},
-	"copy": {gives: kFloat, newArr: true, run: func(m *Machine, _ float64, a, _ []float64) float64 {
-		return m.newArray(slices.Clone(a))
+	"copy": {gives: kFloat, newArr: true, run: func(m *Machine, id float64, a, _ []float64) float64 {
+		return m.newArray(slices.Clone(a), m.arrs.refs[int(id)])
+	}},
+	// slice is a copy of the part: changing it leaves the array as it was,
+	// where Pine's is the part itself.
+	"slice": {params: []string{"index_from", "index_to"}, gives: kFloat, newArr: true, run: func(m *Machine, id float64, a, v []float64) float64 {
+		from, to := m.index(v[0], len(a), len(a)+1), m.index(v[1], len(a), len(a)+1)
+		if to < from {
+			m.runErr("数组下标 %v 超出范围（数组有 %d 个元素）", v[1], len(a))
+		}
+		return m.newArray(slices.Clone(a[from:to]), m.arrs.refs[int(id)])
 	}},
 	"concat": {params: []string{"id2"}, gives: kFloat, newArr: true, run: func(m *Machine, id float64, a, v []float64) float64 {
 		store(m, id, append(a, m.array(v[0])...))
@@ -310,7 +311,7 @@ func cmpF(x, y float64) int {
 // The element types an array.new_… can hold: every one but string is kept
 // as numbers, drawings as na since OpenBar draws none.
 var arrayElems = map[string]float64{"float": nan, "int": nan, "bool": 0, "color": nan,
-	"line": nan, "label": nan, "box": nan, "linefill": nan, "table": nan, "polyline": nan}
+	"line": nan, "label": nan, "box": nan, "linefill": nan, "table": nan, "polyline": nan, objPoint: nan}
 
 func init() {
 	builtinVars["order.ascending"] = func(*compiler) cx { return konstX(1) }
@@ -327,6 +328,9 @@ func (c *compiler) arrayCall(name string, recv *cx, x *callX, sc *scope) (cx, er
 		}
 		params := []string{"size", "initial_value"}
 		def, known := arrayElems[elem]
+		if c.types[elem] != nil {
+			def, known = nan, true
+		}
 		if name == "from" {
 			params, def, known = []string{"value…"}, nan, true
 		}
@@ -340,13 +344,17 @@ func (c *compiler) arrayCall(name string, recv *cx, x *callX, sc *scope) (cx, er
 		if err != nil {
 			return cx{}, err
 		}
+		if name == "from" && len(a) > 0 {
+			elem = a[0].obj
+		}
+		refs := elem == objPoint || c.types[elem] != nil
 		out := numX(func(m *Machine) float64 {
 			if name == "from" {
 				v := make([]float64, len(a))
 				for i, e := range a {
 					v[i] = e.f(m)
 				}
-				return m.newArray(v)
+				return m.newArray(v, refs)
 			}
 			n, init := 0.0, def
 			if given(a[0]) {
@@ -362,9 +370,9 @@ func (c *compiler) arrayCall(name string, recv *cx, x *callX, sc *scope) (cx, er
 			for i := range v {
 				v[i] = init
 			}
-			return m.newArray(v)
+			return m.newArray(v, refs)
 		})
-		out.arr = true
+		out.ref = ref{arr: true, elem: elem}
 		return out, nil
 	}
 	op, ok := arrOps[name]
@@ -406,7 +414,11 @@ func (c *compiler) arrayCall(name string, recv *cx, x *callX, sc *scope) (cx, er
 		return cx{k: kVoid, f: run}, nil
 	}
 	out := numX(run)
-	out.arr = op.newArr
+	if op.newArr {
+		out.ref = id.ref
+	} else if op.elem {
+		out.ref = id.elemRef()
+	}
 	return out, nil
 }
 
@@ -443,7 +455,7 @@ func (c *compiler) forIn(st *forInS, sc *scope) (func(*Machine), error) {
 		inner.vars[st.idx] = &variable{k: kFloat, slot: idx, tok: st.t}
 	}
 	val := c.newBuf(false)
-	inner.vars[st.v] = &variable{k: kFloat, slot: val, tok: st.t}
+	inner.vars[st.v] = &variable{k: kFloat, slot: val, ref: arr.elemRef(), tok: st.t}
 	c.local++
 	c.loops++
 	body, err := c.block(st.body, inner)

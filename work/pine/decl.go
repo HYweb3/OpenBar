@@ -498,11 +498,26 @@ func init() {
 		"input.string": "string", "input.color": "color", "input.resolution": "string", "input.session": "string"} {
 		builtinVars[k] = func(*compiler) cx { return strX(v) }
 	}
+	// bar_index and the times have their history of their own: bar_index[5]
+	// in an if is the bar's, though the if did not run on it.
+	for name, of := range map[string]func(m *Machine, i int) float64{
+		"bar_index":  func(_ *Machine, i int) float64 { return float64(i) },
+		"time":       func(m *Machine, i int) float64 { return float64(m.bars[i].T) },
+		"time_close": func(m *Machine, i int) float64 { return float64(m.bars[i].T + m.env.IntervalMs) },
+	} {
+		builtinVars[name] = func(*compiler) cx {
+			v := numX(func(m *Machine) float64 { return of(m, m.i) })
+			v.hist = func(m *Machine, k int) float64 {
+				if k > m.i {
+					return nan
+				}
+				return of(m, m.i-k)
+			}
+			return v
+		}
+	}
 	series := map[string]func(m *Machine) float64{
-		"bar_index":        func(m *Machine) float64 { return float64(m.i) },
 		"last_bar_index":   func(m *Machine) float64 { return float64(m.n - 1) },
-		"time":             func(m *Machine) float64 { return float64(m.bars[m.i].T) },
-		"time_close":       func(m *Machine) float64 { return float64(m.bars[m.i].T + m.env.IntervalMs) },
 		"last_bar_time":    func(m *Machine) float64 { return float64(m.bars[m.n-1].T) },
 		"timenow":          func(m *Machine) float64 { return float64(time.Now().UnixMilli()) },
 		"syminfo.mintick":  func(m *Machine) float64 { return m.tick() },

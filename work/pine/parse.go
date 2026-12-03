@@ -58,6 +58,11 @@ type (
 		subject expr // nil when each case is a condition
 		cases   []switchCase
 	}
+	fieldX struct { // x.name, a field of what x gives; name runs on, as b.c, for a field's field
+		t    token
+		x    expr
+		name string
+	}
 )
 
 type argX struct {
@@ -85,6 +90,7 @@ func (x *ternaryX) at() token { return x.t }
 func (x *tupleX) at() token   { return x.t }
 func (x *ifX) at() token      { return x.t }
 func (x *switchX) at() token  { return x.t }
+func (x *fieldX) at() token   { return x.t }
 
 type stmt interface{}
 
@@ -130,20 +136,41 @@ type (
 	funcS     struct {
 		t      token
 		name   string
+		method bool // called on its first parameter, as x.name(…)
 		params []paramX
 		body   []stmt
+	}
+	typeS struct { // type name and its fields
+		t      token
+		name   string
+		fields []typeField
 	}
 )
 
 type paramX struct {
 	t   token
+	typ string // as written, "" when not
 	def expr
 }
 
-// typeWords are what can stand before a variable's name in its declaration.
-var typeWords = map[string]bool{"int": true, "float": true, "bool": true, "color": true, "string": true,
-	"series": true, "simple": true, "const": true, "input": true,
-	"line": true, "label": true, "box": true, "table": true, "linefill": true, "polyline": true, "chart.point": true}
+// typeField is a field of a type: its name, its type and its default.
+type typeField struct {
+	t   token
+	typ string
+	def expr // nil for na
+}
+
+// keywords are the words that are not names.
+var keywords = map[string]bool{"and": true, "or": true, "not": true, "if": true, "else": true, "for": true, "to": true,
+	"by": true, "in": true, "while": true, "switch": true, "var": true, "varip": true}
+
+// isTypeWord reports whether the parser is at a word of a type before a
+// name, as series, float or a type of the script's own: a name followed
+// by a name.
+func (p *parser) isTypeWord() bool {
+	t, n := p.peek(), p.peekAt(1)
+	return p.ti+1 < len(p.toks) && t.kind == tkIdent && n.kind == tkIdent && !keywords[t.text] && !keywords[n.text]
+}
 
 type parser struct {
 	lines []line
@@ -151,6 +178,7 @@ type parser struct {
 	toks  []token
 	ti    int
 	end   token // the end of the line being parsed, for errors
+	more  bool  // the line goes on, past a comma, with another statement: a = 0, b = 0
 }
 
 func parse(src string) ([]stmt, error) {
@@ -175,14 +203,18 @@ func parse(src string) ([]stmt, error) {
 // block parses the lines at level, up to one less indented.
 func (p *parser) block(level int) ([]stmt, error) {
 	var out []stmt
-	for p.li < len(p.lines) {
-		l := p.lines[p.li]
-		if l.level < level {
-			break
+	for p.more || p.li < len(p.lines) {
+		if !p.more {
+			l := p.lines[p.li]
+			if l.level < level {
+				break
+			}
+			if l.level > level {
+				return nil, errAt(l.toks[0], "缩进不对：这一行比上一行多缩进了，但上一行不是 if、for、函数这类开头")
+			}
+			p.startLine()
 		}
-		if l.level > level {
-			return nil, errAt(l.toks[0], "缩进不对：这一行比上一行多缩进了，但上一行不是 if、for、函数这类开头")
-		}
+		p.more = false
 		s, err := p.stmt(level)
 		if err != nil {
 			return nil, err
@@ -274,13 +306,11 @@ func describe(t token) string {
 var unsupportedWords = map[string]string{
 	"import": "OpenBar 不支持 import 别的库",
 	"export": "OpenBar 不支持 export（库）",
-	"type":   "OpenBar 不支持自定义类型（type）",
 	"enum":   "OpenBar 不支持 enum",
-	"method": "OpenBar 不支持 method",
 }
 
+// stmt parses a statement, from the parser's place in its line.
 func (p *parser) stmt(level int) (stmt, error) {
-	p.startLine()
 	t := p.peek()
 	if t.kind == tkIdent {
 		if msg, ok := unsupportedWords[t.text]; ok {
@@ -318,9 +348,21 @@ func (p *parser) stmt(level int) (stmt, error) {
 				return &breakS{t}, nil
 			}
 			return &continueS{t}, nil
+		case "type":
+			if p.peekAt(1).kind == tkIdent && len(p.toks) == 2 {
+				return p.typeDef(level)
+			}
+		case "method":
+			if p.peekAt(1).kind == tkIdent {
+				p.next()
+				if !p.isFuncDef() {
+					return nil, errAt(t, "method 要写成 method 名字(类型 参数, …) =>")
+				}
+				return p.funcDef(level, true)
+			}
 		}
 		if p.peekAt(1).kind == tkOp && p.peekAt(1).text == "(" && p.isFuncDef() {
-			return p.funcDef(level)
+			return p.funcDef(level, false)
 		}
 	}
 	if p.isOp("[") && p.isTupleDecl() {
@@ -332,7 +374,7 @@ func (p *parser) stmt(level int) (stmt, error) {
 	if p.isWord("var") || p.isWord("varip") {
 		mode = p.next().text
 	}
-	for p.peek().kind == tkIdent && typeWords[p.peek().text] && p.peekAt(1).kind == tkIdent {
+	for p.isTypeWord() {
 		typ = p.next().text
 	}
 	if elem, ok, err := p.arrayType(); err != nil {
@@ -343,7 +385,7 @@ func (p *parser) stmt(level int) (stmt, error) {
 	if p.peek().kind == tkIdent && p.peekAt(1).kind == tkOp && p.peekAt(1).text == "=" {
 		name := p.next()
 		p.next()
-		x, err := p.valueExpr(level)
+		x, err := p.stmtValue(level)
 		if err != nil {
 			return nil, err
 		}
@@ -357,7 +399,7 @@ func (p *parser) stmt(level int) (stmt, error) {
 		if op := p.peekAt(1); op.kind == tkOp && (op.text == ":=" || len(op.text) == 2 && op.text[1] == '=' && strings.Contains("+-*/%", op.text[:1])) {
 			name := p.next()
 			p.next()
-			x, err := p.valueExpr(level)
+			x, err := p.stmtValue(level)
 			if err != nil {
 				return nil, err
 			}
@@ -371,10 +413,34 @@ func (p *parser) stmt(level int) (stmt, error) {
 	if p.isOp("=") {
 		return nil, errAt(p.peek(), "= 的左边只能是变量名")
 	}
-	if err := p.lineDone(); err != nil {
+	if err := p.stmtDone(); err != nil {
 		return nil, err
 	}
 	return &exprS{x}, nil
+}
+
+// stmtValue is what follows a declaration's = or an assignment's :=: as
+// valueExpr's, but a comma may end it, another statement following.
+func (p *parser) stmtValue(level int) (expr, error) {
+	if p.isWord("if") || p.isWord("switch") {
+		return p.blockExpr(level)
+	}
+	x, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	return x, p.stmtDone()
+}
+
+// stmtDone ends a statement: at the end of its line, or at a comma that
+// another statement follows.
+func (p *parser) stmtDone() error {
+	if p.isOp(",") && p.ti+1 < len(p.toks) {
+		p.next()
+		p.more = true
+		return nil
+	}
+	return p.lineDone()
 }
 
 // valueExpr is what follows = or :=: an expression, or an if or a switch
@@ -551,6 +617,57 @@ func (p *parser) forStmt(level int) (stmt, error) {
 	return &forS{t: t, v: v.text, from: from, to: to, by: by, body: body}, nil
 }
 
+// typeDef parses type name and the fields below it, one a line: a type,
+// a name, and = its default.
+func (p *parser) typeDef(level int) (stmt, error) {
+	p.next()
+	name := p.next()
+	ts := &typeS{t: name, name: name.text}
+	if p.li >= len(p.lines) || p.lines[p.li].level <= level {
+		return nil, errAt(name, "type 下面要列出字段")
+	}
+	for p.li < len(p.lines) && p.lines[p.li].level > level {
+		if l := p.lines[p.li]; l.level != level+1 {
+			return nil, errAt(l.toks[0], "缩进不对")
+		}
+		p.startLine()
+		if p.isWord("varip") {
+			p.next()
+		}
+		f := typeField{}
+		elem, ok, err := p.arrayType()
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			f.typ = "array<" + elem + ">"
+		} else {
+			t := p.next()
+			if t.kind == tkIdent && p.isOp("<") {
+				return nil, errAt(t, "OpenBar 不支持 %s（矩阵、map）", t.text)
+			}
+			f.typ = t.text
+			if t.kind != tkIdent {
+				return nil, errAt(t, "字段要写成 类型 名字，如 float price")
+			}
+		}
+		if f.t = p.next(); f.t.kind != tkIdent {
+			return nil, errAt(f.t, "字段要写成 类型 名字，如 float price")
+		}
+		if p.isOp("=") {
+			p.next()
+			if f.def, err = p.expr(); err != nil {
+				return nil, err
+			}
+		}
+		if err := p.lineDone(); err != nil {
+			return nil, err
+		}
+		ts.fields = append(ts.fields, f)
+	}
+	return ts, nil
+}
+
 // isFuncDef reports whether the line, at a name and (, defines a function:
 // the brackets close and => follows.
 func (p *parser) isFuncDef() bool {
@@ -573,22 +690,25 @@ func (p *parser) isFuncDef() bool {
 	return false
 }
 
-func (p *parser) funcDef(level int) (stmt, error) {
+func (p *parser) funcDef(level int, method bool) (stmt, error) {
 	name := p.next()
 	p.next() // (
-	f := &funcS{t: name, name: name.text}
+	f := &funcS{t: name, name: name.text, method: method}
 	for !p.isOp(")") {
-		for p.peek().kind == tkIdent && typeWords[p.peek().text] && p.peekAt(1).kind == tkIdent {
-			p.next()
+		typ := ""
+		for p.isTypeWord() {
+			typ = p.next().text
 		}
-		if _, _, err := p.arrayType(); err != nil {
+		if elem, ok, err := p.arrayType(); err != nil {
 			return nil, err
+		} else if ok {
+			typ = "array<" + elem + ">"
 		}
 		pt := p.next()
 		if pt.kind != tkIdent {
 			return nil, errAt(pt, "函数的参数应该是名字")
 		}
-		par := paramX{t: pt}
+		par := paramX{t: pt, typ: typ}
 		if p.isOp("=") {
 			p.next()
 			d, err := p.expr()
@@ -605,6 +725,9 @@ func (p *parser) funcDef(level int) (stmt, error) {
 		}
 	}
 	p.next() // )
+	if method && (len(f.params) == 0 || f.params[0].typ == "") {
+		return nil, errAt(name, "method 的第一个参数要写明类型，如 method %s(pivot this)", name.text)
+	}
 	arrow := p.next()
 	if p.atEnd() {
 		body, err := p.indented(level, arrow)
@@ -783,6 +906,10 @@ func (p *parser) unary() (expr, error) {
 				return nil, err
 			}
 			x = c
+		case p.isOp(".") && p.peekAt(1).kind == tkIdent: // pivots.get(0).price
+			p.next()
+			t := p.next()
+			x = &fieldX{t: t, x: x, name: t.text}
 		default:
 			return x, nil
 		}
@@ -839,7 +966,8 @@ func (p *parser) primary() (expr, error) {
 			if !p.isOp("(") {
 				return &naLit{t}, nil
 			}
-		case "and", "or", "not", "if", "else", "for", "to", "by", "while", "switch", "var", "varip":
+		}
+		if keywords[t.text] {
 			return nil, errAt(t, "这里不该出现 %s", t.text)
 		}
 		if strings.HasPrefix(t.text, "matrix.") || strings.HasPrefix(t.text, "map.") {

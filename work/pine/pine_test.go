@@ -68,6 +68,8 @@ func TestErrors(t *testing.T) {
 		{"indicator(\"x\")\nplot(ta.sma(close))", "2:少了参数"},
 		{"indicator(\"x\")\nplot(close", "2:少了 )"},
 		{"indicator(\"x\")\nimport foo/bar/1", "2:import"},
+		{"indicator(\"x\")\ntype p\n    float a\nx = p.new()\nplot(x.b)", "5:p 没有字段 b"},
+		{"indicator(\"x\")\ntype p\n    foo a", "3:不认识类型 foo"},
 		{"indicator(\"x\")\nbreak", "2:循环"},
 	} {
 		_, err := Compile(c.src)
@@ -125,7 +127,7 @@ plot(tr)
 }
 
 // The language: var, history, functions with their own state, if, switch,
-// for, while, tuples, strings.
+// for, while, tuples, strings, statements on one line.
 func TestLanguage(t *testing.T) {
 	_, m := run(t, `//@version=6
 indicator("x")
@@ -144,12 +146,11 @@ g = switch mode
     "sum" => f(close)
     "max" => math.max(close, close[1])
     => na
-k = 0
+k = 0, odd = 0
 while k < 10
-    k += 1
+    k += 1, odd -= 1
     if k == 3
         break
-odd = 0
 for i = 1 to 9 by 2
     if i == 5
         continue
@@ -176,7 +177,7 @@ plot(math.round(2.345, 2))
 	checkPlot(t, m, 1, na, 1, 2, 3)
 	checkPlot(t, m, 2, na, 3, 5, 7)
 	checkPlot(t, m, 3, 3, 3, 3, 3)
-	checkPlot(t, m, 4, 20, 20, 20, 20)
+	checkPlot(t, m, 4, 17, 17, 17, 17)
 	checkPlot(t, m, 5, na, na, 3, 4)
 	checkPlot(t, m, 6, 0, 0, 1, 1)
 	checkPlot(t, m, 8, na, 2, 5, 8)

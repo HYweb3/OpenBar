@@ -223,8 +223,8 @@ VWAP、`timeframe.change("D")` 等按交易日计算的规则：加密货币按 
 指标文件夹位于设置旁（Windows `%APPDATA%\OpenBar\indicators`，macOS `~/Library/Application Support/OpenBar/indicators`），一个 `.pine` 文件即一个独立指标：
 
 - **热加载与 AI 友好**：OpenBar 每 1.5 秒监听一次指标文件夹，新增或修改 `.pine` 自动生效并带语法检查；目录内附带 `README.md` 与 `_status.json`，方便让 Coding Agent 直接生成并校验自定义指标。
-- **已支持语法**：`indicator` / `study`、`input.*`、`var`、`:=`、`if` / `for` / `while` / `switch`、自定义函数、`x[n]`、`ta.*`、`math.*`、`color.*`、`plot`、`hline`、`fill`、`bgcolor`、`plotshape`、`plotchar`、`plotarrow`、数组（`array.*`）、`label`、`line`、`box`（`new`、`delete`、`copy`、`get_*`、`set_*`、延伸、箭头、对齐、`max_*_count`）、`linefill` 与 `chart.point`。
-- **暂不支持**：`request.security`（跨品种/跨周期数据）、策略回测、`map` / `matrix`、字符串数组、自定义类型；`table`、`polyline` 会跳过并提示。
+- **已支持语法**：`indicator` / `study`、`input.*`、`var`、`:=`、`if` / `for` / `while` / `switch`、自定义函数、自定义类型（`type`）与方法（`method`）、`x[n]`、`ta.*`、`math.*`、`color.*`、`plot`、`hline`、`fill`、`bgcolor`、`plotshape`、`plotchar`、`plotarrow`、数组（`array.*`）、`label`、`line`、`box`（`new`、`delete`、`copy`、`get_*`、`set_*`、延伸、箭头、对齐、`max_*_count`）、`linefill` 与 `chart.point`。
+- **暂不支持**：`request.security`（跨品种/跨周期数据）、策略回测、`map` / `matrix`、字符串数组、`enum`；`table`、`polyline` 会跳过并提示。
 
 ---
 

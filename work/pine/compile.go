@@ -39,8 +39,31 @@ type cx struct {
 	simple bool   // the same on every bar: built of constants and inputs
 	source string // which bar value a series is, for input.source
 	id     int    // a plot's or level's index
-	arr    bool   // a kFloat that is an array's id
-	obj    string // a kFloat that is an object's id, of this kind: see obj.go
+	ref           // what a kFloat refers to
+}
+
+// ref is what a number refers to, as far as the compiler follows it: an
+// array, of elements of type elem, or an object of kind obj, a drawing, a
+// chart.point or of a type of the script's own (see obj.go and udt.go).
+// The zero ref is a plain number.
+type ref struct {
+	arr  bool
+	elem string // as written, as float or line; "" when not followed
+	obj  string
+}
+
+// or is r, with what it does not know taken from o.
+func (r ref) or(o ref) ref {
+	return ref{arr: r.arr || o.arr, elem: cmp.Or(r.elem, o.elem), obj: cmp.Or(r.obj, o.obj)}
+}
+
+// elemRef is what an element of the array r refers to.
+func (r ref) elemRef() ref {
+	switch r.elem {
+	case "", "int", "float", "bool", "color", "table", "polyline":
+		return ref{}
+	}
+	return ref{obj: r.elem}
 }
 
 func numX(f func(m *Machine) float64) cx { return cx{k: kFloat, f: f} }
@@ -59,8 +82,7 @@ type variable struct {
 	k      vkind
 	slot   int // a float buffer's, or a string's
 	simple bool
-	arr    bool   // holds an array's id
-	obj    string // holds an object's id, of this kind
+	ref    // what the number it holds refers to
 	tok    token
 }
 
@@ -81,6 +103,9 @@ func (s *scope) find(name string) *variable {
 type compiler struct {
 	s       *Script
 	funcs   map[string]*funcS
+	methods map[string][]*funcS // by name, of each type they are of
+	types   map[string]*udt
+	held    []*variable // the vars of numbers: what they hold lives on to the next bar
 	global  *scope
 	depth   int  // functions being inlined
 	local   int  // blocks of if, for, switch and functions the code is in
@@ -102,13 +127,31 @@ func Compile(src string) (*Script, error) {
 	if v := versionRE.FindStringSubmatch(src); v != nil {
 		s.Version, _ = strconv.Atoi(v[1])
 	}
-	c := &compiler{s: s, funcs: map[string]*funcS{}, global: &scope{vars: map[string]*variable{}}, lazy: s.Version >= 6, version: s.Version}
+	c := &compiler{s: s, funcs: map[string]*funcS{}, methods: map[string][]*funcS{}, types: map[string]*udt{},
+		global: &scope{vars: map[string]*variable{}}, lazy: s.Version >= 6, version: s.Version}
 	for name, f := range preludeFuncs() {
 		c.funcs[name] = f
 	}
-	for _, st := range body { // functions can be called before they are defined
-		if f, ok := st.(*funcS); ok {
-			c.funcs[f.name] = f
+	for _, st := range body { // functions and types can be used before they are defined
+		switch st := st.(type) {
+		case *funcS:
+			if st.method {
+				c.methods[st.name] = append(c.methods[st.name], st)
+			} else {
+				c.funcs[st.name] = st
+			}
+		case *typeS:
+			if c.types[st.name] != nil {
+				return nil, errAt(st.t, "类型 %s 已经定义过了", st.name)
+			}
+			c.types[st.name] = &udt{name: st.name}
+		}
+	}
+	for _, st := range body {
+		if ts, ok := st.(*typeS); ok {
+			if err := c.declareType(ts); err != nil {
+				return nil, err
+			}
 		}
 	}
 	run, err := c.block(body, c.global)
@@ -117,6 +160,14 @@ func Compile(src string) (*Script, error) {
 	}
 	if !s.declared {
 		return nil, &Error{Start: 0, End: min(len(src), 1), Msg: lang.T("缺少 indicator(\"名字\") 这一行")}
+	}
+	for _, v := range c.held {
+		switch {
+		case v.arr:
+			s.arrSlots = append(s.arrSlots, v.slot)
+		case v.obj == objPoint || c.types[v.obj] != nil:
+			s.objSlots = append(s.objSlots, v.slot)
+		}
 	}
 	s.run = run
 	return s, nil
@@ -222,6 +273,11 @@ func (c *compiler) stmt(st stmt, sc *scope) (func(*Machine), error) {
 			return nil, errAt(st.t, "函数只能在最外层定义")
 		}
 		return nil, nil
+	case *typeS:
+		if c.local > 0 || c.depth > 0 {
+			return nil, errAt(st.t, "type 只能在最外层定义")
+		}
+		return nil, c.defineType(st, sc)
 	case *exprS:
 		v, err := c.expr(st.x, sc)
 		if err != nil {
@@ -336,20 +392,18 @@ func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
 	if err != nil {
 		return nil, err
 	}
-	if st.typ == "string" && v.k == kFloat && v.konst && math.IsNaN(v.kv) {
-		v = strX("")
-	}
-	if elem, ok := strings.CutPrefix(st.typ, "array<"); ok {
-		if elem == "string>" {
-			return nil, errAt(st.t, "OpenBar 还不支持文字的数组")
-		}
-		if !v.arr && !isNaX(v) {
+	if st.typ != "" {
+		r, str, err := c.typeRef(st.typ, st.t)
+		switch {
+		case err != nil:
+			return nil, err
+		case str && isNaX(v):
+			v = strX("")
+		case r.arr && !v.arr && !isNaX(v):
 			return nil, errAt(st.t, "%s 是数组，右边也要是数组", st.name)
+		default:
+			v.ref = r.or(v.ref)
 		}
-		v.arr = true
-	}
-	if objMethods[st.typ] != nil || st.typ == objPoint {
-		v.obj = st.typ
 	}
 	switch v.k {
 	case kTuple:
@@ -374,14 +428,10 @@ func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
 		return func(m *Machine) { m.str[slot] = v.s(m) }, nil
 	}
 	slot := c.newBuf(st.mode != "")
-	sc.vars[st.name] = &variable{k: kFloat, slot: slot, simple: v.simple && st.mode == "", arr: v.arr, obj: v.obj, tok: st.t}
-	if v.arr && st.mode != "" {
-		c.s.arrSlots = append(c.s.arrSlots, slot)
-	}
-	if v.obj == objPoint && st.mode != "" {
-		c.s.ptSlots = append(c.s.ptSlots, slot)
-	}
+	vr := &variable{k: kFloat, slot: slot, simple: v.simple && st.mode == "", ref: v.ref, tok: st.t}
+	sc.vars[st.name] = vr
 	if st.mode != "" {
+		c.held = append(c.held, vr)
 		init := c.newBuf(true)
 		return func(m *Machine) {
 			if m.buf[init][m.i] != 1 {
@@ -395,6 +445,9 @@ func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
 
 func (c *compiler) assign(st *assignS, sc *scope) (func(*Machine), error) {
 	vr := sc.find(st.name)
+	if head, path, ok := strings.Cut(st.name, "."); ok && vr == nil && sc.find(head) != nil {
+		return c.assignField(st, head, path, sc)
+	}
 	if vr == nil {
 		if isBuiltinName(st.name) {
 			return nil, errAt(st.t, "%s 是内置的，不能改", st.name)
@@ -435,9 +488,7 @@ func (c *compiler) assign(st *assignS, sc *scope) (func(*Machine), error) {
 		}
 		return nil, errAt(st.t, "%s 是数值，不能换成数组", st.name)
 	}
-	if vr.obj == "" {
-		vr.obj = v.obj
-	}
+	vr.ref = vr.ref.or(v.ref)
 	op := arith(st.op[:1])
 	if st.op == ":=" {
 		return func(m *Machine) { m.buf[slot][m.i] = v.f(m) }, nil
@@ -616,7 +667,7 @@ func (c *compiler) expr1(x expr, sc *scope) (cx, error) {
 				return b.s(m)
 			}}, nil
 		}
-		return cx{k: kFloat, simple: simple, arr: a.arr || b.arr, obj: cmp.Or(a.obj, b.obj), f: func(m *Machine) float64 {
+		return cx{k: kFloat, simple: simple, ref: a.ref.or(b.ref), f: func(m *Machine) float64 {
 			if truth(cond.f(m)) {
 				return a.f(m)
 			}
@@ -628,6 +679,12 @@ func (c *compiler) expr1(x expr, sc *scope) (cx, error) {
 		return c.ifExpr(x, sc)
 	case *switchX:
 		return c.switchExpr(x, sc)
+	case *fieldX:
+		recv, err := c.expr(x.x, sc)
+		if err != nil {
+			return cx{}, err
+		}
+		return c.fields(recv, x.name, x.t)
 	}
 	return cx{}, errAt(x.at(), "看不懂这里")
 }
@@ -844,8 +901,7 @@ func branches(t token, conds []cx, blocks [][]func(*Machine), vals []cx, els []f
 		return v.f(m)
 	})
 	for _, v := range all {
-		out.arr = out.arr || v.arr
-		out.obj = cmp.Or(out.obj, v.obj)
+		out.ref = out.ref.or(v.ref)
 	}
 	return out, nil
 }
@@ -932,7 +988,7 @@ func (c *compiler) index(x *indexX, sc *scope) (cx, error) {
 		}
 		return hist(m, int(k))
 	})
-	out.arr, out.obj = base.arr, base.obj
+	out.ref = base.ref
 	return out, nil
 }
 
@@ -956,7 +1012,7 @@ func (c *compiler) name(t token, sc *scope) (cx, error) {
 			return cx{k: v.k, id: v.slot}, nil
 		}
 		slot := v.slot
-		return cx{k: kFloat, simple: v.simple, arr: v.arr, obj: v.obj, f: func(m *Machine) float64 { return m.buf[slot][m.i] }, hist: bufHist(slot)}, nil
+		return cx{k: kFloat, simple: v.simple, ref: v.ref, f: func(m *Machine) float64 { return m.buf[slot][m.i] }, hist: bufHist(slot)}, nil
 	}
 	if b, ok := builtinVars[t.text]; ok {
 		return b(c), nil
@@ -967,17 +1023,15 @@ func (c *compiler) name(t token, sc *scope) (cx, error) {
 	if _, ok := c.funcs[t.text]; ok {
 		return cx{}, errAt(t, "%s 是函数，要加括号调用", t.text)
 	}
-	if head, field, ok := strings.Cut(t.text, "."); ok {
-		if v := sc.find(head); v != nil && v.k == kFloat && pointFields[field] != nil { // p.price of a chart.point
-			slot, get := v.slot, pointFields[field]
-			return numX(func(m *Machine) float64 {
-				if p, ok := m.obj.points.get(m.buf[slot][m.i]); ok {
-					return get(p)
-				}
-				return nan
-			}), nil
+	if head, path, ok := strings.Cut(t.text, "."); ok {
+		if sc.find(head) != nil { // p.price
+			recv, err := c.name(token{kind: tkIdent, text: head, start: t.start, end: t.start + len(head)}, sc)
+			if err != nil {
+				return cx{}, err
+			}
+			return c.fields(recv, path, t)
 		}
-		if v := sc.find(head); v != nil || skipped[head] { // a field of a table, a constant of what OpenBar skips
+		if skipped[head] { // a constant of what OpenBar skips
 			return naX, nil
 		}
 	}
@@ -990,8 +1044,25 @@ func isBuiltinName(n string) bool {
 }
 
 // method compiles the method name of recv: a.push(x) is array.push(a, x),
-// l.delete() is line.delete(l).
+// l.delete() is line.delete(l), p.update() one of the script's own, and
+// p.ln.delete() line.delete(p.ln).
 func (c *compiler) method(recv cx, name string, x *callX, sc *scope) (cx, error) {
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		var err error
+		if recv, err = c.fields(recv, name[:i], x.t); err != nil {
+			return cx{}, err
+		}
+		name = name[i+1:]
+	}
+	if f := c.userMethod(name, recv, x); f != nil {
+		return c.inline(f, x, sc, &recv)
+	}
+	if recv.k != kFloat {
+		return naX, nil
+	}
+	if u := c.types[recv.obj]; u != nil {
+		return c.udtCall(u, name, &recv, x, sc)
+	}
 	if recv.arr {
 		return c.arrayCall(name, &recv, x, sc)
 	}
@@ -1029,26 +1100,22 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 		if err != nil {
 			return cx{}, err
 		}
-		if recv.k != kFloat {
-			return naX, nil
-		}
 		return c.method(recv, x.fn, x, sc)
 	}
 	if f, ok := c.funcs[x.fn]; ok {
-		return c.inline(f, x, sc)
+		return c.inline(f, x, sc, nil)
 	}
-	if head, name, ok := strings.Cut(x.fn, "."); ok {
-		if v := sc.find(head); v != nil && v.k == kFloat { // a.push(x), l.delete()
-			recv, err := c.name(token{text: head, start: x.t.start, end: x.t.start + len(head)}, sc)
-			if err != nil {
-				return cx{}, err
-			}
-			return c.method(recv, name, x, sc)
-		} else if v != nil {
-			return naX, nil
+	ns, name, dotted := strings.Cut(x.fn, ".")
+	if dotted && sc.find(ns) != nil { // a.push(x), l.delete()
+		recv, err := c.name(token{kind: tkIdent, text: ns, start: x.t.start, end: x.t.start + len(ns)}, sc)
+		if err != nil {
+			return cx{}, err
 		}
+		return c.method(recv, name, x, sc)
 	}
-	ns, name, _ := strings.Cut(x.fn, ".")
+	if u := c.types[ns]; u != nil && dotted { // pivot.new(…)
+		return c.udtCall(u, name, nil, x, sc)
+	}
 	switch ns {
 	case objLabel, objLine, objBox, objLineFill:
 		raw, err := c.rawArgs(x, sc)
@@ -1197,7 +1264,8 @@ var ignoredArgs = map[string]bool{"editable": true, "tooltip": true, "inline": t
 
 // inline compiles a call of the script's own function f where it is
 // called: what it keeps, as a moving average in it, is this call's own.
-func (c *compiler) inline(f *funcS, x *callX, sc *scope) (cx, error) {
+// A method's is called on recv, its first parameter.
+func (c *compiler) inline(f *funcS, x *callX, sc *scope, recv *cx) (cx, error) {
 	if c.depth > 24 {
 		return cx{}, errAt(x.t, "函数 %s 调用自己，OpenBar 不支持递归", f.name)
 	}
@@ -1205,7 +1273,14 @@ func (c *compiler) inline(f *funcS, x *callX, sc *scope) (cx, error) {
 	for i, p := range f.params {
 		params[i] = p.t.text
 	}
-	args, err := c.args(x, params, sc)
+	var args []cx
+	var err error
+	if recv != nil {
+		args, err = c.args(x, params[1:], sc)
+		args = append([]cx{*recv}, args...)
+	} else {
+		args, err = c.args(x, params, sc)
+	}
 	if err != nil {
 		return cx{}, err
 	}
@@ -1224,13 +1299,24 @@ func (c *compiler) inline(f *funcS, x *callX, sc *scope) (cx, error) {
 				return cx{}, err
 			}
 		}
+		if typ := f.params[i].typ; typ != "" { // pivot p = na: p is a pivot
+			r, str, err := c.typeRef(typ, f.params[i].t)
+			if err != nil {
+				return cx{}, err
+			}
+			if str && isNaX(a) {
+				a = strX("")
+			} else if a.k == kFloat {
+				a.ref = r.or(a.ref)
+			}
+		}
 		switch a.k {
 		case kStr:
 			binds[i] = bind{a, c.newStr()}
 			inner.vars[params[i]] = &variable{k: kStr, slot: binds[i].slot, simple: a.simple}
 		case kFloat:
 			binds[i] = bind{a, c.newBuf(false)}
-			inner.vars[params[i]] = &variable{k: kFloat, slot: binds[i].slot, simple: a.simple, arr: a.arr, obj: a.obj}
+			inner.vars[params[i]] = &variable{k: kFloat, slot: binds[i].slot, simple: a.simple, ref: a.ref}
 		default:
 			return cx{}, errAt(a.tok, "这个参数要是数值或文字")
 		}
@@ -1260,7 +1346,7 @@ func (c *compiler) inline(f *funcS, x *callX, sc *scope) (cx, error) {
 		return cx{k: kTuple, n: v.n, tu: func(m *Machine) []float64 { setup(m); return v.tu(m) }}, nil
 	case kFloat:
 		out := numX(func(m *Machine) float64 { setup(m); return v.f(m) })
-		out.arr, out.obj = v.arr, v.obj
+		out.ref = v.ref
 		return out, nil
 	}
 	return cx{k: kVoid, f: func(m *Machine) float64 { setup(m); return math.NaN() }}, nil

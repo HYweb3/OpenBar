@@ -24,8 +24,8 @@ When the user asks you to write an indicator for OpenBar:
 
 - Declarations: indicator(title, shorttitle, overlay, format, precision); study() too.
 - Inputs (shown in the indicator's settings for the user to change): input.int, input.float (minval, maxval, step, options), input.bool, input.source, input.string (a drop-down with options), input.color, and input().
-- Syntax: variables, var / varip, := and += -= *= /=, if / else if / else, for i = a to b by s, while, break / continue, switch (with and without a value), if and switch as expressions, the ternary ?:, history references x[n], functions of your own (one line and several, returning [a, b] too), [a, b] = f() destructuring, type annotations (float x = na).
-- Arrays: var array<float> a = array.new<float>() (float[] a, array.new_float and array.from too), methods like a.push(x), for x in a and for [i, x] in a; the functions new_* from size get set push pop shift unshift insert remove clear first last indexof lastindexof includes min max sum avg median stdev variance range sort reverse fill copy concat, with negative indices counting from the end. Elements are numbers, colors or bools, not text.
+- Syntax: variables, var / varip, := and += -= *= /=, if / else if / else, for i = a to b by s, while, break / continue, switch (with and without a value), if and switch as expressions, the ternary ?:, history references x[n], functions of your own (one line and several, returning [a, b] too), [a, b] = f() destructuring, type annotations (float x = na), several statements on a line (a = 0, b = 0).
+- Arrays: var array<float> a = array.new<float>() (float[] a, array.new_float and array.from too), methods like a.push(x), for x in a and for [i, x] in a; the functions new_* from size get set push pop shift unshift insert remove clear first last indexof lastindexof includes min max sum avg median stdev variance range sort reverse fill copy concat slice, with negative indices counting from the end. slice gives a copy: changing it leaves the array as it was. Elements are numbers, colors, bools, drawings, chart.points and objects of your own types, not text.
 - Data: open high low close volume hl2 hlc3 ohlc4 hlcc4 time time_close bar_index last_bar_index, barstate.*, syminfo.mintick / ticker, timeframe.period / isintraday / isdaily…, timeframe.change("D"), time("D"), year month dayofmonth dayofweek hour minute (in the exchange's time zone: UTC for crypto, New York for US stocks, Chicago for futures, London for forex).
 - ta: sma ema rma wma vwma hma alma swma linreg stdev variance dev median percentrank highest lowest highestbars lowestbars range change mom roc rsi cci stoch mfi cmo tsi wpr tr atr bb bbw kc kcw macd dmi sar supertrend vwap obv accdist cum max min cross crossover crossunder rising falling barssince valuewhen pivothigh pivotlow correlation nvi pvi.
 - math: abs max min avg sum sqrt pow exp log log10 round floor ceil sign sin cos tan asin acos atan todegrees toradians round_to_mintick pi e.
@@ -37,11 +37,13 @@ When the user asks you to write an indicator for OpenBar:
 - Boxes: box.new(left, top, right, bottom, border_color, border_width, border_style, extend, xloc, bgcolor, text, text_size, text_color, text_halign, text_valign), delete, copy, get_left / right / top / bottom / text, set_* (left right top bottom lefttop rightbottom xloc extend border_color border_width border_style bgcolor text text_color text_size text_halign text_valign); text.align_*; max_boxes_count.
 - chart.point: chart.point.new / now / from_index / from_time / copy, p.index, p.time, p.price; label.new, line.new and box.new take points too.
 - label.all, line.all, box.all, and arrays of them like array<line> (for l in lines and l.delete() work).
+- Types of your own: type pivot with a field a line below it (float price, int bar = bar_index, line ln, array<float> xs, or another type of yours); pivot.new(…) takes values in order or by field name, the rest their defaults (worked out at each new), false for a bool; read p.price, change it with p.price := x or +=, chain as p.ln.delete() or pivots.get(0).price; copy with pivot.copy(p) or p.copy(). An object a var holds stays, and so do the objects and arrays in its fields and arrays.
+- Methods: method touch(pivot this, float x) => …, called as p.touch(x); the first parameter can be a type of yours, an array<…>, a line and so on, and methods of one name are told apart by its type.
 
 ## What does not
 
 - request.security and the like, which take other markets' or intervals' data: an error.
-- strategy (backtesting), library, import, type, method, matrix / map, arrays of text (array<string>): an error.
+- strategy (backtesting), library, import, enum, matrix / map, arrays of text (array<string>, so str.split too): an error.
 - table, polyline: no error, but skipped, not drawn (warnings say so).
 - plotcandle, plotbar, barcolor, alertcondition: skipped.
 

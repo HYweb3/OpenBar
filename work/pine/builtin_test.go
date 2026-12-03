@@ -117,3 +117,20 @@ plot(avg)
 	checkPlot(t, m, 0, na, na, na, na, 10) // high: 6 2 10 3 4
 	checkPlot(t, m, 1, na, na, na, na, 14.0/3)
 }
+
+// bar_index and time a few bars back, read in an if that did not run on
+// those bars, are those bars'.
+func TestBarHistoryInAnIf(t *testing.T) {
+	_, m := run(t, `//@version=6
+indicator("x")
+float b = na
+float tm = na
+if bar_index == 3
+    b := bar_index[2]
+    tm := time[1]
+plot(b)
+plot(tm)
+`, closes(5, 1, 9, 2))
+	checkPlot(t, m, 0, na, na, na, 1)
+	checkPlot(t, m, 1, na, na, na, 2*3_600_000)
+}

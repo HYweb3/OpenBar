@@ -15,8 +15,9 @@ import (
 //
 // A script keeps max_labels_count labels, max_lines_count lines and
 // max_boxes_count boxes, 50 unless it says (500 at most), the oldest going
-// as more come. Points live while a var, or an array, holds them. Like
-// arrays, all are put back as the newest bar began when it runs again.
+// as more come. Points, like arrays and objects of the script's own types
+// (udt.go), live while a var reaches them (see sweep). Like arrays, all
+// are put back as the newest bar began when it runs again.
 
 // The kinds of objects, as Pine names their types.
 const (
@@ -185,10 +186,17 @@ type objects struct {
 	boxes  kept[Box]
 	fills  kept[lineFillRef]
 	points kept[point]
+	udts   kept[inst]
 }
 
 func (o objects) clone() objects {
-	return objects{next: o.next, labels: o.labels.clone(), lines: o.lines.clone(), boxes: o.boxes.clone(), fills: o.fills.clone(), points: o.points.clone()}
+	udts := o.udts.clone()
+	for id, v := range udts.byID { // their fields change in place
+		v.nums, v.strs = slices.Clone(v.nums), slices.Clone(v.strs)
+		udts.byID[id] = v
+	}
+	return objects{next: o.next, labels: o.labels.clone(), lines: o.lines.clone(), boxes: o.boxes.clone(), fills: o.fills.clone(),
+		points: o.points.clone(), udts: udts}
 }
 
 func (m *Machine) newID() int {
@@ -245,27 +253,77 @@ func (m *Machine) LineFills() []LineFill {
 	return fills
 }
 
-// sweepPoints drops, as a bar ends, the points no var and no array holds.
-func (m *Machine) sweepPoints(slots []int) {
-	if len(m.obj.points.byID) == 0 {
+// sweep drops, as a bar ends, the arrays, the points and the objects of
+// the script's own types that no var reaches: that it holds, or that what
+// it reaches holds, in an array or a field.
+func (m *Machine) sweep() {
+	if len(m.arrs.byID) == 0 && len(m.obj.points.byID) == 0 && len(m.obj.udts.byID) == 0 {
 		return
 	}
-	keep := map[int]bool{}
-	for _, s := range slots {
-		if v := m.buf[s][m.i]; !math.IsNaN(v) {
-			keep[int(v)] = true
-		}
+	r := reach{m: m, arrs: make(map[int]bool, len(m.arrs.byID)), objs: map[int]bool{}}
+	for _, s := range m.s.arrSlots {
+		r.arr(m.buf[s][m.i])
 	}
-	for _, a := range m.arrs.byID {
-		for _, v := range a {
-			if !math.IsNaN(v) {
-				keep[int(v)] = true
-			}
+	for _, s := range m.s.objSlots {
+		r.obj(m.buf[s][m.i])
+	}
+	for id := range m.arrs.byID {
+		if !r.arrs[id] {
+			delete(m.arrs.byID, id)
+			delete(m.arrs.refs, id)
 		}
 	}
 	for id := range m.obj.points.byID {
-		if !keep[id] {
+		if !r.objs[id] {
 			delete(m.obj.points.byID, id)
+		}
+	}
+	for id := range m.obj.udts.byID {
+		if !r.objs[id] {
+			delete(m.obj.udts.byID, id)
+		}
+	}
+}
+
+// reach marks, by id, the arrays and the objects a sweep has reached.
+type reach struct {
+	m          *Machine
+	arrs, objs map[int]bool
+}
+
+// arr marks the array v and what it holds. One reached twice is gone
+// through twice: an array holds no arrays, and objs ends a loop.
+func (r *reach) arr(v float64) {
+	if math.IsNaN(v) {
+		return
+	}
+	id := int(v)
+	if a, ok := r.m.arrs.byID[id]; ok {
+		r.arrs[id] = true
+		if r.m.arrs.refs[id] {
+			for _, e := range a {
+				r.obj(e)
+			}
+		}
+	}
+}
+
+// obj marks the object v and, of one of the script's own types, what its
+// fields hold.
+func (r *reach) obj(v float64) {
+	if math.IsNaN(v) || r.objs[int(v)] {
+		return
+	}
+	r.objs[int(v)] = true
+	o, ok := r.m.obj.udts.byID[int(v)]
+	if !ok {
+		return
+	}
+	for _, f := range o.t.fields {
+		if f.arr {
+			r.arr(o.nums[f.at])
+		} else if f.obj != "" {
+			r.obj(o.nums[f.at])
 		}
 	}
 }
@@ -902,12 +960,12 @@ func init() {
 		builtinVars[k] = func(*compiler) cx { return konstX(v) }
 	}
 	// label.all and the others: an array of the ids, the oldest first.
-	for name, k := range map[string]func(m *Machine) []int{
-		"label.all": func(m *Machine) []int { return m.obj.labels.order },
-		"line.all":  func(m *Machine) []int { return m.obj.lines.order },
-		"box.all":   func(m *Machine) []int { return m.obj.boxes.order },
+	for kind, k := range map[string]func(m *Machine) []int{
+		objLabel: func(m *Machine) []int { return m.obj.labels.order },
+		objLine:  func(m *Machine) []int { return m.obj.lines.order },
+		objBox:   func(m *Machine) []int { return m.obj.boxes.order },
 	} {
-		builtinVars[name] = func(c *compiler) cx {
+		builtinVars[kind+".all"] = func(c *compiler) cx {
 			c.s.arrays = true
 			out := numX(func(m *Machine) float64 {
 				ids := k(m)
@@ -915,9 +973,9 @@ func init() {
 				for i, id := range ids {
 					v[i] = float64(id)
 				}
-				return m.newArray(v)
+				return m.newArray(v, false)
 			})
-			out.arr = true
+			out.ref = ref{arr: true, elem: kind}
 			return out
 		}
 	}

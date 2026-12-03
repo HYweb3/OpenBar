@@ -1,9 +1,9 @@
 // Package pine runs indicators written in a subset of TradingView's Pine
 // Script (versions 4 to 6): the declarations, inputs, operators, if, for,
-// while and switch, functions of the script's own, history references and
-// most of the ta, math and color functions, and their plots, levels,
-// fills, backgrounds, shapes and drawing objects. Tables and polylines
-// are skipped with a warning.
+// while and switch, functions, types and methods of the script's own
+// (udt.go), history references and most of the ta, math and color
+// functions, and their plots, levels, fills, backgrounds, shapes and
+// drawing objects. Tables and polylines are skipped with a warning.
 //
 // A script runs once on every bar, from the oldest on, as on TradingView:
 // each variable, and each call of a ta function, keeps its values by bar,
