@@ -45,6 +45,8 @@ var shippedScripts = []struct{ file, category, alias string }{
 	{"obv", "成交量", "能量潮 On Balance Volume"},
 	{"mfi", "成交量", "资金流量 Money Flow Index"},
 	{"cmf", "成交量", "资金流 Chaikin Money Flow"},
+	{"strat_ma_cross", "策略", "策略 回测 双均线 交叉 EMA Strategy Backtest"},
+	{"strat_supertrend", "策略", "策略 回测 超级趋势 SuperTrend Strategy Backtest"},
 }
 
 func init() {

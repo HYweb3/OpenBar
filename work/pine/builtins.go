@@ -910,6 +910,7 @@ func init() {
 	builtinFuncs["plotshape"] = &bfn{params: []string{"series", "title", "style", "location", "color", "offset", "text", "textcolor", "editable", "size", "show_last", "display", "format", "precision", "force_overlay"}, global: true, compile: shapeFn(false)}
 	builtinFuncs["plotchar"] = &bfn{params: []string{"series", "title", "char", "location", "color", "offset", "text", "textcolor", "editable", "size", "show_last", "display", "format", "precision", "force_overlay"}, global: true, compile: shapeFn(true)}
 	builtinFuncs["plotarrow"] = &bfn{params: []string{"series", "title", "colorup", "colordown", "offset", "minheight", "maxheight", "editable", "show_last", "display", "format", "precision", "force_overlay"}, global: true, compile: compileArrow}
+	initStrategyBuiltins()
 }
 
 func roundHalfUp(v float64) float64 { return math.Floor(v + 0.5) }

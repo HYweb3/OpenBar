@@ -52,7 +52,7 @@ func TestErrors(t *testing.T) {
 		{"plot(close)", "缺少 indicator"},
 		{"indicator(\"x\")\nplot(ta.nosuch(close))", "2:OpenBar 不认识函数 ta.nosuch"},
 		{"indicator(\"x\")\nx = request.security(\"AAPL\", \"D\", close)", "2:别的品种"},
-		{"strategy(\"x\")\nplot(close)", "1:策略"},
+		{"library(\"x\")\nplot(close)", "1:库"},
 		{"indicator(\"x\")\nvar a = array.new<string>()", "2:文字的数组"},
 		{"indicator(\"x\")\nvar a = matrix.new<float>()", "2:matrix"},
 		{"indicator(\"x\")\na = array.new_float()\na := 1", "3:数组"},

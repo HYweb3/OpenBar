@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"candle/lang"
 	"candle/pine"
 )
 
@@ -194,6 +195,92 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 	drawBoxes(cv, s)
 	drawLines(cv, s)
 	drawLabels(cv, s)
+	if vm.Strategy != nil && cv.main {
+		a.drawStrategyTrades(cv, s, vm.Strategy)
+	}
+}
+
+// drawStrategyTrades draws Pine strategy trade execution triangles, exit
+// markers, dotted trade connecting lines, and the active open position line.
+func (a *application) drawStrategyTrades(cv canvas, s *series, res *pine.StrategyResult) {
+	if res == nil || (len(res.Trades) == 0 && res.PosSide == 0) {
+		return
+	}
+	p, r, k := cv.p, cv.r, cv.k
+	bg := a.set.Chart.Background.or(k.bg)
+	halo := bg.Alpha(0.85)
+
+	drawDiamond := func(cx, cy float32, col ui.Color) {
+		const rad = float32(3.5)
+		var outer ui.Path
+		outer.MoveTo(cx, cy-rad-1).LineTo(cx+rad+1, cy).LineTo(cx, cy+rad+1).LineTo(cx-rad-1, cy).Close()
+		p.FillPath(&outer, halo)
+		var d ui.Path
+		d.MoveTo(cx, cy-rad).LineTo(cx+rad, cy).LineTo(cx, cy+rad).LineTo(cx-rad, cy).Close()
+		p.FillPath(&d, col)
+	}
+
+	for _, tr := range res.Trades {
+		connCol := k.up
+		if tr.PnL < 0 {
+			connCol = k.down
+		}
+		if tr.EntryBar <= cv.to && tr.ExitBar >= cv.from {
+			ex, ey := cv.mid(cv.x(tr.EntryBar)), cv.mid(cv.y(tr.Entry))
+			xx, xy := cv.mid(cv.x(tr.ExitBar)), cv.mid(cv.y(tr.Exit))
+			strokeLine(p, ex, ey, xx, xy, max(cv.px, 1.25), connCol.Alpha(0.55), lineDotted)
+		}
+		if tr.EntryBar >= cv.from && tr.EntryBar <= cv.to {
+			ex := cv.mid(cv.x(tr.EntryBar))
+			if tr.Side > 0 {
+				tip := min(cv.y(barLow(s, tr.EntryBar))+4, r.Y+r.H-11)
+				replayTriangle(p, ex, tip, true, k.up, halo)
+			} else {
+				tip := max(cv.y(barHigh(s, tr.EntryBar))-4, r.Y+11)
+				replayTriangle(p, ex, tip, false, k.down, halo)
+			}
+		}
+		if tr.ExitBar >= cv.from && tr.ExitBar <= cv.to {
+			xx, xy := cv.mid(cv.x(tr.ExitBar)), cv.mid(cv.y(tr.Exit))
+			if xy >= r.Y-4 && xy <= r.Y+r.H+4 {
+				drawDiamond(xx, xy, connCol)
+			}
+		}
+	}
+
+	if res.PosSide == 0 {
+		return
+	}
+	posCol := k.up
+	sideLabel := lang.T("多")
+	if res.PosSide < 0 {
+		posCol = k.down
+		sideLabel = lang.T("空")
+	}
+	if res.PosEntryBar >= cv.from && res.PosEntryBar <= cv.to {
+		ex := cv.mid(cv.x(res.PosEntryBar))
+		if res.PosSide > 0 {
+			tip := min(cv.y(barLow(s, res.PosEntryBar))+4, r.Y+r.H-11)
+			replayTriangle(p, ex, tip, true, k.up, halo)
+		} else {
+			tip := max(cv.y(barHigh(s, res.PosEntryBar))-4, r.Y+11)
+			replayTriangle(p, ex, tip, false, k.down, halo)
+		}
+	}
+	ey := cv.mid(cv.y(res.PosAvgPrice))
+	if ey >= r.Y && ey <= r.Y+r.H {
+		x0 := max(r.X, cv.x(res.PosEntryBar))
+		if x0 < r.X+r.W {
+			dash(p, x0, ey, r.X+r.W, ey, max(cv.px, 1.25), posCol.Alpha(0.85), "")
+		}
+		sp := span(sideLabel+" "+a.commaPrice(a.symbol, res.PosAvgPrice), 11, onColor(posCol), 600)
+		tw, _ := p.MeasureText(0, sp)
+		pw, ph := tw+12, float32(19)
+		rx := max(r.X+8, r.X+r.W-pw-8)
+		ry := min(max(ey-ph/2, r.Y+4), r.Y+r.H-ph-4)
+		p.Fill(ui.Rect{X: rx, Y: ry, W: pw, H: ph}, posCol, 3)
+		label(p, rx+6, ry+ph/2, sp, alignStart)
+	}
 }
 
 // strokeStyle is a Pine line style as the drawings' strokeLine takes it.

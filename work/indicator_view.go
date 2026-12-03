@@ -57,6 +57,9 @@ func (a *application) deleteIndicator(id int64) {
 	if a.indEdit == id {
 		a.indDialog, a.indEditing, a.indEdit = false, false, 0
 	}
+	if a.stratID == id {
+		a.stratID = 0
+	}
 	a.save()
 }
 
@@ -144,9 +147,17 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 		if ind.Hidden {
 			name = t.TextMuted.Alpha(0.6)
 		}
-		// The buttons go between the name and the values, as TradingView's:
-		// the values change as the pointer moves to a button, the name does not.
+		// The buttons go between the name (and strategy pill) and the values, as
+		// TradingView's: neither the name nor the clickable backtest pill moves
+		// away when the pointer hovers the row.
 		fixedText(c, ui.Span{Text: kind.short, Size: 12, Weight: 500, Color: name}, span(" "+ind.paramText(), 12, t.TextMuted, 0)).Margin(0, 4, 0, 0)
+		var s *series
+		if !ind.Hidden && kind.broken == "" && kind.key != "vpvr" {
+			s = a.seriesFor(ind)
+			if kind.script != nil && kind.script.IsStrategy && s != nil && s.vm != nil && s.vm.Strategy != nil {
+				a.strategyLegendPill(c, t, k, id, kind, s.vm.Strategy)
+			}
+		}
 		if kind.broken != "" {
 			fixedText(c, span(shorten(kind.broken, 48), 12, k.down, 0)).Margin(0, 4, 0, 0)
 		}
@@ -204,7 +215,6 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 			return
 		}
 		var spans []ui.Span
-		s := a.seriesFor(ind)
 		shown := 0
 		for _, pl := range kind.plots {
 			if !pl.hidden {

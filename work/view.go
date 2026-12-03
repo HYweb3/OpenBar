@@ -98,6 +98,7 @@ func (a *application) render(c *ui.Context) {
 		a.editorDialog(c, t, k)
 		a.intradayDialog(c, t, k)
 		a.replayReportDialog(c, t, k)
+		a.strategyDialog(c, t, k)
 	})
 	// What clicks in this frame do to the lists it was built from, now that
 	// it is built; and a frame to show it.
@@ -668,6 +669,9 @@ func (a *application) chartMenu(m *ui.Menu, price float64) {
 	}
 	if m.Item(lang.T("对象树…")).ID("tree").Chosen() {
 		a.openTree()
+	}
+	if m.Item(lang.T("策略回测报告…")).ID("strategy-tester").Shortcut(ui.Alt, ui.KeyB).Chosen() {
+		a.openStrategyTester(0)
 	}
 	m.Separator()
 	if m.Item(lang.T("设置…")).ID("settings").Chosen() {

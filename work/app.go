@@ -140,6 +140,8 @@ type application struct {
 	indEditing bool
 	indEdit    int64
 	indBefore  indicator
+	stratOpen  bool
+	stratID    int64
 	later      []func()
 
 	// A template or a workspace being named, to keep.

@@ -1137,8 +1137,6 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 		return naX, nil
 	case "request":
 		return cx{}, errAt(x.t, "OpenBar 拿不到别的品种或周期的数据（%s）", x.fn)
-	case "strategy":
-		return cx{}, errAt(x.t, "这是策略脚本里的 %s，OpenBar 只跑指标", x.fn)
 	case "array":
 		return c.arrayCall(name, nil, x, sc)
 	case "matrix", "map":
@@ -1159,8 +1157,8 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 	}
 	if !ok {
 		switch x.fn {
-		case "strategy", "library":
-			return cx{}, errAt(x.t, "这是%s脚本，OpenBar 只跑指标（indicator）", lang.T(map[string]string{"strategy": "策略", "library": "库"}[x.fn]))
+		case "library":
+			return cx{}, errAt(x.t, "这是%s脚本，OpenBar 只跑指标和策略", lang.T("库"))
 		case "barcolor", "alertcondition", "alert", "max_bars_back", "plotcandle", "plotbar":
 			if x.fn == "plotcandle" || x.fn == "plotbar" {
 				c.warn(x.t, "OpenBar 还不画 %s，会被跳过", x.fn)

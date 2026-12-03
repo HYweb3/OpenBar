@@ -1,0 +1,200 @@
+package main
+
+import (
+	"image/color"
+	"math"
+	"slices"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+)
+
+func TestStrategyTesterUI(t *testing.T) {
+	a := testApp()
+	a.bars = readmeBars(400, 3_600_000)
+	a.set.DrawTools = false
+	tt := newTester(a, true)
+	k := paletteFor(true)
+
+	// 1. Alt+B with no strategies opens clean empty state with one-click strategy buttons.
+	press(tt, ui.Alt, ui.KeyB)
+	if !a.stratOpen || !a.modalOpen() {
+		t.Fatalf("Alt+B did not open Strategy Tester: stratOpen=%v modalOpen=%v", a.stratOpen, a.modalOpen())
+	}
+	for _, want := range []string{"策略回测", "当前图表还没有回测策略", "添加双均线交叉策略", "添加超级趋势策略"} {
+		if !tt.HasText(want) {
+			t.Errorf("empty Strategy Tester missing %q in %v", want, tt.Texts())
+		}
+	}
+	// One-click add from empty state immediately adds the strategy and shows the report.
+	click(t, tt, "添加双均线交叉策略")
+	if len(a.indicators) != 1 || a.indicators[0].Kind != "strat_ma_cross" {
+		t.Fatalf("empty state add failed: %+v", a.indicators)
+	}
+	if !tt.HasText("净利润") || !tt.HasText("成交明细") {
+		t.Fatalf("Strategy Tester did not transition to report after one-click add: %v", tt.Texts())
+	}
+	click(t, tt, "关闭")
+	if a.stratOpen || a.modalOpen() {
+		t.Fatal("Strategy Tester stayed open after 关闭")
+	}
+	a.deleteIndicator(a.indicators[0].ID)
+	tt.Frame()
+	tt.Frame()
+
+	// 2. Add "双均线交叉策略" via the "指标" dialog under the new "策略" category.
+	click(t, tt, "指标")
+	for _, want := range []string{"策略", "双均线交叉策略", "超级趋势策略"} {
+		if !tt.HasText(want) {
+			t.Errorf("Indicators dialog missing %q in %v", want, tt.Texts())
+		}
+	}
+	click(t, tt, "添加 EMA Cross")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	if len(a.indicators) != 1 || a.indicators[0].Kind != "strat_ma_cross" {
+		t.Fatalf("expected strat_ma_cross on chart, got %+v", a.indicators)
+	}
+	ind := &a.indicators[0]
+	s := a.seriesFor(ind)
+	if s == nil || s.vm == nil || s.vm.Err != nil || s.vm.Strategy == nil {
+		t.Fatalf("strategy did not execute cleanly: series=%+v", s)
+	}
+	res := s.vm.Strategy
+	if res.TotalTrades < 2 || len(res.EquityCurve) != len(a.bars) {
+		t.Fatalf("unexpected backtest output: trades=%d curve=%d bars=%d", res.TotalTrades, len(res.EquityCurve), len(a.bars))
+	}
+
+	// Verify chart canvas renders execution markers (green/red triangles & trade connectors) in the visible range.
+	tt.Move(1319, 819)
+	tt.Frame()
+	tt.Frame()
+	from, to := a.view.span(a.plotW, len(a.bars))
+	visibleEntries := 0
+	markerInk := 0
+	for _, tr := range res.Trades {
+		if tr.EntryBar >= from && tr.EntryBar <= to {
+			visibleEntries++
+			x := chartLeft(a) + a.view.x(tr.EntryBar, a.plotW, len(a.bars))
+			var box ui.Rect
+			var col ui.Color
+			if tr.Side > 0 {
+				y := chartTop(a) + a.shown.y(a.bars[tr.EntryBar].L, a.axis)
+				box = ui.Rect{X: x - 10, Y: y, W: 20, H: 20}
+				col = k.up
+			} else {
+				y := chartTop(a) + a.shown.y(a.bars[tr.EntryBar].H, a.axis)
+				box = ui.Rect{X: x - 10, Y: y - 20, W: 20, H: 20}
+				col = k.down
+			}
+			markerInk += inkIn(tt, box, col)
+		}
+	}
+	if visibleEntries == 0 {
+		t.Fatalf("expected visible strategy entries in [%d..%d], trades=%+v", from, to, res.Trades)
+	}
+	if markerInk < 25 {
+		t.Fatalf("expected visible strategy execution triangle pixels, found only %d across %d entries", markerInk, visibleEntries)
+	}
+	shot(t, tt, "strategy-chart-dark")
+
+	// 3. Verify legend shows clickable backtest return pill and clicking it opens Strategy Tester modal.
+	wantPill := lang.F("回测 %s (%d笔)", pctText(res.NetProfitPct, 1), res.TotalTrades)
+	if !tt.HasText(wantPill) {
+		t.Fatalf("legend missing backtest return pill %q in %v", wantPill, tt.Texts())
+	}
+	click(t, tt, "EMA Cross 策略回测")
+	if !a.stratOpen || !a.modalOpen() {
+		t.Fatal("clicking legend return pill did not open Strategy Tester")
+	}
+
+	// Verify all 8 KPI cards, equity curve canvas pixels, and trade rows.
+	for _, want := range []string{"策略回测", "净利润", "胜率", "盈亏比", "最大回撤", "夏普比率", "总成交", "平均盈利", "平均亏损", "资金曲线与回撤", "成交明细", "方向", "信号", "开仓价", "平仓价", "收益率", "净盈亏", a.commaPrice(a.symbol, res.Trades[0].Entry)} {
+		if !tt.HasText(want) {
+			t.Errorf("Strategy Tester modal missing %q in %v", want, tt.Texts())
+		}
+	}
+	panelR, ok := tt.Find("策略回测")
+	if !ok {
+		t.Fatal("could not find Strategy Tester panel")
+	}
+	curveCol := k.up
+	if res.NetProfit < 0 {
+		curveCol = k.down
+	}
+	curveArea := ui.Rect{X: panelR.X + 20, Y: panelR.Y + 230, W: panelR.W - 40, H: 185}
+	curvePx := countPixels(tt.Image(), curveArea, func(p color.RGBA) bool { return near8(p, curveCol, 70) })
+	if curvePx < 200 {
+		t.Fatalf("expected colored equity curve in Strategy Tester, found only %d pixels in %+v", curvePx, curveArea)
+	}
+	tt.Move(1319, 819)
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "strategy-tester-dark")
+
+	// 4. Clicking a trade row jumps the chart view to that trade's EntryBar and closes the dialog.
+	firstTrade := res.Trades[0]
+	click(t, tt, "跳转到第 1 笔交易")
+	if a.stratOpen {
+		t.Fatal("clicking trade row did not close Strategy Tester")
+	}
+	centerBar := a.view.index(a.plotW/2, a.plotW, len(a.bars))
+	if math.Abs(float64(centerBar)-float64(firstTrade.EntryBar)) > 2.5 {
+		t.Fatalf("chart did not jump to trade #1 entry bar %d: centerBar=%.1f", firstTrade.EntryBar, centerBar)
+	}
+
+	// 5. Verify chart context menu exposes "策略回测报告…", and multi-strategy tab switching works.
+	stKind, _ := kindOf("strat_supertrend")
+	a.addIndicator(stKind)
+	tt.Frame()
+	tt.Frame()
+	tt.RightClickAt(chartLeft(a)+300, 300)
+	if !slices.Contains(tt.Menu(), "策略回测报告…") {
+		t.Fatalf("chart context menu missing 策略回测报告…: %v", tt.Menu())
+	}
+	tt.CloseMenu()
+	press(tt, ui.Alt, ui.KeyB)
+	if !a.stratOpen {
+		t.Fatal("Alt+B failed with multiple strategies")
+	}
+	click(t, tt, "超级趋势策略")
+	if a.stratID != a.indicators[1].ID {
+		t.Fatalf("tab click did not switch to SuperTrend strategy: stratID=%d want=%d", a.stratID, a.indicators[1].ID)
+	}
+	click(t, tt, "关闭")
+
+	// 6. Verify English mode renders zero Chinese across empty state, chart pill, and Strategy Tester modal.
+	lang.Set("en")
+	t.Cleanup(func() { lang.Set("") })
+	aEn := testApp()
+	aEn.bars = readmeBars(400, 3_600_000)
+	aEn.set.DrawTools = false
+	ttEn := newTester(aEn, false)
+	noChinese := func(where string) {
+		t.Helper()
+		ttEn.Frame()
+		ttEn.Frame()
+		for _, txt := range ttEn.Texts() {
+			if han(txt) {
+				t.Errorf("English %s showed Chinese: %q", where, txt)
+			}
+		}
+	}
+	press(ttEn, ui.Alt, ui.KeyB)
+	noChinese("empty strategy tester")
+	click(t, ttEn, "Add EMA Cross strategy")
+	noChinese("populated strategy tester")
+	ttEn.Move(1319, 819)
+	ttEn.Frame()
+	ttEn.Frame()
+	shot(t, ttEn, "strategy-tester-light-en")
+	click(t, ttEn, "Close")
+	noChinese("chart with strategy legend pill")
+	ttEn.Move(1319, 819)
+	ttEn.Frame()
+	ttEn.Frame()
+	shot(t, ttEn, "strategy-chart-light-en")
+}

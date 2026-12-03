@@ -24,6 +24,8 @@ type Script struct {
 	MaxLabels    int // the labels, lines and boxes it keeps: see obj.go
 	MaxLines     int
 	MaxBoxes     int
+	IsStrategy   bool
+	Strategy     StrategyConfig
 	Warnings     []*Error // what OpenBar skips
 
 	src      string
@@ -167,6 +169,7 @@ type Machine struct {
 	ShapeVals  [][]float64
 	ShapeCols  [][]float64
 	ShapeOff   []int
+	Strategy   *StrategyResult
 	Err        error // what stopped it
 
 	s       *Script
@@ -177,6 +180,7 @@ type Machine struct {
 	buf     [][]float64
 	str     []string
 	jump    int
+	strat   *strategyState
 	arrs    arrays // by id
 	obj     objects
 	saved   arrays  // arrs as the newest bar began, to run it again from
@@ -223,9 +227,18 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 			from = 0
 		}
 	}
+	if s.IsStrategy && from > 0 {
+		from = 0
+	}
 	if from == 0 {
 		m.arrs, m.obj = arrays{byID: map[int][]float64{}}, objects{}
 		m.saved, m.savedOb = arrays{}, objects{}
+		m.Strategy = nil
+		if s.IsStrategy {
+			m.strat = newStrategyState(s.Strategy, len(bars))
+		} else {
+			m.strat = nil
+		}
 	}
 	out = m
 	n := len(bars)
@@ -299,10 +312,19 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 		if keeps && i == n-1 {
 			m.saved, m.savedOb, m.savedAt = m.arrs.clone(), m.obj.clone(), i
 		}
+		if m.strat != nil {
+			m.strat.beforeBar(i, bars[i], m.tick())
+		}
 		runBlock(m, s.run)
+		if m.strat != nil {
+			m.strat.afterBar(i, bars[i], m.tick())
+		}
 		if s.arrays || s.points || s.udts {
 			m.sweep()
 		}
+	}
+	if m.strat != nil {
+		m.Strategy = m.strat.finalize(bars, m.env)
 	}
 	return m
 }
