@@ -271,6 +271,9 @@ func (a *application) overlays(fn func(ind *indicator, k *indKind, s *series)) {
 // from to bar to, but those a log scale cannot show.
 func (a *application) overlayRange(from, to int, lo, hi float64, log bool) (float64, float64) {
 	a.overlays(func(ind *indicator, k *indKind, s *series) {
+		if k.key == "vpvr" {
+			return
+		}
 		if k.script != nil {
 			l, h := scriptRange(k, s, from, to, math.Inf(1), math.Inf(-1))
 			if l <= h && (!log || l > 0) {
@@ -320,6 +323,9 @@ func fillBetween(p *ui.Painter, x func(int) float32, y func(float64) float32, to
 func (a *application) drawOverlays(cv canvas) {
 	p, x, y, from, to := cv.p, cv.x, cv.y, cv.from, cv.to
 	a.overlays(func(ind *indicator, k *indKind, s *series) {
+		if k.key == "vpvr" {
+			return
+		}
 		if k.script != nil {
 			a.drawScript(cv, ind, k, s)
 			return
@@ -349,6 +355,16 @@ func (a *application) overlayTags(y func(float64) float32, text func(float64) st
 		return nil
 	}
 	a.overlays(func(ind *indicator, k *indKind, s *series) {
+		if k.key == "vpvr" {
+			if from, to, ok := a.visibleSpan(); ok {
+				if prof := a.vpvrProfile(ind, from, to); len(prof.Bins) > 0 {
+					if yy := y(prof.POC); yy >= top && yy <= bottom {
+						tags = append(tags, axisTag{yy, text(prof.POC), ind.color(k, 1)})
+					}
+				}
+			}
+			return
+		}
 		for _, t := range a.newestTags(ind, k, s) {
 			if yy := y(t.v); yy >= top && yy <= bottom {
 				tags = append(tags, axisTag{yy, text(t.v), t.c})

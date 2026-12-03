@@ -172,6 +172,34 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 		if ind.Hidden || kind.broken != "" {
 			return
 		}
+		if kind.key == "vpvr" {
+			var spans []ui.Span
+			_, _, _, showVA := vpvrParams(ind)
+			pocCol, vaCol := ind.color(kind, 1), ind.color(kind, 2)
+			var prof vpvrProfile
+			if from, to, ok := a.visibleSpan(); ok {
+				prof = a.vpvrProfile(ind, from, to)
+			}
+			if len(prof.Bins) > 0 {
+				spans = append(spans, span("POC "+a.valueText(kind, prof.POC), 12, pocCol, 0))
+				if showVA {
+					spans = append(spans,
+						span("  VAH "+a.valueText(kind, prof.VAH), 12, vaCol, 0),
+						span("  VAL "+a.valueText(kind, prof.VAL), 12, vaCol, 0),
+					)
+				}
+			} else {
+				spans = append(spans, span("POC —", 12, pocCol, 0))
+				if showVA {
+					spans = append(spans,
+						span("  VAH —", 12, vaCol, 0),
+						span("  VAL —", 12, vaCol, 0),
+					)
+				}
+			}
+			fixedText(c, spans...).Margin(0, 4)
+			return
+		}
 		var spans []ui.Span
 		s := a.seriesFor(ind)
 		shown := 0

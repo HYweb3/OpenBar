@@ -457,6 +457,12 @@ var en = map[string]string{
 	"D 平滑":               "D smoothing",
 	"均线周期":               "MA length",
 	"周期":                 "Length",
+	"成交量分布":              "Volume Profile",
+	"行数":                 "Rows",
+	"价值区 %":              "Value area %",
+	"宽度 %":               "Width %",
+	"显示价值区":              "Show value area",
+	"价值区":                "Value area",
 
 	// The indicators shipped as Pine scripts: their names, inputs and lines.
 	"ADX 平滑":     "ADX smoothing",
