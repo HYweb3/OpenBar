@@ -66,7 +66,7 @@
         "featureList": [
           "Go + MyGo 原生桌面渲染（无 Electron / WebView 壳，安装包约 5.5–7.2 MB）",
           "替代 TradingView 桌面付费墙：41 种多图布局、多指标、全周期回放与桌面警报全部开源免费",
-          "多市场行情：Binance、Bybit、MEXC 现货与永续，CME 期货，18 组外汇，美股/ETF，A 股/港股（东方财富与腾讯自动兜底）与韩股",
+          "多市场行情：Binance、Bybit、MEXC 现货与永续，CME 期货，国内期货（上期所、大商所、郑商所、中金所、上期能源、广期所），18 组外汇，美股/ETF，A 股/港股（东方财富与腾讯自动兜底），韩股与日股",
           "12 个 K 线周期（1m 到 1M）外加任意自定义周期，数字键快切",
           "28 个内置技术指标（3000 根 K 线全量约 9 ms）与 Pine Script v5/v6 自定义指标热重载",
           "全套 TradingView 风格画线、多空盈亏比仓位计算、测量尺与对象树",
@@ -99,7 +99,7 @@
             "name": "OpenBar 支持哪些市场和品种？A 股和港股稳定吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "OpenBar 支持 Binance、Bybit、MEXC 的现货与 USDT 永续合约，CME 指数/金属/原油期货（NQ、MNQ、ES、MES、MGC、MCL、SI 等），18 个主流外汇货币对，纽交所/纳斯达克美股与 ETF，沪深 A 股与指数，港股与恒生指数，以及韩国 KOSPI 与 VIX。其中 A 股和港股优先直连东方财富，并对报价与 K 线分域冷却，遇到限流或断连时会自动切换到腾讯行情无缝兜底。"
+              "text": "OpenBar 支持 Binance、Bybit、MEXC 的现货与 USDT 永续合约，CME 指数/金属/原油期货（NQ、MNQ、ES、MES、MGC、MCL、SI 等），18 个主流外汇货币对，纽交所/纳斯达克美股与 ETF，沪深 A 股与指数，港股与恒生指数，六家交易所的国内期货（需免费快期账号），韩国 KOSPI、日股与日经 225，以及 VIX。其中 A 股和港股优先直连东方财富，并对报价与 K 线分域冷却，遇到限流或断连时会自动切换到腾讯行情无缝兜底。"
             }
           },
           {
@@ -174,12 +174,12 @@
   <main>
     <section class="hero">
       <div class="wrap">
-        <div class="hero-eyebrow">OpenBar v0.10.0 · Go + MyGo · Windows 10/11 &amp; macOS 12+ · MIT</div>
+        <div class="hero-eyebrow">OpenBar v0.12.0 · Go + MyGo · Windows 10/11 &amp; macOS 12+ · MIT</div>
         <h1 id="main-content" tabindex="-1">OpenBar <span class="h1-sub">替代 TradingView 最好的开源原生桌面看图软件</span></h1>
         <p class="lead"><strong>OpenBar</strong> 是一款用 Go 与 MyGo 编写的免费开源原生桌面 K 线软件，专为在 Windows 与 macOS 上替代 TradingView 而打造。零 Electron 网页壳、免注册账号、免订阅付费、免 API Key，直接提供 41 种多图布局、Pine Script v5/v6 指标、全套画线与盈亏比、桌面价格警报和全周期 K 线回放。</p>
 
         <div class="actions">
-          <a class="btn btn-primary" href="https://github.com/margbug01/OpenBar/releases/latest">下载最新版（v0.10.0）</a>
+          <a class="btn btn-primary" href="https://github.com/margbug01/OpenBar/releases/latest">下载最新版（v0.12.0）</a>
           <a class="btn btn-secondary" href="https://github.com/margbug01/OpenBar/blob/main/README.zh-CN.md">查看中文文档与源码</a>
         </div>
 
@@ -203,8 +203,8 @@
             <span class="spec-label">3000 根 K 线全量计算 28 个指标约 9 ms，实时推送增量更新约 5 µs</span>
           </li>
           <li class="spec-card">
-            <span class="spec-value">8 大市场</span>
-            <span class="spec-label">币安/Bybit/MEXC 现货与永续、CME 期货、外汇、美股、A 股、港股、韩股</span>
+            <span class="spec-value">10 大市场</span>
+            <span class="spec-label">币安/Bybit/MEXC 现货与永续、CME 与国内期货、外汇、美股、A 股、港股、韩股、日股</span>
           </li>
           <li class="spec-card">
             <span class="spec-value">28 + Pine</span>
@@ -229,11 +229,11 @@
     <section class="section" id="markets">
       <div class="wrap">
         <h2>支持哪些市场与行情数据源</h2>
-        <p class="section-lead">OpenBar 在同一个搜索框（<kbd>⌘K</kbd> 或直接打字）和自选栏里整合了 8 类全球市场，支持代码、英文名、汉字与拼音首字母即时检索。</p>
+        <p class="section-lead">OpenBar 在同一个搜索框（<kbd>⌘K</kbd> 或直接打字）和自选栏里整合了 10 类全球市场，支持代码、英文名、汉字与拼音首字母即时检索。</p>
 
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="markets-caption">
           <table style="--col-2:'示例写法：';--col-3:'行情来源：';--col-4:'延迟与特性：';">
-            <caption id="markets-caption">OpenBar v0.10.0 支持的市场分类、代码格式、公开数据源与延迟说明</caption>
+            <caption id="markets-caption">OpenBar v0.12.0 支持的市场分类、代码格式、公开数据源与延迟说明</caption>
             <thead>
               <tr>
                 <th scope="col">市场分类</th>
@@ -260,6 +260,12 @@
                 <td><code>CME:NQ</code>、<code>CME:MNQ</code>、<code>CME:ES</code>、<code>CME:MES</code>、<code>CME:MGC</code>、<code>CME:MCL</code>、<code>CME:SI</code></td>
                 <td>Yahoo Finance 公开接口</td>
                 <td>交易所真实成交价（晚 10 分钟），支持 ETH 全时段与 RTH 常规时段切换</td>
+              </tr>
+              <tr>
+                <th scope="row">国内期货</th>
+                <td><code>SHFE:au</code>、<code>DCE:i</code>、<code>CZCE:SA</code>、<code>CFFEX:IF</code>；具体合约如 <code>SHFE:au2606</code></td>
+                <td>信易科技天勤行情（DIFF 协议）</td>
+                <td>实时，六家交易所 77 个品种，按品种区分夜盘；需要免费快期账号</td>
               </tr>
               <tr>
                 <th scope="row">外汇货币对</th>
@@ -290,6 +296,12 @@
                 <td><code>KRX:000660</code>、<code>CBOE:VIX</code></td>
                 <td>Yahoo Finance</td>
                 <td>KOSPI 主板晚 20 分钟，VIX 晚 15 分钟</td>
+              </tr>
+              <tr>
+                <th scope="row">日股与日经 225</th>
+                <td><code>TSE:7203</code>、<code>TSE:130A</code>、<code>TVC:NI225</code></td>
+                <td>Yahoo Finance + 东方财富搜索</td>
+                <td>东京证券交易所晚 20 分钟，日经 225 晚 30 分钟；中文名或代码都能搜到</td>
               </tr>
             </tbody>
           </table>
@@ -361,11 +373,11 @@
 
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="compare-caption">
           <table style="--col-2:'OpenBar（开源原生）：';--col-3:'TradingView 桌面版（免费档）：';">
-            <caption id="compare-caption">OpenBar v0.10.0 与 TradingView 免费桌面版的核心能力与边界对比</caption>
+            <caption id="compare-caption">OpenBar v0.12.0 与 TradingView 免费桌面版的核心能力与边界对比</caption>
             <thead>
               <tr>
                 <th scope="col">对比维度</th>
-                <th scope="col">OpenBar（v0.10.0）</th>
+                <th scope="col">OpenBar（v0.12.0）</th>
                 <th scope="col">TradingView 免费版</th>
               </tr>
             </thead>
@@ -397,7 +409,7 @@
               </tr>
               <tr>
                 <th scope="row">A 股 / 港股与多市场覆盖</th>
-                <td>8 类公开市场，A 股/港股支持东财+腾讯双源自动兜底</td>
+                <td>10 类市场，含国内期货与日股，A 股/港股支持东财+腾讯双源自动兜底</td>
                 <td>全球交易所覆盖更广，支持购买官方实时交易所数据</td>
               </tr>
               <tr>
@@ -420,8 +432,8 @@
           <div class="panel">
             <h3>快速获取与源码编译</h3>
             <ul>
-              <li><strong>macOS 12+（Apple Silicon）</strong>：下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.10.0-macos-arm64.dmg</a>，将 OpenBar 拖入「应用程序」再打开。</li>
-              <li><strong>Windows 10 / 11（x64）</strong>：下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.10.0-windows-x64.zip</a>，解压到拥有写入权限的文件夹后运行 <code>OpenBar.exe</code>。</li>
+              <li><strong>macOS 12+（Apple Silicon）</strong>：下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.12.0-macos-arm64.dmg</a>，将 OpenBar 拖入「应用程序」再打开。</li>
+              <li><strong>Windows 10 / 11（x64）</strong>：下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.12.0-windows-x64.zip</a>，解压到拥有写入权限的文件夹后运行 <code>OpenBar.exe</code>。</li>
               <li><strong>应用内更新</strong>：启动后在「设置 › 关于」即可检查更新并自动下载增量补丁（仅约 1.3–1.6 MB）。</li>
             </ul>
             <pre role="region" aria-label="从源码编译 OpenBar 命令" tabindex="0"><code>git clone https://github.com/margbug01/OpenBar
@@ -437,7 +449,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
             <h3>透明的已知限制</h3>
             <ul>
               <li><strong>非交易执行终端</strong>：仅用于看盘与技术分析，不能下单，不构成投资建议。</li>
-              <li><strong>行情延迟说明</strong>：CME 期货晚 10 分钟、韩股晚 20 分钟、VIX 晚 15 分钟；A 股/港股分钟线历史长度受公开源上限约束（东财约 1.5 个月，腾讯兜底时约 320–800 根）。</li>
+              <li><strong>行情延迟说明</strong>：CME 期货晚 10 分钟、韩股与日股晚 20 分钟、VIX 晚 15 分钟、日经 225 晚 30 分钟；国内期货需要免费快期账号；A 股/港股分钟线历史长度受公开源上限约束（东财约 1.5 个月，腾讯兜底时约 320–800 根）。</li>
               <li><strong>Pine Script 范围</strong>：暂不支持 <code>request.security</code> 跨品种/跨周期调用、策略回测、<code>map</code>/<code>matrix</code> 以及 <code>table</code>/<code>polyline</code>/<code>linefill</code>。</li>
               <li><strong>平台支持</strong>：macOS 当前仅发布 Apple 芯片（arm64）版本，暂不提供 Intel x64 构建；中国大陆访问币安永续、Bybit、MEXC 与 Yahoo 需开启系统代理。</li>
             </ul>
@@ -467,7 +479,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
           <details>
             <summary>OpenBar 支持哪些市场和品种？A 股和港股稳定吗？</summary>
             <div class="faq-body">
-              <p>OpenBar 支持 Binance、Bybit、MEXC 的现货与 USDT 永续合约，CME 指数/金属/原油期货（NQ、MNQ、ES、MES、MGC、MCL、SI 等），18 个主流外汇货币对，纽交所/纳斯达克美股与 ETF，沪深 A 股与指数，港股与恒生指数，以及韩国 KOSPI 与 VIX。其中 A 股和港股优先直连东方财富，并对报价与 K 线分域冷却，遇到限流或断连时会自动切换到腾讯行情无缝兜底。</p>
+              <p>OpenBar 支持 Binance、Bybit、MEXC 的现货与 USDT 永续合约，CME 指数/金属/原油期货（NQ、MNQ、ES、MES、MGC、MCL、SI 等），18 个主流外汇货币对，纽交所/纳斯达克美股与 ETF，沪深 A 股与指数，港股与恒生指数，六家交易所的国内期货（需免费快期账号），韩国 KOSPI、日股与日经 225，以及 VIX。其中 A 股和港股优先直连东方财富，并对报价与 K 线分域冷却，遇到限流或断连时会自动切换到腾讯行情无缝兜底。</p>
             </div>
           </details>
           <details>
