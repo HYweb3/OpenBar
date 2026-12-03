@@ -22,6 +22,7 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+	hideAppFiles()
 	file := settingsPath()
 	// MyGo's updater asks GitHub with http.DefaultClient: the system proxy
 	// for it too.
