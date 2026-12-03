@@ -33,6 +33,7 @@ When the user asks you to write an indicator for OpenBar:
 - Drawing: plot (style_line linebr stepline histogram columns circles cross area; color may differ bar by bar; linewidth, offset, display = display.none), hline, fill (two plots or two hlines), bgcolor, plotshape, plotchar, plotarrow.
 - Labels: label.new(x, y, text, xloc, yloc, color, style, textcolor, size), label.delete, label.copy, label.set_* (text xy x y xloc yloc color textcolor style size), label.get_x / get_y / get_text, and methods like lb.set_text(...); every label.style_*; indicator's max_labels_count (50 unless given, 500 at most; past it the oldest go). str.tostring(x, format.mintick) shows the market's tick.
 - Lines: line.new(x1, y1, x2, y2, xloc, extend, color, style, width), delete, copy, get_x1 / x2 / y1 / y2, get_price, set_* (x1 x2 y1 y2 xy1 xy2 xloc extend color style width first_point second_point); line.style_solid / dashed / dotted / arrow_left / arrow_right / arrow_both, extend.none / left / right / both; max_lines_count.
+- Line fills: linefill.new(line1, line2, color) shades between two lines. Use set_color, get_line1, get_line2 and delete as functions or methods. The fill follows its lines and disappears when either line is deleted.
 - Boxes: box.new(left, top, right, bottom, border_color, border_width, border_style, extend, xloc, bgcolor, text, text_size, text_color, text_halign, text_valign), delete, copy, get_left / right / top / bottom / text, set_* (left right top bottom lefttop rightbottom xloc extend border_color border_width border_style bgcolor text text_color text_size text_halign text_valign); text.align_*; max_boxes_count.
 - chart.point: chart.point.new / now / from_index / from_time / copy, p.index, p.time, p.price; label.new, line.new and box.new take points too.
 - label.all, line.all, box.all, and arrays of them like array<line> (for l in lines and l.delete() work).
@@ -41,7 +42,7 @@ When the user asks you to write an indicator for OpenBar:
 
 - request.security and the like, which take other markets' or intervals' data: an error.
 - strategy (backtesting), library, import, type, method, matrix / map, arrays of text (array<string>): an error.
-- table, polyline, linefill: no error, but skipped, not drawn (warnings say so).
+- table, polyline: no error, but skipped, not drawn (warnings say so).
 - plotcandle, plotbar, barcolor, alertcondition: skipped.
 
 ## An example

@@ -99,7 +99,7 @@ OpenBar combines **10 global asset classes** in one instant symbol search (<kbd>
 - **Hot-reloading Pine Script v5/v6**: Paste scripts via "Import from clipboard", write in the built-in syntax-highlighted editor, or drop `.pine` files into your local `indicators/` folder for automatic 1.5-second hot reload.
 
 ### 4. Full Drawing Suite, Risk/Reward Sizer, Measure Ruler & Object Tree
-- **Persisted drawing tools**: Trendline, ray, horizontal/vertical lines, parallel channel, 8-grip rectangle, customizable Fibonacci retracement, price range, text, Arrow Up, Arrow Down, Callout bubble, freehand Brush, and **Long/Short risk-reward position tools** (computing quantity and target/stop PnL from account equity and risk percent). Anchored by timestamp across intervals, with hover endpoint dragging, magnet mode, favorites toolbar, and Save as Default.
+- **Persisted drawing tools**: Trendline, ray, horizontal/vertical lines, parallel channel, 8-grip rectangle, customizable Fibonacci retracement, price range, text, Arrow Up, Arrow Down, Callout bubble, freehand Brush, and **Long/Short risk-reward position tools** (computing quantity and target/stop PnL from account equity and risk percent). Anchored by timestamp across intervals, with hover endpoint dragging, magnet mode, favorites toolbar, and Save as Default. Hold Command on macOS or Ctrl on Windows to temporarily invert the magnet while placing a point or dragging a handle.
 - **Measure ruler & Object Tree**: Click the left-rail ruler or hold <kbd>Shift</kbd>+click/drag in cursor mode to measure price delta, bar count, duration, and cumulative volume transiently. Left rail adds Stay in Drawing Mode, Lock All Drawings, and **Object Tree** (<kbd>Alt+O</kbd> or context menu) to manage indicators, drawings, and alerts in one dialog.
 
 ### 5. Background Desktop Price Alerts & 41 Multi-Chart Layouts
@@ -214,8 +214,8 @@ The remaining 21 built-in indicators are written in Pine Script (`work/indicator
 
 Place `.pine` files in `%APPDATA%\OpenBar\indicators` (Windows) or `~/Library/Application Support/OpenBar/indicators` (macOS). OpenBar watches the directory every 1.5s, writes parse/runtime diagnostics into `_status.json`, and ships an agent-friendly `README.md` inside the folder.
 
-- **Supported**: `indicator`/`study`, `input.*`, `var`, `:=`, `if`/`for`/`while`/`switch`, user functions, `x[n]`, `ta.*`, `math.*`, `color.*`, `plot`, `hline`, `fill`, `bgcolor`, `plotshape`, `plotchar`, `plotarrow`, `array.*`, `label`, `line`, `box` (`new`, `delete`, `copy`, `get_*`, `set_*`, styles, extend, arrows, `max_*_count`), and `chart.point`.
-- **Not yet supported**: `request.security`, strategy backtesting, `map`/`matrix`, string arrays, user-defined types; `table`, `polyline`, and `linefill` are skipped with a notice.
+- **Supported**: `indicator`/`study`, `input.*`, `var`, `:=`, `if`/`for`/`while`/`switch`, user functions, `x[n]`, `ta.*`, `math.*`, `color.*`, `plot`, `hline`, `fill`, `bgcolor`, `plotshape`, `plotchar`, `plotarrow`, `array.*`, `label`, `line`, `box` (`new`, `delete`, `copy`, `get_*`, `set_*`, styles, extend, arrows, `max_*_count`), `linefill`, and `chart.point`.
+- **Not yet supported**: `request.security`, strategy backtesting, `map`/`matrix`, string arrays, user-defined types; `table` and `polyline` are skipped with a notice.
 
 ---
 

@@ -7,8 +7,8 @@ import (
 	"sort"
 )
 
-// The objects a script makes: labels, lines and boxes, which it draws, and
-// chart points, which place them. A variable holding one holds its id, na
+// The objects a script draws (labels, lines, boxes and line fills) and the
+// chart points that place them. A variable holding one holds its id, na
 // once deleted. The ids of all of them come from one count, so an id tells
 // what it is: l.delete() on a variable whose kind OpenBar did not follow,
 // as one taken from an array<line>, finds its object all the same.
@@ -20,10 +20,11 @@ import (
 
 // The kinds of objects, as Pine names their types.
 const (
-	objLabel = "label"
-	objLine  = "line"
-	objBox   = "box"
-	objPoint = "chart.point"
+	objLabel    = "label"
+	objLine     = "line"
+	objBox      = "box"
+	objLineFill = "linefill"
+	objPoint    = "chart.point"
 )
 
 // Label styles past the shapes, which a label takes too.
@@ -71,6 +72,21 @@ type Segment struct {
 	Style  int
 	Width  float64
 	time   bool
+}
+
+func (l Segment) HasEndpoints() bool {
+	return l.X1 != noBar && l.X2 != noBar && !math.IsNaN(l.Y1) && !math.IsNaN(l.Y2) && !math.IsInf(l.Y1, 0) && !math.IsInf(l.Y2, 0)
+}
+
+// LineFill is a color and the current geometry of its two lines.
+type LineFill struct {
+	First, Second Segment
+	Color         float64
+}
+
+type lineFillRef struct {
+	first, second int
+	color         float64
 }
 
 // Where a box's text goes in it.
@@ -167,11 +183,12 @@ type objects struct {
 	labels kept[Label]
 	lines  kept[Segment]
 	boxes  kept[Box]
+	fills  kept[lineFillRef]
 	points kept[point]
 }
 
 func (o objects) clone() objects {
-	return objects{next: o.next, labels: o.labels.clone(), lines: o.lines.clone(), boxes: o.boxes.clone(), points: o.points.clone()}
+	return objects{next: o.next, labels: o.labels.clone(), lines: o.lines.clone(), boxes: o.boxes.clone(), fills: o.fills.clone(), points: o.points.clone()}
 }
 
 func (m *Machine) newID() int {
@@ -192,6 +209,10 @@ func (m *Machine) kindOf(id float64) string {
 		return objLine
 	case has(m.obj.boxes, i):
 		return objBox
+	case has(m.obj.fills, i):
+		if _, ok := m.obj.liveFill(i); ok {
+			return objLineFill
+		}
 	case has(m.obj.points, i):
 		return objPoint
 	}
@@ -207,6 +228,22 @@ func has[T any](k kept[T], id int) bool {
 func (m *Machine) Labels() []Label  { return m.obj.labels.list() }
 func (m *Machine) Lines() []Segment { return m.obj.lines.list() }
 func (m *Machine) Boxes() []Box     { return m.obj.boxes.list() }
+
+func (o *objects) liveFill(id int) (lineFillRef, bool) {
+	f, ok := o.fills.byID[id]
+	return f, ok && has(o.lines, f.first) && has(o.lines, f.second)
+}
+
+func (m *Machine) LineFills() []LineFill {
+	o := &m.obj
+	var fills []LineFill
+	for _, id := range o.fills.order {
+		if f, ok := o.liveFill(id); ok {
+			fills = append(fills, LineFill{o.lines.byID[f.first], o.lines.byID[f.second], f.color})
+		}
+	}
+	return fills
+}
 
 // sweepPoints drops, as a bar ends, the points no var and no array holds.
 func (m *Machine) sweepPoints(slots []int) {
@@ -424,6 +461,8 @@ type objMethod struct {
 
 var objMethods = map[string]map[string]objMethod{}
 
+var drawingKinds = []string{objLabel, objLine, objBox, objLineFill}
+
 // objIgnored are the functions that change nothing OpenBar draws.
 var objIgnored = map[string]bool{
 	"label.set_tooltip": true, "label.set_textalign": true, "label.set_text_font_family": true, "label.set_text_formatting": true,
@@ -437,7 +476,7 @@ func (c *compiler) objCall(kind, name string, recv *cx, raw []argv, t token) (cx
 	kinds := []string{kind}
 	if kind == "" {
 		kinds = nil
-		for _, k := range []string{objLabel, objLine, objBox} {
+		for _, k := range drawingKinds {
 			if _, ok := objMethods[k][name]; ok {
 				kinds = append(kinds, k)
 			}
@@ -625,7 +664,7 @@ func pointSetter(p string, set func(m *Machine, id float64, bar int, price float
 }
 
 func init() {
-	for _, k := range []string{objLabel, objLine, objBox} {
+	for _, k := range drawingKinds {
 		objMethods[k] = map[string]objMethod{}
 	}
 	labels := func(m *Machine) *kept[Label] { return &m.obj.labels }
@@ -739,6 +778,55 @@ func init() {
 	})
 	objMethods[objLine]["set_second_point"] = pointSetter("point", func(m *Machine, id float64, bar int, price float64) {
 		m.obj.lines.set(id, func(l *Segment) { l.X2, l.Y2 = bar, price })
+	})
+
+	// Line fills.
+	fills := func(m *Machine) *kept[lineFillRef] { return &m.obj.fills }
+	objMethods[objLineFill]["new"] = objMethod{
+		params: []string{"line1", "line2", "color"},
+		build: func(_ *compiler, o objArgs, _ bool) cx {
+			line1, line2, color := o.num("line1", nan), o.num("line2", nan), o.num("color", nan)
+			return objX(objLineFill, func(m *Machine) float64 {
+				a, b, col := line1(m), line2(m), color(m)
+				if a == b || !has(m.obj.lines, int(a)) || !has(m.obj.lines, int(b)) {
+					return nan
+				}
+				first, second := int(a), int(b)
+				k := fills(m)
+				k.order = slices.DeleteFunc(k.order, func(id int) bool {
+					f, live := m.obj.liveFill(id)
+					samePair := f.first == first && f.second == second || f.first == second && f.second == first
+					if !live || samePair {
+						delete(k.byID, id)
+						return true
+					}
+					return false
+				})
+				id := m.newID()
+				k.add(id, lineFillRef{first, second, col}, len(k.order)+1)
+				return float64(id)
+			})
+		}}
+	objMethods[objLineFill]["delete"] = objMethod{params: []string{"id"}, build: func(_ *compiler, o objArgs, _ bool) cx {
+		id := o.num("id", nan)
+		return voidX(func(m *Machine) { m.obj.fills.del(id(m)) })
+	}}
+	for name, get := range map[string]func(lineFillRef) int{
+		"get_line1": func(f lineFillRef) int { return f.first },
+		"get_line2": func(f lineFillRef) int { return f.second },
+	} {
+		objMethods[objLineFill][name] = objMethod{params: []string{"id"}, build: func(_ *compiler, o objArgs, _ bool) cx {
+			id := o.num("id", nan)
+			return objX(objLine, func(m *Machine) float64 {
+				if f, ok := m.obj.liveFill(int(id(m))); ok {
+					return float64(get(f))
+				}
+				return nan
+			})
+		}}
+	}
+	setters(objLineFill, fills, map[string]setter[lineFillRef]{
+		"set_color": {[]string{"color"}, func(_ *Machine, f *lineFillRef, v []float64, _ string) { f.color = v[0] }},
 	})
 
 	// Boxes.

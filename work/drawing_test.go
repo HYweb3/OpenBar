@@ -108,6 +108,59 @@ func TestDrawTrendLineByClicks(t *testing.T) {
 	}
 }
 
+func TestDrawingMagnetModifier(t *testing.T) {
+	a, tt := drawApp(t)
+	m := a.mapper()
+	i := len(m.bars) - 25
+	x := m.v.x(i, m.w, len(m.bars))
+	y := m.y(m.bars[i].H) - 4
+	wantSnap, wantFree := m.snap(x, y, true), m.snap(x, y, false)
+	if wantSnap == wantFree {
+		t.Fatal("test point must distinguish snapping from free placement")
+	}
+	wx, wy := win(a, x, y)
+	click(t, tt, "水平线")
+	tt.ClickAtWith(ui.Cmd, wx, wy)
+	tt.Frame()
+	if ds := drawings(a); len(ds) != 1 || ds[0].Pts[0] != wantSnap || a.set.Magnet {
+		t.Fatalf("holding Cmd with magnet off drew %+v, want %+v", ds, wantSnap)
+	}
+
+	click(t, tt, "磁吸")
+	click(t, tt, "水平线")
+	tt.ClickAtWith(ui.Cmd, wx, wy)
+	tt.Frame()
+	if ds := drawings(a); len(ds) != 2 || ds[1].Pts[0] != wantFree || !a.set.Magnet {
+		t.Fatalf("holding Cmd with magnet on drew %+v, want %+v", ds, wantFree)
+	}
+	click(t, tt, "水平线")
+	clickPlot(tt, a, x, y)
+	if ds := drawings(a); len(ds) != 3 || ds[2].Pts[0] != wantSnap {
+		t.Fatalf("the next click without Cmd drew %+v, want %+v", ds, wantSnap)
+	}
+
+	click(t, tt, "趋势线")
+	clickPlot(tt, a, 250, 140)
+	clickPlot(tt, a, 380, 170)
+	ds := drawings(a)
+	if len(ds) != 4 {
+		t.Fatalf("expected a new trend line, got %d drawings", len(ds))
+	}
+	x0, y0 := m.xy(ds[3].Pts[0])
+	a.drawInput(ui.InputEvent{Kind: ui.InputPointerDown, X: x0, Y: y0}, true)
+	a.drawInput(ui.InputEvent{Kind: ui.InputPointerMove, X: x, Y: y, Mods: ui.Cmd}, true)
+	a.drawInput(ui.InputEvent{Kind: ui.InputPointerUp, X: x, Y: y, Mods: ui.Cmd}, true)
+	if got := drawings(a)[3].Pts[0]; got != wantFree {
+		t.Fatalf("dragging the handle with Cmd placed it at %+v, want %+v", got, wantFree)
+	}
+
+	if r, ok := tt.Find("磁吸"); ok {
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.Advance(time.Second)
+		shot(t, tt, "drawing-magnet-modifier")
+	}
+}
+
 func TestDrawRectangleByDragging(t *testing.T) {
 	a, tt := drawApp(t)
 	m := a.mapper()

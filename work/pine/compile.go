@@ -990,7 +990,7 @@ func isBuiltinName(n string) bool {
 }
 
 // method compiles the method name of recv: a.push(x) is array.push(a, x),
-// l.delete() line.delete(l), of a label, a line, a box or a point.
+// l.delete() is line.delete(l).
 func (c *compiler) method(recv cx, name string, x *callX, sc *scope) (cx, error) {
 	if recv.arr {
 		return c.arrayCall(name, &recv, x, sc)
@@ -1050,7 +1050,7 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 	}
 	ns, name, _ := strings.Cut(x.fn, ".")
 	switch ns {
-	case objLabel, objLine, objBox:
+	case objLabel, objLine, objBox, objLineFill:
 		raw, err := c.rawArgs(x, sc)
 		if err != nil {
 			return cx{}, err
@@ -1064,10 +1064,9 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 			}
 			return c.pointCall(pn, raw, x.t)
 		}
-		c.warn(x.t, "OpenBar 不画 table、polyline、linefill，%s 会被跳过", x.fn)
-		return naX, nil
-	case "table", "polyline", "linefill":
-		c.warn(x.t, "OpenBar 不画 table、polyline、linefill，%s 会被跳过", x.fn)
+		fallthrough
+	case "table", "polyline":
+		c.warn(x.t, "OpenBar 还不画 %s，会被跳过", x.fn)
 		return naX, nil
 	case "request":
 		return cx{}, errAt(x.t, "OpenBar 拿不到别的品种或周期的数据（%s）", x.fn)

@@ -199,6 +199,49 @@ bx.set_top(math.max(bx.get_top(), high))
 	}
 }
 
+func TestLineFill(t *testing.T) {
+	const src = `//@version=6
+indicator("Channel", overlay = true)
+var line upper = line.new(0, 5, 1, 5, extend = extend.right)
+var line lower = line.new(0, 1, 1, 1, extend = extend.right)
+var linefill original = linefill.new(upper, lower, color.red)
+var linefill channel = linefill.new(lower, upper, color.blue)
+original.set_color(color.yellow)
+channel.set_color(color.green)
+upper.set_y2(close)
+if close == 8
+    upper.delete()
+if close == 9
+    channel.delete()
+plot(channel.get_line2().get_y2())
+`
+	s, err := Compile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Warnings) != 0 {
+		t.Fatalf("channel should compile without warnings: %v", s.Warnings)
+	}
+	bars := closes(6, 8)
+	m := s.Run(nil, bars, nil, 0, Env{})
+	checkPlot(t, m, 0, 6, nan)
+	if fills := m.LineFills(); len(fills) != 0 {
+		t.Fatalf("deleting a boundary left %v", fills)
+	}
+	bars[1].C = 9
+	m = s.Run(m, bars, nil, 1, Env{})
+	checkPlot(t, m, 0, 6, nan)
+	if fills := m.LineFills(); len(fills) != 0 {
+		t.Fatalf("deleting the fill left %v", fills)
+	}
+	bars[1].C = 7
+	m = s.Run(m, bars, nil, 1, Env{})
+	checkPlot(t, m, 0, 6, 7)
+	if fills := m.LineFills(); len(fills) != 1 || fills[0].Second.Y2 != 7 || fills[0].Color != float64(colors["green"]) {
+		t.Fatalf("expected one green fill following the amended line, got %v", fills)
+	}
+}
+
 // A method called on what a call gives, as keep.shift().delete(), runs.
 func TestChainedMethods(t *testing.T) {
 	_, m := run(t, strings.Replace(lineScript, "    old = keep.shift()\n    old.delete()\n", "    keep.shift().delete()\n", 1), closes(1, 2, 3, 4, 5))

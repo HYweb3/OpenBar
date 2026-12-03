@@ -241,7 +241,8 @@ func (a *application) drawInput(ev ui.InputEvent, inPlot bool) bool {
 	if a.measureInput(ev, inPlot, m) {
 		return true
 	}
-	snap := func() point { return m.snap(ev.X, ev.Y, a.set.Magnet) }
+	magnet := a.set.Magnet != (ev.Mods&ui.Cmd != 0)
+	snap := func() point { return m.snap(ev.X, ev.Y, magnet) }
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button != 0 || !inPlot {
@@ -321,7 +322,7 @@ func (a *application) drawInput(ev ui.InputEvent, inPlot bool) bool {
 				a.endDrag()
 				return true
 			}
-			a.dragTo(m, ev.X, ev.Y)
+			a.dragTo(m, ev.X, ev.Y, magnet)
 		default:
 			return false
 		}
@@ -379,14 +380,14 @@ func (a *application) place(pt point) {
 
 // dragTo moves the selected drawing's point being dragged to x, y, or the
 // whole drawing by whole bars along and as far up or down as the pointer went.
-func (a *application) dragTo(m mapper, x, y float32) {
+func (a *application) dragTo(m mapper, x, y float32, magnet bool) {
 	d := a.selected()
 	if d == nil || a.drawingLocked(d) {
 		a.drag = dragNone
 		return
 	}
 	if a.handle >= 0 && d.Kind != "brush" { // a stroke's ends move it whole
-		grips(d)[a.handle].set(d, m.snap(x, y, a.set.Magnet))
+		grips(d)[a.handle].set(d, m.snap(x, y, magnet))
 		if isPosition(d.Kind) {
 			fixPosition(d)
 		}
@@ -468,7 +469,8 @@ func (a *application) toolsColumn(c *ui.Context, t *ui.Theme, k palette) {
 			if a.set.Magnet {
 				magnetTip = "磁吸：开（靠近时吸到开高低收）"
 			}
-			if toolButton(c, t, k, "tool-magnet", "磁吸", magnetIcon, a.set.Magnet).Tooltip(lang.T(magnetTip)).Clicked() {
+			magnetTip = lang.T(magnetTip) + "\n" + lang.T("按住 ⌘ / Ctrl 临时切换磁吸")
+			if toolButton(c, t, k, "tool-magnet", "磁吸", magnetIcon, a.set.Magnet).Tooltip(magnetTip).Clicked() {
 				a.set.Magnet = !a.set.Magnet
 				a.save()
 			}

@@ -2,10 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 const crossScript = `//@version=6
@@ -223,6 +226,70 @@ func TestImportFromTheClipboard(t *testing.T) {
 	a.ed.check()
 	if !strings.Contains(a.ed.err, "第 2 行") || !strings.Contains(a.ed.err, "别的品种") {
 		t.Fatalf("editor's error %q", a.ed.err)
+	}
+}
+
+func TestImportedLineFillRenders(t *testing.T) {
+	for _, name := range []string{"overlay", "pane"} {
+		t.Run(name, func(t *testing.T) { checkImportedLineFill(t, name == "overlay") })
+	}
+}
+
+func checkImportedLineFill(t *testing.T, overlay bool) {
+	t.Helper()
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	const src = `//@version=6
+indicator("Channel fill test", overlay = true)
+if barstate.islast
+    a = line.new(bar_index - 24, close * 1.005, bar_index - 12, close * 1.005, extend = extend.right, color = na)
+    b = line.new(bar_index - 24, close * 0.995, bar_index - 12, close * 0.995, extend = extend.right, color = na)
+    linefill.new(a, b, #ff00ff)
+`
+	clip := src
+	if !overlay {
+		clip = strings.Replace(src, "overlay = true", "overlay = false", 1)
+	}
+	before := readClipboard
+	readClipboard = func() string { return clip }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "从剪贴板导入")
+	ind := findInd(a, "pine:Channel fill test")
+	if ind == nil {
+		t.Fatal("channel indicator was not imported")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Move(1100, 500)
+	tt.Frame()
+	tt.Frame()
+	m := a.mapper()
+	last := len(m.bars) - 1
+	price := m.bars[last].C * 1.002
+	y := m.y(price)
+	if overlay {
+		shot(t, tt, "pine-linefill")
+	} else {
+		_, panes := a.layout(a.boxH - timeH)
+		if len(panes) != 1 {
+			t.Fatalf("expected one indicator pane, got %d", len(panes))
+		}
+		pv := a.paneView(ind.ID)
+		if price < pv.shown.lo || price > pv.shown.hi {
+			t.Fatalf("channel price %v is outside the pane scale %v to %v", price, pv.shown.lo, pv.shown.hi)
+		}
+		y = panes[0].y + pv.shown.y(price, pv.ax)
+	}
+	img := tt.Image()
+	want := color.RGBA{R: 255, B: 255, A: 255}
+	for _, tc := range []struct {
+		offset int
+		filled bool
+	}{{30, false}, {18, true}, {6, true}} {
+		x, y := win(a, m.v.x(last-tc.offset, m.w, len(m.bars)), y)
+		if got := img.RGBAAt(int(x), int(y)); (got == want) != tc.filled {
+			t.Errorf("%d bars back: pixel %v, want line fill %v", tc.offset, got, tc.filled)
+		}
 	}
 }
 

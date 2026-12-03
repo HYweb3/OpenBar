@@ -111,6 +111,34 @@ func scriptRange(k *indKind, s *series, from, to int, lo, hi float64) (float64, 
 			}
 		}
 	}
+	if k.pane {
+		for _, f := range s.vm.LineFills() {
+			if _, ok := toColor(f.Color); !ok || !f.First.HasEndpoints() || !f.Second.HasEndpoints() {
+				continue
+			}
+			left := extendsLeft(f.First) && extendsLeft(f.Second)
+			right := extendsRight(f.First) && extendsRight(f.Second)
+			if !left && min(f.First.X1, f.First.X2, f.Second.X1, f.Second.X2) > to ||
+				!right && max(f.First.X1, f.First.X2, f.Second.X1, f.Second.X2) < from {
+				continue
+			}
+			for _, line := range []pine.Segment{f.First, f.Second} {
+				lo, hi = min(lo, line.Y1, line.Y2), max(hi, line.Y1, line.Y2)
+				if line.X1 == line.X2 {
+					continue
+				}
+				slope := (line.Y2 - line.Y1) / float64(line.X2-line.X1)
+				if left && from < min(line.X1, line.X2) {
+					v := line.Y1 + float64(from-line.X1)*slope
+					lo, hi = min(lo, v), max(hi, v)
+				}
+				if right && to > max(line.X1, line.X2) {
+					v := line.Y1 + float64(to-line.X1)*slope
+					lo, hi = min(lo, v), max(hi, v)
+				}
+			}
+		}
+	}
 	return lo, hi
 }
 
@@ -135,6 +163,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 	for j, f := range sc.Fills {
 		a.drawFill(cv, s, sc, j, f)
 	}
+	drawLineFills(cv, vm.LineFills())
 	for j, h := range sc.Hlines {
 		v := vm.HlinePrice[j]
 		if math.IsNaN(v) {
@@ -178,16 +207,77 @@ func strokeStyle(style int) int {
 	return lineSolid
 }
 
+func drawLineFills(cv canvas, fills []pine.LineFill) {
+	for _, f := range fills {
+		c, ok := toColor(f.Color)
+		if !ok || !f.First.HasEndpoints() || !f.Second.HasEndpoints() {
+			continue
+		}
+		a, b := lineFillEdge(cv, f.First), lineFillEdge(cv, f.Second)
+		left, right := a.left && b.left, a.right && b.right
+		if !left && max(a.end.X, b.end.X) < cv.r.X || !right && min(a.start.X, b.start.X) > cv.r.X+cv.r.W {
+			continue
+		}
+		if left {
+			x := min(cv.r.X, a.start.X, b.start.X)
+			a.start, b.start = a.at(x, min(cv.r.Y, a.start.Y)), b.at(x, min(cv.r.Y, b.start.Y))
+		}
+		if right {
+			x := max(cv.r.X+cv.r.W, a.end.X, b.end.X)
+			a.end, b.end = a.at(x, max(cv.r.Y+cv.r.H, a.end.Y)), b.at(x, max(cv.r.Y+cv.r.H, b.end.Y))
+		}
+		var path ui.Path
+		path.MoveTo(a.start.X, a.start.Y).LineTo(a.end.X, a.end.Y).
+			LineTo(b.end.X, b.end.Y).LineTo(b.start.X, b.start.Y).Close()
+		cv.p.FillPath(&path, c)
+	}
+}
+
+type fillEdge struct {
+	start, end  ui.Point
+	left, right bool
+}
+
+func extendsLeft(l pine.Segment) bool {
+	return l.Extend == pine.ExtendLeft || l.Extend == pine.ExtendBoth
+}
+func extendsRight(l pine.Segment) bool {
+	return l.Extend == pine.ExtendRight || l.Extend == pine.ExtendBoth
+}
+
+func lineFillEdge(cv canvas, l pine.Segment) fillEdge {
+	e := fillEdge{
+		start: ui.Point{X: cv.x(l.X1), Y: cv.y(l.Y1)}, end: ui.Point{X: cv.x(l.X2), Y: cv.y(l.Y2)},
+		left: extendsLeft(l), right: extendsRight(l),
+	}
+	if e.start.X > e.end.X || e.start.X == e.end.X && e.start.Y > e.end.Y {
+		if e.start.X == e.end.X {
+			e.left, e.right = e.right, e.left
+		}
+		e.start, e.end = e.end, e.start
+	}
+	return e
+}
+
+// at extends the edge to the given x, or y when the edge is vertical.
+func (e fillEdge) at(x, y float32) ui.Point {
+	if e.start.X == e.end.X {
+		return ui.Point{X: e.start.X, Y: y}
+	}
+	t := (x - e.start.X) / (e.end.X - e.start.X)
+	return ui.Point{X: x, Y: e.start.Y + t*(e.end.Y-e.start.Y)}
+}
+
 // drawLines draws the lines the script left, run on past their points as
 // extend says, with arrows at their ends for the arrow styles.
 func drawLines(cv canvas, s *series) {
 	p, r := cv.p, cv.r
 	for _, l := range s.vm.Lines() {
 		c, ok := toColor(l.Color)
-		if !ok {
+		if !ok || !l.HasEndpoints() {
 			continue
 		}
-		left, right := l.Extend == pine.ExtendLeft || l.Extend == pine.ExtendBoth, l.Extend == pine.ExtendRight || l.Extend == pine.ExtendBoth
+		left, right := extendsLeft(l), extendsRight(l)
 		lo, hi := min(l.X1, l.X2), max(l.X1, l.X2)
 		if hi < cv.from-1 && !right || lo > cv.to+1 && !left {
 			continue
