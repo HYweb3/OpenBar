@@ -71,6 +71,7 @@ type application struct {
 	typeMenu   bool                   // the menu of chart types is open
 	zoneMenu   bool                   // the bottom bar's menu of time zones is open
 	shotMenu   bool                   // the snapshot's menu is open
+	toolsMenu  bool                   // the tools popover menu is open
 	pal        palette                // the colors the last frame drew with, for a snapshot
 	ivq        ivQuick                // the box a digit typed opens, to switch the bar size
 	watchSort  sortBy                 // how the watchlist's sections are sorted, by a click on a column's name
@@ -142,6 +143,7 @@ type application struct {
 	indBefore  indicator
 	stratOpen  bool
 	stratID    int64
+	scr        screenerState
 	later      []func()
 
 	// A template or a workspace being named, to keep.
@@ -269,6 +271,11 @@ func (a *application) start() {
 	a.spawn(a.syncClock)
 	a.watchUpdates()
 	a.watchScripts()
+}
+
+// shutdown cancels background scans when the window closes.
+func (a *application) shutdown() {
+	a.closeScreener()
 }
 
 // save writes the settings, the charts' as they are. While the settings

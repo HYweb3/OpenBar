@@ -185,7 +185,11 @@ func (a *application) replayButton(c *ui.Context, t *ui.Theme, k palette) {
 	if r.active {
 		tip = "退出回放"
 	}
-	b := ui.Row(c.Key("replay")).Height(28).Padding(0, 10).Gap(6).Shrink(0).AlignItems(ui.Center).Radius(4).
+	pad := float32(10)
+	if a.bar.fold >= foldWords {
+		pad = 7
+	}
+	b := ui.Row(c.Key("replay")).Height(28).Padding(0, pad).Gap(6).Shrink(0).AlignItems(ui.Center).Radius(4).
 		Label(lang.T("回放")).Tooltip(lang.T(tip))
 	ink := t.Text
 	if !none {

@@ -76,6 +76,7 @@ func main() {
 			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: titleBarHeight,
 			Content: ui.View(a.render),
 		})
+		win.OnClosed(a.shutdown)
 		a.start()
 	})
 	if err := mygo.App.Run(); err != nil {

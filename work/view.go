@@ -99,6 +99,7 @@ func (a *application) render(c *ui.Context) {
 		a.intradayDialog(c, t, k)
 		a.replayReportDialog(c, t, k)
 		a.strategyDialog(c, t, k)
+		a.screenerDialog(c, t, k)
 	})
 	// What clicks in this frame do to the lists it was built from, now that
 	// it is built; and a frame to show it.
@@ -191,6 +192,7 @@ func (a *application) toolbarLeft(c *ui.Context, t *ui.Theme, k palette) {
 	a.indicatorsButton(c, t, k)
 	a.alertsButton(c, t, k)
 	a.replayButton(c, t, k)
+	a.toolsButton(c, t, k)
 	a.layoutButton(c, t, k)
 	if a.bar.fold < foldMore {
 		a.undoButtons(c, t, k)
@@ -245,7 +247,11 @@ func (a *application) lastPrice() (last, from, chg float64, ok, moved bool) {
 // the one before, and a number growing would be squeezed for a frame.
 func (a *application) headline(c *ui.Context, t *ui.Theme, k palette) {
 	base, _ := a.names(a.symbol)
-	ui.Row(c).Shrink(0).Gap(10).Padding(0, 16, 0, 10).AlignItems(ui.Center).Children(func() {
+	gap, padR, padL := float32(10), float32(16), float32(10)
+	if a.bar.fold >= foldName {
+		gap, padR, padL = 6, 8, 8
+	}
+	ui.Row(c).Shrink(0).Gap(gap).Padding(0, padR, 0, padL).AlignItems(ui.Center).Children(func() {
 		// The market's name opens the symbol search, as TradingView's does.
 		name := ui.Row(c.Key("headline-symbol")).Shrink(0).Height(32).PaddingX(6).Gap(8).Radius(6).AlignItems(ui.Center).
 			Cursor(ui.CursorPointer).Label(lang.T("切换品种")).Tooltip(lang.F("切换品种（%sK）", cmdKey))
@@ -669,6 +675,9 @@ func (a *application) chartMenu(m *ui.Menu, price float64) {
 	}
 	if m.Item(lang.T("对象树…")).ID("tree").Chosen() {
 		a.openTree()
+	}
+	if m.Item(lang.T("技术扫描器…")).ID("screener").Shortcut(ui.Alt, ui.KeyS).Chosen() {
+		a.openScreener()
 	}
 	if m.Item(lang.T("策略回测报告…")).ID("strategy-tester").Shortcut(ui.Alt, ui.KeyB).Chosen() {
 		a.openStrategyTester(0)

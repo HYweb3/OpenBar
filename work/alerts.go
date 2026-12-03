@@ -191,7 +191,11 @@ var (
 // alertsButton, beside 指标, opens the alerts: a bell and 警报, and the
 // number watching.
 func (a *application) alertsButton(c *ui.Context, t *ui.Theme, k palette) {
-	b := ui.Row(c.Key("alerts")).Height(28).Padding(0, 10).Gap(6).Shrink(0).AlignItems(ui.Center).Radius(4).Cursor(ui.CursorPointer).
+	pad := float32(10)
+	if a.bar.fold >= foldWords {
+		pad = 7
+	}
+	b := ui.Row(c.Key("alerts")).Height(28).Padding(0, pad).Gap(6).Shrink(0).AlignItems(ui.Center).Radius(4).Cursor(ui.CursorPointer).
 		Label(lang.T("警报")).Tooltip(lang.T("价格警报（Alt+A）"))
 	switch {
 	case a.alertsOpen:

@@ -65,7 +65,11 @@ func (a *application) deleteIndicator(id int64) {
 
 // indicatorsButton opens the list of indicators to add.
 func (a *application) indicatorsButton(c *ui.Context, t *ui.Theme, k palette) {
-	b := ui.Row(c.Key("indicators")).Height(28).Padding(0, 10).Margin(0, 6).Gap(6).AlignItems(ui.Center).Radius(4).
+	pad := float32(10)
+	if a.bar.fold >= foldWords {
+		pad = 7
+	}
+	b := ui.Row(c.Key("indicators")).Height(28).Padding(0, pad).Margin(0, 4, 0, 6).Gap(6).AlignItems(ui.Center).Radius(4).
 		Cursor(ui.CursorPointer).Label(lang.T("指标")).Tooltip(lang.T("添加指标"))
 	switch {
 	case a.indList:
