@@ -352,6 +352,7 @@ func sampleDrawings(a *application) []drawing {
 		{ID: 8, Kind: "fib", Pts: []point{pt(n-62, lo), pt(n-48, hi)}, Width: 1},
 		{ID: 9, Kind: "range", Pts: []point{pt(n-20, mid), pt(n-6, hi)}, Width: 2},
 		{ID: 10, Kind: "text", Pts: []point{pt(n-84, lo)}, Width: 2, Text: "这里是支撑"},
+		{ID: 11, Kind: "avwap", Pts: []point{pt(n-55, (b[n-55].H+b[n-55].L+b[n-55].C)/3)}, Width: 2, Color: hx("#2962ff"), BandMult: 1, Back: triOn, Opacity: 0.1},
 	}
 }
 
@@ -363,7 +364,7 @@ func TestDrawingShots(t *testing.T) {
 		a := testApp()
 		a.view.spacing = 10
 		a.set.Drawings = map[string][]drawing{"BTCUSDT": sampleDrawings(a)}
-		a.nextID = 10
+		a.nextID = 11
 		a.sel = 6
 		tt := newTester(a, dark)
 		x, y := win(a, 640, 260)
@@ -375,7 +376,7 @@ func TestDrawingShots(t *testing.T) {
 	a := testApp()
 	a.view.spacing = 10
 	a.set.Drawings = map[string][]drawing{"BTCUSDT": sampleDrawings(a)}
-	a.nextID = 10
+	a.nextID = 11
 	tt := newTester(a, true)
 	click(t, tt, "文字")
 	clickPlot(tt, a, 700, 400)

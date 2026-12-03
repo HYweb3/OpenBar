@@ -40,7 +40,7 @@ var textTools = []string{"text", "callout", "arrow_up", "arrow_down"}
 
 const (
 	toolsW    = 52  // the column of tools on the left
-	toolBtn   = 32  // a button in it, the column whole in the window as it first opens
+	toolBtn   = 30  // a button in it, the column whole in the window as it first opens
 	undoLimit = 100 // steps back the drawings remember
 )
 
@@ -204,6 +204,9 @@ func (a *application) duplicate(src drawing) (drawing, bool) {
 	d := cloneDrawing(src)
 	d.ID, d.Locked = a.newID(), false
 	d.Pts = a.mapper().move(src.Pts, 3, 16)
+	if d.Kind == "avwap" {
+		clampAVWAPAnchor(&d, a.mapper().bars)
+	}
 	a.add(d)
 	return d, true
 }
@@ -270,6 +273,9 @@ func (a *application) drawInput(ev ui.InputEvent, inPlot bool) bool {
 			d := a.newDrawing(a.tool, a.newID(), tool.points)
 			for i := range d.Pts {
 				d.Pts[i] = snap()
+			}
+			if d.Kind == "avwap" {
+				clampAVWAPAnchor(&d, m.bars)
 			}
 			if tool.points == 1 {
 				a.finish(d)
@@ -389,6 +395,9 @@ func (a *application) dragTo(m mapper, x, y float32, magnet bool) {
 	}
 	if a.handle >= 0 && d.Kind != "brush" { // a stroke's ends move it whole
 		grips(d)[a.handle].set(d, m.snap(x, y, magnet))
+		if d.Kind == "avwap" {
+			clampAVWAPAnchor(d, m.bars)
+		}
 		if isPosition(d.Kind) {
 			fixPosition(d)
 		}
@@ -396,6 +405,9 @@ func (a *application) dragTo(m mapper, x, y float32, magnet bool) {
 	}
 	bars := int(math.Round(float64((x - a.pressX) / m.v.spacing)))
 	copy(d.Pts, m.move(a.orig, bars, y-a.pressY))
+	if d.Kind == "avwap" {
+		clampAVWAPAnchor(d, m.bars)
+	}
 }
 
 // endDrag ends a drag of a drawing: one step to undo, when it moved.
@@ -443,7 +455,7 @@ func (a *application) toolsColumn(c *ui.Context, t *ui.Theme, k palette) {
 			for _, group := range [][]string{
 				{"trend", "ray", "hline", "hray", "vline", "channel"},
 				{"rect", "brush"},
-				{"fib", "range", "long", "short"},
+				{"fib", "avwap", "range", "long", "short"},
 			} {
 				toolSeparator(c, k)
 				for _, kind := range group {
@@ -598,7 +610,7 @@ func toolButton(c *ui.Context, t *ui.Theme, k palette, key, tip string, icon *ui
 	case b.Hovered():
 		b.Background(k.hover)
 	}
-	return b.Children(func() { ui.Icon(c, icon).Size(20, 20).TextColor(col) })
+	return b.Children(func() { ui.Icon(c, icon).Size(18, 18).TextColor(col) })
 }
 
 // barButton is an icon button of the drawing bar, named label, explained by tip.
@@ -704,6 +716,14 @@ func (a *application) drawingBarItems(c *ui.Context, t *ui.Theme, k palette, d *
 			}
 			step := math.Pow(10, -float64(a.chartDecimals(d.Pts[0].P)))
 			ui.NumberInput(c.Key("drawing-price"), p, -1e15, 1e15, step).Width(170).ReadOnly(a.drawingLocked(d)).Label(lang.T("价格")).Tooltip(lang.T("价格"))
+		}
+		if d.Kind == "avwap" {
+			cur := strconv.FormatFloat(d.BandMult, 'f', -1, 64)
+			a.dropdown(c, "画线标准差", avwapBands, cur, func(v string) {
+				a.remember("")
+				d.BandMult, _ = strconv.ParseFloat(v, 64)
+				a.save()
+			}).Width(80).MinWidth(80).Tooltip(lang.T("标准差倍数"))
 		}
 		if barButton(c, t, k, "drawing-settings", "画线设置", "设置（双击画线也能打开）", gearIcon, false).Clicked() {
 			id := d.ID

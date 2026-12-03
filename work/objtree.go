@@ -126,6 +126,12 @@ func (a *application) drawingSummary(d *drawing) string {
 		return lang.F("%d 个点", len(d.Pts))
 	case d.Kind == "vline":
 		return a.set.Chart.crossTime(d.Pts[0].T, a.intervalMs())
+	case d.Kind == "avwap":
+		bars, _ := a.displayBars()
+		if _, pts := computeAnchoredVWAP(bars, d.Pts[0].T); len(pts) > 0 {
+			return "VWAP " + a.commaPrice(a.symbol, pts[len(pts)-1].VWAP)
+		}
+		return a.set.Chart.crossTime(d.Pts[0].T, a.intervalMs())
 	}
 	return a.commaPrice(a.symbol, d.Pts[0].P)
 }

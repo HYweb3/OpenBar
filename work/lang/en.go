@@ -233,6 +233,7 @@ var en = map[string]string{
 	"平行通道":   "Parallel channel",
 	"矩形":     "Rectangle",
 	"斐波那契回撤": "Fib retracement",
+	"锚定 VWAP": "Anchored VWAP",
 	"价格区间":   "Price range",
 	"多头盈亏比":  "Long position",
 	"空头盈亏比":  "Short position",
@@ -252,6 +253,7 @@ var en = map[string]string{
 	"账户里有多少钱（按报价币计）":      "How much the account holds, in the quote currency",
 	"账户":            "Account",
 	"画线线型":          "Drawing line style",
+	"画线标准差":         "Standard deviation bands",
 	"画线设置":          "Drawing settings",
 	"设置（双击画线也能打开）":  "Settings (double-click a drawing too)",
 	"复制画线":          "Duplicate drawing",
@@ -368,6 +370,7 @@ var en = map[string]string{
 	"文字垂直位置":             "Text vertical position",
 	"入场":                 "Entry",
 	"右边界":                "Right edge",
+	"锚点":                 "Anchor",
 	"点 %d":               "Point %d",
 	"画线已锁定，解锁后才能改位置。":                           "The drawing is locked: unlock it to move it.",
 	"时间按图表的时区，写法如 2026-11-15 09:30，落在最近的一根K线上。": "Times are in the chart's time zone, written as 2026-11-15 09:30, and land on the nearest bar.",
@@ -386,6 +389,9 @@ var en = map[string]string{
 	"不显示": "None",
 	"左边":  "Left",
 	"右边":  "Right",
+	"关闭|标准差": "Off",
+	"标准差带":   "Std dev bands",
+	"标准差带颜色": "Std dev band color",
 
 	// The indicators.
 	"指标":                "Indicators",

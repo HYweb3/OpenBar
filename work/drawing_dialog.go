@@ -281,6 +281,15 @@ func (a *application) drawStylePage(c *ui.Context, t *ui.Theme, k palette, d *dr
 	default:
 		lineRow("线条")
 	}
+	if d.Kind == "avwap" {
+		row(c, "标准差带", func() {
+			cur := strconv.FormatFloat(d.BandMult, 'f', -1, 64)
+			a.dropdown(c, "标准差倍数", avwapBands, cur, func(v string) {
+				d.BandMult, _ = strconv.ParseFloat(v, 64)
+			}).Width(104).MinWidth(104)
+			a.well(c, key("标准差带颜色"), d.Color2.or(col), func(h hexColor) { d.Color2 = h }).Label(lang.T("标准差带颜色")).Tooltip(lang.T("标准差带"))
+		})
+	}
 	if hasExtend(d.Kind) {
 		row(c, "延伸", func() {
 			ui.Checkbox(c.Key(key("向左")), &d.ExtL, lang.T("向左")).Label(lang.T("向左延伸"))
@@ -296,7 +305,7 @@ func (a *application) drawStylePage(c *ui.Context, t *ui.Theme, k palette, d *dr
 		on := backOn(d)
 		ui.Row(c).FillWidth().MinHeight(40).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Checkbox(c.Key(key("背景")), &on, lang.T("背景")).Label(lang.T("背景")).Width(150).Shrink(0)
-			if d.Kind == "fib" {
+			if d.Kind == "fib" || d.Kind == "avwap" {
 				o := strconv.FormatFloat(float64(fibOpacity(d)), 'f', -1, 32)
 				a.dropdown(c, "背景不透明度", opacities, o, func(v string) { d.Opacity, _ = strconv.ParseFloat(v, 64) }).Width(96).MinWidth(96).Tooltip(lang.T("不透明度"))
 			} else {
@@ -311,7 +320,7 @@ func (a *application) drawStylePage(c *ui.Context, t *ui.Theme, k palette, d *dr
 		triCheck(c, key("中线"), "中线", &d.Mid, d.Kind == "channel")
 	}
 	if hasLabels(d.Kind) {
-		name := map[string]string{"hline": "价格标签（价格轴上）", "hray": "价格标签（价格轴上）", "vline": "时间标签（时间轴上）"}[d.Kind]
+		name := map[string]string{"hline": "价格标签（价格轴上）", "hray": "价格标签（价格轴上）", "vline": "时间标签（时间轴上）", "avwap": "价格标签（价格轴上）"}[d.Kind]
 		if name == "" {
 			name = "坐标轴标签（各点的价格和时间）"
 		}
@@ -464,6 +473,8 @@ func pointNames(d *drawing) (names []string, price, when []bool) {
 		return []string{lang.T("价格")}, []bool{true}, []bool{false}
 	case "vline":
 		return []string{lang.T("时间")}, []bool{false}, []bool{true}
+	case "avwap":
+		return []string{lang.T("锚点")}, []bool{false}, []bool{true}
 	case "hray", "text", "arrow_up", "arrow_down":
 		return []string{lang.T("位置")}, []bool{true}, []bool{true}
 	case "callout":
@@ -542,6 +553,9 @@ func (a *application) timeInput(c *ui.Context, d *drawing, i int, name string) {
 		ms = m.timeAt(math.Round(m.idx(ms)))
 	}
 	d.Pts[i].T = ms
+	if d.Kind == "avwap" && a.mapReady() {
+		clampAVWAPAnchor(d, a.mapper().bars)
+	}
 }
 
 func (a *application) drawVisibilityPage(c *ui.Context, t *ui.Theme, d *drawing) {

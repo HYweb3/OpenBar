@@ -67,6 +67,7 @@ type drawing struct {
 	LevelText int        `json:",omitzero"`
 	LabelSide int        `json:",omitzero"`
 	Trend     tri        `json:",omitzero"`
+	BandMult  float64    `json:",omitzero"` // an anchored VWAP's ±Nσ band multiplier (0 for none)
 
 	HideOn []string `json:",omitzero"` // the intervals it is hidden on
 }
@@ -95,6 +96,7 @@ var drawTools = []drawTool{
 	{"channel", "平行通道", 3, svg("<path d='M2 9.5 9.5 2M6.5 14 14 6.5'/><path d='M4.5 11.5l7-7' stroke-dasharray='1.4 1.8'/>")},
 	{"rect", "矩形", 2, svg("<rect x='2.5' y='4' width='11' height='8' rx='1'/>")},
 	{"fib", "斐波那契回撤", 2, svg("<path d='M2 3h12M2 6h12M2 8.5h12M2 13h12'/>")},
+	{"avwap", "锚定 VWAP", 1, svg("<circle cx='3' cy='11.5' r='1.7' fill='currentColor'/><path d='M4.5 10.6C7 9.6 10 8 14 5.5'/><path d='M5 8.2C7.8 6.8 10.8 5 14 2.5' stroke-dasharray='1.6 1.8' stroke-width='1.1'/><path d='M5 13C7.8 12.2 10.8 10.8 14 8.6' stroke-dasharray='1.6 1.8' stroke-width='1.1'/>")},
 	{"range", "价格区间", 2, svg("<path d='M8 3.5v9M5.8 5.5 8 3.2l2.2 2.3M5.8 10.5 8 12.8l2.2-2.3M3 2.5h10M3 13.5h10'/>")},
 	{"text", "文字", 1, svg("<path d='M3 3.5h10M8 3.5v10M6 13.5h4'/>")},
 	{"long", "多头盈亏比", 4, svg("<rect x='2' y='2.5' width='12' height='11' rx='1'/><path d='M2 9.5h12M8 7.5v-3M6.3 6 8 4.3 9.7 6'/>")},
@@ -276,6 +278,8 @@ func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 		return x >= x0-hitTolerance && math.Abs(float64(y-y0)) <= hitTolerance
 	case "vline":
 		return math.Abs(float64(x-x0)) <= hitTolerance
+	case "avwap":
+		return hitAVWAP(m, d, x, y)
 	case "text", "arrow_up", "arrow_down":
 		r, ok := a.textBox[d.ID]
 		return ok && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
@@ -383,6 +387,11 @@ func grips(d *drawing) []grip {
 func (g grip) edge() bool { return g.T < 0 || g.P < 0 }
 
 func (g grip) xy(m mapper, d *drawing) (float32, float32) {
+	if d.Kind == "avwap" {
+		if x, y, ok := avwapAnchorXY(m, d); ok {
+			return x, y
+		}
+	}
 	x0, y0 := m.xy(d.Pts[0])
 	x, y := x0, y0
 	if g.T >= 0 {
@@ -413,6 +422,11 @@ func (g grip) set(d *drawing, pt point) {
 func (a *application) gripAt(m mapper, d *drawing, x, y float32) int {
 	if a.drawingLocked(d) {
 		return -1
+	}
+	if d.Kind == "avwap" {
+		if _, _, ok := avwapAnchorXY(m, d); !ok {
+			return -1
+		}
 	}
 	at, best := -1, float64(handleRadius+3)
 	for i, g := range grips(d) {
@@ -495,6 +509,11 @@ func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k pale
 
 // drawGrips draws gs of d, the grip lit filled.
 func (a *application) drawGrips(p *ui.Painter, plot ui.Rect, m mapper, k palette, d *drawing, gs []grip, lit int) {
+	if d.Kind == "avwap" {
+		if _, _, ok := avwapAnchorXY(m, d); !ok {
+			return
+		}
+	}
 	col := drawColor(d, k)
 	for i, g := range gs {
 		x, y := g.xy(m, d)
@@ -535,6 +554,9 @@ func (a *application) drawOne(p *ui.Painter, plot ui.Rect, m mapper, k palette, 
 	case "vline":
 		strokeLine(p, x0, plot.Y, x0, plot.Y+plot.H, w, col, style)
 		lineText(p, d, x0, plot.Y+plot.H, x0, plot.Y, textColor(d, col))
+		return
+	case "avwap":
+		a.drawAVWAP(p, plot, m, k, d)
 		return
 	case "text":
 		sp := textSpan(d, d.Text, col)
@@ -802,6 +824,17 @@ func (a *application) drawDrawingLabels(p *ui.Painter, plot ui.Rect, m mapper, k
 			continue
 		}
 		col := drawColor(d, k)
+		if d.Kind == "avwap" {
+			if _, pts := computeAnchoredVWAP(m.bars, d.Pts[0].T); len(pts) > 0 {
+				pr := pts[len(pts)-1].VWAP
+				if y := m.y(pr); y >= 0 && y <= plot.H {
+					y += plot.Y
+					p.Fill(ui.Rect{X: plot.X + plot.W, Y: y - 10, W: axisW, H: 20}, col, 2)
+					label(p, plot.X+plot.W+8, y, span(priceText(pr), size+0.5, onColor(col), 0), alignStart)
+				}
+			}
+			continue
+		}
 		pts := d.Pts
 		if d.Kind == "hline" || d.Kind == "hray" || d.Kind == "vline" {
 			pts = pts[:1]

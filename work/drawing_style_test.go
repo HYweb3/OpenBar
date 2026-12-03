@@ -43,21 +43,21 @@ func TestStyledDrawingShots(t *testing.T) {
 		a := testApp()
 		a.view.spacing = 10
 		a.set.Drawings = map[string][]drawing{"BTCUSDT": styledDrawings(a)}
-		a.nextID = 10
+		a.nextID = 11
 		tt := newTester(a, dark)
 		tt.Frame()
 		shot(t, tt, map[bool]string{true: "styled-dark", false: "styled-light"}[dark])
 	}
-	for _, kind := range []string{"fib", "trend", "rect", "text", "long"} {
+	for _, kind := range []string{"fib", "trend", "rect", "text", "long", "avwap"} {
 		a := testApp()
 		a.view.spacing = 10
 		ds := styledDrawings(a)
 		if kind == "long" {
 			ds = append(ds, position(builtinDrawing("long"), ds[0].Pts[1], a.mapper()))
-			ds[len(ds)-1].ID = 11
+			ds[len(ds)-1].ID = 12
 		}
 		a.set.Drawings = map[string][]drawing{"BTCUSDT": ds}
-		a.nextID = 11
+		a.nextID = 12
 		tt := newTester(a, true)
 		for _, d := range ds {
 			if d.Kind == kind {

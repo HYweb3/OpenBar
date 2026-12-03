@@ -73,6 +73,7 @@ var (
 	opacities  = []option{{"0.05", "5%"}, {"0.1", "10%"}, {"0.15", "15%"}, {"0.2", "20%"}, {"0.3", "30%"}, {"0.4", "40%"}, {"0.5", "50%"}}
 	levelTexts = []option{{"0", "数值"}, {"1", "百分比"}, {"2", "不显示"}}
 	labelSides = []option{{"0", "左边"}, {"1", "右边"}}
+	avwapBands = []option{{"0", "关闭|标准差"}, {"1", "1σ"}, {"1.5", "1.5σ"}, {"2", "2σ"}, {"2.5", "2.5σ"}, {"3", "3σ"}}
 )
 
 // fibLevel is a level of a Fibonacci retracement: how far back from the
@@ -155,7 +156,7 @@ func midOn(d *drawing) bool { return d.Mid.on(d.Kind == "channel") }
 // horizontal line and the time of a vertical one unless turned off, the
 // prices and times of the points of others when turned on.
 func labelsOn(d *drawing) bool {
-	return d.Labels.on(d.Kind == "hline" || d.Kind == "hray" || d.Kind == "vline")
+	return d.Labels.on(d.Kind == "hline" || d.Kind == "hray" || d.Kind == "vline" || d.Kind == "avwap")
 }
 
 // statsOn reports whether d reads out what it measures: a trend line's
@@ -213,11 +214,11 @@ func hasExtend(kind string) bool {
 	return kind == "trend" || kind == "ray" || kind == "channel" || kind == "rect" || kind == "fib"
 }
 func hasBack(kind string) bool {
-	return kind == "rect" || kind == "channel" || kind == "fib" || kind == "text" || kind == "range" || kind == "callout"
+	return kind == "rect" || kind == "channel" || kind == "fib" || kind == "avwap" || kind == "text" || kind == "range" || kind == "callout"
 }
 func hasMid(kind string) bool { return kind == "channel" || kind == "rect" }
 func hasLabels(kind string) bool {
-	return kind == "trend" || kind == "ray" || kind == "hline" || kind == "hray" || kind == "vline" || kind == "rect"
+	return kind == "trend" || kind == "ray" || kind == "hline" || kind == "hray" || kind == "vline" || kind == "rect" || kind == "avwap"
 }
 func hasText(kind string) bool {
 	_, arrow := arrowKind(kind)
@@ -261,6 +262,8 @@ func builtinDrawing(kind string) drawing {
 	switch kind {
 	case "fib":
 		d.Width, d.Levels = 1, defaultFibLevels()
+	case "avwap":
+		d.Color, d.BandMult, d.Back, d.Opacity = hx("#2962ff"), 1, triOn, 0.1
 	case "text":
 		d.Text = lang.T("文字")
 	case "long", "short":
