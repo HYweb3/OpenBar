@@ -187,8 +187,13 @@ func (a *application) seriesFor(ind *indicator) *series {
 		s = &series{}
 		a.series[ind.ID] = s
 	}
+	bars, brickSize := a.displayBars()
+	if tag := a.barsTag(brickSize); s.barsTag != tag {
+		s.n = 0
+		s.barsTag = tag
+	}
 	env, key := a.pineEnv()
-	s.update(k, ind.Params, ind.Source, a.bars, a.gen, env, key)
+	s.update(k, ind.Params, ind.Source, bars, a.gen, env, key)
 	return s
 }
 
@@ -226,10 +231,14 @@ func (ind *indicator) width(j int) float32 {
 // whether the candle rose.
 func (a *application) plotBarColor(ind *indicator, k *indKind, j int, vals []float64, i int) ui.Color {
 	if k.plots[j].style == plotVolume {
-		if a.rising(i) {
+		bars, _ := a.displayBars()
+		if i >= 0 && i < len(bars) && a.barRising(bars, i) {
 			return ind.color(k, j)
 		}
 		return ind.downColor(k, j)
+	}
+	if i < 0 || i >= len(vals) {
+		return ind.color(k, j)
 	}
 	v := vals[i]
 	c := ind.color(k, j)
@@ -382,7 +391,8 @@ type newest struct {
 // newestTags are the values of ind's lines on the newest bar, in their colors.
 func (a *application) newestTags(ind *indicator, k *indKind, s *series) []newest {
 	var out []newest
-	last := len(a.bars) - 1
+	bars, _ := a.displayBars()
+	last := len(bars) - 1
 	for j, pl := range k.plots {
 		if k.script != nil {
 			if pl.hidden {
@@ -531,8 +541,10 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 	} else if !ind.Hidden && kind.broken == "" {
 		s = a.seriesFor(ind)
 		for j, pl := range kind.plots {
-			for _, v := range s.out[j][from : to+1] {
-				if !math.IsNaN(v) {
+			vals := s.out[j]
+			i0, i1 := max(from, 0), min(to, len(vals)-1)
+			for i := i0; i <= i1; i++ {
+				if v := vals[i]; !math.IsNaN(v) {
 					lo, hi = min(lo, v), max(hi, v)
 				}
 			}
@@ -614,16 +626,17 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 		// The bars first, behind the lines, which they would cut.
 		for j, pl := range kind.plots {
 			vals := s.out[j]
+			i0, i1 := max(from, 0), min(to, len(vals)-1)
 			switch pl.style {
 			case plotVolume:
-				for i := from; i <= to; i++ {
+				for i := i0; i <= i1; i++ {
 					top := y(vals[i])
 					xc := mid(x(i))
 					p.Fill(ui.Rect{X: xc - bw/2, Y: top, W: bw, H: max(r.Y+r.H-top, px)}, a.plotBarColor(ind, kind, j, vals, i).Alpha(0.5), 0)
 				}
 			case plotHist:
 				zero := y(0)
-				for i := from; i <= to; i++ {
+				for i := i0; i <= i1; i++ {
 					v := vals[i]
 					if math.IsNaN(v) {
 						continue
@@ -647,7 +660,8 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 // hoverBar is the bar under the pointer at x, y in the chart, in any pane;
 // else the newest one.
 func (a *application) hoverBar(x, y float32, over bool) int {
-	n := len(a.bars)
+	bars, _ := a.displayBars()
+	n := len(bars)
 	if !over || n == 0 || x < 0 || x >= a.plotW || y < 0 || y >= a.boxH-timeH {
 		return n - 1
 	}

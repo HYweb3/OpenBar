@@ -215,8 +215,9 @@ func (a *application) replayButton(c *ui.Context, t *ui.Theme, k palette) {
 // line down the chart and, on the time axis, its time by a pair of
 // scissors.
 func (a *application) drawPicking(p *ui.Painter, plot ui.Rect, bottom float32, v view, k palette, size float32, hx, hy float32, over bool) {
-	n := len(a.bars)
-	if !a.replay.picking || !over || hx < 0 || hx >= plot.W || hy < 0 || plot.Y+hy >= bottom {
+	bars, _ := a.displayBars()
+	n := len(bars)
+	if !a.replay.picking || n < 2 || !over || hx < 0 || hx >= plot.W || hy < 0 || plot.Y+hy >= bottom {
 		return
 	}
 	i := min(a.hoverBar(hx, hy, over), n-2)
@@ -227,7 +228,7 @@ func (a *application) drawPicking(p *ui.Painter, plot ui.Rect, bottom float32, v
 		p.Fill(ui.Rect{X: edge, Y: plot.Y, W: plot.X + plot.W - edge, H: bottom - plot.Y}, bg.Alpha(0.65), 0)
 	}
 	p.Line(x, plot.Y, x, bottom, 1.5, k.accent)
-	ts := span(a.set.Chart.crossTime(a.bars[i].T, a.intervalMs()), size+0.5, onColor(k.accent), 0)
+	ts := span(a.set.Chart.crossTime(bars[i].T, a.intervalMs()), size+0.5, onColor(k.accent), 0)
 	w, _ := p.MeasureText(0, ts)
 	tw := w + 16 + 18 // the time and the scissors before it
 	bx := min(max(x-tw/2, plot.X), plot.X+plot.W-tw)

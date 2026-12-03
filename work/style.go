@@ -17,7 +17,8 @@ import (
 // string is the default of each choice, and an unset color follows the theme.
 type style struct {
 	// 商品
-	Type                                   string // "" candles, "hollow", "bars", "line", "area"
+	Type                                   string  // "" candles, "hollow", "heikin", "renko", "bars", "line", "area", "baseline"
+	RenkoBox                               float64 `json:",omitempty"` // Renko brick size; 0 for automatic ATR(14)
 	Up, Down                               hexColor
 	Body, Borders, Wick                    bool
 	BorderUp, BorderDown, WickUp, WickDown hexColor // unset, the body's
@@ -93,6 +94,14 @@ func defaultStyle() style {
 // fix puts back what a damaged file leaves out of range.
 func (st *style) fix() {
 	d := defaultStyle()
+	switch st.Type {
+	case "", "hollow", "heikin", "renko", "bars", "line", "area", "baseline":
+	default:
+		st.Type = ""
+	}
+	if st.RenkoBox < 0 || math.IsNaN(st.RenkoBox) || math.IsInf(st.RenkoBox, 0) {
+		st.RenkoBox = 0
+	}
 	if st.TextSize < 9 || st.TextSize > 16 {
 		st.TextSize = d.TextSize
 	}
@@ -319,7 +328,7 @@ type option struct{ key, label string }
 
 var (
 	inkModes    = []option{{"", "自动（太浅时换边框色）"}, {"body", "跟实体颜色"}, {"custom", "自定义"}}
-	chartTypes  = []option{{"", "K线"}, {"hollow", "空心K线"}, {"bars", "美国线"}, {"line", "折线"}, {"area", "面积"}}
+	chartTypes  = []option{{"", "K线"}, {"hollow", "空心K线"}, {"heikin", "平均K线"}, {"renko", "砖形图"}, {"bars", "美国线"}, {"line", "折线"}, {"area", "面积"}, {"baseline", "基线"}}
 	scaleModes  = []option{{"", "常规"}, {"percent", "百分比"}, {"log", "对数"}}
 	buttonModes = []option{{"", "鼠标移到价格坐标上时显示"}, {"always", "总是显示"}, {"never", "总是隐藏"}}
 	lastPrices  = []option{{"", "价格标签和价格线"}, {"value", "只显示价格标签"}, {"line", "只显示价格线"}, {"none", "隐藏"}}

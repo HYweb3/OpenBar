@@ -14,11 +14,14 @@ import (
 
 // The chart types' icons, by style.Type.
 var chartTypeIcons = map[string]*ui.SVG{
-	"":       candleIcon,
-	"hollow": svg("<path d='M5 1.5v3M5 11v3.5M11 3v3M11 10.5V13'/><rect x='3' y='4.5' width='4' height='6.5' rx='.6'/><rect x='9' y='6' width='4' height='4.5' rx='.6'/>"),
-	"bars":   svg("<path d='M5 2v12M3 5h2M5 11h2M11 3v10M9 9h2M11 5h2'/>"),
-	"line":   svg("<path d='M1.5 12l4-5 3 3 6-7'/>"),
-	"area":   svg("<path d='M1.5 12l4-5 3 3 6-7v11.5h-13z' fill='currentColor' opacity='.25' stroke='none'/><path d='M1.5 12l4-5 3 3 6-7'/>"),
+	"":         candleIcon,
+	"hollow":   svg("<path d='M5 1.5v3M5 11v3.5M11 3v3M11 10.5V13'/><rect x='3' y='4.5' width='4' height='6.5' rx='.6'/><rect x='9' y='6' width='4' height='4.5' rx='.6'/>"),
+	"heikin":   svg("<path d='M3.5 7v2M8 4v2M12.5 1.5v2'/><rect x='2' y='9' width='3' height='4.5' rx='.5' fill='currentColor'/><rect x='6.5' y='6' width='3' height='5' rx='.5' fill='currentColor'/><rect x='11' y='3.5' width='3' height='5' rx='.5' fill='currentColor'/>"),
+	"renko":    svg("<rect x='2' y='9' width='4' height='4.5' rx='.4' fill='currentColor'/><rect x='6' y='4.5' width='4' height='4.5' rx='.4' fill='currentColor'/><rect x='10' y='9' width='4' height='4.5' rx='.4'/>"),
+	"bars":     svg("<path d='M5 2v12M3 5h2M5 11h2M11 3v10M9 9h2M11 5h2'/>"),
+	"line":     svg("<path d='M1.5 12l4-5 3 3 6-7'/>"),
+	"area":     svg("<path d='M1.5 12l4-5 3 3 6-7v11.5h-13z' fill='currentColor' opacity='.25' stroke='none'/><path d='M1.5 12l4-5 3 3 6-7'/>"),
+	"baseline": svg("<path d='M1.5 8.5h1.5M5 8.5h1.5M8.5 8.5h1.5M12 8.5h2.5' opacity='.55'/><path d='M1.5 8.5 5 3 8.5 8.5z' fill='currentColor' opacity='.25' stroke='none'/><path d='M8.5 8.5 11.5 13 14.5 8.5z' fill='currentColor' opacity='.18' stroke='none'/><path d='M1.5 8.5 5 3l3.5 5.5 3 4.5 3-4.5'/>"),
 }
 
 var (
@@ -39,12 +42,16 @@ func (a *application) chartTypeButton(c *ui.Context, t *ui.Theme, k palette) {
 	case b.Hovered():
 		b.Background(k.hover)
 	}
-	b.Children(func() { ui.Icon(c, chartTypeIcons[st.Type]).Size(18, 18).TextColor(t.Text) })
+	icon := chartTypeIcons[st.Type]
+	if icon == nil {
+		icon = candleIcon
+	}
+	b.Children(func() { ui.Icon(c, icon).Size(18, 18).TextColor(t.Text) })
 	if b.Clicked() {
 		a.typeMenu = !a.typeMenu
 	}
 	ui.Popover(c, b, &a.typeMenu, func() {
-		ui.Column(c).Width(176).Padding(4).Gap(2).Children(func() {
+		ui.Column(c).Width(184).Padding(4).Gap(2).Children(func() {
 			for _, o := range chartTypes {
 				chosen := st.Type == o.key
 				row := ui.Row(c.Key("chart-type-"+o.key)).FillWidth().Height(32).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(4).

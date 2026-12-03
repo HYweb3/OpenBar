@@ -169,14 +169,15 @@ func (a *application) findCross(area ui.Element, n int) {
 		}
 		a.on(c, func() {
 			hx, hy := x-r.X, y-r.Y
-			if len(a.bars) == 0 || hx >= a.plotW || hy >= a.boxH-timeH {
+			bars, _ := a.displayBars()
+			if len(bars) == 0 || hx >= a.plotW || hy >= a.boxH-timeH {
 				return
 			}
 			price := math.NaN()
 			if hy < a.plotH {
 				price = a.shown.at(hy, a.axis)
 			}
-			a.cross = crossPoint{from: c, t: a.bars[a.hoverBar(hx, hy, true)].T, price: price}
+			a.cross = crossPoint{from: c, t: bars[a.hoverBar(hx, hy, true)].T, price: price}
 		})
 	}
 }
@@ -187,7 +188,8 @@ func (a *application) syncedBar() (int, bool) {
 	if !a.set.Sync.Crosshair || a.cross.from == nil || a.cross.from == a.cell {
 		return 0, false
 	}
-	return barAt(a.bars, a.cross.t, a.intervalMs())
+	bars, _ := a.displayBars()
+	return barAt(bars, a.cross.t, a.intervalMs())
 }
 
 // legendBar is the bar the legend reads out: the one under the crosshair,

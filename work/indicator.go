@@ -367,6 +367,7 @@ type series struct {
 	script     *pine.Script // the script it was worked out by, for a script's kind
 	vm         *pine.Machine
 	env        string // what the script knew of the chart
+	barsTag    string // derived series key (e.g. "heikin", "renko:<size>")
 	gen, n     int
 	first      int64
 	prev, last market.Bar // the bars before and at the newest one it had

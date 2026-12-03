@@ -199,7 +199,8 @@ func vpvrParams(ind *indicator) (rows int, vaPct, widthPct float64, showVA bool)
 
 // visibleSpan is the range of bars currently in sight on the active cell's plot.
 func (a *application) visibleSpan() (from, to int, ok bool) {
-	n := len(a.bars)
+	bars, _ := a.displayBars()
+	n := len(bars)
 	if n == 0 {
 		return 0, -1, false
 	}
@@ -220,17 +221,21 @@ func (a *application) visibleSpan() (from, to int, ok bool) {
 }
 
 func (a *application) vpvrProfile(ind *indicator, from, to int) vpvrProfile {
-	if from < 0 || to < from || to >= len(a.bars) {
+	bars, _ := a.displayBars()
+	if from < 0 || to < from || to >= len(bars) {
 		return vpvrProfile{}
 	}
 	rows, vaPct, _, _ := vpvrParams(ind)
-	return computeVPVR(a.bars[from:to+1], rows, vaPct)
+	return computeVPVR(bars[from:to+1], rows, vaPct)
 }
 
 // drawVPVR draws every visible VPVR indicator behind the candles: the Value
 // Area band, right-aligned stacked Up/Down volume bars, VAH/VAL dashed lines,
 // and the POC horizontal line.
-func (a *application) drawVPVR(p *ui.Painter, plot ui.Rect, from, to int, y func(float64) float32, px float32, mid, snap func(float32) float32) {
+func (a *application) drawVPVR(p *ui.Painter, plot ui.Rect, bars []market.Bar, from, to int, y func(float64) float32, px float32, mid, snap func(float32) float32) {
+	if from < 0 || to < from || to >= len(bars) {
+		return
+	}
 	rightEdge := plot.X + plot.W
 	for i := range a.indicators {
 		ind := &a.indicators[i]
@@ -242,7 +247,7 @@ func (a *application) drawVPVR(p *ui.Painter, plot ui.Rect, from, to int, y func
 			continue
 		}
 		rows, vaPct, widthPct, showVA := vpvrParams(ind)
-		prof := computeVPVR(a.bars[from:to+1], rows, vaPct)
+		prof := computeVPVR(bars[from:to+1], rows, vaPct)
 		if len(prof.Bins) == 0 || prof.MaxVol <= 0 {
 			continue
 		}

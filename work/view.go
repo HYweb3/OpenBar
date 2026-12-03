@@ -690,7 +690,8 @@ func (a *application) resetView() {
 // indicator's pane is the same (paneInput), its prices scaled on their own;
 // the time is the same for all panes.
 func (a *application) chartInput(ev ui.InputEvent) bool {
-	n := len(a.bars)
+	bars, _ := a.displayBars()
+	n := len(bars)
 	if n == 0 || a.plotW <= 0 {
 		return false
 	}
@@ -700,7 +701,7 @@ func (a *application) chartInput(ev ui.InputEvent) bool {
 	paneAxis := onAxis && !inMain && !corner
 	// Picking the bar to replay from: a click anywhere over the bars.
 	if a.replay.picking && ev.Kind == ui.InputPointerDown && ev.Button == 0 && !onAxis && ev.Y < a.boxH-timeH {
-		a.cutAt(a.hoverBar(ev.X, ev.Y, true))
+		a.cutAt(a.rawBarIndex(a.hoverBar(ev.X, ev.Y, true)))
 		return true
 	}
 	if a.paneInput(ev) || a.drawInput(ev, !onAxis && inMain) {

@@ -49,9 +49,10 @@ var drawTextSizes = []option{{"12", "12"}, {"14", "14"}, {"16", "16"}, {"20", "2
 
 // mapper lays anchors out as the last frame did.
 func (a *application) mapper() mapper {
+	bars, _ := a.displayBars()
 	v := a.view
-	v.clamp(a.plotW, len(a.bars))
-	return mapper{v: v, w: a.plotW, h: a.plotH, bars: a.bars, iv: a.intervalMs(), sc: a.shown, ax: a.axis}
+	v.clamp(a.plotW, len(bars))
+	return mapper{v: v, w: a.plotW, h: a.plotH, bars: bars, iv: a.intervalMs(), sc: a.shown, ax: a.axis}
 }
 
 // mapReady reports whether a frame has laid the chart out to draw on.

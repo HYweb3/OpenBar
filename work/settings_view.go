@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"math"
 	"strconv"
 	"time"
 
@@ -258,6 +259,16 @@ func (a *application) symbolPage(c *ui.Context, t *ui.Theme, k palette) {
 	st := &a.set.Chart
 	section(c, t, "K线")
 	row(c, "图表类型", func() { a.dropdown(c, "图表类型", chartTypes, st.Type, func(v string) { st.Type = v }) })
+	if st.Type == "renko" {
+		step := 0.01
+		if len(a.bars) > 0 {
+			step = max(math.Pow(10, -float64(a.chartDecimals(a.bars[len(a.bars)-1].C))), 1e-8)
+		}
+		row(c, "砖块大小", func() {
+			ui.NumberInput(c.Key("renko-box"), &st.RenkoBox, 0, 1e12, step).Width(170).Shrink(0).Label(lang.T("砖块大小"))
+			ui.Text(c, lang.T("0 为自动 (ATR)")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+		})
+	}
 	row(c, "快速配色", func() {
 		def := paletteFor(t.Dark)
 		if ui.Button(c, lang.T("绿涨红跌")).Clicked() {
