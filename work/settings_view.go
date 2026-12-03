@@ -58,6 +58,8 @@ func (ch *choice[T]) bind(current T) (p *T, picked T, changed bool) {
 func (a *application) openSettings() {
 	a.before, a.editing, a.dialog = a.set.Chart, true, true
 	a.beforeTq = [2]string{a.set.TqUser, a.set.TqPass}
+	a.beforeAPI, a.beforeAPIPort = a.set.LocalAPI, a.set.LocalAPIPort
+	a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
 	a.langBefore = a.lang.chosen()
 }
 
@@ -77,7 +79,14 @@ func (a *application) openDataSettings() {
 func (a *application) closeSettings(keep bool) {
 	a.editing, a.dialog = false, false
 	if keep {
+		port := parsePortInput(a.apiPortInput)
+		if port == defaultLocalAPIPort && a.beforeAPIPort == 0 {
+			a.set.LocalAPIPort = 0
+		} else {
+			a.set.LocalAPIPort = port
+		}
 		a.save()
+		a.syncLocalAPI()
 		if [2]string{a.set.TqUser, a.set.TqPass} != a.beforeTq {
 			a.tq.SetLogin(a.set.TqUser, a.set.TqPass)
 			for _, cl := range a.cells { // their charts, failed for the account, load again
@@ -92,6 +101,8 @@ func (a *application) closeSettings(keep bool) {
 		}
 		a.set.Chart = a.before
 		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
+		a.set.LocalAPI, a.set.LocalAPIPort = a.beforeAPI, a.beforeAPIPort
+		a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
 		if a.lang.chosen() != a.langBefore {
 			a.lang.choose(a.langBefore)
 		}
@@ -436,4 +447,37 @@ func (a *application) dataPage(c *ui.Context, t *ui.Theme, k palette) {
 	ui.Text(c, lang.T("账号和密码原样存在这台电脑的 OpenBar 设置文件里，只用来登录天勤行情。")).
 		FontSize(12).TextColor(t.TextMuted).MaxWidth(440).Padding(8, 0, 4, 0)
 	ui.Link(c, lang.T("没有账号？到信易科技免费注册"), "https://www.shinnytech.com/register-intro/")
+
+	section(c, t, "本地 AI / Agent 接口")
+	ui.Text(c, lang.T("供本机 AI 助手或脚本读取图表状态、K 线、截图，并切换品种、添加警报、画线与记录交易笔记。仅监听 127.0.0.1 本机回环地址，不会暴露到局域网。")).
+		FontSize(12).TextColor(t.TextMuted).MaxWidth(440).Padding(0, 0, 8, 0)
+	ui.Row(c).FillWidth().MinHeight(36).AlignItems(ui.Center).Children(func() {
+		ui.Checkbox(c.Key("check-local-api"), &a.set.LocalAPI, lang.T("启用本地 HTTP API（仅限 127.0.0.1）"))
+	})
+	row(c, "API 端口", func() {
+		ui.TextInput(c.Key("local-api-port"), &a.apiPortInput).Width(120).Height(28).FontSize(13).FontFeatures("tnum").
+			Background(k.field).Placeholder("19836").Label(lang.T("API 端口"))
+		ui.Text(c, lang.T("默认 19836，点「确认」后生效")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+	})
+	row(c, "状态", func() {
+		dotCol, statusText := k.muted, lang.T("未启用")
+		switch {
+		case a.api != nil && a.apiAddr != "":
+			dotCol = paletteFor(t.Dark).up
+			statusText = lang.F("运行中：http://%s", a.apiAddr)
+		case a.apiErr != "":
+			dotCol = k.down
+			statusText = lang.F("启动失败：%s", a.apiErr)
+		}
+		ui.Box(c).Size(8, 8).Radius(4).Shrink(0).Background(dotCol)
+		ui.Text(c, statusText).FontSize(12.5).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0)
+	})
+	ui.Column(c).FillWidth().MaxWidth(440).Margin(6, 0, 0, 0).Padding(10, 12).Gap(4).Radius(6).
+		Background(k.field).Border(1, k.line).Children(func() {
+		ui.Text(c, lang.T("可用接口")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
+		ui.Text(c, "GET /api/state · /api/bars · /api/export.csv · /api/snapshot.png · /api/notes").
+			FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted)
+		ui.Text(c, "POST /api/chart · /api/alert · /api/drawing · /api/notes").
+			FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted)
+	})
 }

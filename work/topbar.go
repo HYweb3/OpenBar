@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"image/png"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,13 +105,14 @@ func (a *application) compareButton(c *ui.Context, t *ui.Theme, k palette) {
 }
 
 // toolsButton opens a compact popover menu of power tools (Order Book,
-// Technical Screener, Strategy Tester) without crowding the top bar.
+// Technical Screener, Strategy Tester, Chart Notes, CSV Export, Local AI API)
+// without crowding the top bar.
 func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 	b := ui.ButtonBase(c.Key("tools")).Size(32, 28).Shrink(0).Margin(0, 4, 0, 2).Center().Radius(4).Cursor(ui.CursorPointer).
-		Label(lang.T("工具")).Tooltip(lang.T("工具：盘口深度、技术扫描器、策略回测"))
+		Label(lang.T("工具")).Tooltip(lang.T("工具：盘口深度、技术扫描器、策略回测、交易笔记"))
 	col := t.Text
 	switch {
-	case a.toolsMenu || a.ob.Open || a.scr.Open || a.stratOpen:
+	case a.toolsMenu || a.ob.Open || a.scr.Open || a.stratOpen || a.notesOpen:
 		b.Background(k.chosen)
 		col = k.accent
 	case b.Hovered():
@@ -121,18 +123,28 @@ func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 		a.toolsMenu = !a.toolsMenu
 	}
 	ui.Popover(c, b, &a.toolsMenu, func() {
-		items := []struct {
+		type toolItem struct {
 			key, label, shortcut string
 			icon                 *ui.SVG
 			active               bool
+			count                int
+			dot                  bool
+			sepBefore            bool
 			do                   func()
-		}{
-			{"tool-orderbook", "盘口深度", "Alt+D", orderBookIcon, a.ob.Open, a.toggleOrderBook},
-			{"tool-screener", "技术扫描器", "Alt+S", screenerIcon, a.scr.Open, a.openScreener},
-			{"tool-strategy", "策略回测", "Alt+B", strategyIcon, a.stratOpen, func() { a.openStrategyTester(0) }},
 		}
-		ui.Column(c).Width(220).Padding(4).Gap(2).Children(func() {
+		items := []toolItem{
+			{key: "tool-orderbook", label: "盘口深度", shortcut: "Alt+D", icon: orderBookIcon, active: a.ob.Open, do: a.toggleOrderBook},
+			{key: "tool-screener", label: "技术扫描器", shortcut: "Alt+S", icon: screenerIcon, active: a.scr.Open, do: a.openScreener},
+			{key: "tool-strategy", label: "策略回测", shortcut: "Alt+B", icon: strategyIcon, active: a.stratOpen, do: func() { a.openStrategyTester(0) }},
+			{key: "tool-notes", label: "交易笔记", shortcut: "Alt+N", icon: notesIcon, active: a.notesOpen, count: a.notesCount(a.symbol), do: a.openNotes},
+			{key: "tool-csv", label: "导出 CSV 数据…", icon: csvIcon, sepBefore: true, do: func() { a.later = append(a.later, func() { a.post(a.exportCSV) }) }},
+			{key: "tool-api", label: "本地 AI / API", icon: apiIcon, dot: a.api != nil, do: a.openDataSettings},
+		}
+		ui.Column(c).Width(244).Padding(4).Gap(2).Children(func() {
 			for _, it := range items {
+				if it.sepBefore {
+					ui.Box(c).FillWidth().Height(1).Margin(2, 6).Background(k.line)
+				}
 				row := ui.Row(c.Key(it.key)).FillWidth().Height(32).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(4).
 					Cursor(ui.CursorPointer).Label(lang.T(it.label))
 				ink := t.Text
@@ -146,6 +158,12 @@ func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 				row.Children(func() {
 					ui.Icon(c, it.icon).Size(16, 16).TextColor(ink)
 					ui.Text(c, lang.T(it.label)).FontSize(13).TextColor(ink).Grow(1).SingleLine()
+					if it.count > 0 {
+						pill(c, strconv.Itoa(it.count), k.accent, 16)
+					}
+					if it.dot {
+						ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(paletteFor(t.Dark).up)
+					}
 					if it.active {
 						ui.Icon(c, checkIcon).Size(14, 14).TextColor(ink)
 					}
@@ -211,7 +229,7 @@ func (a *application) snapshotButton(c *ui.Context, t *ui.Theme, k palette) {
 		a.shotMenu = !a.shotMenu
 	}
 	ui.Popover(c, b, &a.shotMenu, func() {
-		ui.Column(c).Width(200).Padding(4).Gap(2).Children(func() {
+		ui.Column(c).Width(212).Padding(4).Gap(2).Children(func() {
 			if menuItem(c, k, "shot-copy", copyIcon, lang.T("复制图表图片")) {
 				a.shotMenu = false
 				a.later = append(a.later, func() { a.post(a.copySnapshot) })
@@ -219,6 +237,10 @@ func (a *application) snapshotButton(c *ui.Context, t *ui.Theme, k palette) {
 			if menuItem(c, k, "shot-save", saveIcon, lang.T("保存图表图片…")) {
 				a.shotMenu = false
 				a.later = append(a.later, func() { a.post(a.saveSnapshot) })
+			}
+			if menuItem(c, k, "shot-csv", csvIcon, lang.T("导出 CSV 数据…")) {
+				a.shotMenu = false
+				a.later = append(a.later, func() { a.post(a.exportCSV) })
 			}
 		})
 	})

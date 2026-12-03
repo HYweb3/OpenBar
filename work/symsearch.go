@@ -97,6 +97,7 @@ func (a *application) navShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(ui.Alt, ui.KeyB, func() { a.openStrategyTester(0) })
 	c.OnWindowShortcut(ui.Alt, ui.KeyD, a.toggleOrderBook)
 	c.OnWindowShortcut(ui.Alt, ui.KeyG, a.openGoto)
+	c.OnWindowShortcut(ui.Alt, ui.KeyN, a.openNotes)
 	c.OnWindowShortcut(ui.Alt, ui.KeyO, a.openTree)
 	c.OnWindowShortcut(ui.Alt, ui.KeyS, a.openScreener)
 	if a.typing() || a.sel != 0 || a.creating != nil || a.drag != dragNone {
@@ -126,7 +127,7 @@ func (a *application) navShortcuts(c *ui.Context) {
 
 // modalOpen is whether a dialog takes the keys.
 func (a *application) modalOpen() bool {
-	return a.dialog || a.indList || a.indDialog || a.drawDialog || a.ed != nil || a.intra != nil || a.symSearch || a.ivq.open || a.alertsOpen || a.gotoOpen || a.treeOpen || a.replay.sim.ReportOpen || a.stratOpen || a.scr.Open
+	return a.dialog || a.indList || a.indDialog || a.drawDialog || a.ed != nil || a.intra != nil || a.symSearch || a.ivq.open || a.alertsOpen || a.gotoOpen || a.treeOpen || a.replay.sim.ReportOpen || a.stratOpen || a.scr.Open || a.notesOpen
 }
 
 // typing is whether text is being typed outside a dialog: in the search,

@@ -173,10 +173,13 @@ type application struct {
 	ed      *scriptEditor
 
 	// The settings dialog: open, and the style and the language as they
-	// were, for 取消, the 快期 account's too.
+	// were, for 取消, the 快期 account's and local API's too.
 	dialog, editing bool
 	before          style
 	beforeTq        [2]string
+	beforeAPI       bool
+	beforeAPIPort   int
+	apiPortInput    string
 	langBefore      string
 	lang            language
 	page            int
@@ -208,12 +211,25 @@ type application struct {
 	alertPrev map[string]float64
 	alertID   int64
 
+	// Per-symbol chart notes / trade journal: see notes.go.
+	notesOpen  bool
+	notesInput string
+	notesFocus bool
+	notesAll   bool
+	noteID     int64
+
+	// Loopback-only local AI / agent HTTP JSON bridge: see agent_api.go.
+	api     *localAPIServer
+	apiErr  string
+	apiAddr string
+
 	// What leaves the window, main.go's: a desktop notification, a PNG
-	// put on the clipboard, and one saved where the user picks, name
+	// put on the clipboard, and files saved where the user picks, name
 	// suggested ("" when canceled). The tests keep them in.
 	notifyDesktop func(title, body string)
 	copyImage     func(png []byte) error
 	saveImage     func(name string, png []byte) (string, error)
+	saveCSV       func(name string, data []byte) (string, error)
 }
 
 func newApplication(set settings, file string, bin market.Binance, post func(func())) *application {
@@ -234,10 +250,12 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		feeds:         map[string]*sharedFeed{},
 		nextID:        maxDrawingID(set.Drawings),
 		alertID:       maxAlertID(set.Alerts),
+		noteID:        maxNoteID(set.Notes),
 		alertPrev:     map[string]float64{},
 		notifyDesktop: func(string, string) {},
 		copyImage:     func([]byte) error { return errors.New("no clipboard") },
 		saveImage:     func(string, []byte) (string, error) { return "", nil },
+		saveCSV:       func(string, []byte) (string, error) { return "", nil },
 		icons:         newIcons("", bin.Icons, bin.Icon),
 		lang:          ownLanguage(),
 		menuPrice:     math.NaN(),
@@ -272,12 +290,16 @@ func (a *application) start() {
 	a.spawn(a.syncClock)
 	a.watchUpdates()
 	a.watchScripts()
+	if a.set.LocalAPI {
+		a.syncLocalAPI()
+	}
 }
 
-// shutdown cancels background scans and order book polling when the window closes.
+// shutdown cancels background scans, order book polling, and the local API server when the window closes.
 func (a *application) shutdown() {
 	a.closeScreener()
 	a.stopOrderBook()
+	a.stopLocalAPI()
 }
 
 // save writes the settings, the charts' as they are. While the settings

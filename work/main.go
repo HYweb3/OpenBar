@@ -53,6 +53,16 @@ func main() {
 		}
 		return path, os.WriteFile(path, png, 0o644)
 	}
+	a.saveCSV = func(name string, data []byte) (string, error) {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent: win, Title: lang.T("导出 CSV 数据"), DefaultPath: name,
+			Filters: []mygo.FileFilter{{Name: "CSV", Extensions: []string{"csv"}}},
+		})
+		if err != nil || path == "" {
+			return "", err
+		}
+		return path, os.WriteFile(path, data, 0o644)
+	}
 	// English for those who read no Chinese; Traditional Chinese readers
 	// get OpenBar's Simplified, and MyGo's own controls in Traditional.
 	mygo.App.SetLanguages("en", "zh-Hans", "zh-Hant")

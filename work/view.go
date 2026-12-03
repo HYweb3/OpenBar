@@ -103,6 +103,7 @@ func (a *application) render(c *ui.Context) {
 		a.replayReportDialog(c, t, k)
 		a.strategyDialog(c, t, k)
 		a.screenerDialog(c, t, k)
+		a.notesDialog(c, t, k)
 	})
 	// What clicks in this frame do to the lists it was built from, now that
 	// it is built; and a frame to show it.
@@ -687,6 +688,12 @@ func (a *application) chartMenu(m *ui.Menu, price float64) {
 	}
 	if m.Item(lang.T("策略回测报告…")).ID("strategy-tester").Shortcut(ui.Alt, ui.KeyB).Chosen() {
 		a.openStrategyTester(0)
+	}
+	if m.Item(lang.T("交易笔记…")).ID("notes").Shortcut(ui.Alt, ui.KeyN).Chosen() {
+		a.openNotes()
+	}
+	if m.Item(lang.T("导出 CSV 数据…")).ID("export-csv").Chosen() {
+		a.post(a.exportCSV)
 	}
 	m.Separator()
 	if m.Item(lang.T("设置…")).ID("settings").Chosen() {
