@@ -95,9 +95,10 @@ func future(code, name, pinyin string, tick float64) Instrument {
 }
 
 // IsYahoo is whether OpenBar's name for a market is one of Yahoo's: a CME
-// future, a US stock, a Korean one, the VIX or a currency pair.
+// future, a US stock, a Korean or a Japanese one, the VIX, the Nikkei 225 or
+// a currency pair.
 func IsYahoo(id string) bool {
-	for _, p := range []string{"CME:", "US:", "KRX:", "CBOE:", "FX:"} {
+	for _, p := range []string{"CME:", "US:", "KRX:", "TSE:", "CBOE:", "TVC:", "FX:"} {
 		if strings.HasPrefix(id, p) {
 			return true
 		}
@@ -495,7 +496,7 @@ func (y Yahoo) Symbols(ctx context.Context, names ...string) ([]Symbol, error) {
 			}
 			s.Desc = cmp.Or(in.Name, m.Long, m.Short) // the VIX keeps its Chinese name
 			s.Tick = math.Pow(10, -float64(cmp.Or(m.PriceHint, 2)))
-			if in.Tick >= 1 { // won, which Yahoo gives two decimals
+			if (in.Loc == seoul || in.Loc == tokyo) && !in.Index { // won and yen, which Yahoo gives two decimals
 				s.Tick = in.Tick
 			}
 		}

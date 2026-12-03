@@ -42,7 +42,7 @@ type Suggestion struct {
 	Code     string // as Eastmoney writes it: "SNDK", "BRK_B", "600519", "00700"
 	Name     string // "闪迪"; some foreign funds go by their English names
 	Initials string // of the name's pinyin: "SD"
-	Market   int    // Eastmoney's: 105 Nasdaq, 106 NYSE, 107 NYSE American and Arca, 1 Shanghai, 0 Shenzhen, 116 Hong Kong
+	Market   int    // Eastmoney's: 105 Nasdaq, 106 NYSE, 107 NYSE American and Arca, 1 Shanghai, 0 Shenzhen, 116 Hong Kong, 177 Korea, 176 Tokyo
 	Kind     string // "美股", "沪A", "港股"…
 }
 
@@ -109,8 +109,8 @@ func USStocks(s []Suggestion) []Instrument {
 
 // Found are the markets among s OpenBar has, as it names them, in s's
 // order, with the Chinese names Eastmoney gives them as Alias: US stocks,
-// Shanghai's and Shenzhen's A shares and indices, Hong Kong's and Korea's
-// shares, and the indices of Indices (恒生指数).
+// Shanghai's and Shenzhen's A shares and indices, Hong Kong's, Korea's and
+// Japan's shares, and the indices of Indices (恒生指数).
 func Found(s []Suggestion) []Instrument {
 	var out []Instrument
 	for _, x := range s {
@@ -130,6 +130,8 @@ func Found(s []Suggestion) []Instrument {
 			in, ok = listedOf("HKEX:" + x.Code)
 		case 177:
 			in, ok = listedOf("KRX:" + x.Code)
+		case 176:
+			in, ok = listedOf("TSE:" + x.Code)
 		default:
 			secid := strconv.Itoa(x.Market) + "." + x.Code
 			if i := slices.IndexFunc(Indices, func(in Instrument) bool { return in.Ticker == secid }); i >= 0 {

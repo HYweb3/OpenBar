@@ -716,8 +716,9 @@ func (a *application) searchUS(query string) {
 }
 
 // searchZh asks Eastmoney's search for the stocks a query in Chinese names
-// (闪迪, 海力士, 国电电力) or digits (600795, 00700) finds, US stocks, A
-// shares, Hong Kong's and Korea's, a moment after the typing stops. Answers
+// (闪迪, 海力士, 国电电力, 丰田) or digits (600795, 00700, 7203) finds, US
+// stocks, A shares, Hong Kong's, Korea's and Japan's, a moment after the
+// typing stops. Answers
 // are kept by query; one that did not come is asked again when the query
 // comes back.
 func (a *application) searchZh(query string) {
@@ -860,8 +861,8 @@ var popularByID = func() map[string]market.Instrument {
 // indices, by code and by Chinese name.
 var localMarkets = slices.Concat(market.Futures, market.CnFutures, market.Forex, market.Indices)
 
-// feedOf is where sym's bars come from: Yahoo for CME futures, US and
-// Korean stocks, the VIX and currency pairs, Eastmoney for A shares and Hong
+// feedOf is where sym's bars come from: Yahoo for CME futures, US, Korean
+// and Japanese stocks, the VIX, the Nikkei 225 and currency pairs, Eastmoney for A shares and Hong
 // Kong's, Shinnytech's (TqSdk) for China's futures, its exchange for a coin's.
 func (a *application) feedOf(sym string) market.Feed {
 	switch {

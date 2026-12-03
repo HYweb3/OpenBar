@@ -23,7 +23,7 @@ func TestListedMarkets(t *testing.T) {
 	a := testApp()
 	for sym, want := range map[string]string{
 		"SSE:600795": "market.Eastmoney", "HKEX:HSI": "market.Eastmoney", "SZSE:399006": "market.Eastmoney",
-		"KRX:000660": "market.Yahoo", "CBOE:VIX": "market.Yahoo", "CME:NQ": "market.Yahoo", "BTCUSDT": "market.Binance", "BTCUSDT.P": "market.Perp",
+		"KRX:000660": "market.Yahoo", "TSE:7203": "market.Yahoo", "TVC:NI225": "market.Yahoo", "CBOE:VIX": "market.Yahoo", "CME:NQ": "market.Yahoo", "BTCUSDT": "market.Binance", "BTCUSDT.P": "market.Perp",
 	} {
 		if got := fmt.Sprintf("%T", a.feedOf(sym)); got != want {
 			t.Errorf("%s from %s, want %s", sym, got, want)
@@ -40,6 +40,8 @@ func TestListedMarkets(t *testing.T) {
 		{"HKEX:00700", "hk", "港交所", "股", ""},
 		{"HKEX:HSI", "hk", "港交所", "", " 恒生指数"},
 		{"KRX:000660", "kr", "韩国交易所 · 晚 20 分钟", "股", ""},
+		{"TSE:7203", "jp", "东京证券交易所 · 晚 20 分钟", "股", ""},
+		{"TVC:NI225", "jp", "日经 · 晚 30 分钟", "", " 日经225"},
 		{"CBOE:VIX", "us", "Cboe · 晚 15 分钟", "", " 恐慌指数"},
 		{"CME:NQ", "futures", "CME · 晚 10 分钟", "手", " 纳指 E-mini"},
 		{"US:AAPL", "us", "美股", "股", " 苹果"},

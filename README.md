@@ -51,7 +51,7 @@ Most "TradingView alternatives" either wrap a heavy browser tab in Electron, loc
 
 ## Supported Markets & Data Feeds
 
-OpenBar combines **9 global asset classes** in one instant symbol search (<kbd>⌘K</kbd> or start typing anywhere on the chart) and one customizable watchlist:
+OpenBar combines **10 global asset classes** in one instant symbol search (<kbd>⌘K</kbd> or start typing anywhere on the chart) and one customizable watchlist:
 
 | Market | Example symbols | Public data source | Latency & behavior |
 |---|---|---|---|
@@ -64,6 +64,7 @@ OpenBar combines **9 global asset classes** in one instant symbol search (<kbd>�
 | **China A-Shares & Indices** | `SSE:600795`, `SSE:000001`, `SZSE:399006` | **Eastmoney primary + automatic Tencent failover** | Forward-adjusted prices, per-host cooldown gates, seamless backup when throttled |
 | **Hong Kong Equities** | `HKEX:00700`, `HKEX:HSI`, `HKEX:HSTECH` | **Eastmoney primary + automatic Tencent failover** | Forward-adjusted prices aligned to HKEX trading sessions |
 | **Korea KOSPI & VIX** | `KRX:000660`, `CBOE:VIX` | Yahoo Finance | KOSPI 20-min delayed, Cboe VIX 15-min delayed |
+| **Japan Stocks & Nikkei 225** | `TSE:7203`, `TSE:130A`, `TVC:NI225` | Yahoo Finance + Eastmoney search | Tokyo Stock Exchange 20-min delayed, Nikkei 225 30-min delayed; found by Chinese name (`丰田`) or code (`7203`) |
 
 <details>
 <summary>Expand data source notes, proxy handling, and local storage paths</summary>
@@ -221,7 +222,7 @@ Place `.pine` files in `%APPDATA%\OpenBar\indicators` (Windows) or `~/Library/Ap
 ## Known Limitations
 
 - **Analysis only**: Not a brokerage or order-execution terminal; no investment advice.
-- **Feed delays & caps**: CME futures are 10-min delayed, Korean KOSPI 20-min delayed, Cboe VIX 15-min delayed. Forex comes from Yahoo without volume and covers up to 730 daily bars. China/HK intraday history depth is bounded by Eastmoney (~1.5 months) or Tencent failover windows (320–800 bars / 5 HK trading days).
+- **Feed delays & caps**: CME futures are 10-min delayed, Korean KOSPI and Tokyo stocks 20-min delayed, Cboe VIX 15-min and the Nikkei 225 30-min delayed. Yahoo's Tokyo minutes start a few minutes after the 9:00 open. Forex comes from Yahoo without volume and covers up to 730 daily bars. China/HK intraday history depth is bounded by Eastmoney (~1.5 months) or Tencent failover windows (320–800 bars / 5 HK trading days).
 - **Platform coverage**: Prebuilt macOS releases target Apple Silicon (arm64) only; Intel Macs are not packaged.
 
 ---

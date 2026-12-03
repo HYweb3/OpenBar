@@ -8,20 +8,22 @@ import (
 
 // The markets beyond the coins, the CME's and New York's: Shanghai's and
 // Shenzhen's A shares and indices, and Hong Kong's, from Eastmoney, which
-// has them as they trade (Yahoo has them 30 and 15 minutes late); Korea's,
-// and Cboe's VIX, from Yahoo, 20 and 15 minutes late (Eastmoney has no VIX,
-// and its Korean minutes carry no volume).
+// has them as they trade (Yahoo has them 30 and 15 minutes late); Korea's
+// and Japan's, Cboe's VIX and the Nikkei 225, from Yahoo, 20, 20, 15 and 30
+// minutes late (Eastmoney has no VIX, and its Korean minutes carry no
+// volume).
 //
 // OpenBar names them by exchange, as TradingView does: SSE:600795 (国电电力),
 // SSE:000001 (上证指数), SZSE:000001 (平安银行), HKEX:00700, HKEX:HSI,
-// KRX:000660, CBOE:VIX; and the currency pairs FX:EURUSD, from Yahoo too, as
-// they trade.
+// KRX:000660, TSE:7203 (丰田汽车), CBOE:VIX, TVC:NI225; and the currency
+// pairs FX:EURUSD, from Yahoo too, as they trade.
 
 // The exchanges' clocks.
 var (
 	shanghai = zone("Asia/Shanghai", 8)
 	hongKong = zone("Asia/Hong_Kong", 8)
 	seoul    = zone("Asia/Seoul", 9)
+	tokyo    = zone("Asia/Tokyo", 9)
 	london   = zone("Europe/London", 0)
 )
 
@@ -40,6 +42,8 @@ func hm(h, m int) time.Duration { return time.Duration(h)*time.Hour + time.Durat
 var Indices = []Instrument{
 	{ID: "CBOE:VIX", Code: "VIX", Name: "恐慌指数", Pinyin: "kong huang zhi shu", Ticker: "^VIX", Tick: 0.01, Index: true,
 		Loc: newYork, Opens: hm(3, 0), Delay: 15 * time.Minute, Venue: "Cboe"},
+	{ID: "TVC:NI225", Code: "NI225", Name: "日经225", Pinyin: "ri jing", Ticker: "^N225", Tick: 0.01, Index: true,
+		Loc: tokyo, Opens: hm(9, 0), Delay: 30 * time.Minute, Venue: "日经"},
 	cnIndex("SSE", "000001", "上证指数", "shang zheng zhi shu"),
 	cnIndex("SZSE", "399001", "深证成指", "shen zheng cheng zhi"),
 	cnIndex("SZSE", "399006", "创业板指", "chuang ye ban zhi"),
@@ -124,6 +128,14 @@ func krStock(code string) Instrument {
 		Delay: 20 * time.Minute, Venue: "韩国交易所"}
 }
 
+// jpStock is a share (or a fund) of the Tokyo Stock Exchange, Yahoo's
+// 7203.T; its code four digits, or since 2024 letters among them (130A).
+// Its prices step by 0.1 yen at the finest.
+func jpStock(code string) Instrument {
+	return Instrument{ID: "TSE:" + code, Code: code, Ticker: code + ".T", Tick: 0.1, Loc: tokyo, Opens: hm(9, 0),
+		Delay: 20 * time.Minute, Venue: "东京证券交易所"}
+}
+
 // listedOf is the market id names among these.
 func listedOf(id string) (Instrument, bool) {
 	if i := slices.IndexFunc(Indices, func(in Instrument) bool { return in.ID == id }); i >= 0 {
@@ -137,6 +149,8 @@ func listedOf(id string) (Instrument, bool) {
 		return hkStock(code), true
 	case ex == "KRX" && digits(code, 6):
 		return krStock(code), true
+	case ex == "TSE" && len(code) == 4 && code[0] >= '1' && code[0] <= '9' && strings.Trim(code, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") == "":
+		return jpStock(code), true
 	}
 	return Instrument{}, false
 }
@@ -160,8 +174,8 @@ func IsListed(id string) bool { return IsYahoo(id) || IsEastmoney(id) || IsCnFut
 type session struct{ open, close time.Duration }
 
 // sessions are the parts of in's trading day: A shares break for lunch from
-// 11:30 to 13:00, Hong Kong's from 12:00; a currency pair trades the whole
-// day.
+// 11:30 to 13:00, Hong Kong's from 12:00, Tokyo's from 11:30 to 12:30 and
+// closes at 15:30; a currency pair trades the whole day.
 func (in Instrument) sessions() []session {
 	switch {
 	case IsCnFuture(in.ID):
@@ -172,6 +186,8 @@ func (in Instrument) sessions() []session {
 		return []session{{hm(9, 30), hm(11, 30)}, {hm(13, 0), hm(15, 0)}}
 	case in.Loc == hongKong:
 		return []session{{hm(9, 30), hm(12, 0)}, {hm(13, 0), hm(16, 0)}}
+	case in.Loc == tokyo:
+		return []session{{hm(9, 0), hm(11, 30)}, {hm(12, 30), hm(15, 30)}}
 	}
 	return nil
 }
