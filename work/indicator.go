@@ -93,7 +93,7 @@ type indKind struct {
 }
 
 // The sections of the list of indicators, in order.
-var categories = []string{"自定义", "策略", "均线", "通道", "趋势", "震荡", "波动", "成交量"}
+var categories = []string{"自定义", "策略", "形态", "均线", "通道", "趋势", "震荡", "波动", "成交量"}
 
 // sources are what a kind can be worked out from, after TradingView's.
 var sources = []option{{"", "收盘价"}, {"open", "开盘价"}, {"high", "最高价"}, {"low", "最低价"},
