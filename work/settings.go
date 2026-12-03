@@ -75,11 +75,12 @@ type settings struct {
 	Alerts []priceAlert `json:",omitempty"`
 }
 
-// chartSettings are a chart's: its market, its bars and its indicators.
+// chartSettings are a chart's: its market, its bars, its indicators and its comparisons.
 type chartSettings struct {
 	Symbol     string
 	Interval   string
 	Indicators []indicator
+	Compares   []compareSpec `json:",omitempty"`
 }
 
 // savedSettings are what the file holds: the settings, and the active
@@ -205,6 +206,7 @@ func (cs *chartSettings) fix() {
 		cs.Symbol = "BTCUSDT"
 	}
 	cs.Indicators = fixIndicators(cs.Indicators)
+	cs.Compares = fixCompares(cs.Compares, cs.Symbol)
 }
 
 // saveSettings writes beside the file and renames over it, so a crash halfway

@@ -18,27 +18,63 @@ func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 	if !a.symSearch {
 		if a.symShown { // closed by Escape or a click beside it
 			a.symShown = false
+			a.symSearchCompare = false
 			a.clearSearch()
 		}
 		return
 	}
 	first := !a.symShown
 	a.symShown = true
+	compare := a.symSearchCompare
 	_, wh := c.Size()
 	ui.DialogBase(c.Key("symbol-search"), &a.symSearch, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
+		panelLabel := lang.T("搜索品种")
+		if compare {
+			panelLabel = lang.T("对比品种")
+		}
 		panel.Width(620).Height(min(600, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
-			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("搜索品种"))
+			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(panelLabel)
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "搜索品种", "关闭搜索", func() { a.symSearch = false })
+			closeDialog := func() { a.symSearch, a.symSearchCompare = false, false }
+			if compare {
+				dialogHeader(c, t, k, "对比品种", "关闭对比", closeDialog)
+			} else {
+				dialogHeader(c, t, k, "搜索品种", "关闭搜索", closeDialog)
+			}
 			ui.Box(c).FillWidth().Shrink(0).Padding(0, 20, 10, 20).Children(func() {
 				if field := a.searchBox(c, t, k); first {
 					field.Focus()
 				}
 			})
+			if compare && len(a.compares) > 0 {
+				ui.Row(c.Key("compare-pills")).FillWidth().Shrink(0).Wrap().Padding(0, 20, 8, 20).Gap(6).AlignItems(ui.Center).Children(func() {
+					for _, cs := range a.compares {
+						sym := cs.Symbol
+						name := a.compareDisplayName(sym)
+						col := cs.color()
+						ui.Row(c.Key("cmp-pill-"+sym)).Height(26).Padding(0, 4, 0, 8).Gap(6).AlignItems(ui.Center).Radius(13).
+							Background(k.field).Border(1, k.line).Children(func() {
+							ui.Box(c).Size(8, 8).Radius(4).Shrink(0).Background(col)
+							ui.Text(c, name).FontSize(12).FontWeight(500).TextColor(t.Text).SingleLine()
+							x := ui.ButtonBase(c.Key("cmp-pill-del-"+sym)).Size(18, 18).Shrink(0).Center().Radius(9).Cursor(ui.CursorPointer).
+								Label(lang.F("移除对比 %s", name)).Tooltip(lang.T("移除对比"))
+							if x.Hovered() {
+								x.Background(k.hover)
+							}
+							if x.Children(func() { ui.Icon(c, clearIcon).Size(10, 10).TextColor(t.TextMuted) }).Clicked() {
+								a.afterBuild(func() { a.removeCompare(sym) })
+							}
+						})
+					}
+				})
+			}
 			if a.searchQuery() == "" {
-				ui.Text(c, lang.T("输入代码、拼音或中文：BTC、NQ、QQQ、600795、英伟达。点结果切到图表上，右边的 + 把它加进自选")).
-					FontSize(12).TextColor(t.TextMuted).Padding(8, 24).FillWidth()
+				tip := lang.T("输入代码、拼音或中文：BTC、NQ、QQQ、600795、英伟达。点结果切到图表上，右边的 + 把它加进自选")
+				if compare {
+					tip = lang.T("输入代码、拼音或中文搜索并叠加对比品种，按可视起点归一化对比涨跌幅")
+				}
+				ui.Text(c, tip).FontSize(12).TextColor(t.TextMuted).Padding(8, 24).FillWidth()
 				return
 			}
 			a.results(c, t, k)

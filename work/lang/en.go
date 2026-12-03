@@ -1192,4 +1192,19 @@ var en = map[string]string{
 	"字段 %s 要是数组":                                 "The field %s takes an array",
 	"%s 没有字段 %s":                                 "%s has no field %s",
 	"OpenBar 只能给自定义类型（type）的字段赋值":                "OpenBar can only assign to fields of the script's own types (type)",
+
+	// Multi-symbol compare and overlay.
+	"对比":                                    "Compare",
+	"对比或叠加品种":                               "Compare or add symbol",
+	"对比品种":                                  "Compare symbol",
+	"对比品种…":                                 "Compare symbol…",
+	"关闭对比":                                  "Close compare",
+	"隐藏对比":                                  "Hide compare",
+	"显示对比":                                  "Show compare",
+	"移除对比":                                  "Remove compare",
+	"对比 %s":                                 "Compare %s",
+	"移除对比 %s":                               "Remove compare %s",
+	"输入代码、拼音或中文搜索并叠加对比品种，按可视起点归一化对比涨跌幅": "Search by ticker, pinyin or name to overlay a symbol, normalized by percent return from the first visible bar",
+	"加载中…":                                  "Loading…",
+	"对比没加载上":                                "Failed to load",
 }

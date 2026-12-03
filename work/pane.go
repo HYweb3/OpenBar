@@ -356,30 +356,33 @@ type axisTag struct {
 	c    ui.Color
 }
 
-// overlayTags are the newest values of the overlays, for the candles' axis,
-// out of the way of the labels that stay put there.
-func (a *application) overlayTags(y func(float64) float32, text func(float64) string, top, bottom float32, fixed []fixedLabel) []axisTag {
-	var tags []axisTag
-	if !a.set.Chart.IndValues {
-		return nil
-	}
-	a.overlays(func(ind *indicator, k *indKind, s *series) {
-		if k.key == "vpvr" {
-			if from, to, ok := a.visibleSpan(); ok {
-				if prof := a.vpvrProfile(ind, from, to); len(prof.Bins) > 0 {
-					if yy := y(prof.POC); yy >= top && yy <= bottom {
-						tags = append(tags, axisTag{yy, text(prof.POC), ind.color(k, 1)})
+// overlayTags are the newest values of the overlays (and any extra tags such
+// as comparison overlays), for the candles' axis, out of the way of the labels
+// that stay put there.
+func (a *application) overlayTags(y func(float64) float32, text func(float64) string, top, bottom float32, fixed []fixedLabel, extra ...axisTag) []axisTag {
+	tags := slices.Clone(extra)
+	if a.set.Chart.IndValues {
+		a.overlays(func(ind *indicator, k *indKind, s *series) {
+			if k.key == "vpvr" {
+				if from, to, ok := a.visibleSpan(); ok {
+					if prof := a.vpvrProfile(ind, from, to); len(prof.Bins) > 0 {
+						if yy := y(prof.POC); yy >= top && yy <= bottom {
+							tags = append(tags, axisTag{yy, text(prof.POC), ind.color(k, 1)})
+						}
 					}
 				}
+				return
 			}
-			return
-		}
-		for _, t := range a.newestTags(ind, k, s) {
-			if yy := y(t.v); yy >= top && yy <= bottom {
-				tags = append(tags, axisTag{yy, text(t.v), t.c})
+			for _, t := range a.newestTags(ind, k, s) {
+				if yy := y(t.v); yy >= top && yy <= bottom {
+					tags = append(tags, axisTag{yy, text(t.v), t.c})
+				}
 			}
-		}
-	})
+		})
+	}
+	if len(tags) == 0 {
+		return nil
+	}
 	return placeTags(tags, fixed, top+10, bottom-10)
 }
 

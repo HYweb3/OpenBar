@@ -25,16 +25,17 @@ var chartTypeIcons = map[string]*ui.SVG{
 }
 
 var (
-	undoIcon   = svg("<path d='M5 3.5 2 6.5l3 3'/><path d='M2 6.5h7.5a3.5 3.5 0 0 1 0 7H7'/>")
-	redoIcon   = svg("<path d='M11 3.5l3 3-3 3'/><path d='M14 6.5H6.5a3.5 3.5 0 0 0 0 7H9'/>")
-	cameraIcon = svg("<path d='M2 5.5a1 1 0 0 1 1-1h2l1-1.5h4l1 1.5h2a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z'/><circle cx='8' cy='8.5' r='2.3'/>")
-	saveIcon   = svg("<path d='M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11v2.5h11V11'/>")
+	compareIcon = svg("<circle cx='8' cy='8' r='5.8'/><path d='M8 5v6M5 8h6'/>")
+	undoIcon    = svg("<path d='M5 3.5 2 6.5l3 3'/><path d='M2 6.5h7.5a3.5 3.5 0 0 1 0 7H7'/>")
+	redoIcon    = svg("<path d='M11 3.5l3 3-3 3'/><path d='M14 6.5H6.5a3.5 3.5 0 0 0 0 7H9'/>")
+	cameraIcon  = svg("<path d='M2 5.5a1 1 0 0 1 1-1h2l1-1.5h4l1 1.5h2a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z'/><circle cx='8' cy='8.5' r='2.3'/>")
+	saveIcon    = svg("<path d='M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11v2.5h11V11'/>")
 )
 
 // chartTypeButton shows the chart type's icon, and a menu of them all.
 func (a *application) chartTypeButton(c *ui.Context, t *ui.Theme, k palette) {
 	st := &a.set.Chart
-	b := ui.ButtonBase(c.Key("chart-type")).Size(32, 28).Shrink(0).Margin(0, 6).Center().Radius(4).Cursor(ui.CursorPointer).
+	b := ui.ButtonBase(c.Key("chart-type")).Size(32, 28).Shrink(0).Margin(0, 2, 0, 6).Center().Radius(4).Cursor(ui.CursorPointer).
 		Label(lang.T("图表类型")).Tooltip(lang.T("图表类型"))
 	switch {
 	case a.typeMenu:
@@ -79,6 +80,24 @@ func (a *application) chartTypeButton(c *ui.Context, t *ui.Theme, k palette) {
 			}
 		})
 	})
+}
+
+// compareButton opens the symbol search in compare mode to overlay symbols.
+func (a *application) compareButton(c *ui.Context, t *ui.Theme, k palette) {
+	b := ui.ButtonBase(c.Key("compare")).Size(32, 28).Shrink(0).Margin(0, 6, 0, 2).Center().Radius(4).Cursor(ui.CursorPointer).
+		Label(lang.T("对比")).Tooltip(lang.T("对比或叠加品种"))
+	col := t.Text
+	switch {
+	case a.symSearch && a.symSearchCompare || len(a.compares) > 0:
+		b.Background(k.chosen)
+		col = k.accent
+	case b.Hovered():
+		b.Background(k.hover)
+	}
+	b.Children(func() { ui.Icon(c, compareIcon).Size(17, 17).TextColor(col) })
+	if b.Clicked() {
+		a.openCompareSearch()
+	}
 }
 
 // undoButtons are 撤销 and 重做 for the drawings, as the keys and the

@@ -102,6 +102,9 @@ func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 		if len(values) > 0 {
 			fixedText(c, values...).Margin(0, 0, 2, 4).PassThrough()
 		}
+		for _, cs := range a.compares {
+			a.compareLegendRow(c, t, k, cs, i)
+		}
 		over := 0
 		for j := range a.indicators {
 			if kind, ok := kindOf(a.indicators[j].Kind); ok && !kind.pane {

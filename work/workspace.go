@@ -36,6 +36,7 @@ func cloneChart(cs chartSettings) chartSettings {
 	for j := range cs.Indicators {
 		cs.Indicators[j] = cloneIndicator(cs.Indicators[j])
 	}
+	cs.Compares = slices.Clone(cs.Compares)
 	return cs
 }
 

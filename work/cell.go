@@ -85,11 +85,26 @@ type cell struct {
 	paneViews    map[int64]*paneView // the indicators' panes' prices
 	indCollapsed bool                // the rows of those over the candles folded away
 	legendBox    ui.Rect             // the legend over the candles in the chart, as the last frame had it
+
+	// The comparison symbols overlaid on this chart.
+	compares []*compareSeries
 }
 
 func newCell(cs chartSettings, st style) *cell {
+	var compares []*compareSeries
+	for i, sp := range cs.Compares {
+		col := sp.Color
+		if !col.set() {
+			col = hexColor(ui.Hex(compareColors[i%len(compareColors)]))
+		}
+		compares = append(compares, &compareSeries{
+			Symbol: sp.Symbol,
+			Color:  col,
+			Hidden: sp.Hidden,
+		})
+	}
 	return &cell{
-		symbol: cs.Symbol, interval: cs.Interval, indicators: cs.Indicators,
+		symbol: cs.Symbol, interval: cs.Interval, indicators: cs.Indicators, compares: compares,
 		view: defaultView(), scaleMode: st.Scale, homeShown: float32(st.RightBars),
 		series: map[int64]*series{}, paneViews: map[int64]*paneView{}, textBox: map[int64]ui.Rect{},
 	}
@@ -97,7 +112,11 @@ func newCell(cs chartSettings, st style) *cell {
 
 // saved is what the settings keep of the cell.
 func (c *cell) saved() chartSettings {
-	return chartSettings{Symbol: c.symbol, Interval: c.interval, Indicators: c.indicators}
+	var compares []compareSpec
+	for _, cs := range c.compares {
+		compares = append(compares, compareSpec{Symbol: cs.Symbol, Color: cs.Color, Hidden: cs.Hidden})
+	}
+	return chartSettings{Symbol: c.symbol, Interval: c.interval, Indicators: c.indicators, Compares: compares}
 }
 
 // on runs fn with c as the cell, as for building, drawing or handling it.

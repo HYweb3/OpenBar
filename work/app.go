@@ -77,9 +77,9 @@ type application struct {
 	flagFilter string                 // the watchlist's markets shown: "" all, "any" those with a flag, or a flag's key
 	naming     naming                 // a list's or a section's name being typed
 	reveal     string                 // the market the watchlist scrolls to, stepped to by the keys
-	// The symbol search over the charts: open, and shown last frame. It
-	// edits query, as the watchlist's does.
-	symSearch, symShown bool
+	// The symbol search over the charts: open, shown last frame, and whether
+	// it is adding a comparison overlay instead of switching the main symbol.
+	symSearch, symShown, symSearchCompare bool
 	winW                float32 // the window's width in the content's DIPs, as the last frame had it
 	bar                 barFit  // how much the top bar folds to fit
 	watchBand           ui.Rect // the watchlist's band under the charts, as the last frame had it
@@ -319,7 +319,9 @@ func (a *application) open(sym, iv string) {
 	a.olderFailed = time.Time{}
 	a.pendingFit, a.gotoAt = "", 0
 	a.view.offset = a.home()
+	a.compares = slices.DeleteFunc(a.compares, func(cs *compareSeries) bool { return cs.Symbol == sym })
 	a.save()
+	a.loadCompares()
 	key := a.feedKey(sym, iv)
 	if a.joinFeed(key) {
 		return
@@ -342,6 +344,7 @@ func (a *application) park() {
 		a.stop()
 		a.stop = nil
 	}
+	a.stopCompares()
 	a.leaveFeed()
 }
 
@@ -1099,15 +1102,20 @@ func (a *application) openSymSearch(seed string) {
 		return
 	}
 	a.clearSearch()
-	a.query, a.symSearch = seed, true
+	a.query, a.symSearch, a.symSearchCompare = seed, true, false
 	a.qb.seed, a.qb.seeded = seed, time.Now()
 }
 
 // choose shows sym on the chart from the symbol search, which closes,
-// leaving the watchlist as it is.
+// leaving the watchlist as it is. In compare mode it overlays sym instead.
 func (a *application) choose(sym string) {
-	a.symSearch = false
+	compare := a.symSearchCompare
+	a.symSearch, a.symSearchCompare = false, false
 	a.clearSearch()
+	if compare {
+		a.addCompare(sym)
+		return
+	}
 	if sym != a.symbol {
 		a.openSynced(sym, a.interval)
 	}

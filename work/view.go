@@ -180,6 +180,7 @@ func (a *application) toolbarLeft(c *ui.Context, t *ui.Theme, k palette) {
 	a.intervalBar(c, t, k)
 	divider(c, k)
 	a.chartTypeButton(c, t, k)
+	a.compareButton(c, t, k)
 	divider(c, k)
 	if strings.HasPrefix(a.symbol, "CME:") { // ETH or RTH
 		a.sessionButtons(c, t, k)
@@ -621,6 +622,9 @@ func (a *application) chartMenu(m *ui.Menu, price float64) {
 	st := &a.set.Chart
 	if m.Item(lang.T("重置图表")).ID("reset").Chosen() {
 		a.resetView()
+	}
+	if m.Item(lang.T("对比品种…")).ID("compare").Chosen() {
+		a.openCompareSearch()
 	}
 	if !math.IsNaN(price) && m.Item(lang.F("在 %s 添加警报…", a.commaPrice(a.symbol, price))).ID("alert").Chosen() {
 		a.openAlerts(price)
@@ -1208,7 +1212,7 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 	row := ui.Row(c.Key("row-"+sym)).FillWidth().Height(38).Shrink(0).Padding(0, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
 	hovered := row.Hovered()
 	switch {
-	case sym == a.symbol:
+	case sym == a.symbol || kind == rowPicker && a.symSearchCompare && a.hasCompare(sym):
 		row.Background(k.chosen)
 	case hovered:
 		row.Background(k.hover)

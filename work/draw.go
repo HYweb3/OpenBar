@@ -385,6 +385,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	if !sc.manual {
 		sc.lo, sc.hi = priceRange(bars[from : to+1])
 		sc.lo, sc.hi = a.overlayRange(from, to, sc.lo, sc.hi, ax.log)
+		sc.lo, sc.hi = a.compareRange(bars, from, to, sc.lo, sc.hi, ax.log)
 	}
 	a.shown = sc
 	dm := mapper{v: v, w: plot.W, h: plot.H, bars: bars, iv: a.intervalMs(), sc: sc, ax: ax}
@@ -468,7 +469,9 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		taken = append(taken, [2]float32{yy - 10, yy + 10})
 		fixed = append(fixed, fixedLabel{yy - 10, yy + 10, yy})
 	}
-	tags := a.overlayTags(func(v float64) float32 { return mid(y(v)) }, priceText, plot.Y, plot.Y+plot.H, fixed)
+	yMid := func(v float64) float32 { return mid(y(v)) }
+	cmpTags := a.compareTags(bars, from, to, yMid, priceText, pct, plot.Y, plot.Y+plot.H)
+	tags := a.overlayTags(yMid, priceText, plot.Y, plot.Y+plot.H, fixed, cmpTags...)
 	taken = append(taken, tagSpans(tags)...)
 
 	type mark struct {
@@ -568,6 +571,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		a.drawVPVR(p, plot, bars, from, to, y, px, mid, snap)
 		a.drawBars(p, plot, k, bars, v, from, to, y, basePrice, bw, px, mid, snap)
 		a.drawOverlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true})
+		a.drawCompares(p, bars, xAt, y, from, to)
 		if showLine {
 			dash(p, plot.X, mid(y(last.C)), plot.X+plot.W, mid(y(last.C)), px, lastCol, "")
 		}
