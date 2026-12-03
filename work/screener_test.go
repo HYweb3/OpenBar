@@ -287,11 +287,16 @@ func TestEvaluateScreenerRow(t *testing.T) {
 func TestScreenerParallelAndStaleGen(t *testing.T) {
 	var mu sync.Mutex
 	var posted []func()
+	notify := make(chan struct{}, 1)
 	a := testApp()
 	a.post = func(fn func()) {
 		mu.Lock()
 		posted = append(posted, fn)
 		mu.Unlock()
+		select {
+		case notify <- struct{}{}:
+		default:
+		}
 	}
 	a.spawn = func(fn func()) { go fn() }
 	a.set.Watch = []string{"BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT"}
@@ -321,8 +326,7 @@ func TestScreenerParallelAndStaleGen(t *testing.T) {
 		t.Fatalf("active chart cell did not evaluate immediately: %+v", a.scr.Rows[0])
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	drain := func() {
 		mu.Lock()
 		batch := posted
 		posted = nil
@@ -330,17 +334,28 @@ func TestScreenerParallelAndStaleGen(t *testing.T) {
 		for _, fn := range batch {
 			fn()
 		}
-		allDone := true
+	}
+	allDone := func() bool {
 		for _, r := range a.scr.Rows {
 			if r.Loading {
-				allDone = false
-				break
+				return false
 			}
 		}
-		if allDone {
+		return true
+	}
+
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		drain()
+		if allDone() {
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-notify:
+		case <-timer.C:
+			t.Fatalf("timed out waiting for screener rows: %+v", a.scr.Rows)
+		}
 	}
 	if maxInFlight.Load() > 4 {
 		t.Fatalf("worker pool exceeded concurrency limit 4: maxInFlight=%d", maxInFlight.Load())
@@ -355,15 +370,16 @@ func TestScreenerParallelAndStaleGen(t *testing.T) {
 	}
 
 	// Verify shutdown cancels in-flight context and stale gen drops late replies.
-	var ctxCancelled atomic.Bool
 	started := make(chan struct{}, 6)
+	cancelled := make(chan struct{}, 6)
 	blocked := make(chan struct{})
+	defer close(blocked)
 	a.scr.Interval = "4h"
 	a.scr.fetchFn = func(ctx context.Context, sym, iv string) ([]market.Bar, error) {
 		started <- struct{}{}
 		select {
 		case <-ctx.Done():
-			ctxCancelled.Store(true)
+			cancelled <- struct{}{}
 			return nil, ctx.Err()
 		case <-blocked:
 			return neutralSidewaysBars(50), nil
@@ -372,19 +388,16 @@ func TestScreenerParallelAndStaleGen(t *testing.T) {
 	a.runScreener()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("worker did not start fetchFn")
 	}
 	a.shutdown()
 	if a.scr.Open || a.scr.stop != nil {
 		t.Fatalf("shutdown did not close screener: open=%v stop=%v", a.scr.Open, a.scr.stop != nil)
 	}
-	close(blocked)
-	deadline = time.Now().Add(500 * time.Millisecond)
-	for !ctxCancelled.Load() && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !ctxCancelled.Load() {
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
 		t.Fatal("shutdown did not cancel in-flight screener context")
 	}
 }
