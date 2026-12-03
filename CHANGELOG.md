@@ -2,6 +2,11 @@
 
 应用里「设置 › 关于」显示的更新说明来自这里对应版本的一节；发版前先写好，`mygo build` 找不到这一节会停下。
 
+## 0.12.11
+
+- Windows：把 `OpenBar.exe` 单独放在桌面等文件夹里时，每次更新后旁边都会多出 `LICENSE`、`licenses`、`Candle.exe` 和 `.mygo-files`。现在 OpenBar 打开时会把它们设为隐藏，文件夹里只看得到 `OpenBar.exe`。这几个文件还在，更新照常
+- 建议把 `OpenBar.exe` 放进单独的文件夹，桌面只放快捷方式
+
 ## 0.12.10
 
 - 自定义 Pine 指标支持 `linefill`，导入绘制通道的脚本时能画出两条线之间的填充（#8）
