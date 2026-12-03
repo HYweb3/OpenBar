@@ -144,6 +144,7 @@ type application struct {
 	stratOpen  bool
 	stratID    int64
 	scr        screenerState
+	ob         orderBookState
 	later      []func()
 
 	// A template or a workspace being named, to keep.
@@ -273,9 +274,10 @@ func (a *application) start() {
 	a.watchScripts()
 }
 
-// shutdown cancels background scans when the window closes.
+// shutdown cancels background scans and order book polling when the window closes.
 func (a *application) shutdown() {
 	a.closeScreener()
+	a.stopOrderBook()
 }
 
 // save writes the settings, the charts' as they are. While the settings
@@ -331,6 +333,9 @@ func (a *application) open(sym, iv string) {
 	a.compares = slices.DeleteFunc(a.compares, func(cs *compareSeries) bool { return cs.Symbol == sym })
 	a.save()
 	a.loadCompares()
+	if a.cell == a.activeCell() {
+		a.syncOrderBook()
+	}
 	key := a.feedKey(sym, iv)
 	if a.joinFeed(key) {
 		return

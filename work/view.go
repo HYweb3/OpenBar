@@ -79,6 +79,9 @@ func (a *application) render(c *ui.Context) {
 					a.watchBandView(c, t, k)
 				}
 			})
+			if a.ob.Open {
+				a.orderBookPanel(c, t, k)
+			}
 			if a.set.Chart.Watchlist == "" {
 				a.watchlist(c, t, k)
 			}
@@ -676,6 +679,9 @@ func (a *application) chartMenu(m *ui.Menu, price float64) {
 	if m.Item(lang.T("对象树…")).ID("tree").Chosen() {
 		a.openTree()
 	}
+	if m.Item(lang.T("盘口深度")).ID("orderbook").Shortcut(ui.Alt, ui.KeyD).Checked(a.ob.Open).Chosen() {
+		a.toggleOrderBook()
+	}
 	if m.Item(lang.T("技术扫描器…")).ID("screener").Shortcut(ui.Alt, ui.KeyS).Chosen() {
 		a.openScreener()
 	}
@@ -835,7 +841,11 @@ func (a *application) watchMaxWidth() float32 {
 	if a.winW <= 0 { // not built yet
 		return watchMaxW
 	}
-	return min(watchMaxW, max(a.winW-chartMinW, watchMinW))
+	room := a.winW - chartMinW
+	if a.ob.Open {
+		room -= orderBookWidth
+	}
+	return min(watchMaxW, max(room, watchMinW))
 }
 
 // watchSplitter is the column's left edge, dragged to make it wider or

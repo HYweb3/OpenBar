@@ -103,14 +103,14 @@ func (a *application) compareButton(c *ui.Context, t *ui.Theme, k palette) {
 	}
 }
 
-// toolsButton opens a compact popover menu of power tools (Technical Screener,
-// Strategy Tester, and future tools) without crowding the top bar.
+// toolsButton opens a compact popover menu of power tools (Order Book,
+// Technical Screener, Strategy Tester) without crowding the top bar.
 func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 	b := ui.ButtonBase(c.Key("tools")).Size(32, 28).Shrink(0).Margin(0, 4, 0, 2).Center().Radius(4).Cursor(ui.CursorPointer).
-		Label(lang.T("工具")).Tooltip(lang.T("工具：技术扫描器、策略回测"))
+		Label(lang.T("工具")).Tooltip(lang.T("工具：盘口深度、技术扫描器、策略回测"))
 	col := t.Text
 	switch {
-	case a.toolsMenu || a.scr.Open || a.stratOpen:
+	case a.toolsMenu || a.ob.Open || a.scr.Open || a.stratOpen:
 		b.Background(k.chosen)
 		col = k.accent
 	case b.Hovered():
@@ -127,6 +127,7 @@ func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 			active               bool
 			do                   func()
 		}{
+			{"tool-orderbook", "盘口深度", "Alt+D", orderBookIcon, a.ob.Open, a.toggleOrderBook},
 			{"tool-screener", "技术扫描器", "Alt+S", screenerIcon, a.scr.Open, a.openScreener},
 			{"tool-strategy", "策略回测", "Alt+B", strategyIcon, a.stratOpen, func() { a.openStrategyTester(0) }},
 		}
@@ -145,6 +146,9 @@ func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 				row.Children(func() {
 					ui.Icon(c, it.icon).Size(16, 16).TextColor(ink)
 					ui.Text(c, lang.T(it.label)).FontSize(13).TextColor(ink).Grow(1).SingleLine()
+					if it.active {
+						ui.Icon(c, checkIcon).Size(14, 14).TextColor(ink)
+					}
 					if it.shortcut != "" {
 						ui.Text(c, it.shortcut).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0).SingleLine()
 					}

@@ -95,6 +95,7 @@ func (a *application) navShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd, ui.KeyK, func() { a.openSymSearch("") })
 	c.OnWindowShortcut(ui.Alt, ui.KeyA, func() { a.openAlerts(0) })
 	c.OnWindowShortcut(ui.Alt, ui.KeyB, func() { a.openStrategyTester(0) })
+	c.OnWindowShortcut(ui.Alt, ui.KeyD, a.toggleOrderBook)
 	c.OnWindowShortcut(ui.Alt, ui.KeyG, a.openGoto)
 	c.OnWindowShortcut(ui.Alt, ui.KeyO, a.openTree)
 	c.OnWindowShortcut(ui.Alt, ui.KeyS, a.openScreener)

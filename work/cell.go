@@ -145,6 +145,7 @@ func (a *application) setActive(i int) {
 		a.cell = a.cells[i]
 	}
 	a.active = i
+	a.syncOrderBook()
 	a.save()
 }
 
