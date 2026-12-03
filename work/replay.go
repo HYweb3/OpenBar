@@ -117,6 +117,11 @@ func (a *application) cutAt(i int) {
 func (a *application) replayStep(by int) bool {
 	r := &a.replay
 	cut := min(max(r.cut+by, 0), len(r.full)-1)
+	if by < 0 {
+		if lock := r.sim.lockedCut(); lock >= 0 && cut < lock {
+			cut = lock
+		}
+	}
 	if !r.active || cut == r.cut {
 		return false
 	}
@@ -282,7 +287,11 @@ func (a *application) replayBar(c *ui.Context, t *ui.Theme, k palette) {
 			tight := a.plotW > 0 && a.plotW < 540
 			a.replayTextButton(c, t, k, "replay-cut", "切到此处", "重新选一根K线开始回放", scissorIcon, compact, a.startPicking)
 			replayDivider(c, k, compact)
-			if a.replayIconButton(c, t, k, "replay-back", "退一步", "退一步", backIcon, r.cut <= 0, tight) {
+			backOff := r.cut <= 0
+			if lock := r.sim.lockedCut(); lock >= 0 && r.cut <= lock {
+				backOff = true
+			}
+			if a.replayIconButton(c, t, k, "replay-back", "退一步", "退一步", backIcon, backOff, tight) {
 				r.playing = false
 				a.replayStep(-1)
 			}

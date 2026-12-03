@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -324,7 +325,9 @@ func (a *application) runScreener() {
 				if fetchFn != nil {
 					bars, err = fetchFn(ctx, job.sym, iv)
 				} else {
-					bars, err = job.feed.Klines(ctx, job.sym, iv, 0, 120)
+					reqCtx, reqCancel := context.WithTimeout(ctx, 12*time.Second)
+					bars, err = job.feed.Klines(reqCtx, job.sym, iv, 0, 120)
+					reqCancel()
 				}
 				if ctx.Err() != nil {
 					return

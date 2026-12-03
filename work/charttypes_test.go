@@ -343,3 +343,29 @@ func TestNewChartTypesUI(t *testing.T) {
 	checkEnglish("settings › Symbol (Renko)")
 	click(t, tt, "Cancel")
 }
+
+func TestDisplayBarsCache(t *testing.T) {
+	a := testApp()
+	a.set.Chart.Type = "heikin"
+	b1, _ := a.displayBars()
+	b2, _ := a.displayBars()
+	if len(b1) == 0 || &b1[0] != &b2[0] {
+		t.Fatalf("expected cached Heikin Ashi slice across repeated calls")
+	}
+	a.bars[len(a.bars)-1].C += 10
+	b3, _ := a.displayBars()
+	if &b3[0] == &b1[0] {
+		t.Fatalf("expected cache invalidation when last bar changes")
+	}
+	a.set.Chart.Type = "renko"
+	r1, sz1 := a.displayBars()
+	r2, sz2 := a.displayBars()
+	if len(r1) == 0 || &r1[0] != &r2[0] || sz1 != sz2 {
+		t.Fatalf("expected cached Renko slice across repeated calls")
+	}
+	a.set.Chart.RenkoBox = sz1 * 2
+	r3, sz3 := a.displayBars()
+	if &r3[0] == &r1[0] || sz3 == sz1 {
+		t.Fatalf("expected cache invalidation when RenkoBox changes")
+	}
+}

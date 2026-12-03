@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net"
 	"net/http"
 	"slices"
@@ -153,7 +154,7 @@ func (a *application) startLocalAPIOn(addr string) error {
 	mux.HandleFunc("/api/notes", a.handleAPINotes)
 	s := &localAPIServer{
 		srv: &http.Server{
-			Handler:           mux,
+			Handler:           localAPIGuard(mux),
 			BaseContext:       func(net.Listener) context.Context { return baseCtx },
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       15 * time.Second,
@@ -205,8 +206,42 @@ func writeAPIError(w http.ResponseWriter, status int, msg string) {
 	writeAPIJSON(w, status, map[string]string{"error": msg})
 }
 
+// localAPIGuard rejects browser cross-origin requests (any Origin header) and
+// non-loopback Host headers (DNS rebinding protection) before hitting handlers.
+func localAPIGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") != "" {
+			writeAPIError(w, http.StatusForbidden, "cross-origin requests are not allowed")
+			return
+		}
+		if r.Host != "" {
+			host := r.Host
+			if h, _, err := net.SplitHostPort(r.Host); err == nil {
+				host = h
+			}
+			switch strings.ToLower(host) {
+			case "127.0.0.1", "localhost", "::1":
+			default:
+				writeAPIError(w, http.StatusForbidden, "non-loopback Host header is not allowed")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func decodeAPIJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	defer r.Body.Close()
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		mediaType, _, err := mime.ParseMediaType(ct)
+		if err != nil || mediaType != "application/json" {
+			writeAPIError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+			return false
+		}
+	} else {
+		writeAPIError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return false
+	}
 	body := io.LimitReader(r.Body, 1<<20)
 	dec := json.NewDecoder(body)
 	if err := dec.Decode(dst); err != nil {

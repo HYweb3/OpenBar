@@ -88,6 +88,10 @@ type cell struct {
 
 	// The comparison symbols overlaid on this chart.
 	compares []*compareSeries
+
+	// Cached transformed bars (Heikin Ashi / Renko) so displayBars() stays O(1)
+	// across per-bar draw loops and legend readouts within a frame.
+	dispCache displayBarCache
 }
 
 func newCell(cs chartSettings, st style) *cell {

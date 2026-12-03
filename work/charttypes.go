@@ -266,21 +266,44 @@ func drawBaseline(p *ui.Painter, plot ui.Rect, bars []market.Bar, v view, from, 
 	downLine.flush()
 }
 
+// displayBarCache caches the transformed bar slice for Heikin Ashi / Renko on
+// a cell, invalidated whenever chart type, Renko box size, or raw bars change.
+type displayBarCache struct {
+	typ         string
+	renkoBox    float64
+	gen, n      int
+	first, last market.Bar
+	bars        []market.Bar
+	brickSize   float64
+}
+
 // displayBars returns the bar series rendered for the current chart type,
 // along with the active Renko brick size (0 for non-Renko types).
-// a.bars is never mutated.
+// a.bars is never mutated, and transformed series are cached on the cell.
 func (a *application) displayBars() ([]market.Bar, float64) {
-	if len(a.bars) == 0 {
+	n := len(a.bars)
+	if n == 0 {
 		return nil, 0
 	}
-	switch a.set.Chart.Type {
-	case "heikin":
-		return heikinAshiBars(a.bars), 0
-	case "renko":
-		return renkoBars(a.bars, a.set.Chart.RenkoBox)
-	default:
+	typ := a.set.Chart.Type
+	if typ != "heikin" && typ != "renko" {
 		return a.bars, 0
 	}
+	box := a.set.Chart.RenkoBox
+	first, last := a.bars[0], a.bars[n-1]
+	c := &a.dispCache
+	if c.typ == typ && c.renkoBox == box && c.gen == a.gen && c.n == n && c.first == first && c.last == last && len(c.bars) > 0 {
+		return c.bars, c.brickSize
+	}
+	var out []market.Bar
+	var brick float64
+	if typ == "heikin" {
+		out = heikinAshiBars(a.bars)
+	} else {
+		out, brick = renkoBars(a.bars, box)
+	}
+	*c = displayBarCache{typ: typ, renkoBox: box, gen: a.gen, n: n, first: first, last: last, bars: out, brickSize: brick}
+	return out, brick
 }
 
 // barsTag distinguishes bar-transforming chart types so cached indicator

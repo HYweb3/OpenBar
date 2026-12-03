@@ -148,6 +148,25 @@ func TestReplayAccountMathAndStateMachine(t *testing.T) {
 	if !acc.ReportOpen || len(acc.Trades) != 0 {
 		t.Fatalf("reset should keep ReportOpen=true and clear Trades: open=%v trades=%d", acc.ReportOpen, len(acc.Trades))
 	}
+	// Bankrupt account (Cash <= 0) must not open new phantom positions.
+	acc.Cash = -5
+	acc.marketOrder(1, market.Bar{T: 3, C: 100}, 3)
+	if acc.Pos.Side != 0 {
+		t.Fatalf("bankrupt account opened position: %+v", acc.Pos)
+	}
+	// lockedCut tracks open position and latest closed trade exit bar.
+	acc.reset()
+	if acc.lockedCut() != -1 {
+		t.Fatalf("unlocked account lockedCut=%d want -1", acc.lockedCut())
+	}
+	acc.marketOrder(1, market.Bar{T: 10, C: 100}, 10)
+	if acc.lockedCut() != 10 {
+		t.Fatalf("open position lockedCut=%d want 10", acc.lockedCut())
+	}
+	acc.flatten(market.Bar{T: 15, C: 110}, 15)
+	if acc.lockedCut() != 15 {
+		t.Fatalf("closed trade lockedCut=%d want 15", acc.lockedCut())
+	}
 }
 
 func TestReplayPaperTradingUI(t *testing.T) {

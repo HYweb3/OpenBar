@@ -341,6 +341,45 @@ func TestLocalAPIEndToEnd(t *testing.T) {
 		}
 	}
 
+	// 8b. Browser CSRF / DNS-rebinding protections: reject Origin, non-loopback Host, and non-JSON POST.
+	{
+		req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/notes", strings.NewReader(`{"text":"csrf"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "https://evil.example")
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusForbidden {
+			t.Fatalf("Origin header: status=%d want 403", r.StatusCode)
+		}
+	}
+	{
+		req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/state", nil)
+		req.Host = "evil.example:19836"
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusForbidden {
+			t.Fatalf("non-loopback Host: status=%d want 403", r.StatusCode)
+		}
+	}
+	{
+		req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/notes", strings.NewReader(`{"text":"plain"}`))
+		req.Header.Set("Content-Type", "text/plain")
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusUnsupportedMediaType {
+			t.Fatalf("text/plain POST: status=%d want 415", r.StatusCode)
+		}
+	}
+
 	// 9. POST /api/chart switches symbol & interval cleanly.
 	resp = doReq(http.MethodPost, "/api/chart", `{"symbol":"ETHUSDT","interval":"4h"}`)
 	var chartRes struct {

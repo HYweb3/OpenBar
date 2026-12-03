@@ -106,10 +106,23 @@ func validReplayPrice(price float64) bool {
 	return price > 0 && !math.IsNaN(price) && !math.IsInf(price, 0)
 }
 
+// lockedCut returns the earliest bar index replay may step back to without
+// invalidating recorded paper trades or an open position, or -1 if unlocked.
+func (a *replayAccount) lockedCut() int {
+	lock := -1
+	if a.Pos.Side != 0 {
+		lock = max(lock, a.Pos.EntryIdx)
+	}
+	for _, tr := range a.Trades {
+		lock = max(lock, tr.ExitIdx)
+	}
+	return lock
+}
+
 // marketOrder executes a market buy (+1) or sell (-1) at bar.C:
-//   - flat: opens a 1x position sized to max(Cash, 100)
+//   - flat: opens a 1x position sized to Cash (no-op when Cash <= 0)
 //   - opposite side: closes the open position cleanly without flipping
-//   - same side: scales in by max(Cash*0.5, 100), capped at 2x Cash notional
+//   - same side: scales in by Cash*0.5, capped at 2x Cash notional
 func (a *replayAccount) marketOrder(side int, bar market.Bar, idx int) {
 	if (side != 1 && side != -1) || !validReplayPrice(bar.C) {
 		return
@@ -117,7 +130,10 @@ func (a *replayAccount) marketOrder(side int, bar market.Bar, idx int) {
 	a.ensureInit()
 	switch a.Pos.Side {
 	case 0:
-		notional := max(a.Cash, 100.0)
+		if a.Cash <= 0 {
+			return
+		}
+		notional := a.Cash
 		qty := notional / bar.C
 		entryFee := notional * replayFeeRate
 		a.Pos = replayPosition{
@@ -132,13 +148,16 @@ func (a *replayAccount) marketOrder(side int, bar market.Bar, idx int) {
 	case -side:
 		a.flatten(bar, idx)
 	case side:
+		if a.Cash <= 0 {
+			return
+		}
 		curNotional := a.Pos.Qty * bar.C
-		maxNotional := max(a.Cash, 100.0) * 2.0
+		maxNotional := a.Cash * 2.0
 		remaining := maxNotional - curNotional
 		if remaining <= 1e-6 {
 			return
 		}
-		addNotional := min(max(a.Cash*0.5, 100.0), remaining)
+		addNotional := min(a.Cash*0.5, remaining)
 		addQty := addNotional / bar.C
 		addFee := addNotional * replayFeeRate
 		totalQty := a.Pos.Qty + addQty
