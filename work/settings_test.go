@@ -165,9 +165,45 @@ func TestChartMenu(t *testing.T) {
 	if a.view.offset != a.home() {
 		t.Fatalf("offset %v after 重置图表", a.view.offset)
 	}
-	choose("设置…")
+	// The pointer leaves the candles for the menu's lower items before the
+	// choice: the alert row must stay, and the items after it keep theirs.
+	chooseAway := func(item string) {
+		t.Helper()
+		tt.RightClickAt(400, 300)
+		tt.Frame()
+		tt.Move(50, 50)
+		tt.Frame()
+		if err := tt.ChooseMenuItem(item); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Frame()
+	}
+	chooseAway("设置…")
 	if !a.dialog {
-		t.Fatal("设置… opened nothing")
+		t.Fatal("设置… opened nothing once the pointer left the candles")
+	}
+	a.closeSettings(false)
+	tt.Frame()
+	var alert string
+	tt.RightClickAt(400, 300)
+	tt.Frame()
+	for _, s := range tt.Menu() {
+		if strings.HasSuffix(s, "添加警报…") {
+			alert = s
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	chooseAway(alert)
+	if !a.alertsOpen || a.af.price == "" || !strings.Contains(strings.ReplaceAll(alert, ",", ""), a.af.price) {
+		t.Fatalf("%q: alerts open %v at %q", alert, a.alertsOpen, a.af.price)
+	}
+	// Off the candles, on the price axis, there is no price to alert at.
+	tt.RightClickAt(900, 300)
+	tt.Frame()
+	if m := tt.Menu(); len(m) > 1 && strings.HasSuffix(m[1], "添加警报…") {
+		t.Fatalf("price axis menu %v", m)
 	}
 }
 

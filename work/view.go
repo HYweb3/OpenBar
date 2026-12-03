@@ -449,14 +449,15 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		}
 	}
 	cl := a.cell // the handlers run once the frame is built
-	// The price right-clicked, for an alert there; NaN off the candles.
-	menuPrice := math.NaN()
-	if over && hx >= 0 && hx < a.plotW && hy >= 0 && hy < a.plotH && a.shown.hi > a.shown.lo {
-		menuPrice = a.roundPrice(a.symbol, a.shown.at(hy, a.axis))
-	}
 	box.Cursor(cursor).
 		HandleInput(func(ev ui.InputEvent) bool {
 			return a.onCell(cl, func() bool {
+				if ev.Kind == ui.InputPointerDown {
+					a.menuPrice = math.NaN()
+					if ev.X >= 0 && ev.X < a.plotW && ev.Y >= 0 && ev.Y < a.plotH && a.shown.hi > a.shown.lo {
+						a.menuPrice = a.roundPrice(a.symbol, a.shown.at(ev.Y, a.axis))
+					}
+				}
 				was := a.view
 				took := a.chartInput(ev)
 				if a.view != was {
@@ -465,7 +466,7 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 				return took
 			})
 		}).
-		ContextMenu(func(m *ui.Menu) { a.on(cl, func() { a.chartMenu(m, menuPrice) }) }).
+		ContextMenu(func(m *ui.Menu) { a.on(cl, func() { a.chartMenu(m, a.menuPrice) }) }).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			a.on(cl, func() { a.drawChart(p, r, k, hx, hy, over) })
 			if dot {
@@ -610,13 +611,15 @@ func cornerButton(c *ui.Context, k palette, text, tip string, on bool) ui.Elemen
 }
 
 // chartMenu is the chart's right-click menu; price is where it was
-// right-clicked on the candles, NaN elsewhere.
+// right-clicked on the candles, NaN elsewhere. The items have IDs, as
+// Chosen matches by place and label without one, and the rows before
+// them come and go with the price and the layout.
 func (a *application) chartMenu(m *ui.Menu, price float64) {
 	st := &a.set.Chart
-	if m.Item(lang.T("重置图表")).Chosen() {
+	if m.Item(lang.T("重置图表")).ID("reset").Chosen() {
 		a.resetView()
 	}
-	if !math.IsNaN(price) && m.Item(lang.F("在 %s 添加警报…", a.commaPrice(a.symbol, price))).Chosen() {
+	if !math.IsNaN(price) && m.Item(lang.F("在 %s 添加警报…", a.commaPrice(a.symbol, price))).ID("alert").Chosen() {
 		a.openAlerts(price)
 	}
 	if a.shownCells() > 1 {
@@ -624,12 +627,12 @@ func (a *application) chartMenu(m *ui.Menu, price float64) {
 		if a.maxed >= 0 {
 			label = "还原布局"
 		}
-		if m.Item(lang.T(label)).Chosen() {
+		if m.Item(lang.T(label)).ID("maximize").Chosen() {
 			a.maximize(slices.Index(a.cells, a.cell))
 		}
 	}
 	m.Separator()
-	if m.Item(lang.T("自动缩放价格")).Checked(!a.scale.manual).Chosen() {
+	if m.Item(lang.T("自动缩放价格")).ID("autoscale").Checked(!a.scale.manual).Chosen() {
 		if a.scale.manual {
 			a.scale = prices{}
 		} else {
@@ -637,29 +640,29 @@ func (a *application) chartMenu(m *ui.Menu, price float64) {
 		}
 	}
 	for _, o := range scaleModes {
-		if m.Item(lang.F("%s坐标", lang.T(o.label))).Checked(st.Scale == o.key).Chosen() {
+		if m.Item(lang.F("%s坐标", lang.T(o.label))).ID("scale-" + o.key).Checked(st.Scale == o.key).Chosen() {
 			st.Scale = o.key
 			a.save()
 		}
 	}
 	m.Separator()
-	if m.Item(lang.T("撤销画线")).Shortcut(ui.Cmd, ui.KeyZ).Disabled(len(a.undo) == 0).Chosen() {
+	if m.Item(lang.T("撤销画线")).ID("undo").Shortcut(ui.Cmd, ui.KeyZ).Disabled(len(a.undo) == 0).Chosen() {
 		a.undoDrawings()
 	}
-	if m.Item(lang.T("重做画线")).Shortcut(redoMods, redoKey).Disabled(len(a.redo) == 0).Chosen() {
+	if m.Item(lang.T("重做画线")).ID("redo").Shortcut(redoMods, redoKey).Disabled(len(a.redo) == 0).Chosen() {
 		a.redoDrawings()
 	}
-	if m.Item(lang.T("隐藏画线")).Checked(a.hide).Chosen() {
+	if m.Item(lang.T("隐藏画线")).ID("hide").Checked(a.hide).Chosen() {
 		a.hide, a.sel, a.creating = !a.hide, 0, nil
 	}
-	if n := len(a.set.Drawings[a.symbol]); n > 0 && m.Item(lang.F("删除全部画线（%d）", n)).Chosen() {
+	if n := len(a.set.Drawings[a.symbol]); n > 0 && m.Item(lang.F("删除全部画线（%d）", n)).ID("clear").Chosen() {
 		a.clearDrawings()
 	}
-	if m.Item(lang.T("对象树…")).Chosen() {
+	if m.Item(lang.T("对象树…")).ID("tree").Chosen() {
 		a.openTree()
 	}
 	m.Separator()
-	if m.Item(lang.T("设置…")).Chosen() {
+	if m.Item(lang.T("设置…")).ID("settings").Chosen() {
 		a.openSettings()
 	}
 }

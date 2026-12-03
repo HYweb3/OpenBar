@@ -180,6 +180,10 @@ type application struct {
 
 	intra    *intraday // the days' minutes, double-clicked open; nil closed
 	onCharts bool      // the pointer is over the charts, no dialog on top of them
+	// menuPrice is the price pressed on the candles, NaN off them: the chart
+	// menu's alert price, kept from the press because the pointer has left
+	// the candles by the time an item is chosen.
+	menuPrice float64
 
 	// The price alerts: the dialog and its form, the ⊕ by the price axis,
 	// each market's last price heard, for telling a crossing, and the
@@ -226,6 +230,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		saveImage:     func(string, []byte) (string, error) { return "", nil },
 		icons:         newIcons("", bin.Icons, bin.Icon),
 		lang:          ownLanguage(),
+		menuPrice:     math.NaN(),
 	}
 	for _, cs := range set.Charts {
 		a.cells = append(a.cells, newCell(cs, set.Chart))
