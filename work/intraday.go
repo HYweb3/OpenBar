@@ -151,8 +151,10 @@ func (a *application) intradayWheel(ev ui.InputEvent) bool {
 
 // dayWindow is when the bars of sym's day opening at t open, from to to,
 // when it opens and how many minutes it trades (0 unknown). A future's day
-// begins the evening before; the auction before a market opens belongs to
-// its day. Binance and the currency pairs trade round the clock.
+// begins the evening before, China's the weekday evening before and over
+// by 18:00, its night's minutes the next day's; the auction before a market
+// opens belongs to its day. Binance and the currency pairs trade round the
+// clock.
 func dayWindow(sym string, t int64) (from, open, to int64, minutes int) {
 	in, ok := market.InstrumentOf(sym)
 	if !ok {
@@ -163,7 +165,12 @@ func dayWindow(sym string, t int64) (from, open, to int64, minutes int) {
 	if in.FX {
 		from = open
 	}
-	return from, open, open + 86_400_000, in.Minutes()
+	to = open + 86_400_000
+	if market.IsCnFuture(sym) {
+		d := time.UnixMilli(t).In(in.Loc)
+		to = time.Date(d.Year(), d.Month(), d.Day(), 18, 0, 0, 0, in.Loc).UnixMilli()
+	}
+	return from, open, to, in.Minutes()
 }
 
 func (a *application) closeIntraday() {

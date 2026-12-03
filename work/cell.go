@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -151,11 +152,11 @@ type sharedFeed struct {
 	cells []*cell
 }
 
-// feedKey tells feeds apart: the market, the interval and, for a future,
-// whether in the regular hours only.
+// feedKey tells feeds apart: the market, the interval and, for a CME
+// future, whether in the regular hours only.
 func (a *application) feedKey(sym, iv string) string {
 	key := sym + " " + iv
-	if in, _ := market.InstrumentOf(sym); in.Future && a.set.FuturesRTH {
+	if strings.HasPrefix(sym, "CME:") && a.set.FuturesRTH {
 		key += " rth"
 	}
 	return key

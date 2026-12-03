@@ -18,10 +18,11 @@
 - [Latest Release Downloads (v0.10.0)](https://github.com/margbug01/OpenBar/releases/latest): Prebuilt macOS Apple Silicon DMG, Windows x64 ZIP/EXE, and signed delta update manifests.
 - [Changelog](https://github.com/margbug01/OpenBar/blob/main/CHANGELOG.md): Version-by-version release notes.
 
-## Supported Markets (8 Asset Classes)
+## Supported Markets (9 Asset Classes)
 - Crypto Spot: Binance (1,300+ pairs), Bybit, MEXC (real-time WebSocket)
 - Crypto USDT Perpetuals: Binance, Bybit, MEXC (mark price, funding rate, settlement countdown)
 - CME Futures: NQ, MNQ, ES, MES, YM, RTY, GC, MGC, CL, MCL, SI (Yahoo public feed, 10-min delayed, ETH/RTH toggle)
+- China Futures: SHFE/DCE/CZCE/CFFEX/INE/GFEX in real time from Shinnytech's market data (TqSdk's DIFF protocol), with a free Shinnytech account; main contracts (`SHFE:au`) and months (`SHFE:au2606`)
 - Forex: 18 major, cross, and CNH/CNY/HKD pairs (Yahoo Finance, London midnight day boundary)
 - US Stocks & ETFs: Local Nasdaq symbol index + Yahoo Finance intraday quotes
 - China A-Shares & Indices: SSE/SZSE stocks and major indices (Eastmoney primary + automatic Tencent failover)

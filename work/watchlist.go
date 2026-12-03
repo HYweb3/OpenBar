@@ -28,7 +28,7 @@ var sections = []watchSection{{"crypto", "加密货币"}, {"perp", "永续合约
 // sectionOf is the section a market goes in.
 func sectionOf(sym string) string {
 	switch {
-	case strings.HasPrefix(sym, "CME:"):
+	case strings.HasPrefix(sym, "CME:"), market.IsCnFuture(sym):
 		return "futures"
 	case strings.HasPrefix(sym, "FX:"):
 		return "fx"

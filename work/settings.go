@@ -29,6 +29,9 @@ type settings struct {
 	// FuturesRTH shows futures' intraday bars in the regular trading hours
 	// only (RTH), not the whole electronic session (ETH).
 	FuturesRTH bool `json:",omitempty"`
+	// TqUser and TqPass are the 快期 account China's futures come with,
+	// kept as they are typed, as the rest of the file.
+	TqUser, TqPass string `json:",omitempty"`
 	// Sections are the watchlist's sections in the order they show, by key
 	// (crypto, futures, us); Folded those folded away.
 	Sections []string `json:",omitempty"`

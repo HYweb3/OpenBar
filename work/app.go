@@ -45,6 +45,7 @@ type application struct {
 	bin   market.Binance
 	yahoo market.Yahoo     // CME futures and US stocks
 	east  market.Eastmoney // the search by Chinese names
+	tq    *market.TqSdk    // China's futures, with a 快期 account
 	post  func(func())     // runs fn on the main thread
 	spawn func(func())     // starts background work; the tests drop it
 	file  string
@@ -167,9 +168,10 @@ type application struct {
 	ed      *scriptEditor
 
 	// The settings dialog: open, and the style and the language as they
-	// were, for 取消.
+	// were, for 取消, the 快期 account's too.
 	dialog, editing bool
 	before          style
+	beforeTq        [2]string
 	langBefore      string
 	lang            language
 	page            int
@@ -210,8 +212,11 @@ type application struct {
 }
 
 func newApplication(set settings, file string, bin market.Binance, post func(func())) *application {
+	tq := &market.TqSdk{HTTP: bin.HTTP}
+	tq.SetLogin(set.TqUser, set.TqPass)
 	a := &application{
-		bin: bin, yahoo: market.Yahoo{HTTP: bin.HTTP}, east: market.Eastmoney{HTTP: bin.HTTP}, post: post, file: file, set: set,
+		bin: bin, yahoo: market.Yahoo{HTTP: bin.HTTP}, east: market.Eastmoney{HTTP: bin.HTTP},
+		tq: tq, post: post, file: file, set: set,
 		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, priced: map[string]time.Time{}, dayOpens: map[string]dayOpen{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
 		usFetch:       func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
@@ -589,7 +594,11 @@ func (a *application) foundFor(query string) *foundCache {
 	f := &a.found
 	if !f.done || f.q != q || f.gen != a.searchGen {
 		pairs := slices.Concat(a.all, a.perps, a.others)
-		hits := searchAll(q, pairs, localMarkets, a.stocksFor(q), a.zhFound[q], math.MaxInt)
+		local := localMarkets
+		if in, ok := market.CnContract(q); ok { // a month of China's futures: au2606
+			local = slices.Concat(local, []market.Instrument{in})
+		}
+		hits := searchAll(q, pairs, local, a.stocksFor(q), a.zhFound[q], math.MaxInt)
 		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits)}
 	}
 	return f
@@ -849,17 +858,19 @@ var popularByID = func() map[string]market.Instrument {
 // localMarkets are the markets the search finds without asking anyone,
 // beside the pairs and the stocks: the futures, the currency pairs and the
 // indices, by code and by Chinese name.
-var localMarkets = slices.Concat(market.Futures, market.Forex, market.Indices)
+var localMarkets = slices.Concat(market.Futures, market.CnFutures, market.Forex, market.Indices)
 
-// feedOf is where sym's bars come from: Yahoo for futures, US and Korean
-// stocks, the VIX and currency pairs, Eastmoney for A shares and Hong Kong's,
-// its exchange for a coin's.
+// feedOf is where sym's bars come from: Yahoo for CME futures, US and
+// Korean stocks, the VIX and currency pairs, Eastmoney for A shares and Hong
+// Kong's, Shinnytech's (TqSdk) for China's futures, its exchange for a coin's.
 func (a *application) feedOf(sym string) market.Feed {
 	switch {
 	case market.IsYahoo(sym):
 		return a.yahoo
 	case market.IsEastmoney(sym):
 		return a.east
+	case market.IsCnFuture(sym):
+		return a.tq
 	}
 	ex, _ := market.ExchangeOf(sym)
 	return ex.Feed(a.bin.HTTP, sym)
@@ -877,11 +888,10 @@ func (a *application) barFeed(sym string) market.Feed {
 	return a.feedOf(sym)
 }
 
-// rth is whether the chart shows a future's regular trading hours only: the
-// setting is on, and the bars are shorter than a day.
+// rth is whether the chart shows a CME future's regular trading hours only:
+// the setting is on, and the bars are shorter than a day.
 func (a *application) rth() bool {
-	in, _ := market.InstrumentOf(a.symbol)
-	return in.Future && a.set.FuturesRTH && a.intervalMs() < 86_400_000
+	return strings.HasPrefix(a.symbol, "CME:") && a.set.FuturesRTH && a.intervalMs() < 86_400_000
 }
 
 // byFeed splits names by where they come from, keeping their order: each
@@ -893,6 +903,8 @@ func byFeed(names []string) (groups [][]string) {
 			return "yahoo"
 		case market.IsEastmoney(n):
 			return "east"
+		case market.IsCnFuture(n):
+			return "cnfuture"
 		}
 		ex, _ := market.ExchangeOf(n)
 		if market.IsPerp(n) {
@@ -908,7 +920,7 @@ func byFeed(names []string) (groups [][]string) {
 	for _, ex := range market.Exchanges {
 		order = append(order, ex.Name, ex.Name+".P")
 	}
-	for _, s := range append(order, "yahoo", "east") {
+	for _, s := range append(order, "yahoo", "east", "cnfuture") {
 		if g := by[s]; len(g) > 0 {
 			groups = append(groups, g)
 		}
@@ -1225,8 +1237,10 @@ func venue(sym string) string {
 		return lang.T("币安永续")
 	case !ok:
 		return ex.Name
-	case in.Future:
+	case in.Future && strings.HasPrefix(sym, "CME:"):
 		where = "CME"
+	case in.Future && in.Venue != "":
+		where = lang.T(in.Venue)
 	}
 	if in.Delay > 0 {
 		return lang.F("%s · 晚 %d 分钟", where, int(in.Delay.Minutes()))
@@ -1286,8 +1300,10 @@ func (a *application) intervalMs() int64 {
 // errText is what a feed's error says, for people: Eastmoney's resting in
 // the language shown, the rest as the source put it.
 func errText(err error) string {
-	if errors.Is(err, market.ErrEastmoneyResting) {
-		return lang.T(market.ErrEastmoneyResting.Error())
+	for _, known := range []error{market.ErrEastmoneyResting, market.ErrTqLogin, market.ErrTqRefused} {
+		if errors.Is(err, known) {
+			return lang.T(known.Error())
+		}
 	}
 	return err.Error()
 }

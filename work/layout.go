@@ -480,7 +480,7 @@ func (a *application) syncCharts(sym, iv bool) {
 // hours as they are set now.
 func (a *application) reopenFutures() {
 	for _, c := range a.cells[:a.shownCells()] {
-		if in, _ := market.InstrumentOf(c.symbol); in.Future {
+		if strings.HasPrefix(c.symbol, "CME:") {
 			a.on(c, func() { a.open(c.symbol, c.interval) })
 		}
 	}

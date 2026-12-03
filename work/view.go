@@ -181,7 +181,7 @@ func (a *application) toolbarLeft(c *ui.Context, t *ui.Theme, k palette) {
 	divider(c, k)
 	a.chartTypeButton(c, t, k)
 	divider(c, k)
-	if in, _ := market.InstrumentOf(a.symbol); in.Future {
+	if strings.HasPrefix(a.symbol, "CME:") { // ETH or RTH
 		a.sessionButtons(c, t, k)
 		divider(c, k)
 	}
@@ -480,6 +480,9 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Text(c, a.err).FontSize(12).TextColor(t.TextMuted).MaxWidth(520).TextAlign(ui.Center)
 			if ui.Button(c, lang.T("重试")).Clicked() {
 				a.open(a.symbol, a.interval)
+			}
+			if market.IsCnFuture(a.symbol) && ui.Button(c, lang.T("填写快期账号")).Clicked() {
+				a.openDataSettings()
 			}
 		})
 	case len(a.bars) == 0:

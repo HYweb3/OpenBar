@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/market"
 )
 
 // The settings dialog, after TradingView's: its pages on the left, a page's
@@ -19,6 +20,7 @@ var (
 	statusIcon = svg("<path d='M2.5 4h11M2.5 8h7M2.5 12h11'/>")
 	scaleIcon  = svg("<path d='M2.5 2v11.5H14'/><path d='m5 10 3-3 2 2 3.5-4.5'/>")
 	canvasIcon = svg("<path d='m10.5 2.5 3 3-8 8h-3v-3z'/><path d='m9 4 3 3'/>")
+	dataIcon   = svg("<path d='M3 4.5c0-1.2 2.5-2 5-2s5 .8 5 2-2.5 2-5 2-5-.8-5-2z'/><path d='M3 4.5v3c0 1.2 2.5 2 5 2s5-.8 5-2v-3'/><path d='M3 7.5v3c0 1.2 2.5 2 5 2s5-.8 5-2v-3'/>")
 	aboutIcon  = svg("<circle cx='8' cy='8' r='6'/><path d='M8 7.3v3.9'/><circle cx='8' cy='5.1' r='.5' fill='currentColor'/>")
 )
 
@@ -31,6 +33,7 @@ var settingsPages = []struct {
 	{"状态行", statusIcon, (*application).statusPage},
 	{"坐标", scaleIcon, (*application).scalesPage},
 	{"版面", canvasIcon, (*application).canvasPage},
+	{"数据源", dataIcon, (*application).dataPage},
 	{"关于", aboutIcon, (*application).aboutPage},
 }
 
@@ -53,7 +56,20 @@ func (ch *choice[T]) bind(current T) (p *T, picked T, changed bool) {
 
 func (a *application) openSettings() {
 	a.before, a.editing, a.dialog = a.set.Chart, true, true
+	a.beforeTq = [2]string{a.set.TqUser, a.set.TqPass}
 	a.langBefore = a.lang.chosen()
+}
+
+// openDataSettings opens the settings on the 数据源 page, for the 快期
+// account.
+func (a *application) openDataSettings() {
+	a.openSettings()
+	for i, pg := range settingsPages {
+		if pg.label == "数据源" {
+			a.page = i
+			return
+		}
+	}
 }
 
 // closeSettings keeps the settings, or puts back what they were.
@@ -61,11 +77,20 @@ func (a *application) closeSettings(keep bool) {
 	a.editing, a.dialog = false, false
 	if keep {
 		a.save()
+		if [2]string{a.set.TqUser, a.set.TqPass} != a.beforeTq {
+			a.tq.SetLogin(a.set.TqUser, a.set.TqPass)
+			for _, cl := range a.cells { // their charts, failed for the account, load again
+				if market.IsCnFuture(cl.symbol) {
+					a.on(cl, func() { a.open(cl.symbol, cl.interval) })
+				}
+			}
+		}
 	} else {
 		if a.set.Chart.Theme != a.before.Theme {
 			applyTheme(a.before.Theme)
 		}
 		a.set.Chart = a.before
+		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
 		if a.lang.chosen() != a.langBefore {
 			a.lang.choose(a.langBefore)
 		}
@@ -381,4 +406,23 @@ func (a *application) canvasPage(c *ui.Context, t *ui.Theme, k palette) {
 	margin("顶部", &st.TopMargin, 40, "%")
 	margin("底部", &st.BottomMargin, 60, "%")
 	margin("右侧", &st.RightBars, 200, "根K线")
+}
+
+// dataPage is the 快期 account China's futures come with, from
+// Shinnytech's market data (天勤).
+func (a *application) dataPage(c *ui.Context, t *ui.Theme, k palette) {
+	section(c, t, "国内期货")
+	ui.Text(c, lang.T("上期所、大商所、郑商所、中金所、广期所和上期能源的期货，行情来自信易科技（天勤），要一个免费的快期账号。搜 au、黄金、hj 都能找到主力连续，具体合约写 SHFE:au2606。")).
+		FontSize(12).TextColor(t.TextMuted).MaxWidth(440).Padding(0, 0, 8, 0)
+	row(c, "快期账号", func() {
+		ui.TextInput(c.Key("tq-user"), &a.set.TqUser).Width(240).Height(28).FontSize(13).
+			Background(k.field).Placeholder(lang.T("手机号、邮箱或用户名")).Label(lang.T("快期账号"))
+	})
+	row(c, "密码", func() {
+		ui.TextInput(c.Key("tq-pass"), &a.set.TqPass).Password().Width(240).Height(28).FontSize(13).
+			Background(k.field).Label(lang.T("快期密码"))
+	})
+	ui.Text(c, lang.T("账号和密码原样存在这台电脑的 OpenBar 设置文件里，只用来登录天勤行情。")).
+		FontSize(12).TextColor(t.TextMuted).MaxWidth(440).Padding(8, 0, 4, 0)
+	ui.Link(c, lang.T("没有账号？到信易科技免费注册"), "https://www.shinnytech.com/register-intro/")
 }
