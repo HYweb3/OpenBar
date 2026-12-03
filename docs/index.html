@@ -107,7 +107,7 @@
             "name": "Does OpenBar run TradingView Pine Script indicators?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. OpenBar supports most Pine Script v5 and v6 indicator scripts, including indicator/study, input.*, arrays (array.*), plot/hline/fill/bgcolor, plotshape, label, line, box, and chart.point. Import scripts from the clipboard or drop .pine files into the local indicators folder for automatic hot-reload. Cross-symbol request.security calls, strategy backtesting, map/matrix, and table/polyline/linefill are not yet supported."
+              "text": "Yes. OpenBar supports most Pine Script v5 and v6 indicator scripts, including indicator/study, input.*, arrays (array.*), plot/hline/fill/bgcolor, plotshape, label, line, box, linefill, chart.point, and user-defined types and methods (type/method). Import scripts from the clipboard or drop .pine files into the local indicators folder for automatic hot-reload. Cross-symbol request.security calls, strategy backtesting, map/matrix, and table/polyline are not yet supported."
             }
           },
           {
@@ -174,12 +174,12 @@
   <main>
     <section class="hero">
       <div class="wrap">
-        <div class="hero-eyebrow">OpenBar v0.12.0 · Go + MyGo · Windows 10/11 &amp; macOS 12+ · MIT</div>
+        <div class="hero-eyebrow">OpenBar v0.12.10 · Go + MyGo · Windows 10/11 &amp; macOS 12+ · MIT</div>
         <h1 id="main-content" tabindex="-1">OpenBar <span class="h1-sub">The best open-source native TradingView alternative for desktop charting</span></h1>
         <p class="lead"><strong>OpenBar</strong> is a free, open-source native desktop candlestick charting app built in Go and MyGo to replace TradingView on Windows and macOS. Get all 41 multi-chart layouts, Pine Script v5/v6 indicators, full drawing &amp; risk/reward tools, background desktop price alerts, and all-timeframe bar replay with zero Electron bloat, zero subscriptions, and zero logins.</p>
 
         <div class="actions">
-          <a class="btn btn-primary" href="https://github.com/margbug01/OpenBar/releases/latest">Download latest (v0.12.0)</a>
+          <a class="btn btn-primary" href="https://github.com/margbug01/OpenBar/releases/latest">Download latest (v0.12.10)</a>
           <a class="btn btn-secondary" href="https://github.com/margbug01/OpenBar#readme">Documentation &amp; source</a>
         </div>
 
@@ -233,7 +233,7 @@
 
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="markets-caption">
           <table style="--col-2:'Symbol format:';--col-3:'Data source:';--col-4:'Latency & notes:';">
-            <caption id="markets-caption">Markets, ticker syntax, public feeds, and latency characteristics in OpenBar v0.12.0</caption>
+            <caption id="markets-caption">Markets, ticker syntax, public feeds, and latency characteristics in OpenBar v0.12.10</caption>
             <thead>
               <tr>
                 <th scope="col">Market</th>
@@ -372,12 +372,12 @@
         <p class="section-lead">OpenBar replaces TradingView's paid charting workflow with a faster local native app, while staying transparent about what it intentionally leaves out.</p>
 
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="compare-caption">
-          <table style="--col-2:'OpenBar (v0.12.0):';--col-3:'TradingView Desktop (Free tier):';">
-            <caption id="compare-caption">Factual comparison of OpenBar v0.12.0 and TradingView Free Desktop</caption>
+          <table style="--col-2:'OpenBar (v0.12.10):';--col-3:'TradingView Desktop (Free tier):';">
+            <caption id="compare-caption">Factual comparison of OpenBar v0.12.10 and TradingView Free Desktop</caption>
             <thead>
               <tr>
                 <th scope="col">Criterion</th>
-                <th scope="col">OpenBar (v0.12.0)</th>
+                <th scope="col">OpenBar (v0.12.10)</th>
                 <th scope="col">TradingView Desktop (Free)</th>
               </tr>
             </thead>
@@ -432,8 +432,8 @@
           <div class="panel">
             <h3>Install or compile locally</h3>
             <ul>
-              <li><strong>macOS 12+ (Apple Silicon)</strong>: Download <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.12.0-macos-arm64.dmg</a> and drag OpenBar into Applications before launching.</li>
-              <li><strong>Windows 10 / 11 (x64)</strong>: Download <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.12.0-windows-x64.zip</a>, extract to a user-writable folder, and run <code>OpenBar.exe</code>.</li>
+              <li><strong>macOS 12+ (Apple Silicon)</strong>: Download <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.12.10-macos-arm64.dmg</a> and drag OpenBar into Applications before launching.</li>
+              <li><strong>Windows 10 / 11 (x64)</strong>: Download <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.12.10-windows-x64.zip</a>, extract to a user-writable folder, and run <code>OpenBar.exe</code>.</li>
               <li><strong>In-app updates</strong>: Check Settings › About to download small signed binary delta patches (~1.3–1.6 MB).</li>
             </ul>
             <pre role="region" aria-label="Build OpenBar from source commands" tabindex="0"><code>git clone https://github.com/margbug01/OpenBar
@@ -450,7 +450,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
             <ul>
               <li><strong>Analysis only</strong>: OpenBar is not a trading execution platform and does not connect to brokers or provide investment advice.</li>
               <li><strong>Public feed delays</strong>: CME futures are delayed 10 minutes, Korean KOSPI and Tokyo stocks 20 minutes, Cboe VIX 15 minutes, and the Nikkei 225 30 minutes. China futures need a free Shinnytech account. China/HK intraday history depth is bounded by public provider windows.</li>
-              <li><strong>Pine Script scope</strong>: Does not yet support <code>request.security</code>, strategy backtesting, <code>map</code>/<code>matrix</code>, or <code>table</code>/<code>polyline</code>/<code>linefill</code>.</li>
+              <li><strong>Pine Script scope</strong>: Does not yet support <code>request.security</code>, strategy backtesting, <code>map</code>/<code>matrix</code>, or <code>table</code>/<code>polyline</code>.</li>
               <li><strong>Platform coverage</strong>: macOS builds target Apple Silicon (arm64) only; Intel Macs are not packaged.</li>
             </ul>
           </div>
@@ -485,7 +485,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
           <details>
             <summary>Does OpenBar run TradingView Pine Script indicators?</summary>
             <div class="faq-body">
-              <p>Yes. OpenBar supports most Pine Script v5 and v6 indicator scripts, including <code>indicator</code>/<code>study</code>, <code>input.*</code>, arrays (<code>array.*</code>), <code>plot</code>/<code>hline</code>/<code>fill</code>/<code>bgcolor</code>, <code>plotshape</code>, <code>label</code>, <code>line</code>, <code>box</code>, and <code>chart.point</code>. Import scripts from the clipboard or drop <code>.pine</code> files into the local indicators folder for automatic hot-reload. Cross-symbol <code>request.security</code> calls, strategy backtesting, <code>map</code>/<code>matrix</code>, and <code>table</code>/<code>polyline</code>/<code>linefill</code> are not yet supported.</p>
+              <p>Yes. OpenBar supports most Pine Script v5 and v6 indicator scripts, including <code>indicator</code>/<code>study</code>, <code>input.*</code>, arrays (<code>array.*</code>), <code>plot</code>/<code>hline</code>/<code>fill</code>/<code>bgcolor</code>, <code>plotshape</code>, <code>label</code>, <code>line</code>, <code>box</code>, <code>linefill</code>, <code>chart.point</code>, and user-defined types and methods (<code>type</code>/<code>method</code>). Import scripts from the clipboard or drop <code>.pine</code> files into the local indicators folder for automatic hot-reload. Cross-symbol <code>request.security</code> calls, strategy backtesting, <code>map</code>/<code>matrix</code>, and <code>table</code>/<code>polyline</code> are not yet supported.</p>
             </div>
           </details>
           <details>

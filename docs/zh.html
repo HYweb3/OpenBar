@@ -107,7 +107,7 @@
             "name": "OpenBar 兼容 TradingView 的 Pine Script 指标吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "支持大部分 Pine Script v5 与 v6 指标脚本，包括 indicator/study、input.*、数组 array.*、plot/hline/fill/bgcolor、plotshape、label、line、box 和 chart.point。可直接从剪贴板导入或把 .pine 文件放进本机指标文件夹热加载；暂不支持 request.security 跨品种/跨周期调用、策略回测、map/matrix 以及 table/polyline/linefill。"
+              "text": "支持大部分 Pine Script v5 与 v6 指标脚本，包括 indicator/study、input.*、数组 array.*、plot/hline/fill/bgcolor、plotshape、label、line、box、linefill、chart.point 以及自定义类型与方法（type/method）。可直接从剪贴板导入或把 .pine 文件放进本机指标文件夹热加载；暂不支持 request.security 跨品种/跨周期调用、策略回测、map/matrix 以及 table/polyline。"
             }
           },
           {
@@ -174,12 +174,12 @@
   <main>
     <section class="hero">
       <div class="wrap">
-        <div class="hero-eyebrow">OpenBar v0.12.0 · Go + MyGo · Windows 10/11 &amp; macOS 12+ · MIT</div>
+        <div class="hero-eyebrow">OpenBar v0.12.10 · Go + MyGo · Windows 10/11 &amp; macOS 12+ · MIT</div>
         <h1 id="main-content" tabindex="-1">OpenBar <span class="h1-sub">替代 TradingView 最好的开源原生桌面看图软件</span></h1>
         <p class="lead"><strong>OpenBar</strong> 是一款用 Go 与 MyGo 编写的免费开源原生桌面 K 线软件，专为在 Windows 与 macOS 上替代 TradingView 而打造。零 Electron 网页壳、免注册账号、免订阅付费、免 API Key，直接提供 41 种多图布局、Pine Script v5/v6 指标、全套画线与盈亏比、桌面价格警报和全周期 K 线回放。</p>
 
         <div class="actions">
-          <a class="btn btn-primary" href="https://github.com/margbug01/OpenBar/releases/latest">下载最新版（v0.12.0）</a>
+          <a class="btn btn-primary" href="https://github.com/margbug01/OpenBar/releases/latest">下载最新版（v0.12.10）</a>
           <a class="btn btn-secondary" href="https://github.com/margbug01/OpenBar/blob/main/README.zh-CN.md">查看中文文档与源码</a>
         </div>
 
@@ -233,7 +233,7 @@
 
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="markets-caption">
           <table style="--col-2:'示例写法：';--col-3:'行情来源：';--col-4:'延迟与特性：';">
-            <caption id="markets-caption">OpenBar v0.12.0 支持的市场分类、代码格式、公开数据源与延迟说明</caption>
+            <caption id="markets-caption">OpenBar v0.12.10 支持的市场分类、代码格式、公开数据源与延迟说明</caption>
             <thead>
               <tr>
                 <th scope="col">市场分类</th>
@@ -373,11 +373,11 @@
 
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="compare-caption">
           <table style="--col-2:'OpenBar（开源原生）：';--col-3:'TradingView 桌面版（免费档）：';">
-            <caption id="compare-caption">OpenBar v0.12.0 与 TradingView 免费桌面版的核心能力与边界对比</caption>
+            <caption id="compare-caption">OpenBar v0.12.10 与 TradingView 免费桌面版的核心能力与边界对比</caption>
             <thead>
               <tr>
                 <th scope="col">对比维度</th>
-                <th scope="col">OpenBar（v0.12.0）</th>
+                <th scope="col">OpenBar（v0.12.10）</th>
                 <th scope="col">TradingView 免费版</th>
               </tr>
             </thead>
@@ -432,8 +432,8 @@
           <div class="panel">
             <h3>快速获取与源码编译</h3>
             <ul>
-              <li><strong>macOS 12+（Apple Silicon）</strong>：下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.12.0-macos-arm64.dmg</a>，将 OpenBar 拖入「应用程序」再打开。</li>
-              <li><strong>Windows 10 / 11（x64）</strong>：下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.12.0-windows-x64.zip</a>，解压到拥有写入权限的文件夹后运行 <code>OpenBar.exe</code>。</li>
+              <li><strong>macOS 12+（Apple Silicon）</strong>：下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.12.10-macos-arm64.dmg</a>，将 OpenBar 拖入「应用程序」再打开。</li>
+              <li><strong>Windows 10 / 11（x64）</strong>：下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.12.10-windows-x64.zip</a>，解压到拥有写入权限的文件夹后运行 <code>OpenBar.exe</code>。</li>
               <li><strong>应用内更新</strong>：启动后在「设置 › 关于」即可检查更新并自动下载增量补丁（仅约 1.3–1.6 MB）。</li>
             </ul>
             <pre role="region" aria-label="从源码编译 OpenBar 命令" tabindex="0"><code>git clone https://github.com/margbug01/OpenBar
@@ -450,7 +450,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
             <ul>
               <li><strong>非交易执行终端</strong>：仅用于看盘与技术分析，不能下单，不构成投资建议。</li>
               <li><strong>行情延迟说明</strong>：CME 期货晚 10 分钟、韩股与日股晚 20 分钟、VIX 晚 15 分钟、日经 225 晚 30 分钟；国内期货需要免费快期账号；A 股/港股分钟线历史长度受公开源上限约束（东财约 1.5 个月，腾讯兜底时约 320–800 根）。</li>
-              <li><strong>Pine Script 范围</strong>：暂不支持 <code>request.security</code> 跨品种/跨周期调用、策略回测、<code>map</code>/<code>matrix</code> 以及 <code>table</code>/<code>polyline</code>/<code>linefill</code>。</li>
+              <li><strong>Pine Script 范围</strong>：暂不支持 <code>request.security</code> 跨品种/跨周期调用、策略回测、<code>map</code>/<code>matrix</code> 以及 <code>table</code>/<code>polyline</code>。</li>
               <li><strong>平台支持</strong>：macOS 当前仅发布 Apple 芯片（arm64）版本，暂不提供 Intel x64 构建；中国大陆访问币安永续、Bybit、MEXC 与 Yahoo 需开启系统代理。</li>
             </ul>
           </div>
@@ -485,7 +485,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
           <details>
             <summary>OpenBar 兼容 TradingView 的 Pine Script 指标吗？</summary>
             <div class="faq-body">
-              <p>支持大部分 Pine Script v5 与 v6 指标脚本，包括 <code>indicator</code>/<code>study</code>、<code>input.*</code>、数组 <code>array.*</code>、<code>plot</code>/<code>hline</code>/<code>fill</code>/<code>bgcolor</code>、<code>plotshape</code>、<code>label</code>、<code>line</code>、<code>box</code> 和 <code>chart.point</code>。可直接从剪贴板导入或把 <code>.pine</code> 文件放进本机指标文件夹热加载；暂不支持 <code>request.security</code> 跨品种/跨周期调用、策略回测、<code>map</code>/<code>matrix</code> 以及 <code>table</code>/<code>polyline</code>/<code>linefill</code>。</p>
+              <p>支持大部分 Pine Script v5 与 v6 指标脚本，包括 <code>indicator</code>/<code>study</code>、<code>input.*</code>、数组 <code>array.*</code>、<code>plot</code>/<code>hline</code>/<code>fill</code>/<code>bgcolor</code>、<code>plotshape</code>、<code>label</code>、<code>line</code>、<code>box</code>、<code>linefill</code>、<code>chart.point</code> 以及自定义类型与方法（<code>type</code>/<code>method</code>）。可直接从剪贴板导入或把 <code>.pine</code> 文件放进本机指标文件夹热加载；暂不支持 <code>request.security</code> 跨品种/跨周期调用、策略回测、<code>map</code>/<code>matrix</code> 以及 <code>table</code>/<code>polyline</code>。</p>
             </div>
           </details>
           <details>

@@ -43,5 +43,5 @@
 ## Explicit Boundaries
 - Visualization and technical analysis only; no broker integration, order execution, or investment advice
 - No cloud sync or user accounts; all state is stored locally in settings.json
-- Pine Script does not yet support request.security, strategy backtesting, map/matrix, or table/polyline/linefill
+- Pine Script does not yet support request.security, strategy backtesting, map/matrix, or table/polyline
 - macOS prebuilt packages target Apple Silicon (arm64) only
