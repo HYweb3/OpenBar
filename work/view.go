@@ -97,6 +97,7 @@ func (a *application) render(c *ui.Context) {
 		a.treeDialog(c, t, k)
 		a.editorDialog(c, t, k)
 		a.intradayDialog(c, t, k)
+		a.replayReportDialog(c, t, k)
 	})
 	// What clicks in this frame do to the lists it was built from, now that
 	// it is built; and a frame to show it.

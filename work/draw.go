@@ -592,6 +592,9 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 			}
 		}
 		a.drawDrawings(p, plot, dm, k, hx, hy, over)
+		if a.replay.active {
+			a.drawReplayTrades(p, plot, bars, v, from, to, y, k, size, px, mid)
+		}
 		a.drawMeasure(p, plot, dm, k)
 	})
 

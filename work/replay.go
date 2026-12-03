@@ -40,8 +40,9 @@ type replayState struct {
 	speed   float64      // bars a second, 0 for 1
 	full    []market.Bar // every bar: the live ones go on here
 	cut     int          // the newest bar shown, in full
-	next    time.Time    // when playing steps next
-	menu    bool         // the menu of speeds is open
+	next    time.Time     // when playing steps next
+	menu    bool          // the menu of speeds is open
+	sim     replayAccount // interactive paper trading account during replay
 }
 
 func (r *replayState) rate() float64 {
@@ -90,15 +91,20 @@ func (a *application) cancelPicking() {
 // at most, so that there is one to step to.
 func (a *application) cutAt(i int) {
 	r := &a.replay
-	if !r.active {
+	starting := !r.active
+	if starting {
 		r.full = a.bars
 	}
 	if len(r.full) < 2 {
 		return
 	}
+	if starting {
+		r.sim.reset()
+	}
 	r.cut = min(max(i, 0), len(r.full)-2)
 	r.active, r.picking, r.playing = true, false, false
 	a.bars = slices.Clone(r.full[:r.cut+1])
+	r.sim.onMark(a.bars[len(a.bars)-1].C)
 	a.view.offset, a.scale = a.home(), prices{}
 	for _, pv := range a.paneViews {
 		pv.scale = prices{}
@@ -120,6 +126,9 @@ func (a *application) replayStep(by int) bool {
 		a.bars = a.bars[:cut+1]
 	}
 	r.cut = cut
+	if len(a.bars) > 0 {
+		r.sim.onMark(a.bars[len(a.bars)-1].C)
+	}
 	return true
 }
 
@@ -265,9 +274,11 @@ func (a *application) replayBar(c *ui.Context, t *ui.Theme, k palette) {
 				}
 				return
 			}
-			a.replayTextButton(c, t, k, "replay-cut", "切到此处", "重新选一根K线开始回放", scissorIcon, a.startPicking)
-			replayDivider(c, k)
-			if a.replayIconButton(c, t, k, "replay-back", "退一步", "退一步", backIcon, r.cut <= 0) {
+			compact := a.plotW > 0 && a.plotW < 760
+			tight := a.plotW > 0 && a.plotW < 540
+			a.replayTextButton(c, t, k, "replay-cut", "切到此处", "重新选一根K线开始回放", scissorIcon, compact, a.startPicking)
+			replayDivider(c, k, compact)
+			if a.replayIconButton(c, t, k, "replay-back", "退一步", "退一步", backIcon, r.cut <= 0, tight) {
 				r.playing = false
 				a.replayStep(-1)
 			}
@@ -275,31 +286,47 @@ func (a *application) replayBar(c *ui.Context, t *ui.Theme, k palette) {
 			if r.playing {
 				playLabel, icon = "暂停", pauseIcon
 			}
-			if a.replayIconButton(c, t, k, "replay-play", playLabel, playLabel, icon, !r.playing && r.cut >= len(r.full)-1) {
+			if a.replayIconButton(c, t, k, "replay-play", playLabel, playLabel, icon, !r.playing && r.cut >= len(r.full)-1, tight) {
 				a.togglePlay(c.Now())
 			}
-			if a.replayIconButton(c, t, k, "replay-step", "步进", "步进（Shift+→）", stepIcon, r.cut >= len(r.full)-1) {
+			if a.replayIconButton(c, t, k, "replay-step", "步进", "步进（Shift+→）", stepIcon, r.cut >= len(r.full)-1, tight) {
 				r.playing = false
 				a.replayStep(1)
 			}
-			replayDivider(c, k)
-			a.speedButton(c, t, k)
-			progress := fmt.Sprintf("%d/%d", r.cut+1, len(r.full))
-			fixedText(c, ui.Span{Text: progress, Size: 12, Color: t.TextMuted, Features: "tnum"}).Margin(0, 8).Tooltip(lang.T("回放到第几根 / 一共几根"))
-			replayDivider(c, k)
-			a.replayTextButton(c, t, k, "replay-exit", "退出回放", "退出回放，回到实时行情", clearIcon, a.exitReplay)
+			replayDivider(c, k, compact)
+			a.speedButton(c, t, k, tight)
+			if !tight {
+				progress := fmt.Sprintf("%d/%d", r.cut+1, len(r.full))
+				progMargin := float32(8)
+				if compact {
+					progMargin = 4
+				}
+				fixedText(c, ui.Span{Text: progress, Size: 12, Color: t.TextMuted, Features: "tnum"}).Margin(0, progMargin).Tooltip(lang.T("回放到第几根 / 一共几根"))
+			}
+			replayDivider(c, k, compact)
+			a.replayTradeControls(c, t, k, compact, tight)
+			replayDivider(c, k, compact)
+			a.replayTextButton(c, t, k, "replay-exit", "退出回放", "退出回放，回到实时行情", clearIcon, compact, a.exitReplay)
 		})
 	})
 }
 
-func replayDivider(c *ui.Context, k palette) {
-	ui.Box(c).Width(1).Height(20).Shrink(0).Margin(0, 4).Background(k.line)
+func replayDivider(c *ui.Context, k palette, compact bool) {
+	m := float32(4)
+	if compact {
+		m = 2
+	}
+	ui.Box(c).Width(1).Height(20).Shrink(0).Margin(0, m).Background(k.line)
 }
 
 // replayIconButton is a step of the replay's bar; it reports a click, none
 // while it is off.
-func (a *application) replayIconButton(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, off bool) bool {
-	b := ui.ButtonBase(c.Key(key)).Size(30, 30).Shrink(0).Center().Radius(6).Label(lang.T(label)).Tooltip(lang.T(tip))
+func (a *application) replayIconButton(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, off, tight bool) bool {
+	w := float32(30)
+	if tight {
+		w = 26
+	}
+	b := ui.ButtonBase(c.Key(key)).Size(w, 30).Shrink(0).Center().Radius(6).Label(lang.T(label)).Tooltip(lang.T(tip))
 	ink := t.Text
 	switch {
 	case off:
@@ -314,16 +341,24 @@ func (a *application) replayIconButton(c *ui.Context, t *ui.Theme, k palette, ke
 	return b.Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(ink) }).Clicked() && !off
 }
 
-// replayTextButton is an icon and its word on the replay's bar.
-func (a *application) replayTextButton(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, do func()) {
-	b := ui.Row(c.Key(key)).Height(30).Padding(0, 10, 0, 8).Gap(6).Shrink(0).AlignItems(ui.Center).Radius(6).
+// replayTextButton is an icon and its word on the replay's bar, collapsing to
+// icon-only when compact so the bar fits narrow charts without clipping.
+func (a *application) replayTextButton(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, compact bool, do func()) {
+	b := ui.Row(c.Key(key)).Height(30).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Radius(6).
 		Cursor(ui.CursorPointer).Label(lang.T(label)).Tooltip(lang.T(tip))
+	if compact {
+		b.Width(26)
+	} else {
+		b.Padding(0, 10, 0, 8).Gap(6)
+	}
 	if b.Hovered() {
 		b.Background(k.hover)
 	}
 	b.Children(func() {
 		ui.Icon(c, icon).Size(15, 15).TextColor(t.Text)
-		fixedText(c, ui.Span{Text: lang.T(label), Size: 13, Weight: 500, Color: t.Text})
+		if !compact {
+			fixedText(c, ui.Span{Text: lang.T(label), Size: 13, Weight: 500, Color: t.Text})
+		}
 	})
 	if b.Clicked() {
 		a.afterBuild(do) // on this chart of the layout, once the frame is built
@@ -331,9 +366,13 @@ func (a *application) replayTextButton(c *ui.Context, t *ui.Theme, k palette, ke
 }
 
 // speedButton shows the replay's speed, and a menu of the speeds.
-func (a *application) speedButton(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) speedButton(c *ui.Context, t *ui.Theme, k palette, tight bool) {
 	r := &a.replay
-	b := ui.ButtonBase(c.Key("replay-speed")).Height(30).PaddingX(8).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
+	padX := float32(8)
+	if tight {
+		padX = 5
+	}
+	b := ui.ButtonBase(c.Key("replay-speed")).Height(30).PaddingX(padX).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
 		Label(lang.T("回放速度")).Tooltip(lang.T("回放速度：每秒几根K线"))
 	switch {
 	case r.menu:
