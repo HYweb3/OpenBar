@@ -1244,7 +1244,7 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 		switch x.fn {
 		case "library":
 			return cx{}, errAt(x.t, "这是%s脚本，OpenBar 只跑指标和策略", lang.T("库"))
-		case "barcolor", "max_bars_back", "plotcandle", "plotbar":
+		case "max_bars_back", "plotcandle", "plotbar":
 			if x.fn == "plotcandle" || x.fn == "plotbar" {
 				c.warn(x.t, "OpenBar 还不画 %s，会被跳过", x.fn)
 			}

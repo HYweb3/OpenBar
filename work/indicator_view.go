@@ -561,7 +561,7 @@ func (a *application) indicatorDialog(c *ui.Context, t *ui.Theme, k palette) {
 func (a *application) indicatorStyleSection(c *ui.Context, t *ui.Theme, k palette, kind *indKind, ind *indicator, id string) {
 	sc := kind.script
 	hasPlots := slices.ContainsFunc(kind.plots, func(pl plotDef) bool { return !pl.hidden })
-	hasExtra := sc != nil && (len(sc.Hlines) > 0 || len(sc.Bgs) > 0 || len(sc.Shapes) > 0 ||
+	hasExtra := sc != nil && (len(sc.Hlines) > 0 || len(sc.Bgs) > 0 || len(sc.Barcolors) > 0 || len(sc.Shapes) > 0 ||
 		slices.ContainsFunc(sc.Fills, func(f pine.Fill) bool { return !f.Hidden }) ||
 		sc.HasBoxes || sc.HasLines || sc.HasLineFills || sc.HasPolylines || sc.HasLabels)
 	if !hasPlots && !hasExtra {
@@ -628,6 +628,9 @@ func (a *application) indicatorStyleSection(c *ui.Context, t *ui.Theme, k palett
 	}
 	for j, bg := range sc.Bgs {
 		itemToggle(fmt.Sprintf("bg:%d", j), cmp.Or(lang.T(bg.Title), lang.F("背景 %d", j+1)))
+	}
+	for j, bc := range sc.Barcolors {
+		itemToggle(fmt.Sprintf("barcolor:%d", j), cmp.Or(lang.T(bc.Title), lang.F("K 线颜色 %d", j+1)))
 	}
 	for j, sh := range sc.Shapes {
 		itemToggle(fmt.Sprintf("shape:%d", j), cmp.Or(lang.T(sh.Title), lang.F("标记 %d", j+1)))

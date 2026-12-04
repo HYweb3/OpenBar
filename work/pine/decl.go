@@ -33,29 +33,39 @@ func konstNum(a cx, def float64) (float64, bool) {
 	return 0, false
 }
 
-// display reads the display argument d of the item key ("plot:0"): hidden
-// when d is fixed and leaves out the pane, and shown, which the item calls
-// on the first bar to put key in m.Off as the inputs leave it out, as
-// display = show ? display.all : display.none does.
-func display(d cx, key string) (hidden bool, shown func(m *Machine)) {
-	if v, ok := konstNum(d, displayAll); ok {
+// drawArgs reads the display and show_last arguments of the item key
+// ("plot:0"): hidden when display is fixed and leaves out the pane, and
+// atStart, which the item calls on the first bar to put key in m.Off as the
+// inputs leave it out (display = show ? display.all : display.none), and in
+// m.ShowLast with the newest bars it is drawn on.
+func drawArgs(key string, disp, last cx) (hidden bool, atStart func(m *Machine)) {
+	off := func(*Machine) bool { return false }
+	if v, ok := konstNum(disp, displayAll); ok {
 		hidden = int(v)&displayPane == 0
-		return hidden, func(m *Machine) { m.setOff(key, hidden) }
+		off = func(*Machine) bool { return hidden }
+	} else if disp.k == kFloat && disp.f != nil {
+		off = func(m *Machine) bool { return int(disp.f(m))&displayPane == 0 }
 	}
-	if d.k != kFloat || d.f == nil {
-		return false, func(m *Machine) { m.setOff(key, false) }
+	bars := func(*Machine) float64 { return nan }
+	if given(last) && last.k == kFloat && last.f != nil {
+		bars = last.f
 	}
-	return false, func(m *Machine) { m.setOff(key, int(d.f(m))&displayPane == 0) }
+	return hidden, func(m *Machine) {
+		setKey(&m.Off, key, true, off(m))
+		n := bars(m)
+		setKey(&m.ShowLast, key, int(n), n >= 1)
+	}
 }
 
-func (m *Machine) setOff(key string, off bool) {
+// setKey puts key in keys with v, or takes it out when not on.
+func setKey[V any](keys *map[string]V, key string, v V, on bool) {
 	switch {
-	case !off:
-		delete(m.Off, key)
-	case m.Off == nil:
-		m.Off = map[string]bool{key: true}
+	case !on:
+		delete(*keys, key)
+	case *keys == nil:
+		*keys = map[string]V{key: v}
 	default:
-		m.Off[key] = true
+		(*keys)[key] = v
 	}
 }
 
@@ -344,7 +354,7 @@ func compilePlot(c *compiler, a []cx, x *callX) (cx, error) {
 	if !ok {
 		return cx{}, errAt(a[6].tok, "histbase 要是固定的数")
 	}
-	hidden, shown := display(a[11], fmt.Sprintf("plot:%d", len(c.s.Plots)))
+	hidden, shown := drawArgs(fmt.Sprintf("plot:%d", len(c.s.Plots)), a[11], a[10])
 	p := Plot{Title: title, Color: first, Dynamic: dynamic, Style: int(style), Width: width, Histbase: hb, Hidden: hidden}
 	c.s.Plots = append(c.s.Plots, p)
 	j := len(c.s.Plots) - 1
@@ -389,7 +399,7 @@ func compileHline(c *compiler, a []cx, x *callX) (cx, error) {
 		return cx{}, errAt(a[3].tok, "linestyle 要是固定的，如 hline.style_dashed")
 	}
 	w, _ := konstNum(a[4], 1)
-	_, shown := display(a[6], fmt.Sprintf("hline:%d", len(c.s.Hlines)))
+	_, shown := drawArgs(fmt.Sprintf("hline:%d", len(c.s.Hlines)), a[6], cx{k: kMissing})
 	c.s.Hlines = append(c.s.Hlines, Hline{Title: title, Color: col, Style: int(st), Width: w})
 	j := len(c.s.Hlines) - 1
 	return cx{k: kHline, id: j, f: func(m *Machine) float64 {
@@ -444,7 +454,7 @@ func (c *compiler) compileFill(x *callX, sc *scope) (cx, error) {
 	o := objArgs{params, a}
 	title, _ := konstStr(o.get("title"), "Fill")
 	j := len(c.s.Fills)
-	hidden, shown := display(o.get("display"), fmt.Sprintf("fill:%d", j))
+	hidden, shown := drawArgs(fmt.Sprintf("fill:%d", j), o.get("display"), o.get("show_last"))
 	c.s.Fills = append(c.s.Fills, Fill{Title: title, A: p1.id, B: p2.id, Levels: p1.k == kHline,
 		Gradient: gradient, Hidden: hidden})
 	if gradient {
@@ -474,15 +484,35 @@ func compileBg(c *compiler, a []cx, x *callX) (cx, error) {
 		return cx{}, errAt(x.t, "bgcolor 少了颜色")
 	}
 	title, _ := konstStr(a[4], "Background")
-	_, shown := display(a[5], fmt.Sprintf("bg:%d", len(c.s.Bgs)))
+	_, shown := drawArgs(fmt.Sprintf("bg:%d", len(c.s.Bgs)), a[5], a[3])
 	c.s.Bgs = append(c.s.Bgs, Bg{Title: title})
 	j := len(c.s.Bgs) - 1
-	col := a[0]
+	col, off := a[0], or(a[1], 0)
 	return cx{k: kVoid, f: func(m *Machine) float64 {
 		if m.i == 0 {
 			shown(m)
+			m.BgOff[j] = int(math.Round(off.f(m)))
 		}
 		m.BgColors[j][m.i] = col.f(m)
+		return nan
+	}}, nil
+}
+
+func compileBarcolor(c *compiler, a []cx, x *callX) (cx, error) {
+	if !given(a[0]) {
+		return cx{}, errAt(x.t, "barcolor 少了颜色")
+	}
+	title, _ := konstStr(a[4], "")
+	_, shown := drawArgs(fmt.Sprintf("barcolor:%d", len(c.s.Barcolors)), a[5], a[3])
+	c.s.Barcolors = append(c.s.Barcolors, Barcolor{Title: title})
+	j := len(c.s.Barcolors) - 1
+	col, off := a[0], or(a[1], 0)
+	return cx{k: kVoid, f: func(m *Machine) float64 {
+		if m.i == 0 {
+			shown(m)
+			m.BarColorOff[j] = int(math.Round(off.f(m)))
+		}
+		m.BarColors[j][m.i] = col.f(m)
 		return nan
 	}}, nil
 }
@@ -517,7 +547,7 @@ func shapeFn(char bool) func(c *compiler, a []cx, x *callX) (cx, error) {
 			sh.Size = int(sz)
 		}
 		col, _, _ := colorArg(a[4], defaultPlotColor)
-		return c.addShape(sh, a[0], col, or(a[5], 0), a[11]), nil
+		return c.addShape(sh, a[0], col, or(a[5], 0), a[11], a[10]), nil
 	}
 }
 
@@ -535,7 +565,7 @@ func compileArrow(c *compiler, a []cx, x *callX) (cx, error) {
 		}
 		return down.f(m)
 	})
-	return c.addShape(Shape{Title: title, Arrow: true, Style: ShapeArrowUp}, series, col, or(a[4], 0), a[9]), nil
+	return c.addShape(Shape{Title: title, Arrow: true, Style: ShapeArrowUp}, series, col, or(a[4], 0), a[9], a[8]), nil
 }
 
 func compileAlertCond(c *compiler, a []cx, x *callX) (cx, error) {
@@ -575,8 +605,8 @@ func compileAlertCall(c *compiler, a []cx, _ *callX) (cx, error) {
 	}}, nil
 }
 
-func (c *compiler) addShape(sh Shape, series, col, off, disp cx) cx {
-	_, shown := display(disp, fmt.Sprintf("shape:%d", len(c.s.Shapes)))
+func (c *compiler) addShape(sh Shape, series, col, off, disp, last cx) cx {
+	_, shown := drawArgs(fmt.Sprintf("shape:%d", len(c.s.Shapes)), disp, last)
 	c.s.Shapes = append(c.s.Shapes, sh)
 	j := len(c.s.Shapes) - 1
 	return cx{k: kVoid, f: func(m *Machine) float64 {

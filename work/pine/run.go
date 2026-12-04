@@ -20,6 +20,7 @@ type Script struct {
 	Hlines       []Hline
 	Fills        []Fill
 	Bgs          []Bg
+	Barcolors    []Barcolor
 	Shapes       []Shape
 	Alerts       []AlertCond
 	HasAlertCall bool
@@ -119,6 +120,9 @@ type Fill struct {
 // Bg colors the bars' background.
 type Bg struct{ Title string }
 
+// Barcolor colors the candles.
+type Barcolor struct{ Title string }
+
 // AlertCond is one alertcondition declared by the script.
 type AlertCond struct {
 	Title, Message string
@@ -182,26 +186,32 @@ type Env struct {
 
 // Machine runs a script on bars and holds what it worked out.
 type Machine struct {
-	Plots      [][]float64 // by plot then bar, NaN for none
-	PlotColors [][]float64 // packed colors, NaN for none: not drawn
-	PlotOffset []int       // bars to the right each plot is drawn
-	PlotWidth  []float64
-	HlinePrice []float64
-	HlineColor []float64
-	FillColors [][]float64
-	FillTopVal [][]float64
-	FillBotVal [][]float64
-	FillTopCol [][]float64
-	FillBotCol [][]float64
-	BgColors   [][]float64
-	ShapeVals  [][]float64
-	ShapeCols  [][]float64
-	ShapeOff   []int
-	AlertVals  [][]float64
+	Plots       [][]float64 // by plot then bar, NaN for none
+	PlotColors  [][]float64 // packed colors, NaN for none: not drawn
+	PlotOffset  []int       // bars to the right each plot is drawn
+	PlotWidth   []float64
+	HlinePrice  []float64
+	HlineColor  []float64
+	FillColors  [][]float64
+	FillTopVal  [][]float64
+	FillBotVal  [][]float64
+	FillTopCol  [][]float64
+	FillBotCol  [][]float64
+	BgColors    [][]float64
+	BgOff       []int // bars to the right each background is drawn
+	BarColors   [][]float64
+	BarColorOff []int
+	ShapeVals   [][]float64
+	ShapeCols   [][]float64
+	ShapeOff    []int
+	AlertVals   [][]float64
 	// Off are the plots, levels, fills, backgrounds and shapes this run
 	// leaves out of the pane, by key ("plot:0", "hline:1"), for a display
 	// the inputs pick.
-	Off        map[string]bool
+	Off map[string]bool
+	// ShowLast are the newest bars the items given show_last are drawn on,
+	// by the keys of Off.
+	ShowLast   map[string]int
 	AlertCalls []AlertCall
 	Strategy   *StrategyResult
 	Err        error // what stopped it
@@ -333,6 +343,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 	m.FillTopCol = growAll(m.FillTopCol, len(s.Fills))
 	m.FillBotCol = growAll(m.FillBotCol, len(s.Fills))
 	m.BgColors = growAll(m.BgColors, len(s.Bgs))
+	m.BarColors = growAll(m.BarColors, len(s.Barcolors))
 	m.ShapeVals = growAll(m.ShapeVals, len(s.Shapes))
 	m.ShapeCols = growAll(m.ShapeCols, len(s.Shapes))
 	m.AlertVals = growAll(m.AlertVals, len(s.Alerts))
@@ -348,6 +359,12 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 	}
 	if len(m.ShapeOff) != len(s.Shapes) {
 		m.ShapeOff = make([]int, len(s.Shapes))
+	}
+	if len(m.BgOff) != len(s.Bgs) {
+		m.BgOff = make([]int, len(s.Bgs))
+	}
+	if len(m.BarColorOff) != len(s.Barcolors) {
+		m.BarColorOff = make([]int, len(s.Barcolors))
 	}
 	defer func() {
 		if r := recover(); r != nil {

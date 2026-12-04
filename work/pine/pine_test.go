@@ -1,6 +1,7 @@
 package pine
 
 import (
+	"maps"
 	"math"
 	"strings"
 	"testing"
@@ -370,6 +371,25 @@ plot(ta.sma(src, len))
 	m = s.Run(m, closes(1, 2, 3), []float64{1, 14, 0}, 0, Env{})
 	if len(m.Off) != 2 || !m.Off["hline:1"] || !m.Off["shape:1"] {
 		t.Fatalf("show = true still leaves out %v", m.Off)
+	}
+}
+
+// show_last keeps an item to the newest bars, an input setting how many;
+// bgcolor's offset moves the background as plot's does.
+func TestShowLastAndBgOffset(t *testing.T) {
+	s, m := run(t, `indicator("x", overlay = true)
+n = input.int(5)
+p = plot(close, show_last = n)
+plotshape(true, show_last = 2)
+bgcolor(color.red, offset = 2, show_last = na)
+fill(p, plot(open), show_last = 1)
+`, closes(1, 2, 3, 4, 5, 6, 7, 8))
+	want := map[string]int{"plot:0": 5, "shape:0": 2, "fill:0": 1}
+	if !maps.Equal(m.ShowLast, want) || m.BgOff[0] != 2 {
+		t.Fatalf("show_last %v, background offset %v", m.ShowLast, m.BgOff)
+	}
+	if m = s.Run(m, closes(1, 2, 3, 4, 5, 6, 7, 8), []float64{0}, 0, Env{}); m.ShowLast["plot:0"] != 0 {
+		t.Fatalf("show_last = 0 still cuts the plot: %v", m.ShowLast)
 	}
 }
 

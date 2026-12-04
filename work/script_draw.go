@@ -51,6 +51,15 @@ func plotColor(ind *indicator, k *indKind, s *series, j, i int) (ui.Color, bool)
 // the pane on this run, by its display as the inputs have it.
 func (s *series) off(key string) bool { return s != nil && s.vm != nil && s.vm.Off[key] }
 
+// firstShown is the first bar item key of vm's script is drawn on: of the
+// newest show_last, else 0.
+func firstShown(vm *pine.Machine, key string) int {
+	if n, ok := vm.ShowLast[key]; ok {
+		return max(vm.Bars()-n, 0)
+	}
+	return 0
+}
+
 // plotOff is whether plot j is not drawn: by the settings, or by s's script.
 func plotOff(ind *indicator, k *indKind, s *series, j int) bool {
 	return ind.plotHidden(k, j) || s.off(fmt.Sprintf("plot:%d", j))
@@ -98,7 +107,7 @@ func scriptRangeFor(ind *indicator, k *indKind, s *series, from, to int, lo, hi 
 		}
 		off := plotShift(s, j)
 		vals := s.out[j]
-		i0, i1 := max(from-off, 0), min(to-off, len(vals)-1)
+		i0, i1 := max(from-off, firstShown(s.vm, fmt.Sprintf("plot:%d", j))), min(to-off, len(vals)-1)
 		seen := false
 		for i := i0; i <= i1; i++ {
 			if v := vals[i]; !math.IsNaN(v) && !math.IsInf(v, 0) {
@@ -118,12 +127,13 @@ func scriptRangeFor(ind *indicator, k *indKind, s *series, from, to int, lo, hi 
 		}
 	}
 	for j, sh := range sc.Shapes {
-		if key := fmt.Sprintf("shape:%d", j); sh.Location != pine.LocAbsolute || ind.itemHidden(key) || s.off(key) {
+		key := fmt.Sprintf("shape:%d", j)
+		if sh.Location != pine.LocAbsolute || ind.itemHidden(key) || s.off(key) {
 			continue
 		}
 		off := s.vm.ShapeOff[j]
 		vals := s.vm.ShapeVals[j]
-		for i := max(from-off, 0); i <= min(to-off, len(vals)-1); i++ {
+		for i := max(from-off, firstShown(s.vm, key)); i <= min(to-off, len(vals)-1); i++ {
 			if v := vals[i]; !math.IsNaN(v) {
 				lo, hi = min(lo, v), max(hi, v)
 			}
@@ -183,16 +193,17 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 	vm, sc, p := s.vm, k.script, cv.p
 	// Backgrounds, behind everything.
 	for j := range sc.Bgs {
-		if key := fmt.Sprintf("bg:%d", j); ind.itemHidden(key) || s.off(key) {
+		key := fmt.Sprintf("bg:%d", j)
+		if ind.itemHidden(key) || s.off(key) {
 			continue
 		}
-		cols := vm.BgColors[j]
-		for i := max(cv.from, 0); i <= min(cv.to, len(cols)-1); i++ {
+		cols, off := vm.BgColors[j], vm.BgOff[j]
+		for i := max(cv.from-off, firstShown(vm, key)); i <= min(cv.to-off, len(cols)-1); i++ {
 			c, ok := toColor(cols[i])
 			if !ok {
 				continue
 			}
-			x0 := cv.x(i) - cv.sp/2
+			x0 := cv.x(i+off) - cv.sp/2
 			p.Fill(ui.Rect{X: x0, Y: cv.r.Y, W: cv.sp, H: cv.r.H}, c, 0)
 		}
 	}
@@ -707,6 +718,7 @@ func drawLabel(p *ui.Painter, lb pine.Label, x, y, fs float32) {
 func (a *application) drawPlot(cv canvas, ind *indicator, k *indKind, s *series, j int, pl pine.Plot) {
 	p, vals, off := cv.p, s.out[j], plotShift(s, j)
 	i0, i1 := barSpan(len(vals), cv.from, cv.to, off)
+	i0 = max(i0, firstShown(s.vm, fmt.Sprintf("plot:%d", j)))
 	w := scriptWidth(ind, s, j)
 	base := cv.y(pl.Histbase)
 	switch pl.Style {
@@ -884,6 +896,7 @@ func drawFill(cv canvas, vm *pine.Machine, j int, f pine.Fill) {
 	top, bottom := vm.Plots[f.A], vm.Plots[f.B]
 	off := vm.PlotOffset[f.A]
 	i0, i1 := barSpan(len(top), cv.from, cv.to, off)
+	i0 = max(i0, firstShown(vm, fmt.Sprintf("fill:%d", j)))
 	// Runs of bars with both values and one color, each a shape.
 	start := -1
 	var cur ui.Color
@@ -1113,6 +1126,7 @@ func drawShapes(cv canvas, s *series, j int, sh pine.Shape) {
 	sz := shapeSizes[min(max(sh.Size, 0), len(shapeSizes)-1)]
 	textCol, _ := toColor(float64(sh.TextColor))
 	i0, i1 := barSpan(len(vals), cv.from, cv.to, off)
+	i0 = max(i0, firstShown(vm, fmt.Sprintf("shape:%d", j)))
 	for i := i0; i <= i1; i++ {
 		v := vals[i]
 		show := pine.Truth(v)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -422,6 +423,100 @@ bgcolor(#0000ff, display = d)
 	check(false)
 	ind.Params[0] = 1
 	check(true)
+}
+
+// show_last draws a plot on the newest bars alone; bgcolor's offset draws
+// the background that many bars to the right.
+func TestCustomIndicatorShowLastAndBgOffset(t *testing.T) {
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	const src = `//@version=6
+indicator("Show Last Test", overlay = true)
+plot(close * 1.02, "Recent", color = #ff00ff, linewidth = 4, show_last = 5)
+bgcolor(bar_index == last_bar_index - 10 ? #0000ff : na, offset = 3)
+`
+	before := readClipboard
+	readClipboard = func() string { return src }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	if findInd(a, "pine:Show Last Test") == nil {
+		t.Fatal("Show Last Test was not imported")
+	}
+	m := a.mapper()
+	last := len(m.bars) - 1
+	img := tt.Image()
+	at := func(back int, price float64) color.RGBA {
+		x, y := win(a, m.v.x(last-back, m.w, len(m.bars)), m.y(price))
+		return img.RGBAAt(int(x), int(y))
+	}
+	magenta := func(c color.RGBA) bool { return c.R > 200 && c.B > 200 && c.G < 80 }
+	if !magenta(at(2, m.bars[last-2].C*1.02)) || magenta(at(20, m.bars[last-20].C*1.02)) {
+		t.Fatalf("show_last = 5: 2 bars back %v, 20 bars back %v", at(2, m.bars[last-2].C*1.02), at(20, m.bars[last-20].C*1.02))
+	}
+	bg := func(back int) color.RGBA {
+		x, y := win(a, m.v.x(last-back, m.w, len(m.bars)), chartTop(a)+20)
+		return img.RGBAAt(int(x), int(y))
+	}
+	blue := func(c color.RGBA) bool { return c.B > 200 && c.R < 60 && c.G < 60 }
+	if !blue(bg(7)) || blue(bg(10)) {
+		t.Fatalf("offset = 3: 7 bars back %v, 10 bars back %v", bg(7), bg(10))
+	}
+}
+
+// barcolor colors the candles it gives a color, until its 显示 is off in the
+// style settings.
+func TestCustomIndicatorBarcolor(t *testing.T) {
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	const src = `//@version=6
+indicator("Bar Color Test", overlay = true)
+barcolor(bar_index > last_bar_index - 5 ? #ff00ff : na)
+`
+	before := readClipboard
+	readClipboard = func() string { return src }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	ind := findInd(a, "pine:Bar Color Test")
+	if ind == nil {
+		t.Fatal("Bar Color Test was not imported")
+	}
+	m := a.mapper()
+	last := len(m.bars) - 1
+	tallest := func(from, to int) int { // the bar with the tallest body, to hit it and not the wick
+		best := from
+		for i := from; i <= to; i++ {
+			if math.Abs(m.bars[i].C-m.bars[i].O) > math.Abs(m.bars[best].C-m.bars[best].O) {
+				best = i
+			}
+		}
+		return best
+	}
+	body := func(i int) color.RGBA {
+		x, y := win(a, m.v.x(i, m.w, len(m.bars)), m.y((m.bars[i].O+m.bars[i].C)/2))
+		return tt.Image().RGBAAt(int(x), int(y))
+	}
+	magenta := func(c color.RGBA) bool { return c.R > 200 && c.B > 200 && c.G < 80 }
+	colored, plain := tallest(last-3, last), tallest(last-30, last-10)
+	if !magenta(body(colored)) || magenta(body(plain)) {
+		t.Fatalf("barcolor: colored bar %v, plain bar %v", body(colored), body(plain))
+	}
+	a.openIndicator(ind.ID)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "显示 K 线颜色 1")
+	click(t, tt, "确认")
+	tt.Frame()
+	if magenta(body(colored)) {
+		t.Fatalf("barcolor hidden in the settings still colors the bar: %v", body(colored))
+	}
 }
 
 func TestCustomIndicatorItemVisibilityToggles(t *testing.T) {

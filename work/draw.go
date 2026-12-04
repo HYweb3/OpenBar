@@ -363,6 +363,45 @@ func (a *application) inkColor(i int, k palette) ui.Color {
 	return a.barInkColor(a.bars, i, k)
 }
 
+// scriptBarColors gives the color barcolor gives bar i, of the scripts
+// shown, the last one's that colors it; nil when none colors a bar.
+func (a *application) scriptBarColors() func(i int) (ui.Color, bool) {
+	type source struct {
+		cols       []float64
+		off, first int
+	}
+	var sources []source
+	for n := range a.indicators {
+		ind := &a.indicators[n]
+		k, _ := kindOf(ind.Kind)
+		if ind.Hidden || k == nil || k.script == nil || len(k.script.Barcolors) == 0 {
+			continue
+		}
+		s := a.seriesFor(ind)
+		for j := range k.script.Barcolors {
+			key := fmt.Sprintf("barcolor:%d", j)
+			if s.vm == nil || j >= len(s.vm.BarColors) || ind.itemHidden(key) || s.off(key) {
+				continue
+			}
+			sources = append(sources, source{s.vm.BarColors[j], s.vm.BarColorOff[j], firstShown(s.vm, key)})
+		}
+	}
+	if len(sources) == 0 {
+		return nil
+	}
+	return func(i int) (ui.Color, bool) {
+		for n := len(sources) - 1; n >= 0; n-- {
+			src := sources[n]
+			if j := i - src.off; j >= src.first && j < len(src.cols) {
+				if c, ok := toColor(src.cols[j]); ok {
+					return c, true
+				}
+			}
+		}
+		return ui.Color{}, false
+	}
+}
+
 func (a *application) barColor(i int, k palette) ui.Color {
 	if a.rising(i) {
 		return k.up
@@ -784,6 +823,7 @@ func covered(y float32, taken [][2]float32) bool {
 func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []market.Bar, v view, from, to int, y func(float64) float32, basePrice float64, bw, px float32, mid, snap func(float32) float32) {
 	st := &a.set.Chart
 	n := len(bars)
+	barCol := a.scriptBarColors()
 	switch st.Type {
 	case "line", "area":
 		col := st.Line.or(k.accent)
@@ -839,6 +879,11 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 				}
 			}
 			c := a.barInkColor(bars, j, k)
+			if barCol != nil {
+				if bc, ok := barCol(j); ok {
+					c = bc
+				}
+			}
 			p.Line(xc, snap(y(b.H)), xc, snap(y(b.L)), px, c)
 			p.Line(xc-tick, mid(y(b.O)), xc, mid(y(b.O)), px, c)
 			p.Line(xc, mid(y(b.C)), xc+tick, mid(y(b.C)), px, c)
@@ -866,6 +911,11 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 			body, edge, wick := k.down, st.BorderDown.or(k.down), st.WickDown.or(k.down)
 			if up {
 				body, edge, wick = k.up, st.BorderUp.or(k.up), st.WickUp.or(k.up)
+			}
+			if barCol != nil {
+				if c, ok := barCol(j); ok {
+					body, edge, wick = c, c, c
+				}
 			}
 			t, bt := snap(y(max(b.O, b.C))), snap(y(min(b.O, b.C)))
 			box := ui.Rect{X: xc - bw/2, Y: t, W: bw, H: max(bt-t, px)}
