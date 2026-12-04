@@ -66,7 +66,12 @@ func (a *application) favAt() (float32, float32) {
 		return x, y
 	}
 	w, h := a.favSize()
-	for _, cl := range a.cells {
+	n := a.shownCells()
+	cells := a.cells[:n]
+	if a.maxed >= 0 && a.maxed < n {
+		cells = a.cells[a.maxed : a.maxed+1]
+	}
+	for _, cl := range cells {
 		lb := cl.legendBox
 		if lb.W <= 0 || lb.H <= 0 || cl.bounds.W <= 0 {
 			continue

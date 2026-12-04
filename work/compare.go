@@ -193,11 +193,23 @@ func (a *application) clearCompareAutoPct() {
 }
 
 func (a *application) restoreCompareScale() {
-	if len(a.compares) == 0 && a.compareAutoPct && a.set.Chart.Scale == "percent" {
-		a.set.Chart.Scale = ""
-		a.compareAutoPct = false
-		a.scale = prices{}
-		a.scaleMode = ""
+	if len(a.compares) != 0 || !a.compareAutoPct || a.set.Chart.Scale != "percent" {
+		return
+	}
+	// Keep percent scale while another shown pane still carries a compare overlay,
+	// transferring ownership of the auto-percent flag to that pane.
+	for _, cl := range a.cells[:a.shownCells()] {
+		if len(cl.compares) > 0 {
+			cl.compareAutoPct = true
+			a.compareAutoPct = false
+			return
+		}
+	}
+	a.set.Chart.Scale = ""
+	a.compareAutoPct = false
+	for _, cl := range a.cells {
+		cl.scale = prices{}
+		cl.scaleMode = ""
 	}
 }
 

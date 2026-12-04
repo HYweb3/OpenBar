@@ -447,16 +447,29 @@ func (st *strategyState) closeLots(entryID string, closeQty, exitPrice float64, 
 	return closed
 }
 
-func (st *strategyState) pruneExitsForFlat(keepEntryID string, placedBar int) {
-	if keepEntryID == "" {
-		st.exits = nil
-		return
+func (st *strategyState) hasPendingEntry(id string) bool {
+	if id == "" {
+		return false
 	}
+	for _, ord := range st.pending {
+		if ord.kind == ordEntry && ord.id == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *strategyState) pruneExitsForFlat(keepEntryID string, placedBar int) {
 	kept := st.exits[:0]
 	for _, ex := range st.exits {
-		if ex.fromEntry == keepEntryID || (ex.fromEntry == "" && ex.placedBar == placedBar) {
+		if (keepEntryID != "" && (ex.fromEntry == keepEntryID || (ex.fromEntry == "" && ex.placedBar == placedBar))) ||
+			st.hasPendingEntry(ex.fromEntry) {
 			kept = append(kept, ex)
 		}
+	}
+	if len(kept) == 0 {
+		st.exits = nil
+		return
 	}
 	st.exits = kept
 }
@@ -655,6 +668,9 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 	for idx := range st.exits {
 		ex := st.exits[idx]
 		if st.posSide == 0 {
+			if st.hasPendingEntry(ex.fromEntry) {
+				kept = append(kept, ex)
+			}
 			continue
 		}
 		matchedQty, refPrice, ok := st.matchedLotsInfo(ex.fromEntry)
@@ -775,10 +791,10 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 		}
 		kept = append(kept, ex)
 	}
+	st.exits = kept
 	if st.posSide == 0 {
-		st.exits = nil
+		st.pruneExitsForFlat("", -1)
 	} else {
-		st.exits = kept
 		for _, id := range closedEntryIDs {
 			st.pruneExitsForEntry(id)
 		}

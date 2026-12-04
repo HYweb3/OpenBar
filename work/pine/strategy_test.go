@@ -587,3 +587,36 @@ plot(array.avg(hist))
 	}
 	assertStrategyBitIdentical(t, "fallback rerun", m.Strategy, full.Strategy)
 }
+
+func TestStrategyPreservesExitForPendingEntryOnFlat(t *testing.T) {
+	src := `//@version=5
+strategy("Pending Entry Exit", overlay=true, initial_capital=10000, default_qty_type=strategy.fixed, default_qty_value=1, pyramiding=2)
+if bar_index == 0
+    strategy.entry("L1", strategy.long)
+    strategy.exit("X1", from_entry="L1", limit=105)
+if bar_index == 1
+    strategy.entry("L2", strategy.long, limit=95)
+    strategy.exit("X2", from_entry="L2", limit=110)
+`
+	s, err := Compile(src)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	bars := []market.Bar{
+		{T: 0, O: 100, H: 101, L: 99, C: 100},   // bar 0: queues L1 + X1
+		{T: 60, O: 100, H: 102, L: 99, C: 101},  // bar 1: fills L1 @100; queues limit L2@95 + X2@110
+		{T: 120, O: 101, H: 106, L: 100, C: 105}, // bar 2: X1 fills @105 (flat!), L2 still pending, X2 must survive
+		{T: 180, O: 98, H: 99, L: 94, C: 96},    // bar 3: L2 limit fills @95
+		{T: 240, O: 96, H: 112, L: 96, C: 111},  // bar 4: X2 fills @110
+	}
+	m := s.Run(nil, bars, nil, 0, Env{})
+	if m.Err != nil {
+		t.Fatalf("run: %v", m.Err)
+	}
+	if len(m.Strategy.Trades) != 2 {
+		t.Fatalf("trades = %d, want 2 (L1->X1 and L2->X2): %+v", len(m.Strategy.Trades), m.Strategy.Trades)
+	}
+	if tr := m.Strategy.Trades[1]; tr.EntryID != "L2" || tr.ExitID != "X2" || tr.Exit != 110 {
+		t.Fatalf("second trade = %+v, want EntryID=L2 ExitID=X2 Exit=110", tr)
+	}
+}

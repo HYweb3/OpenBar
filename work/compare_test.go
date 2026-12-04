@@ -825,3 +825,42 @@ func TestCompareLiveStreamAndBackfill(t *testing.T) {
 		t.Fatal("compare background goroutines leaked after shutdown")
 	}
 }
+
+func TestCompareMultiPaneAutoPercentHandoff(t *testing.T) {
+	a := testApp()
+	a.set.Layout = "2v"
+	c1 := newCell(a.cells[0].saved(), a.set.Chart)
+	c1.symbol = "BTCUSDT"
+	c1.bars = a.bars
+	a.cells = append(a.cells, c1)
+	a.set.Chart.Scale = ""
+	a.spawn = func(func()) {}
+
+	// Pane 0 adds a compare -> switches global scale "" -> "percent".
+	a.setActive(0)
+	a.addCompare("ETHUSDT")
+	if a.set.Chart.Scale != "percent" || !a.cells[0].compareAutoPct {
+		t.Fatalf("pane 0 add: scale=%q autoPct=%v", a.set.Chart.Scale, a.cells[0].compareAutoPct)
+	}
+
+	// Pane 1 also adds a compare while global scale is already "percent".
+	a.setActive(1)
+	a.addCompare("SOLUSDT")
+
+	// Removing pane 0's compare must keep percent scale because pane 1 still has SOLUSDT.
+	a.setActive(0)
+	a.removeCompare("ETHUSDT")
+	if a.set.Chart.Scale != "percent" {
+		t.Fatalf("scale reverted to %q while pane 1 still has a compare", a.set.Chart.Scale)
+	}
+	if !a.cells[1].compareAutoPct {
+		t.Fatal("autoPct ownership was not handed off to pane 1")
+	}
+
+	// Removing pane 1's last compare restores linear scale.
+	a.setActive(1)
+	a.removeCompare("SOLUSDT")
+	if a.set.Chart.Scale != "" {
+		t.Fatalf("scale = %q after removing last compare across all panes, want linear \"\"", a.set.Chart.Scale)
+	}
+}
