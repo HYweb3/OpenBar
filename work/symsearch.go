@@ -27,7 +27,6 @@ var searchVenues = []struct {
 	{option{"CFFEX", "中金所"}, "futures"},
 	{option{"GFEX", "广期所"}, "futures"},
 	{option{"INE", "上期能源"}, "futures"},
-	{option{"FX", "外汇"}, "fx"},
 	{option{"US", "美股"}, "us"},
 	{option{"CBOE", "Cboe"}, "us"},
 	{option{"SSE", "上交所"}, "cn"},
@@ -35,7 +34,6 @@ var searchVenues = []struct {
 	{option{"HKEX", "港交所"}, "hk"},
 	{option{"KRX", "韩国交易所"}, "kr"},
 	{option{"TSE", "东京证券交易所"}, "jp"},
-	{option{"TVC", "TVC"}, "jp"},
 }
 
 func symbolExchange(sym string) string {
@@ -132,6 +130,15 @@ func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field
 			category(sec.key, sec.label)
 		}
 	})
+	var venues []option
+	for _, ex := range searchVenues {
+		if a.searchKind == "" || slices.Contains(strings.Fields(ex.kinds), a.searchKind) {
+			venues = append(venues, ex.option)
+		}
+	}
+	if len(venues) < 2 {
+		return
+	}
 	ui.Row(c.Key("exchange-filters")).FillWidth().Shrink(0).Wrap().Padding(0, 20, 6, 20).Gap(4).Children(func() {
 		exchange := func(key, label string) {
 			if pill("exchange-"+key, label, a.searchExchange == key) {
@@ -140,10 +147,8 @@ func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field
 			}
 		}
 		exchange("", "全部交易所")
-		for _, ex := range searchVenues {
-			if a.searchKind == "" || slices.Contains(strings.Fields(ex.kinds), a.searchKind) {
-				exchange(ex.key, ex.label)
-			}
+		for _, ex := range venues {
+			exchange(ex.key, ex.label)
 		}
 	})
 }
