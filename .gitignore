@@ -1,3 +1,4 @@
 .alma-snapshots
 outputs/
 *.exe
+.DS_Store
