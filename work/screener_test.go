@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"math"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -399,7 +400,7 @@ func TestScreenerParallelAndStaleGen(t *testing.T) {
 	cancelled := make(chan struct{}, 6)
 	blocked := make(chan struct{})
 	defer close(blocked)
-	a.scr.Interval = "4h"
+	a.set.Screener.Interval = "4h"
 	a.scr.fetchFn = func(ctx context.Context, sym, iv string) ([]market.Bar, error) {
 		started <- struct{}{}
 		select {
@@ -472,6 +473,36 @@ func screenerMockApp() *application {
 	return a
 }
 
+// The screener opens again, after a restart too, on the bar size, filter
+// and sort picked last.
+func TestScreenerKeepsChoices(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	a := screenerMockApp()
+	a.file = file
+	tt := newTester(a, true)
+	click(t, tt, "工具")
+	click(t, tt, "技术扫描器")
+	click(t, tt, "4h")
+	click(t, tt, "超卖 RSI<30")
+	click(t, tt, "RSI(14)")
+	want := screenerPrefs{Interval: "4h", Filter: "oversold", SortCol: "rsi", SortDesc: true}
+	if got := loadSettings(file).Screener; got != want {
+		t.Fatalf("saved %+v, want %+v", got, want)
+	}
+
+	b := screenerMockApp()
+	b.set.Screener = loadSettings(file).Screener
+	tt = newTester(b, true)
+	click(t, tt, "工具")
+	click(t, tt, "技术扫描器")
+	if b.set.Screener != want {
+		t.Fatalf("reopened on %+v, want %+v", b.set.Screener, want)
+	}
+	if rows := b.screenerVisibleRows(); len(rows) != 1 || rows[0].Symbol != "SOLUSDT" {
+		t.Fatalf("reopened rows %+v, want the oversold SOLUSDT alone", rows)
+	}
+}
+
 func TestScreenerUI(t *testing.T) {
 	a := screenerMockApp()
 	tt := newTester(a, true)
@@ -542,16 +573,16 @@ func TestScreenerUI(t *testing.T) {
 
 	// 3. Test sorting by RSI(14) (desc then asc) and 综合评级.
 	click(t, tt, "RSI(14)")
-	if a.scr.SortCol != "rsi" || !a.scr.SortDesc || !tt.HasText("RSI(14) ▼") {
-		t.Fatalf("clicking RSI(14) did not sort desc: col=%q desc=%v", a.scr.SortCol, a.scr.SortDesc)
+	if a.set.Screener.SortCol != "rsi" || !a.set.Screener.SortDesc || !tt.HasText("RSI(14) ▼") {
+		t.Fatalf("clicking RSI(14) did not sort desc: col=%q desc=%v", a.set.Screener.SortCol, a.set.Screener.SortDesc)
 	}
 	descRSI := a.screenerVisibleRows()
 	if descRSI[0].Symbol != "BNBUSDT" {
 		t.Fatalf("expected highest RSI (BNBUSDT) first, got %s (%.2f)", descRSI[0].Symbol, descRSI[0].RSI)
 	}
 	click(t, tt, "RSI(14)")
-	if a.scr.SortCol != "rsi" || a.scr.SortDesc || !tt.HasText("RSI(14) ▲") {
-		t.Fatalf("second click on RSI(14) did not flip to asc: col=%q desc=%v", a.scr.SortCol, a.scr.SortDesc)
+	if a.set.Screener.SortCol != "rsi" || a.set.Screener.SortDesc || !tt.HasText("RSI(14) ▲") {
+		t.Fatalf("second click on RSI(14) did not flip to asc: col=%q desc=%v", a.set.Screener.SortCol, a.set.Screener.SortDesc)
 	}
 	ascRSI := a.screenerVisibleRows()
 	if ascRSI[0].Symbol != "SOLUSDT" {
@@ -559,8 +590,8 @@ func TestScreenerUI(t *testing.T) {
 	}
 
 	click(t, tt, "综合评级")
-	if a.scr.SortCol != "rating" || !a.scr.SortDesc || !tt.HasText("综合评级 ▼") {
-		t.Fatalf("clicking 综合评级 did not sort desc: col=%q desc=%v", a.scr.SortCol, a.scr.SortDesc)
+	if a.set.Screener.SortCol != "rating" || !a.set.Screener.SortDesc || !tt.HasText("综合评级 ▼") {
+		t.Fatalf("clicking 综合评级 did not sort desc: col=%q desc=%v", a.set.Screener.SortCol, a.set.Screener.SortDesc)
 	}
 	byRating := a.screenerVisibleRows()
 	if byRating[0].Rating != ratingStrongBuy {
@@ -569,8 +600,8 @@ func TestScreenerUI(t *testing.T) {
 
 	// 4. Switch interval to 4h and click a row to switch active chart and close Screener.
 	click(t, tt, "4h")
-	if a.scr.Interval != "4h" {
-		t.Fatalf("expected screener interval 4h, got %q", a.scr.Interval)
+	if a.set.Screener.Interval != "4h" {
+		t.Fatalf("expected screener interval 4h, got %q", a.set.Screener.Interval)
 	}
 	click(t, tt, "切换到 ETH/USDT")
 	if a.scr.Open || a.modalOpen() {

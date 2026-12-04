@@ -44,7 +44,8 @@ type settings struct {
 	ActiveDeck string            `json:",omitempty"`
 	// SearchKind and SearchExchange are the symbol search's filters, a
 	// section's key and an exchange, as last picked: "" for every one.
-	SearchKind, SearchExchange string `json:",omitempty"`
+	SearchKind, SearchExchange string        `json:",omitempty"`
+	Screener                   screenerPrefs `json:",omitzero"`
 	// FavTools are the drawing tools on the bar of favorites, which floats
 	// over the chart, its top left FavX and FavY of the way across and down
 	// it; FavBar shows it.

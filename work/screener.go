@@ -48,16 +48,19 @@ type screenerRow struct {
 	Err       string
 }
 
+// screenerPrefs are the screener's bar size, filter and sort as last
+// picked, kept in the settings.
+type screenerPrefs struct {
+	Interval, Filter, SortCol string `json:",omitempty"`
+	SortDesc                  bool   `json:",omitempty"`
+}
+
 type screenerState struct {
-	Open     bool
-	Interval string
-	Filter   string
-	SortCol  string
-	SortDesc bool
-	Rows     []screenerRow
-	Gen      int
-	stop     context.CancelFunc
-	fetchFn  func(ctx context.Context, sym, iv string) ([]market.Bar, error)
+	Open    bool
+	Rows    []screenerRow
+	Gen     int
+	stop    context.CancelFunc
+	fetchFn func(ctx context.Context, sym, iv string) ([]market.Bar, error)
 }
 
 var screenerIntervals = []string{"5m", "15m", "1h", "4h", "1d"}
@@ -234,16 +237,16 @@ func evaluateScreenerRowAt(sym string, bars []market.Bar, ivMs, nowMs int64) scr
 func (a *application) openScreener() {
 	a.toolsMenu = false
 	a.scr.Open = true
-	if a.scr.Interval == "" {
+	if a.set.Screener.Interval == "" {
 		if slices.Contains(screenerIntervals, a.interval) {
-			a.scr.Interval = a.interval
+			a.set.Screener.Interval = a.interval
 		} else {
-			a.scr.Interval = "1h"
+			a.set.Screener.Interval = "1h"
 		}
 	}
-	if a.scr.SortCol == "" {
-		a.scr.SortCol = "rating"
-		a.scr.SortDesc = true
+	if a.set.Screener.SortCol == "" {
+		a.set.Screener.SortCol = "rating"
+		a.set.Screener.SortDesc = true
 	}
 	a.runScreener()
 }
@@ -264,10 +267,10 @@ func (a *application) runScreener() {
 	}
 	a.scr.Gen++
 	gen := a.scr.Gen
-	if a.scr.Interval == "" {
-		a.scr.Interval = "1h"
+	if a.set.Screener.Interval == "" {
+		a.set.Screener.Interval = "1h"
 	}
-	iv := a.scr.Interval
+	iv := a.set.Screener.Interval
 
 	watched := a.watchedSymbols()
 	syms := make([]string, 0, len(watched)+1)
@@ -450,11 +453,11 @@ func cmpFloatNaNLast(x, y float64, desc bool) int {
 func (a *application) screenerVisibleRows() []screenerRow {
 	out := make([]screenerRow, 0, len(a.scr.Rows))
 	for _, r := range a.scr.Rows {
-		if matchesScreenerFilter(r, a.scr.Filter) {
+		if matchesScreenerFilter(r, a.set.Screener.Filter) {
 			out = append(out, r)
 		}
 	}
-	col, desc := a.scr.SortCol, a.scr.SortDesc
+	col, desc := a.set.Screener.SortCol, a.set.Screener.SortDesc
 	if col == "" {
 		return out
 	}
@@ -525,12 +528,13 @@ func (a *application) screenerVisibleRows() []screenerRow {
 }
 
 func (a *application) toggleScreenerSort(col string) {
-	if a.scr.SortCol == col {
-		a.scr.SortDesc = !a.scr.SortDesc
-		return
+	if a.set.Screener.SortCol == col {
+		a.set.Screener.SortDesc = !a.set.Screener.SortDesc
+	} else {
+		a.set.Screener.SortCol = col
+		a.set.Screener.SortDesc = col != "sym"
 	}
-	a.scr.SortCol = col
-	a.scr.SortDesc = col != "sym"
+	a.save()
 }
 
 func screenerRatingBadge(r screenerRating, t *ui.Theme, k palette) (text string, bg, border, ink ui.Color, weight int) {
@@ -600,7 +604,7 @@ func (a *application) screenerDialog(c *ui.Context, t *ui.Theme, k palette) {
 			}
 			ui.Row(c.Key("scr-controls")).FillWidth().Shrink(0).Padding(0, 24, 10, 24).Gap(6).AlignItems(ui.Center).Children(func() {
 				for _, iv := range screenerIntervals {
-					chosen := a.scr.Interval == iv
+					chosen := a.set.Screener.Interval == iv
 					b := ui.ButtonBase(c.Key("scr-iv-" + iv)).Height(28).PaddingX(10).Center().Radius(6).Cursor(ui.CursorPointer).Label(iv)
 					ink := t.TextMuted
 					switch {
@@ -618,7 +622,8 @@ func (a *application) screenerDialog(c *ui.Context, t *ui.Theme, k palette) {
 					}).Clicked() && !chosen {
 						nextIv := iv
 						a.afterBuild(func() {
-							a.scr.Interval = nextIv
+							a.set.Screener.Interval = nextIv
+							a.save()
 							a.runScreener()
 						})
 					}
@@ -645,7 +650,7 @@ func (a *application) screenerDialog(c *ui.Context, t *ui.Theme, k palette) {
 			// Filter pills row.
 			ui.Row(c.Key("scr-filters")).FillWidth().Shrink(0).Padding(0, 24, 10, 24).Gap(6).AlignItems(ui.Center).Children(func() {
 				for _, f := range screenerFilters {
-					chosen := a.scr.Filter == f.key
+					chosen := a.set.Screener.Filter == f.key
 					cnt := 0
 					for _, r := range a.scr.Rows {
 						if matchesScreenerFilter(r, f.key) {
@@ -673,8 +678,9 @@ func (a *application) screenerDialog(c *ui.Context, t *ui.Theme, k palette) {
 								fixedText(c, ui.Span{Text: fmt.Sprintf("%d", cnt), Size: 11, Weight: 500, Color: cntCol, Features: "tnum"})
 							}
 						})
-					}).Clicked() {
-						a.scr.Filter = f.key
+					}).Clicked() && a.set.Screener.Filter != f.key {
+						a.set.Screener.Filter = f.key
+						a.save()
 					}
 				}
 			})
@@ -686,7 +692,7 @@ func (a *application) screenerDialog(c *ui.Context, t *ui.Theme, k palette) {
 				BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
 				for _, col := range screenerCols {
 					lbl := lang.T(col.label)
-					active := a.scr.SortCol == col.key
+					active := a.set.Screener.SortCol == col.key
 					hdr := ui.Row(c.Key("scr-sort-" + col.key)).FillHeight().AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(lbl)
 					if col.w > 0 {
 						hdr.Width(col.w).Shrink(0)
@@ -705,7 +711,7 @@ func (a *application) screenerDialog(c *ui.Context, t *ui.Theme, k palette) {
 					}
 					display := lbl
 					if active {
-						if a.scr.SortDesc {
+						if a.set.Screener.SortDesc {
 							display += " ▼"
 						} else {
 							display += " ▲"
@@ -778,7 +784,7 @@ func (a *application) screenerResultRow(c *ui.Context, t *ui.Theme, k palette, r
 		row.Tooltip(r.Err)
 	}
 	switch {
-	case r.Symbol == a.symbol && a.scr.Interval == a.interval:
+	case r.Symbol == a.symbol && a.set.Screener.Interval == a.interval:
 		row.Background(k.chosen.Alpha(0.5))
 	case row.Hovered():
 		row.Background(k.hover)
@@ -885,7 +891,7 @@ func (a *application) screenerResultRow(c *ui.Context, t *ui.Theme, k palette, r
 	})
 
 	if row.Clicked() {
-		sym, iv := r.Symbol, a.scr.Interval
+		sym, iv := r.Symbol, a.set.Screener.Interval
 		a.afterBuild(func() {
 			a.closeScreener()
 			a.openSynced(sym, iv)
