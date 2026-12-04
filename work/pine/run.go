@@ -64,6 +64,9 @@ type Input struct {
 	Fixed          string // a string input without options: not to be set
 	Tooltip        string
 	Quiet          bool // its display leaves out the status line: not listed in the legend
+	// Group heads the inputs it is given to in the settings; those of one
+	// Inline share a line there.
+	Group, Inline string
 }
 
 // Sources are what input.source picks from.

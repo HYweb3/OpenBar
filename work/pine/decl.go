@@ -108,12 +108,12 @@ func compileIndicator(c *compiler, a []cx, x *callX) (cx, error) {
 // inputFn is input.int, input.float and the others; kind "" is input(),
 // which takes its kind from its default.
 func inputFn(kind string) *bfn {
-	params := []string{"defval", "title", "minval", "maxval", "step", "options", "tooltip", "type", "display"}
+	params := []string{"defval", "title", "minval", "maxval", "step", "options", "tooltip", "type", "display", "group", "inline"}
 	switch kind {
 	case "bool", "color", "source", "fixed", "fixedNum":
-		params = []string{"defval", "title", "tooltip", "display"}
+		params = []string{"defval", "title", "tooltip", "display", "group", "inline"}
 	case "string", "timeframe":
-		params = []string{"defval", "title", "options", "tooltip", "display"}
+		params = []string{"defval", "title", "options", "tooltip", "display", "group", "inline"}
 	}
 	return &bfn{params: params, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
 		get := func(n string) cx {
@@ -151,7 +151,9 @@ func inputFn(kind string) *bfn {
 		if !ok {
 			return cx{}, errAt(get("title").tok, "输入的标题要是固定的文字")
 		}
-		if title == "" {
+		in.Group, _ = konstStr(get("group"), "")
+		in.Inline, _ = konstStr(get("inline"), "")
+		if title == "" && in.Inline == "" { // one on a line of others goes by theirs
 			title = lang.F("参数 %d", len(c.s.Inputs)+1)
 		}
 		in.Title = title

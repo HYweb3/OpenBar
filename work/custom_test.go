@@ -462,6 +462,58 @@ bgcolor(#0000ff, display = d)
 	check(true)
 }
 
+// The settings head a script's inputs by group and put those of one inline
+// on one line, an untitled color beside its switch, as TradingView's.
+func TestCustomIndicatorInputGroups(t *testing.T) {
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	const src = `//@version=6
+indicator("Groups Test", overlay = true)
+len = input.int(14, "Length")
+showSwing = input.bool(true, "Show Swing", group = "Swing", inline = "s")
+swingCol = input.color(color.teal, "", group = "Swing", inline = "s")
+swingLen = input.int(50, "Swing Length", group = "Swing")
+showInt = input.bool(true, "Show Internal", group = "Internal", inline = "i")
+intCol = input.color(color.red, "", group = "Internal", inline = "i")
+plot(ta.sma(close, len))
+`
+	before := readClipboard
+	readClipboard = func() string { return src }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	ind := findInd(a, "pine:Groups Test")
+	if ind == nil {
+		t.Fatal("Groups Test was not imported")
+	}
+	a.openIndicator(ind.ID)
+	tt.Frame()
+	tt.Frame()
+	y := func(label string) float32 {
+		t.Helper()
+		return findBounds(t, tt, label).Y
+	}
+	for _, s := range []string{"参数", "Swing", "Internal"} {
+		if !slices.Contains(tt.Texts(), s) {
+			t.Fatalf("no heading %q in %q", s, tt.Texts())
+		}
+	}
+	if slices.Contains(tt.Texts(), "参数 3") {
+		t.Fatal("the untitled color on a line is named 参数 3")
+	}
+	if !(y("Swing") < y("Groups Test Show Swing") && y("Groups Test Show Swing") < y("Internal") && y("Internal") < y("Groups Test Show Internal")) {
+		t.Fatal("the inputs are not under their groups' headings")
+	}
+	if sw, col := findBounds(t, tt, "Groups Test Show Swing"), findBounds(t, tt, "Groups Test 参数 3"); sw.Y > col.Y+col.H || col.Y > sw.Y+sw.H {
+		t.Fatalf("Show Swing %v and its color %v are not on one line", sw, col)
+	}
+	if math.Abs(float64(y("Groups Test Swing Length")-y("Groups Test Show Swing"))) < 20 {
+		t.Fatal("Swing Length, of no inline, shares the line")
+	}
+}
+
 // display.pane draws a plot with no tag on the price scale; display.status_line
 // leaves it off the chart.
 func TestCustomIndicatorDisplayParts(t *testing.T) {

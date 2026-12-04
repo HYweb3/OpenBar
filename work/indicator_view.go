@@ -513,11 +513,13 @@ func (a *application) indicatorDialog(c *ui.Context, t *ui.Theme, k palette) {
 			dialogHeader(c, t, k, kind.short+" · "+lang.T(kind.name), "关闭指标设置", func() { a.closeIndicator(false) })
 			ui.Scroll(c.Key("ind-settings-" + id)).Grow(1).FillWidth().MinHeight(0).MaxHeight(max(0, height-headerH-footerH-2)).Children(func() {
 				ui.Column(c).FillWidth().Padding(0, 28, 16, 24).Children(func() {
-					if len(kind.params) > 0 {
-						section(c, t, "参数")
-					}
-					for j, pd := range kind.params {
-						a.paramRow(c, kind, ind, id, j, pd)
+					group := "\x00" // the one headed last, none yet
+					for _, line := range paramLines(kind.params) {
+						if g := kind.params[line[0]].group; g != group {
+							section(c, t, cmp.Or(g, "参数"))
+							group = g
+						}
+						a.paramRow(c, kind, ind, id, line)
 					}
 					if kind.source {
 						row(c, "源", func() {
@@ -676,43 +678,87 @@ var editIcon = svg("<path d='M10.5 3 13 5.5 6 12.5H3.5V10z'/><path d='M9 4.5 11.
 
 // paramRow sets parameter j of ind as its kind has it: a number, a check
 // box, a choice or a color.
-func (a *application) paramRow(c *ui.Context, kind *indKind, ind *indicator, id string, j int, pd paramDef) {
-	key := "ind-param-" + id + "-" + strconv.Itoa(j)
-	name := lang.T(pd.name)
-	label := kind.short + " " + name
-	switch pd.kind {
-	case paramFixed:
-		return
-	case paramBool:
-		on := ind.Params[j] != 0
+// paramLines are the places of params as the settings lay them out: a line
+// each, or those of one inline in a group on one, as TradingView's; the
+// text inputs not set left out.
+func paramLines(params []paramDef) [][]int {
+	var lines [][]int
+	for j, pd := range params {
+		if pd.kind == paramFixed {
+			continue
+		}
+		if n := len(lines); n > 0 && pd.inline != "" {
+			if prev := params[lines[n-1][0]]; prev.inline == pd.inline && prev.group == pd.group {
+				lines[n-1] = append(lines[n-1], j)
+				continue
+			}
+		}
+		lines = append(lines, []int{j})
+	}
+	return lines
+}
+
+// paramRow is a line of the settings' inputs: the first one's name, then
+// the controls, each but the first after its own name.
+func (a *application) paramRow(c *ui.Context, kind *indKind, ind *indicator, id string, line []int) {
+	first := kind.params[line[0]]
+	if len(line) == 1 && first.kind == paramBool {
 		ui.Row(c).FillWidth().MinHeight(40).AlignItems(ui.Center).Children(func() {
-			ui.Checkbox(c.Key(key), &on, name).Label(label)
+			a.paramControl(c, kind, ind, id, line[0], true)
 		})
-		ind.Params[j] = map[bool]float64{true: 1, false: 0}[on]
 		return
 	}
-	row(c, pd.name, func() {
-		switch pd.kind {
-		case paramChoice:
-			a.dropdown(c, key, pd.opts, strconv.Itoa(int(ind.Params[j])), func(v string) {
-				ind.Params[j], _ = strconv.ParseFloat(v, 64)
-			}).Width(220).MinWidth(170).Label(label)
-		case paramNumChoice:
-			a.dropdown(c, key, pd.opts, strconv.FormatFloat(ind.Params[j], 'f', -1, 64), func(v string) {
-				ind.Params[j], _ = strconv.ParseFloat(v, 64)
-			}).Width(170).MinWidth(170).Label(label)
-		case paramColor:
-			col, _ := toColor(ind.Params[j])
-			a.well(c, key, col, func(h hexColor) {
-				ind.Params[j] = pine.Pack(h.R, h.G, h.B, h.A)
-			}).Label(label)
-		default:
-			ui.NumberInput(c.Key(key), &ind.Params[j], pd.lo, pd.hi, pd.step).Width(170).Shrink(0).Label(label)
+	name := first.name
+	if first.kind == paramBool { // its box carries its name
+		name = ""
+	}
+	row(c, name, func() {
+		for n, j := range line {
+			if pd := kind.params[j]; n > 0 && pd.name != "" && pd.kind != paramBool {
+				ui.Text(c, lang.T(pd.name)).FontSize(13).Shrink(0)
+			}
+			a.paramControl(c, kind, ind, id, j, len(line) == 1)
 		}
-		if pd.tip != "" {
+		if pd := first; len(line) == 1 && pd.tip != "" {
 			ui.Text(c, lang.T(pd.tip)).FontSize(12).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0)
 		}
 	})
+}
+
+// paramControl is input j's control, full width when alone on its line.
+func (a *application) paramControl(c *ui.Context, kind *indKind, ind *indicator, id string, j int, alone bool) {
+	pd := kind.params[j]
+	key := "ind-param-" + id + "-" + strconv.Itoa(j)
+	name := lang.T(pd.name)
+	label := kind.short + " " + name
+	if name == "" { // untitled beside another on its line: read out by its place
+		label = kind.short + " " + lang.F("参数 %d", j+1)
+	}
+	wide, narrow := float32(220), float32(170)
+	if !alone {
+		wide, narrow = 120, 90
+	}
+	switch pd.kind {
+	case paramBool:
+		on := ind.Params[j] != 0
+		ui.Checkbox(c.Key(key), &on, name).Label(label)
+		ind.Params[j] = map[bool]float64{true: 1, false: 0}[on]
+	case paramChoice:
+		a.dropdown(c, key, pd.opts, strconv.Itoa(int(ind.Params[j])), func(v string) {
+			ind.Params[j], _ = strconv.ParseFloat(v, 64)
+		}).Width(wide).MinWidth(narrow).Label(label)
+	case paramNumChoice:
+		a.dropdown(c, key, pd.opts, strconv.FormatFloat(ind.Params[j], 'f', -1, 64), func(v string) {
+			ind.Params[j], _ = strconv.ParseFloat(v, 64)
+		}).Width(narrow).MinWidth(narrow).Label(label)
+	case paramColor:
+		col, _ := toColor(ind.Params[j])
+		a.well(c, key, col, func(h hexColor) {
+			ind.Params[j] = pine.Pack(h.R, h.G, h.B, h.A)
+		}).Label(label)
+	default:
+		ui.NumberInput(c.Key(key), &ind.Params[j], pd.lo, pd.hi, pd.step).Width(narrow).Shrink(0).Label(label)
+	}
 }
 
 // customButtons, under the search, make a script of the user's, take one

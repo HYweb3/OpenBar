@@ -58,7 +58,8 @@ type paramDef struct {
 	kind              int      // paramNumber…
 	opts              []option // a choice's, keyed by place
 	tip               string
-	quiet             bool // a script's input whose display leaves it out of the legend
+	quiet             bool   // a script's input whose display leaves it out of the legend
+	group, inline     string // a script's input's group, and the line it shares with others of its inline
 }
 
 // What a parameter is.
@@ -192,14 +193,14 @@ func kindOf(key string) (*indKind, bool) {
 
 // indicator is one on the chart, as settings.json keeps it.
 type indicator struct {
-	ID     int64
-	Kind   string
-	Params []float64
-	Colors  []hexColor       // by plot; unset, the kind's
-	Downs   []hexColor       // by plot, a bar plot's second color
-	Widths  []float64        // by plot
-	PlotOff []bool           `json:",omitempty"` // by plot; true hides plot j
-	Hide    map[string]bool  `json:",omitempty"` // script layer keys hidden
+	ID      int64
+	Kind    string
+	Params  []float64
+	Colors  []hexColor      // by plot; unset, the kind's
+	Downs   []hexColor      // by plot, a bar plot's second color
+	Widths  []float64       // by plot
+	PlotOff []bool          `json:",omitempty"` // by plot; true hides plot j
+	Hide    map[string]bool `json:",omitempty"` // script layer keys hidden
 	Hidden  bool
 	Height  float64 `json:",omitempty"` // a pane's share of the chart's height
 	Source  string  `json:",omitempty"` // a key of sources, "" the close
