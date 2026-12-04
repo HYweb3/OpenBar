@@ -543,8 +543,8 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 		lo, hi = scriptRange(kind, s, from, to, lo, hi)
 	} else if !ind.Hidden && kind.broken == "" {
 		s = a.seriesFor(ind)
-		for j, pl := range kind.plots {
-			vals := s.out[j]
+		for plIdx, pl := range kind.plots {
+			vals := s.out[plIdx]
 			i0, i1 := max(from, 0), min(to, len(vals)-1)
 			for i := i0; i <= i1; i++ {
 				if v := vals[i]; !math.IsNaN(v) {
@@ -627,26 +627,44 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 			dash(p, r.X, mid(y(l)), r.X+r.W, mid(y(l)), px, k.muted.Alpha(0.6), "")
 		}
 		// The bars first, behind the lines, which they would cut.
-		for j, pl := range kind.plots {
-			vals := s.out[j]
+		for plIdx, pl := range kind.plots {
+			vals := s.out[plIdx]
 			i0, i1 := max(from, 0), min(to, len(vals)-1)
 			switch pl.style {
 			case plotVolume:
-				for i := i0; i <= i1; i++ {
-					top := y(vals[i])
+				for i := i0; i <= i1; {
 					xc := mid(x(i))
-					p.Fill(ui.Rect{X: xc - bw/2, Y: top, W: bw, H: max(r.Y+r.H-top, px)}, a.plotBarColor(ind, kind, j, vals, i).Alpha(0.5), 0)
+					v, j := vals[i], i
+					if a.view.spacing < px {
+						for j+1 <= i1 && mid(x(j+1)) == xc {
+							j++
+							if vals[j] > v {
+								v = vals[j]
+							}
+						}
+					}
+					top := y(v)
+					p.Fill(ui.Rect{X: xc - bw/2, Y: top, W: bw, H: max(r.Y+r.H-top, px)}, a.plotBarColor(ind, kind, plIdx, vals, j).Alpha(0.5), 0)
+					i = j + 1
 				}
 			case plotHist:
 				zero := y(0)
-				for i := i0; i <= i1; i++ {
-					v := vals[i]
-					if math.IsNaN(v) {
-						continue
-					}
-					top, h := min(zero, y(v)), max(float32(math.Abs(float64(y(v)-zero))), px)
+				for i := i0; i <= i1; {
 					xc := mid(x(i))
-					p.Fill(ui.Rect{X: xc - bw/2, Y: top, W: bw, H: h}, a.plotBarColor(ind, kind, j, vals, i), 0)
+					v, j := vals[i], i
+					if a.view.spacing < px {
+						for j+1 <= i1 && mid(x(j+1)) == xc {
+							j++
+							if math.IsNaN(v) || !math.IsNaN(vals[j]) && math.Abs(vals[j]) >= math.Abs(v) {
+								v = vals[j]
+							}
+						}
+					}
+					if !math.IsNaN(v) {
+						top, h := min(zero, y(v)), max(float32(math.Abs(float64(y(v)-zero))), px)
+						p.Fill(ui.Rect{X: xc - bw/2, Y: top, W: bw, H: h}, a.plotBarColor(ind, kind, plIdx, vals, j), 0)
+					}
+					i = j + 1
 				}
 			}
 		}

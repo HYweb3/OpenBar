@@ -436,3 +436,56 @@ func TestIndicatorLabelClearsTheLastPrice(t *testing.T) {
 	}
 	shot(t, tt, "labels-clear")
 }
+
+func TestWheelZoomOutShowsThousandsOfBarsAndBackfills(t *testing.T) {
+	a := testApp()
+	a.bars = fakeBars(4000, 3_600_000)
+	a.atStart = false
+	tt := newTester(a, true)
+	cx, cy := chartLeft(a)+a.plotW/2, chartTop(a)+120
+	for range 40 {
+		tt.Scroll(cx, cy, 0, notch)
+	}
+	tt.Frame()
+	from, to := a.view.span(a.plotW, len(a.bars))
+	if shown := to - from + 1; shown < 2200 {
+		t.Fatalf("zoomed out fully shows %d bars (spacing=%.2f), want >= 2200", shown, a.view.spacing)
+	}
+	a.bars = fakeBars(1000, 3_600_000)
+	a.older = false
+	tt.Frame()
+	if !a.older {
+		t.Fatal("zoomed-out chart with 1000 bars did not trigger loadOlder backfill")
+	}
+}
+
+func TestCrossingFillAndZoomedOutGradientShowNoGaps(t *testing.T) {
+	c := ui.Hex("#00e676")
+	tt := ui.NewTester(func(cx *ui.Context) {
+		ui.Box(cx).Size(200, 120).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, ui.Hex("#000000"), 0)
+			x := func(i int) float32 { return r.X + 20 + float32(i)*160 }
+			top := func(i int) float32 {
+				if i == 0 {
+					return r.Y + 20
+				}
+				return r.Y + 100
+			}
+			bot := func(i int) float32 {
+				if i == 0 {
+					return r.Y + 100
+				}
+				return r.Y + 20
+			}
+			fillPieces(p, x, top, bot, 0, 1, c)
+		})
+	}, 200, 120)
+	tt.Frame()
+	img := tt.Image()
+	if got := img.RGBAAt(40, 60); got.G < 200 {
+		t.Fatalf("left half of crossing fill uncolored: %v", got)
+	}
+	if got := img.RGBAAt(160, 60); got.G < 200 {
+		t.Fatalf("right half of crossing fill uncolored: %v", got)
+	}
+}

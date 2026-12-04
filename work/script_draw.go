@@ -768,16 +768,43 @@ func strokePlot(cv canvas, ind *indicator, k *indKind, s *series, j, style, i0, 
 
 func (a *application) fillArea(cv canvas, ind *indicator, k *indKind, s *series, j int, pl pine.Plot, i0, i1 int, base float32) {
 	vals, off := s.out[j], plotShift(s, j)
-	for i := max(i0, 1); i <= i1; i++ {
-		v, u := vals[i], vals[i-1]
-		c, ok := plotColor(ind, k, s, j, i)
-		if math.IsNaN(v) || math.IsNaN(u) || !ok {
+	breaks := pl.Style == pine.StyleAreaBr
+	x := func(i int) float32 { return cv.x(i + off) }
+	yt := func(i int) float32 { return cv.y(vals[i]) }
+	yb := func(int) float32 { return base }
+	start := -1
+	var cur ui.Color
+	flush := func(end int) {
+		if start >= 0 && end > start {
+			fillPieces(cv.p, x, yt, yb, start, end, cur)
+		}
+		start = -1
+	}
+	for i := i0; i <= i1; i++ {
+		if math.IsNaN(vals[i]) {
+			if breaks || start >= 0 {
+				flush(i - 1)
+			}
 			continue
 		}
-		var path ui.Path
-		path.MoveTo(cv.x(i-1+off), cv.y(u)).LineTo(cv.x(i+off), cv.y(v)).LineTo(cv.x(i+off), base).LineTo(cv.x(i-1+off), base)
-		cv.p.FillPath(path.Close(), c.Alpha(float32(c.A)/255*0.25))
+		c, ok := plotColor(ind, k, s, j, i)
+		if !ok {
+			flush(i)
+			continue
+		}
+		c = c.Alpha(float32(c.A) / 255 * 0.25)
+		switch {
+		case start >= 0 && c != cur:
+			flush(i)
+			start, cur = i-1, c
+			if i == 0 || math.IsNaN(vals[i-1]) {
+				start = i
+			}
+		case start < 0:
+			start, cur = i, c
+		}
 	}
+	flush(i1)
 }
 
 // drawFill shades between two plots, or two levels, in the colors the
@@ -912,6 +939,10 @@ func drawGradientFill(cv canvas, vm *pine.Machine, j int, f pine.Fill) {
 	a, b := vm.Plots[f.A], vm.Plots[f.B]
 	off := vm.PlotOffset[f.A]
 	i0, i1 := barSpan(len(a), cv.from, cv.to, off)
+	if cv.sp <= 3 {
+		drawGradientColumns(cv, vm, j, a, b, off, i0, i1)
+		return
+	}
 	var path ui.Path
 	for i := i0 + 1; i <= i1; i++ {
 		a0, a1, b0, b1 := a[i-1], a[i], b[i-1], b[i]
@@ -931,6 +962,54 @@ func drawGradientFill(cv canvas, vm *pine.Machine, j int, f pine.Fill) {
 			drawGradientStrip(cv, &path, g, x, x1, price, a1, price, b1)
 		} else {
 			drawGradientStrip(cv, &path, g, x0, x1, a0, a1, b0, b1)
+		}
+	}
+}
+
+func drawGradientColumns(cv canvas, vm *pine.Machine, j int, a, b []float64, off, i0, i1 int) {
+	if i1 <= i0 {
+		return
+	}
+	sc := cv.p.Scale()
+	vis := cv.p.Visible()
+	xStart := max(cv.x(i0+off), vis.X)
+	xEnd := min(cv.x(i1+off), vis.X+vis.W)
+	c0 := int(math.Ceil(float64(xStart*sc - 0.5)))
+	c1 := int(math.Floor(float64(xEnd*sc - 0.5)))
+	if c1 < c0 {
+		return
+	}
+	snap := func(v float32) float32 { return float32(math.Round(float64(v*sc))) / sc }
+	cur := i0
+	x0, x1 := cv.x(cur+off), cv.x(cur+1+off)
+	for col := c0; col <= c1; col++ {
+		xc := (float32(col) + 0.5) / sc
+		for cur+1 < i1 && x1 < xc {
+			cur++
+			x0, x1 = x1, cv.x(cur+1+off)
+		}
+		a0, a1, b0, b1 := a[cur], a[cur+1], b[cur], b[cur+1]
+		if !finite(a0) || !finite(a1) || !finite(b0) || !finite(b1) {
+			continue
+		}
+		g, ok := gradientAt(vm, j, cur+1, a1, b1)
+		if !ok {
+			continue
+		}
+		t := 0.0
+		if x1 > x0 {
+			t = float64(min(max((xc-x0)/(x1-x0), 0), 1))
+		}
+		av, bv := a0+t*(a1-a0), b0+t*(b1-b0)
+		lo := max(min(av, bv), min(g.top, g.bottom))
+		hi := min(max(av, bv), max(g.top, g.bottom))
+		if lo >= hi {
+			continue
+		}
+		y0, y1 := snap(cv.y(hi)), snap(cv.y(lo))
+		if colors, ok := g.colors(cv, y0, y1); ok {
+			rx := float32(col) / sc
+			cv.p.FillGradient(ui.Rect{X: rx, Y: y0, W: float32(col+1)/sc - rx, H: y1 - y0}, colors, 0)
 		}
 	}
 }

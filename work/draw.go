@@ -186,6 +186,9 @@ func (l *liner) lineTo(x, y float32) {
 		l.moveTo(x, y)
 		return
 	}
+	if abs32(x-l.x) < 0.5 && abs32(y-l.y) < 0.5 {
+		return
+	}
 	// A segment longer than a piece goes in parts; one off at infinity, or
 	// past 256 pieces, in one, as before.
 	n := math.Ceil(float64(max(abs32(x-l.x), abs32(y-l.y))) / pieceMax)
@@ -229,43 +232,69 @@ func (l *liner) flush() {
 }
 
 // fillPieces fills between top and bottom over bars i0 to i1, at x from
-// left to right, in pieces about pieceMax DIPs wide (see liner). They are
-// cut between two bars on the edge of a device pixel, which neither covers
-// in part, so that no seam shows.
+// left to right, in device-pixel-aligned vertical strips coalesced across
+// flat runs: pure GPU rectangles with no path mask rasterization or seam.
 func fillPieces(p *ui.Painter, x, top, bottom func(int) float32, i0, i1 int, c ui.Color) {
-	type col struct{ x, t, b float32 }
-	var cols []col
-	fill := func() {
-		if len(cols) < 2 {
-			return
-		}
-		var path ui.Path
-		path.MoveTo(cols[0].x, cols[0].t)
-		for _, k := range cols[1:] {
-			path.LineTo(k.x, k.t)
-		}
-		for j := len(cols) - 1; j >= 0; j-- {
-			path.LineTo(cols[j].x, cols[j].b)
-		}
-		p.FillPath(path.Close(), c)
+	if i1 <= i0 || c.A == 0 {
+		return
 	}
 	sc := p.Scale()
-	for i := i0; i <= i1; i++ {
-		xi := x(i)
-		if i > i0 && i < i1 && xi-cols[0].x > pieceMax {
-			xa := x(i - 1)
-			xc := float32(math.Round(float64((xa+xi)/2*sc))) / sc
-			if f := (xc - xa) / (xi - xa); f > 0 && f < 1 {
-				ta, ba := top(i-1), bottom(i-1)
-				cut := col{xc, ta + (top(i)-ta)*f, ba + (bottom(i)-ba)*f}
-				cols = append(cols, cut)
-				fill()
-				cols = append(cols[:0], cut)
-			}
-		}
-		cols = append(cols, col{xi, top(i), bottom(i)})
+	stepPx := max(int(math.Round(float64(sc))), 1) // ~1 DIP in device pixels, exact on pixel edges
+	vis := p.Visible()
+	xStart := max(x(i0), vis.X)
+	xEnd := min(x(i1), vis.X+vis.W)
+	c0 := int(math.Ceil(float64(xStart*sc - 0.5)))
+	c1 := int(math.Floor(float64(xEnd*sc - 0.5)))
+	if c1 < c0 {
+		return
 	}
-	fill()
+	cur := i0
+	x0, t0, b0 := x(cur), top(cur), bottom(cur)
+	x1, t1, b1 := x(cur+1), top(cur+1), bottom(cur+1)
+	snap := func(v float32) float32 { return float32(math.Round(float64(v*sc))) / sc }
+	startCol, endCol := -1, -1
+	var ry0, ry1 float32
+	flush := func() {
+		if startCol >= 0 && ry1 > ry0 {
+			rx := float32(startCol) / sc
+			rw := float32(endCol+1)/sc - rx
+			p.Fill(ui.Rect{X: rx, Y: ry0, W: rw, H: ry1 - ry0}, c, 0)
+		}
+		startCol = -1
+	}
+	for col := c0; col <= c1; col += stepPx {
+		colEnd := min(col+stepPx-1, c1)
+		xc := (float32(col+colEnd) + 1) * 0.5 / sc
+		for cur+1 < i1 && x1 < xc {
+			cur++
+			x0, t0, b0 = x1, t1, b1
+			x1, t1, b1 = x(cur+1), top(cur+1), bottom(cur+1)
+		}
+		if !finite(float64(t0)) || !finite(float64(b0)) || !finite(float64(t1)) || !finite(float64(b1)) {
+			flush()
+			continue
+		}
+		var yt, yb float32
+		if x1 <= x0 {
+			yt, yb = t1, b1
+		} else {
+			f := min(max((xc-x0)/(x1-x0), 0), 1)
+			yt = t0 + (t1-t0)*f
+			yb = b0 + (b1-b0)*f
+		}
+		y0, y1 := snap(min(yt, yb)), snap(max(yt, yb))
+		if y1 <= y0 {
+			flush()
+			continue
+		}
+		if startCol >= 0 && y0 == ry0 && y1 == ry1 {
+			endCol = colEnd
+			continue
+		}
+		flush()
+		startCol, endCol, ry0, ry1 = col, colEnd, y0, y1
+	}
+	flush()
 }
 
 // outline draws r's edges one device pixel (px) wide, inside it.
@@ -530,8 +559,8 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		}
 		label(p, xx, bottom+timeH/2, span(t.text, size, textCol, weight), alignCenter)
 	}
-	// Where each day begins: under a day's bars only, where a bar is a day or more.
-	if st.Breaks && ivMs < 86_400_000 {
+	// Where each day begins: under a day's bars only, where a day has room to read.
+	if st.Breaks && ivMs > 0 && ivMs < 86_400_000 && v.spacing*float32(86_400_000/ivMs) >= 24 {
 		col, w, at := st.BreakColor.or(k.breaks()), float32(st.BreakWidth)*px, mid
 		if st.BreakWidth%2 == 0 {
 			at = snap // an even width is sharp on a pixel's edge
@@ -565,14 +594,22 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	bg := st.Background.or(k.bg)
 	volUp, volDown := readable(k.up, ui.Hex(barUp), bg, ui.Hex(barUp)), readable(k.down, ui.Hex(barDown), bg, ui.Hex(barDown))
 	p.Clip(plot, 0, func() {
-		for i := from; i <= to && st.Volume && maxVol > 0; i++ {
-			h := float32(bars[i].V/maxVol) * plot.H * 0.18
+		for i := from; i <= to && st.Volume && maxVol > 0; {
 			xc := mid(plot.X + v.x(i, plot.W, n))
+			vol, j := bars[i].V, i
+			if v.spacing < px {
+				for j+1 <= to && mid(plot.X+v.x(j+1, plot.W, n)) == xc {
+					j++
+					vol = max(vol, bars[j].V)
+				}
+			}
+			h := float32(vol/maxVol) * plot.H * 0.18
 			c := volDown
-			if a.barRising(bars, i) {
+			if a.barRising(bars, j) {
 				c = volUp
 			}
 			p.Fill(ui.Rect{X: xc - bw/2, Y: plot.Y + plot.H - h, W: bw, H: h}, c.Alpha(0.3), 0)
+			i = j + 1
 		}
 		a.drawVPVR(p, plot, bars, from, to, y, px, mid, snap)
 		a.drawBars(p, plot, k, bars, v, from, to, y, basePrice, bw, px, mid, snap)
@@ -792,17 +829,36 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 		}
 	case "bars":
 		tick := max(px, float32(math.Floor(float64(v.spacing*0.36/px)))*px)
-		for i := from; i <= to; i++ {
-			b, c := bars[i], a.barInkColor(bars, i, k)
+		for i := from; i <= to; {
 			xc := mid(plot.X + v.x(i, plot.W, n))
+			b, j := bars[i], i
+			if v.spacing < px {
+				for j+1 <= to && mid(plot.X+v.x(j+1, plot.W, n)) == xc {
+					j++
+					b.H, b.L, b.C = max(b.H, bars[j].H), min(b.L, bars[j].L), bars[j].C
+				}
+			}
+			c := a.barInkColor(bars, j, k)
 			p.Line(xc, snap(y(b.H)), xc, snap(y(b.L)), px, c)
 			p.Line(xc-tick, mid(y(b.O)), xc, mid(y(b.O)), px, c)
 			p.Line(xc, mid(y(b.C)), xc+tick, mid(y(b.C)), px, c)
+			i = j + 1
 		}
 	default:
-		for i := from; i <= to; i++ {
-			b := bars[i]
-			up, filled, edged := a.barRising(bars, i), st.Body, st.Borders
+		for i := from; i <= to; {
+			xc := mid(plot.X + v.x(i, plot.W, n))
+			b, j := bars[i], i
+			if v.spacing < px {
+				for j+1 <= to && mid(plot.X+v.x(j+1, plot.W, n)) == xc {
+					j++
+					b.H, b.L, b.C = max(b.H, bars[j].H), min(b.L, bars[j].L), bars[j].C
+				}
+			}
+			up := b.C >= b.O
+			if a.set.Chart.PrevClose && st.Type != "heikin" && st.Type != "renko" && i > 0 {
+				up = b.C >= bars[i-1].C
+			}
+			filled, edged := st.Body, st.Borders
 			if st.Type == "hollow" { // colored by the last close, hollow when it closed higher than it opened
 				up = i == 0 || b.C >= bars[i-1].C
 				filled, edged = b.C < b.O, true
@@ -811,7 +867,6 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 			if up {
 				body, edge, wick = k.up, st.BorderUp.or(k.up), st.WickUp.or(k.up)
 			}
-			xc := mid(plot.X + v.x(i, plot.W, n))
 			t, bt := snap(y(max(b.O, b.C))), snap(y(min(b.O, b.C)))
 			box := ui.Rect{X: xc - bw/2, Y: t, W: bw, H: max(bt-t, px)}
 			if st.Wick {
@@ -824,6 +879,7 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 			if edged {
 				outline(p, box, px, edge)
 			}
+			i = j + 1
 		}
 	}
 }

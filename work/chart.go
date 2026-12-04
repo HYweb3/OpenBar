@@ -156,7 +156,7 @@ func barClose(t int64, iv interval) int64 {
 const (
 	axisW      = 80 // the price axis on the right
 	timeH      = 28 // the time axis at the bottom
-	minSpacing = 1.5
+	minSpacing = 0.25
 	maxSpacing = 48
 	keepBars   = 4 // bars that stay in sight however far it is scrolled
 )
@@ -197,11 +197,16 @@ func (v view) span(w float32, n int) (from, to int) {
 // pan moves the bars dx DIPs to the right, toward older ones.
 func (v *view) pan(dx float32) { v.offset -= dx / v.spacing }
 
-// zoom widens the bars by f, keeping the bar under x where it is.
+// zoom widens the bars by f, keeping the bar under x where it is, without
+// growing empty future margin on the right when zooming out.
 func (v *view) zoom(f, x, w float32, n int) {
+	rightMargin := (v.offset + 0.5) * v.spacing
 	at := v.index(x, w, n)
 	v.spacing = min(max(v.spacing*f, minSpacing), maxSpacing)
 	v.offset = at + (w-v.spacing/2-x)/v.spacing - float32(n-1)
+	if f < 1 && rightMargin >= 0 {
+		v.offset = min(v.offset, rightMargin/v.spacing-0.5)
+	}
 }
 
 // clamp keeps a few bars in sight, however far it is scrolled either way.
