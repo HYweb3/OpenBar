@@ -446,6 +446,16 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 		}
 		if count > 0 {
 			fixedText(c, span(lang.F("已添加 %d", count), 12, k.accent, 0))
+			// Takes the one added last off the chart, the list left open.
+			if legendButton(c, t, k, "kind-del-"+kind.key, lang.F("删除 %s", kind.short), clearIcon).Clicked() {
+				var id int64
+				for _, ind := range a.indicators {
+					if ind.Kind == kind.key {
+						id = ind.ID
+					}
+				}
+				a.afterBuild(func() { a.deleteIndicator(id) })
+			}
 		}
 		if kind.custom != "" {
 			if legendButton(c, t, k, "edit-"+kind.key, lang.F("编辑 %s", kind.short), editIcon).Clicked() {

@@ -410,6 +410,7 @@ var en = map[string]string{
 	"副图":                 "Pane",
 	"已添加 %d":             "%d added",
 	"编辑 %s":              "Edit %s",
+	"删除 %s":              "Delete %s",
 	"关闭指标设置":             "Close indicator settings",
 	"参数":                 "Inputs",
 	"源":                  "Source",

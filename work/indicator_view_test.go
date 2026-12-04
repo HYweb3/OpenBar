@@ -166,6 +166,33 @@ func TestSearchKinds(t *testing.T) {
 	}
 }
 
+// An indicator added by a slip comes off from the list itself: its row's ✕
+// takes the one added last off the chart, the list left open.
+func TestIndicatorListDeletes(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	click(t, tt, "指标")
+	tt.Type("rsi")
+	tt.Frame()
+	click(t, tt, "添加 RSI")
+	click(t, tt, "添加 RSI")
+	if n := len(a.indicators); n != 2 {
+		t.Fatalf("%d indicators after adding RSI twice", n)
+	}
+	first := a.indicators[0].ID
+	click(t, tt, "删除 RSI")
+	if len(a.indicators) != 1 || a.indicators[0].ID != first || !a.indList {
+		t.Fatalf("after ✕: indicators %+v, list open %v", a.indicators, a.indList)
+	}
+	click(t, tt, "删除 RSI")
+	if len(a.indicators) != 0 {
+		t.Fatalf("after the second ✕: %+v", a.indicators)
+	}
+	if _, ok := tt.Find("删除 RSI"); ok {
+		t.Fatal("✕ stays with no RSI on the chart")
+	}
+}
+
 // A row's buttons hide, set up and delete its indicator, and stay where they
 // are while the values beside them change as the pointer goes to them.
 func TestLegendButtons(t *testing.T) {
