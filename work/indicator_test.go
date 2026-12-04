@@ -250,6 +250,39 @@ func TestFixIndicators(t *testing.T) {
 	}
 }
 
+// RSI and KDJ keep 超买 / 超卖 as parameters; older files with only the
+// length pick up the defaults, and the legend still lists the length alone.
+func TestRSILevels(t *testing.T) {
+	old := fixIndicators([]indicator{{ID: 1, Kind: "rsi", Params: []float64{14}}})
+	if len(old) != 1 || old[0].Params[0] != 14 || old[0].Params[1] != 70 || old[0].Params[2] != 30 {
+		t.Fatalf("old RSI: %+v", old[0].Params)
+	}
+	if got := old[0].levels(kindOfMust(t, "rsi")); len(got) != 2 || got[0] != 70 || got[1] != 30 {
+		t.Fatalf("default levels %v", got)
+	}
+	ind := old[0]
+	ind.Params[1], ind.Params[2] = 80, 20
+	if got := ind.levels(kindOfMust(t, "rsi")); got[0] != 80 || got[1] != 20 {
+		t.Fatalf("edited levels %v", got)
+	}
+	if ind.paramText() != "14" {
+		t.Fatalf("legend %q", ind.paramText())
+	}
+	kdj := fixIndicators([]indicator{{ID: 2, Kind: "kdj", Params: []float64{9, 3, 3}}})[0]
+	if kdj.Params[3] != 80 || kdj.Params[4] != 20 {
+		t.Fatalf("old KDJ: %+v", kdj.Params)
+	}
+}
+
+func kindOfMust(t *testing.T, key string) *indKind {
+	t.Helper()
+	k, ok := kindOf(key)
+	if !ok {
+		t.Fatalf("no kind %q", key)
+	}
+	return k
+}
+
 // Another MA comes as MA10 in another color, and so on.
 func TestNewIndicatorTakesTheNextPreset(t *testing.T) {
 	k, _ := kindOf("ma")

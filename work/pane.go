@@ -558,7 +558,7 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 				lo, ax.bottom = 0, 1
 			}
 		}
-		for _, l := range kind.levels {
+		for _, l := range ind.levels(kind) {
 			lo, hi = min(lo, l), max(hi, l)
 		}
 	}
@@ -618,12 +618,13 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 		drawTags(p, r.X+r.W, tags, size+0.5)
 		return paneScale{kind, sc, ax}
 	}
+	levels := ind.levels(kind)
 	p.Clip(r, 0, func() {
-		if kind.band && len(kind.levels) == 2 {
-			y0, y1 := y(kind.levels[0]), y(kind.levels[1])
+		if kind.band && len(levels) == 2 {
+			y0, y1 := y(levels[0]), y(levels[1])
 			p.Fill(ui.Rect{X: r.X, Y: min(y0, y1), W: r.W, H: float32(math.Abs(float64(y1 - y0)))}, ind.color(kind, 0).Alpha(0.08), 0)
 		}
-		for _, l := range kind.levels {
+		for _, l := range levels {
 			dash(p, r.X, mid(y(l)), r.X+r.W, mid(y(l)), px, k.muted.Alpha(0.6), "")
 		}
 		// The bars first, behind the lines, which they would cut.
