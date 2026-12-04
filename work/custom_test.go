@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -333,6 +334,42 @@ func TestEditorMakesAScript(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("我的 RSI"); !ok {
 		t.Fatal("no legend row")
+	}
+}
+
+// The editor opened from the indicator list tells a warning with its line,
+// and 取消 or 保存并关闭 go back to the list.
+func TestEditorFromListWarnsWithLineAndGoesBack(t *testing.T) {
+	a, dir := customApp(t)
+	write(t, filepath.Join(dir, "转换.pine"), `//@version=6
+indicator("转换", overlay = true)
+var line l = line(na)
+plotcandle(open, high, low, close)
+plot(close)
+`)
+	files, _ := readScripts(dir, nil)
+	a.takeScripts(files, true)
+	k, _ := kindOf("pine:转换")
+	a.addIndicator(k)
+	tt := newTester(a, true)
+	for _, button := range []string{"取消", "保存并关闭"} {
+		click(t, tt, "指标")
+		click(t, tt, "编辑 转换")
+		if a.ed == nil || a.indList {
+			t.Fatalf("the editor did not open from the list: editor %v, list %v", a.ed != nil, a.indList)
+		}
+		if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, "第 4 行：OpenBar 还不画 plotcandle") }) {
+			t.Fatalf("no warning with its line in %q", tt.Texts())
+		}
+		if slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, "line.") }) {
+			t.Fatalf("line(na) warned: %q", tt.Texts())
+		}
+		click(t, tt, button)
+		if a.ed != nil || !a.indList {
+			t.Fatalf("%s: editor %v, back on the list %v", button, a.ed != nil, a.indList)
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
 	}
 }
 

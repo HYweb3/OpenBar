@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -1193,6 +1194,18 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 	}
 	if u := c.types[ns]; u != nil && dotted { // pivot.new(…)
 		return c.udtCall(u, name, nil, x, sc)
+	}
+	if slices.Contains(drawingKinds, x.fn) || x.fn == objPoint { // line(na), chart.point(na): a cast
+		raw, err := c.rawArgs(x, sc)
+		if err != nil {
+			return cx{}, err
+		}
+		if len(raw) != 1 || raw[0].v.k != kFloat {
+			return cx{}, errAt(x.t, "%s(…) 要一个参数，如 %s(na)", x.fn, x.fn)
+		}
+		v := raw[0].v
+		v.obj = x.fn
+		return v, nil
 	}
 	switch ns {
 	case objLabel, objLine, objBox, objLineFill, objPolyline:

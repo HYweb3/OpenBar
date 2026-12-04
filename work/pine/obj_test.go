@@ -199,6 +199,30 @@ bx.set_top(math.max(bx.get_top(), high))
 	}
 }
 
+// line(na), label(na) and the like are casts: no warning, and the variable
+// takes the object made later, its methods working on it.
+func TestObjectCasts(t *testing.T) {
+	s, m := run(t, `//@version=6
+indicator("x", overlay = true)
+var line l = line(na)
+var label lb = label(na)
+var box b = box(na)
+var linefill lf = linefill(na)
+var polyline pl = polyline(na)
+var chart.point p = chart.point(na)
+if barstate.islast
+    l := line.new(0, 1, 1, 2)
+    l.set_y2(5)
+plot(close)
+`, closes(1, 2, 3))
+	if len(s.Warnings) != 0 {
+		t.Fatalf("casts warned: %v", s.Warnings)
+	}
+	if ls := m.Lines(); len(ls) != 1 || ls[0].Y2 != 5 {
+		t.Fatalf("lines %+v", ls)
+	}
+}
+
 func TestLineFill(t *testing.T) {
 	const src = `//@version=6
 indicator("Channel", overlay = true)

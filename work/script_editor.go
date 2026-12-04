@@ -20,15 +20,16 @@ import (
 // typed, its errors underlined and told of with their line.
 
 type scriptEditor struct {
-	key     string // the script edited; "" for a new one
-	st      *editor.State
-	ver     uint64
-	err     string // why it does not run, with the line
-	script  *pine.Script
-	saved   string    // what the file holds, to tell unsaved changes
-	armed   time.Time // when 取消 or 删除 asked to be clicked again
-	arming  string    // which
-	message string    // what the last save did
+	key      string // the script edited; "" for a new one
+	st       *editor.State
+	ver      uint64
+	err      string // why it does not run, with the line
+	script   *pine.Script
+	saved    string    // what the file holds, to tell unsaved changes
+	armed    time.Time // when 取消 or 删除 asked to be clicked again
+	arming   string    // which
+	message  string    // what the last save did
+	fromList bool      // opened from the indicator list, which it goes back to as it closes
 }
 
 // openEditor opens the script keyed key, or a new one holding src.
@@ -51,7 +52,17 @@ func (a *application) openEditor(key, src string) {
 	}
 	ed.st = &editor.State{Buffer: buf, Label: lang.T("Pine 代码"), TabSize: 4, Indent: editor.IndentSpaces, SoftWrap: true, NoScrollPastEnd: true}
 	ed.st.OnCompletion = func(r editor.CompletionRequest) { ed.st.ShowCompletions(r.Offset-len(r.Prefix), completions(r.Prefix)) }
+	ed.fromList = a.indList
 	a.ed, a.indList = ed, false
+}
+
+// leaveEditor closes the editor, back to the indicator list when it was
+// opened from there.
+func (a *application) leaveEditor() {
+	if a.ed != nil {
+		a.indList = a.ed.fromList
+	}
+	a.ed = nil
 }
 
 func (a *application) closeEditor(force bool) {
@@ -63,7 +74,7 @@ func (a *application) closeEditor(force bool) {
 		ed.arming, ed.armed = "cancel", time.Now()
 		return
 	}
-	a.ed = nil
+	a.leaveEditor()
 }
 
 // check compiles the text when it changed.
@@ -143,7 +154,10 @@ func (a *application) editorStatus(c *ui.Context, t *ui.Theme, k palette, ed *sc
 				text += " · " + lang.F("%d 个参数", n)
 			}
 			if len(s.Warnings) > 0 {
-				text += " · " + s.Warnings[0].Msg
+				text += " · " + errorText(s.Source(), s.Warnings[0])
+			}
+			if n := len(s.Warnings) - 1; n > 0 {
+				text += lang.F("（还有 %d 条提示）", n)
 			}
 			ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 		}
@@ -180,7 +194,7 @@ func (a *application) editorButtons(c *ui.Context, t *ui.Theme, k palette, ed *s
 							ed.message = lang.F("没删掉：%s", err.Error())
 							return
 						}
-						a.ed = nil
+						a.leaveEditor()
 					})
 				} else {
 					ed.arming, ed.armed = "delete", time.Now()
@@ -212,7 +226,7 @@ func (a *application) editorButtons(c *ui.Context, t *ui.Theme, k palette, ed *s
 				if !onChart && k.broken == "" {
 					a.addIndicator(k)
 				}
-				a.ed = nil
+				a.leaveEditor()
 			}
 		}
 		if ui.Button(c, lang.T("保存")).Label(lang.T("保存指标")).Clicked() {
