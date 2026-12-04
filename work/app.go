@@ -59,33 +59,34 @@ type application struct {
 	// TradingView keeps them, for a layout with more), and the one the
 	// toolbar acts on. cell is the one being built, drawn or handled.
 	*cell
-	cells      []*cell
-	active     int
-	maxed      int                    // the chart maximized, -1 for none
-	feeds      map[string]*sharedFeed // by feedKey
-	cross      crossPoint             // where the crosshair is, this frame
-	splitHeld  string                 // the line between charts being dragged
-	layoutMenu bool                   // the layout menu is open
-	watchMenu  bool                   // the menu of where the watchlist goes is open
-	ivMenu     bool                   // the menu of every bar size is open
-	typeMenu   bool                   // the menu of chart types is open
-	zoneMenu   bool                   // the bottom bar's menu of time zones is open
-	shotMenu   bool                   // the snapshot's menu is open
-	toolsMenu  bool                   // the tools popover menu is open
-	pal        palette                // the colors the last frame drew with, for a snapshot
-	ivq        ivQuick                // the box a digit typed opens, to switch the bar size
-	watchSort  sortBy                 // how the watchlist's sections are sorted, by a click on a column's name
-	flagFilter string                 // the watchlist's markets shown: "" all, "any" those with a flag, or a flag's key
-	naming     naming                 // a list's or a section's name being typed
-	reveal     string                 // the market the watchlist scrolls to, stepped to by the keys
+	cells       []*cell
+	active      int
+	maxed       int                      // the chart maximized, -1 for none
+	feeds       map[string]*sharedFeed   // by feedKey
+	compareFeed func(string) market.Feed // optional feed override for compare tests
+	cross       crossPoint               // where the crosshair is, this frame
+	splitHeld   string                   // the line between charts being dragged
+	layoutMenu  bool                     // the layout menu is open
+	watchMenu   bool                     // the menu of where the watchlist goes is open
+	ivMenu      bool                     // the menu of every bar size is open
+	typeMenu    bool                     // the menu of chart types is open
+	zoneMenu    bool                     // the bottom bar's menu of time zones is open
+	shotMenu    bool                     // the snapshot's menu is open
+	toolsMenu   bool                     // the tools popover menu is open
+	pal         palette                  // the colors the last frame drew with, for a snapshot
+	ivq         ivQuick                  // the box a digit typed opens, to switch the bar size
+	watchSort   sortBy                   // how the watchlist's sections are sorted, by a click on a column's name
+	flagFilter  string                   // the watchlist's markets shown: "" all, "any" those with a flag, or a flag's key
+	naming      naming                   // a list's or a section's name being typed
+	reveal      string                   // the market the watchlist scrolls to, stepped to by the keys
 	// The symbol search over the charts: open, shown last frame, and whether
 	// it is adding a comparison overlay instead of switching the main symbol.
 	symSearch, symShown, symSearchCompare bool
-	winW                float32 // the window's width in the content's DIPs, as the last frame had it
-	bar                 barFit  // how much the top bar folds to fit
-	watchBand           ui.Rect // the watchlist's band under the charts, as the last frame had it
-	area                ui.Rect // the charts' area in the window, as the last frame had it
-	clock               int64   // Binance's clock minus this machine's, ms
+	winW                                  float32 // the window's width in the content's DIPs, as the last frame had it
+	bar                                   barFit  // how much the top bar folds to fit
+	watchBand                             ui.Rect // the watchlist's band under the charts, as the last frame had it
+	area                                  ui.Rect // the charts' area in the window, as the last frame had it
+	clock                                 int64   // Binance's clock minus this machine's, ms
 
 	// The watchlist and the search.
 	infos      map[string]market.Symbol
@@ -295,8 +296,11 @@ func (a *application) start() {
 	}
 }
 
-// shutdown cancels background scans, order book polling, and the local API server when the window closes.
+// shutdown cancels background scans, compare streams, order book polling, and the local API server when the window closes.
 func (a *application) shutdown() {
+	for _, cl := range a.cells {
+		a.on(cl, a.stopCompares)
+	}
 	a.closeScreener()
 	a.stopOrderBook()
 	a.stopLocalAPI()
@@ -352,7 +356,11 @@ func (a *application) open(sym, iv string) {
 	a.olderFailed = time.Time{}
 	a.pendingFit, a.gotoAt = "", 0
 	a.view.offset = a.home()
+	beforeCompares := len(a.compares)
 	a.compares = slices.DeleteFunc(a.compares, func(cs *compareSeries) bool { return cs.Symbol == sym })
+	if beforeCompares > 0 && len(a.compares) == 0 {
+		a.restoreCompareScale()
+	}
 	a.save()
 	a.loadCompares()
 	if a.cell == a.activeCell() {
@@ -523,6 +531,9 @@ func holdPrices(sc *prices, shown prices) bool {
 // loadOlder fetches the page before the first bar once the view nears it;
 // not in a replay, whose cut counts from the first bar.
 func (a *application) loadOlder() {
+	if !a.replay.active {
+		a.loadOlderCompares()
+	}
 	bars, _ := a.displayBars()
 	n := len(bars)
 	if n == 0 || a.replay.active || a.loading || a.older || a.atStart || a.plotW <= 0 || time.Since(a.olderFailed) < 5*time.Second {

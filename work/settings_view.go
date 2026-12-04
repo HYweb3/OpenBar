@@ -85,6 +85,9 @@ func (a *application) closeSettings(keep bool) {
 		} else {
 			a.set.LocalAPIPort = port
 		}
+		if a.set.Chart.Scale != a.before.Scale {
+			a.clearCompareAutoPct()
+		}
 		a.save()
 		a.syncLocalAPI()
 		if [2]string{a.set.TqUser, a.set.TqPass} != a.beforeTq {

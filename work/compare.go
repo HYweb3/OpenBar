@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -25,17 +26,21 @@ type compareSpec struct {
 	Hidden bool `json:",omitempty"`
 }
 
-// compareSeries is a comparison symbol live on a cell, with its fetched bars
-// and in-flight request state.
+// compareSeries is a comparison symbol live on a cell, with its fetched bars,
+// backfill status, and live stream cancellation handle.
 type compareSeries struct {
-	Symbol   string
-	Color    hexColor
-	Hidden   bool
-	Bars     []market.Bar
-	Loading  bool
-	Err      string
-	Interval string
-	stop     context.CancelFunc
+	Symbol      string
+	Color       hexColor
+	Hidden      bool
+	Bars        []market.Bar
+	Loading     bool
+	Older       bool
+	AtStart     bool
+	OlderFailed time.Time
+	Err         string
+	Interval    string
+	ctx         context.Context
+	stop        context.CancelFunc
 }
 
 func (cs *compareSeries) color() ui.Color {
@@ -68,10 +73,16 @@ func fixCompares(list []compareSpec, mainSym string) []compareSpec {
 // normalizes them from the first visible bar refIdx where both base and comp
 // have positive closes.
 //
+// When pctScale is true and base[from].C > 0, projected values anchor to
+// base[from].C so that (projected[i]/base[from].C - 1)*100 equals pctVals[i]
+// even when comp starts mid-viewport (refIdx > from). On linear/log scales
+// (pctScale == false), projected values anchor to base[refIdx].C so the line
+// meets the primary candle at refIdx.
+//
 // projected[i] holds refBase * (compClose/refComp) and pctVals[i] holds
 // (compClose/refComp - 1) * 100; bars before comp starts or outside the window
 // are math.NaN().
-func projectCompare(base []market.Bar, comp []market.Bar, from, to int) (projected []float64, pctVals []float64, refIdx int, ok bool) {
+func projectCompare(base []market.Bar, comp []market.Bar, from, to int, pctScale bool) (projected []float64, pctVals []float64, refIdx int, ok bool) {
 	n := len(base)
 	if n == 0 {
 		return nil, nil, -1, false
@@ -123,6 +134,9 @@ func projectCompare(base []market.Bar, comp []market.Bar, from, to int) (project
 	}
 
 	refBase := base[refIdx].C
+	if pctScale && base[from].C > 0 {
+		refBase = base[from].C
+	}
 	refComp := matched[refIdx-lo]
 	for i := lo; i <= hi; i++ {
 		cc := matched[i-lo]
@@ -165,6 +179,28 @@ func (a *application) openCompareSearch() {
 	a.qb.seed = ""
 }
 
+func (a *application) compareBarFeed(sym string) market.Feed {
+	if a.compareFeed != nil {
+		return a.compareFeed(sym)
+	}
+	return a.barFeed(sym)
+}
+
+func (a *application) clearCompareAutoPct() {
+	for _, cl := range a.cells {
+		cl.compareAutoPct = false
+	}
+}
+
+func (a *application) restoreCompareScale() {
+	if len(a.compares) == 0 && a.compareAutoPct && a.set.Chart.Scale == "percent" {
+		a.set.Chart.Scale = ""
+		a.compareAutoPct = false
+		a.scale = prices{}
+		a.scaleMode = ""
+	}
+}
+
 // addCompare overlays sym onto the active cell, switching linear scale to
 // percent so percentage returns can be compared directly.
 func (a *application) addCompare(sym string) {
@@ -178,22 +214,29 @@ func (a *application) addCompare(sym string) {
 	a.compares = append(a.compares, cs)
 	if a.set.Chart.Scale == "" {
 		a.set.Chart.Scale = "percent"
+		a.compareAutoPct = true
+		a.scale = prices{}
 	}
 	a.fetchCompare(cs)
 	a.save()
 }
 
-// removeCompare stops any in-flight fetch for sym and removes it from the cell.
+// removeCompare stops any in-flight fetch/stream for sym and removes it from the cell.
 func (a *application) removeCompare(sym string) {
 	i := slices.IndexFunc(a.compares, func(cs *compareSeries) bool { return cs.Symbol == sym })
 	if i < 0 {
 		return
 	}
-	if cs := a.compares[i]; cs.stop != nil {
+	cs := a.compares[i]
+	if cs.stop != nil {
 		cs.stop()
 		cs.stop = nil
 	}
+	cs.ctx = nil
+	cs.Loading = false
+	cs.Older = false
 	a.compares = slices.Delete(slices.Clone(a.compares), i, i+1)
+	a.restoreCompareScale()
 	a.save()
 }
 
@@ -207,24 +250,31 @@ func (a *application) toggleCompare(sym string) {
 	a.save()
 }
 
-// stopCompares cancels every active comparison fetch on the current cell.
+// stopCompares cancels every active comparison fetch and stream on the current cell.
 func (a *application) stopCompares() {
 	for _, cs := range a.compares {
 		if cs.stop != nil {
 			cs.stop()
 			cs.stop = nil
 		}
+		cs.ctx = nil
+		cs.Loading = false
+		cs.Older = false
 	}
 }
 
-// loadCompares fetches bars for any comparison symbol on the current cell that
-// has not yet loaded for the cell's interval.
+// loadCompares fetches bars and starts live streams for any comparison symbol
+// on the current cell that has not yet loaded for the cell's interval or whose
+// stream is stopped.
 func (a *application) loadCompares() {
 	for _, cs := range a.compares {
 		if cs.Interval != a.interval {
 			cs.Bars = nil
+			cs.AtStart = false
+			cs.Older = false
+			cs.OlderFailed = time.Time{}
 		}
-		if len(cs.Bars) == 0 || cs.Interval != a.interval {
+		if len(cs.Bars) == 0 || cs.Interval != a.interval || cs.stop == nil {
 			a.fetchCompare(cs)
 		}
 	}
@@ -236,14 +286,23 @@ func (a *application) fetchCompare(cs *compareSeries) {
 		cs.stop = nil
 	}
 	ctx, stop := context.WithCancel(context.Background())
+	cs.ctx = ctx
 	cs.stop = stop
-	cs.Loading = true
+	cs.Loading = len(cs.Bars) == 0
+	cs.Older = false
 	cs.Err = ""
+	if cs.Interval != a.interval {
+		cs.AtStart = false
+		cs.OlderFailed = time.Time{}
+	}
 	cs.Interval = a.interval
-	c, sym, iv, feed := a.cell, cs.Symbol, a.interval, a.barFeed(cs.Symbol)
+	c, sym, iv, feed := a.cell, cs.Symbol, a.interval, a.compareBarFeed(cs.Symbol)
 	_, known := a.infos[sym]
 	if !known {
 		a.spawn(func() { a.lookup(ctx, []string{sym}) })
+	}
+	alive := func() bool {
+		return ctx.Err() == nil && cs.stop != nil && cs.ctx == ctx && slices.Contains(c.compares, cs) && c.interval == iv
 	}
 	a.spawn(func() {
 		bars, err := feed.Klines(ctx, sym, iv, 0, 1000)
@@ -251,18 +310,131 @@ func (a *application) fetchCompare(cs *compareSeries) {
 			return
 		}
 		a.post(func() {
-			if ctx.Err() != nil || !slices.Contains(c.compares, cs) || c.interval != iv {
+			if !alive() {
 				return
 			}
 			cs.Loading = false
 			if err != nil {
 				cs.Err = shorten(errText(err), 120)
+				stop()
+				cs.stop = nil
+				cs.ctx = nil
 				return
 			}
-			cs.Bars = slices.Clone(bars)
+			if len(cs.Bars) == 0 || len(bars) == 0 || bars[0].T > cs.Bars[len(cs.Bars)-1].T {
+				cs.Bars = slices.Clone(bars)
+				cs.AtStart = len(bars) < 1000
+			} else {
+				cs.Bars, _ = merge(cs.Bars, bars)
+				if len(bars) < 1000 && bars[0].T <= cs.Bars[0].T {
+					cs.AtStart = true
+				}
+			}
 			cs.Err = ""
 		})
+		if err != nil {
+			return
+		}
+		pause := time.Second
+		for {
+			heard := false
+			_ = feed.Stream(ctx, sym, iv, func(bar market.Bar, _ bool, _ int64) {
+				heard = true
+				a.post(func() {
+					if !alive() {
+						return
+					}
+					cs.Bars, _ = merge(cs.Bars, []market.Bar{bar})
+				})
+			})
+			if ctx.Err() != nil {
+				return
+			}
+			if heard {
+				pause = time.Second
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(pause):
+			}
+			pause = min(pause*2, 30*time.Second)
+			if got, err := feed.Klines(ctx, sym, iv, 0, 1000); err == nil && len(got) > 0 {
+				if ctx.Err() != nil {
+					return
+				}
+				a.post(func() {
+					if !alive() {
+						return
+					}
+					if len(cs.Bars) == 0 || got[0].T > cs.Bars[len(cs.Bars)-1].T {
+						cs.Bars = slices.Clone(got)
+						cs.AtStart = len(got) < 1000
+						return
+					}
+					cs.Bars, _ = merge(cs.Bars, got)
+				})
+			}
+		}
 	})
+}
+
+// loadOlderCompares backfills earlier bars for comparison symbols whose loaded
+// history starts after the primary chart's earliest bar.
+func (a *application) loadOlderCompares() {
+	if len(a.bars) == 0 || len(a.compares) == 0 {
+		return
+	}
+	firstT := a.bars[0].T
+	c, iv := a.cell, a.interval
+	for _, cs := range a.compares {
+		if cs.Loading || cs.Older || cs.AtStart || len(cs.Bars) == 0 || firstT >= cs.Bars[0].T {
+			continue
+		}
+		if cs.Interval != "" && cs.Interval != iv {
+			continue
+		}
+		if time.Since(cs.OlderFailed) < 15*time.Second {
+			continue
+		}
+		if cs.ctx == nil {
+			cs.ctx, cs.stop = context.WithCancel(context.Background())
+		}
+		cs.Older = true
+		ctx, sym, end, feed := cs.ctx, cs.Symbol, cs.Bars[0].T-1, a.compareBarFeed(cs.Symbol)
+		cs := cs
+		alive := func() bool {
+			return ctx.Err() == nil && cs.stop != nil && cs.ctx == ctx && slices.Contains(c.compares, cs) && c.interval == iv
+		}
+		a.spawn(func() {
+			got, err := feed.Klines(ctx, sym, iv, end, 1000)
+			if ctx.Err() != nil {
+				return
+			}
+			a.post(func() {
+				if !alive() {
+					return
+				}
+				cs.Older = false
+				if err != nil {
+					cs.OlderFailed = time.Now()
+					return
+				}
+				if len(got) == 0 {
+					cs.AtStart = true
+					return
+				}
+				prevFirst := int64(math.MaxInt64)
+				if len(cs.Bars) > 0 {
+					prevFirst = cs.Bars[0].T
+				}
+				cs.Bars, _ = merge(slices.Clone(got), cs.Bars)
+				if len(got) < 1000 || (len(cs.Bars) > 0 && cs.Bars[0].T >= prevFirst) {
+					cs.AtStart = true
+				}
+			})
+		})
+	}
 }
 
 // compareDisplayName is the concise symbol name shown in compare legends and pills.
@@ -278,19 +450,36 @@ func (a *application) compareDisplayName(sym string) string {
 	return name
 }
 
-// compareRange widens lo and hi to cover all visible non-hidden comparison
-// series projected over bars[from..to], skipping non-positive values in log mode.
-func (a *application) compareRange(bars []market.Bar, from, to int, lo, hi float64, log bool) (float64, float64) {
+type projectedCompare struct {
+	cs   *compareSeries
+	proj []float64
+	pct  []float64
+}
+
+func (a *application) projectCompares(bars []market.Bar, from, to int, pct bool) []projectedCompare {
+	if len(a.compares) == 0 {
+		return nil
+	}
+	var out []projectedCompare
 	for _, cs := range a.compares {
 		if cs.Hidden || len(cs.Bars) == 0 {
 			continue
 		}
-		proj, _, _, ok := projectCompare(bars, cs.Bars, from, to)
+		proj, pctVals, _, ok := projectCompare(bars, cs.Bars, from, to, pct)
 		if !ok {
 			continue
 		}
-		for i := max(from, 0); i <= min(to, len(proj)-1); i++ {
-			if v := proj[i]; !math.IsNaN(v) && (!log || v > 0) {
+		out = append(out, projectedCompare{cs: cs, proj: proj, pct: pctVals})
+	}
+	return out
+}
+
+// compareRange widens lo and hi to cover all visible non-hidden comparison
+// series projected over bars[from..to], skipping non-positive values in log mode.
+func compareRange(cmps []projectedCompare, from, to int, lo, hi float64, log bool) (float64, float64) {
+	for _, pc := range cmps {
+		for i := max(from, 0); i <= min(to, len(pc.proj)-1); i++ {
+			if v := pc.proj[i]; !math.IsNaN(v) && (!log || v > 0) {
 				lo, hi = min(lo, v), max(hi, v)
 			}
 		}
@@ -299,34 +488,20 @@ func (a *application) compareRange(bars []market.Bar, from, to int, lo, hi float
 }
 
 // drawCompares strokes every visible comparison line across the plot.
-func (a *application) drawCompares(p *ui.Painter, bars []market.Bar, x func(int) float32, y func(float64) float32, from, to int) {
-	for _, cs := range a.compares {
-		if cs.Hidden || len(cs.Bars) == 0 {
-			continue
-		}
-		proj, _, _, ok := projectCompare(bars, cs.Bars, from, to)
-		if !ok {
-			continue
-		}
-		strokeSeries(p, x, y, proj, from, to, 0, 1.8, cs.color())
+func drawCompares(p *ui.Painter, cmps []projectedCompare, x func(int) float32, y func(float64) float32, from, to int) {
+	for _, pc := range cmps {
+		strokeSeries(p, x, y, pc.proj, from, to, 0, 1.8, pc.cs.color())
 	}
 }
 
 // compareTags emits right price-axis tags for each visible comparison series'
 // latest visible value.
-func (a *application) compareTags(bars []market.Bar, from, to int, y func(float64) float32, priceText func(float64) string, pct bool, top, bottom float32) []axisTag {
+func compareTags(cmps []projectedCompare, from, to int, y func(float64) float32, priceText func(float64) string, pct bool, top, bottom float32) []axisTag {
 	var tags []axisTag
-	for _, cs := range a.compares {
-		if cs.Hidden || len(cs.Bars) == 0 {
-			continue
-		}
-		proj, pctVals, _, ok := projectCompare(bars, cs.Bars, from, to)
-		if !ok {
-			continue
-		}
+	for _, pc := range cmps {
 		lastI := -1
-		for i := min(to, len(proj)-1); i >= max(from, 0); i-- {
-			if !math.IsNaN(proj[i]) {
+		for i := min(to, len(pc.proj)-1); i >= max(from, 0); i-- {
+			if !math.IsNaN(pc.proj[i]) {
 				lastI = i
 				break
 			}
@@ -334,15 +509,15 @@ func (a *application) compareTags(bars []market.Bar, from, to int, y func(float6
 		if lastI < 0 {
 			continue
 		}
-		yy := y(proj[lastI])
+		yy := y(pc.proj[lastI])
 		if yy < top || yy > bottom {
 			continue
 		}
-		text := priceText(proj[lastI])
+		text := priceText(pc.proj[lastI])
 		if pct {
-			text = pctText(pctVals[lastI], 2)
+			text = pctText(pc.pct[lastI], 2)
 		}
-		tags = append(tags, axisTag{y: yy, text: text, c: cs.color()})
+		tags = append(tags, axisTag{y: yy, text: text, c: pc.cs.color()})
 	}
 	return tags
 }
@@ -397,7 +572,8 @@ func (a *application) compareLegendRow(c *ui.Context, t *ui.Theme, k palette, cs
 			valText, valCol := "—", t.TextMuted
 			bars, _ := a.displayBars()
 			if from, to, ok := a.visibleSpan(); ok && len(bars) > 0 && len(cs.Bars) > 0 {
-				if _, pctVals, _, ok := projectCompare(bars, cs.Bars, from, to); ok {
+				pct := a.set.Chart.Scale == "percent" && from >= 0 && from < len(bars) && bars[from].C > 0
+				if _, pctVals, _, ok := projectCompare(bars, cs.Bars, from, to, pct); ok {
 					idx := min(max(i, 0), len(pctVals)-1)
 					v := pctVals[idx]
 					if math.IsNaN(v) {

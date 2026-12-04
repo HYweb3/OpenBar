@@ -378,6 +378,10 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	if to < from {
 		return
 	}
+	// On a percent scale prices read as the move from the first bar in sight.
+	ref := bars[from].C
+	pct := st.Scale == "percent" && ref > 0
+	cmps := a.projectCompares(bars, from, to, pct)
 	bandTop, bandBottom := st.band()
 	ax := axis{h: plot.H, top: bandTop, bottom: bandBottom, log: st.Scale == "log"}
 	a.axis = ax
@@ -385,7 +389,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	if !sc.manual {
 		sc.lo, sc.hi = priceRange(bars[from : to+1])
 		sc.lo, sc.hi = a.overlayRange(from, to, sc.lo, sc.hi, ax.log)
-		sc.lo, sc.hi = a.compareRange(bars, from, to, sc.lo, sc.hi, ax.log)
+		sc.lo, sc.hi = compareRange(cmps, from, to, sc.lo, sc.hi, ax.log)
 	}
 	a.shown = sc
 	dm := mapper{v: v, w: plot.W, h: plot.H, bars: bars, iv: a.intervalMs(), sc: sc, ax: ax}
@@ -396,9 +400,6 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	ivMs := a.intervalMs()
 	axisX := plot.X + plot.W + 8
 	size, textCol := float32(st.TextSize), st.TextColor.or(k.muted)
-	// On a percent scale prices read as the move from the first bar in sight.
-	ref := bars[from].C
-	pct := st.Scale == "percent" && ref > 0
 	priceText := func(price float64) string {
 		if pct {
 			return pctText((price/ref-1)*100, 2)
@@ -470,7 +471,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		fixed = append(fixed, fixedLabel{yy - 10, yy + 10, yy})
 	}
 	yMid := func(v float64) float32 { return mid(y(v)) }
-	cmpTags := a.compareTags(bars, from, to, yMid, priceText, pct, plot.Y, plot.Y+plot.H)
+	cmpTags := compareTags(cmps, from, to, yMid, priceText, pct, plot.Y, plot.Y+plot.H)
 	tags := a.overlayTags(yMid, priceText, plot.Y, plot.Y+plot.H, fixed, cmpTags...)
 	taken = append(taken, tagSpans(tags)...)
 
@@ -571,7 +572,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		a.drawVPVR(p, plot, bars, from, to, y, px, mid, snap)
 		a.drawBars(p, plot, k, bars, v, from, to, y, basePrice, bw, px, mid, snap)
 		a.drawOverlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true})
-		a.drawCompares(p, bars, xAt, y, from, to)
+		drawCompares(p, cmps, xAt, y, from, to)
 		if showLine {
 			dash(p, plot.X, mid(y(last.C)), plot.X+plot.W, mid(y(last.C)), px, lastCol, "")
 		}

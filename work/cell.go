@@ -87,7 +87,8 @@ type cell struct {
 	legendBox    ui.Rect             // the legend over the candles in the chart, as the last frame had it
 
 	// The comparison symbols overlaid on this chart.
-	compares []*compareSeries
+	compares       []*compareSeries
+	compareAutoPct bool // adding a compare auto-switched linear scale to percent
 
 	// Cached transformed bars (Heikin Ashi / Renko) so displayBars() stays O(1)
 	// across per-bar draw loops and legend readouts within a frame.

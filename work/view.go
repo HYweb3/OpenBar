@@ -408,6 +408,9 @@ func (a *application) cellBox(c *ui.Context, t *ui.Theme, k palette, i int, box 
 		a.seekPending()
 		if st := &a.set.Chart; st.Scale != a.scaleMode { // the prices refit on another scale
 			a.scaleMode, a.scale = st.Scale, prices{}
+			if !a.editing && st.Scale != "percent" {
+				a.compareAutoPct = false
+			}
 		}
 		if h := a.home(); h != a.homeShown { // more or less room on the right: resting there, follow it
 			if a.view.offset == a.homeShown {
@@ -608,6 +611,7 @@ func (a *application) scaleButtons(c *ui.Context, k palette, near bool) {
 	}
 	if log.Clicked() {
 		st.Scale = map[bool]string{true: "", false: "log"}[st.Scale == "log"]
+		a.clearCompareAutoPct()
 		a.save()
 	}
 }
@@ -661,6 +665,7 @@ func (a *application) chartMenu(m *ui.Menu, price float64) {
 	for _, o := range scaleModes {
 		if m.Item(lang.F("%s坐标", lang.T(o.label))).ID("scale-" + o.key).Checked(st.Scale == o.key).Chosen() {
 			st.Scale = o.key
+			a.clearCompareAutoPct()
 			a.save()
 		}
 	}
