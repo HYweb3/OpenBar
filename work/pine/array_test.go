@@ -74,3 +74,21 @@ func TestArrayIndexOutOfRange(t *testing.T) {
 		t.Fatalf("error %v", m.Err)
 	}
 }
+
+// On a sorted array, binary_search finds a value or gives -1; leftmost and
+// rightmost give the elements either side of where a missing one would be.
+func TestBinarySearch(t *testing.T) {
+	_, m := run(t, `//@version=5
+indicator("x")
+a = array.from(1, 3, 3, 5)
+plot(a.binary_search(3))
+plot(a.binary_search(4))
+plot(a.binary_search_leftmost(4))
+plot(a.binary_search_rightmost(4))
+plot(a.binary_search_leftmost(3))
+plot(a.binary_search_rightmost(3))
+`, closes(1))
+	for j, w := range []float64{1, -1, 2, 3, 1, 2} {
+		checkPlot(t, m, j, w)
+	}
+}

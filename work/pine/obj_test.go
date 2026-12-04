@@ -257,3 +257,66 @@ plot(p.price)
 	checkPlot(t, m, 0, 0, 1)
 	checkPlot(t, m, 1, 2, 3)
 }
+
+// Drawings made with na, as LuxAlgo's order blocks are, are there to be
+// placed later: they show once placed, and not before.
+func TestDrawingsPlacedLater(t *testing.T) {
+	_, m := run(t, `//@version=5
+indicator("x", overlay = true)
+var b = box.new(na, na, na, na, xloc = xloc.bar_time, extend = extend.right)
+var l = label.new(na, na, "later")
+var never = line.new(na, na, na, na)
+if barstate.islast
+    b.set_top_left_point(chart.point.new(time[2], na, high))
+    b.set_bottom_right_point(chart.point.new(time, na, low))
+    l.set_xy(bar_index, close)
+`, closes(1, 2, 3, 4, 5))
+	if got := m.Boxes(); len(got) != 1 || got[0].Left != 2 || got[0].Right != 4 || got[0].Extend != ExtendRight {
+		t.Errorf("boxes %+v", got)
+	}
+	if got := m.Labels(); len(got) != 1 || got[0].X != 4 || got[0].Text != "later" {
+		t.Errorf("labels %+v", got)
+	}
+	if got := m.Lines(); len(got) != 0 {
+		t.Errorf("lines %+v", got)
+	}
+}
+
+// Sizes and styles are text, as in TradingView: a script keeps them in
+// constants of its own, an input's options and string fields, and the
+// drawings read them back. input() takes its kind from its default, a
+// color or a bool as written or kept in a constant.
+func TestStylesAreText(t *testing.T) {
+	s, m := run(t, `//@version=5
+indicator("x", overlay = true)
+TINY = size.tiny
+SMALL = size.small
+DASHED = line.style_dashed
+sz = input.string(SMALL, "Size", options = [TINY, SMALL])
+GREEN = #089981
+up = input(GREEN, "Up")
+show = input(true, "Show")
+type mark
+    string style = line.style_dotted
+isDashed(string style) => style == DASHED ? 1 : 0
+if barstate.islast
+    label.new(bar_index, close, "x", size = sz)
+    line.new(bar_index - 1, close, bar_index, close, style = mark.new().style)
+plot(isDashed(DASHED))
+plot(isDashed(line.style_solid))
+`, closes(1, 2, 3))
+	if in := s.Inputs[0]; len(in.Options) != 2 || in.Options[0] != "tiny" || in.Options[1] != "small" || in.Def != 1 {
+		t.Errorf("input %+v", in)
+	}
+	if k := []string{s.Inputs[1].Kind, s.Inputs[2].Kind}; k[0] != "color" || k[1] != "bool" {
+		t.Errorf("input() of a color and a bool: %v", k)
+	}
+	if got := m.Labels(); len(got) != 1 || got[0].Size != 2 {
+		t.Errorf("labels %+v", got)
+	}
+	if got := m.Lines(); len(got) != 1 || got[0].Style != LineDotted {
+		t.Errorf("lines %+v", got)
+	}
+	checkPlot(t, m, 0, 1, 1, 1)
+	checkPlot(t, m, 1, 0, 0, 0)
+}

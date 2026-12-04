@@ -40,11 +40,13 @@ const readme = `<!-- ` + readmeVersion + ` -->
 - label.all、line.all、box.all，和 array<line> 这类放对象的数组（for l in lines、l.delete() 都行）。
 - 自定义类型：type pivot 下面每行一个字段（float price、int bar = bar_index、line ln、array<float> xs，也可以是别的自定义类型），pivot.new(…) 按顺序或字段名给值，没给的用默认值（每次 new 时现算），bool 默认 false；p.price 读，p.price := x、+= 改，p.ln.delete()、pivots.get(0).price 这样连着写也行；pivot.copy(p) 或 p.copy() 复制。var 拿着的对象一直留着，它字段里、数组里的对象和数组也留着。
 - 方法：method touch(pivot this, float x) => …，用 p.touch(x) 调用；第一个参数可以是自定义类型、array<…>、line 这些，同名方法按第一个参数的类型选。
+- request.security(syminfo.tickerid, "D", 表达式)：本品种更大周期的数据，如 1 小时图上取日线、周线、月线。表达式可以是 [a, b] 这样几个数，里面能用 ta.*、输入和常量；lookahead、gaps 都认。
+- size.*、line.style_*、shape.*、extend.* 这些常量和 TradingView 一样是文字，能放进 input.string 的选项、string 字段和自己的常量（TINY = size.tiny）。
 
 ## 不支持什么
 
-- request.security 这类拿别的品种、别的周期的数据：会报错。
-- strategy（策略回测）、library、import、enum、matrix / map、文字的数组（array<string>，所以 str.split 也不行）：会报错。
+- request.security 拿别的品种的数据：会报错；比图表更小的周期按图表本身的 K 线算。
+- library、import、enum、matrix / map、文字的数组（array<string>，所以 str.split 也不行）：会报错。
 - table、polyline：不报错，但会跳过不画（warnings 里会写）。
 - plotcandle、plotbar、barcolor、alertcondition：跳过。
 

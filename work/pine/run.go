@@ -39,6 +39,7 @@ type Script struct {
 	points   bool  // points
 	udts     bool  // objects of its own types
 	objSlots []int // the var buffers that hold points or objects of its own types
+	nsec     int   // its request.security calls
 }
 
 // Input is a setting the script asks for. Its value is a number: a bool's
@@ -183,11 +184,13 @@ type Machine struct {
 	strat      *strategyState
 	arrs       arrays // by id
 	obj        objects
-	saved      arrays         // arrs as the newest bar began, to run it again from
-	savedOb    objects        // and obj
-	savedStrat *strategyState // and strat
-	savedAt    int            // that bar
-	lastFrom   int            // actual start bar of the last Run, for tests
+	saved      arrays          // arrs as the newest bar began, to run it again from
+	savedOb    objects         // and obj
+	savedStrat *strategyState  // and strat
+	savedAt    int             // that bar
+	lastFrom   int             // actual start bar of the last Run, for tests
+	secs       map[int]*secRun // request.security's longer bars and values, by call
+	parent     *Machine        // the script's, for request.security's expression: what it reads of it
 }
 
 // Source is the script's text.
@@ -259,6 +262,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 	}
 	if from == 0 {
 		m.str = make([]string, s.nstr)
+		m.secs = nil
 	}
 	grow := func(b []float64) []float64 {
 		if cap(b) < n {

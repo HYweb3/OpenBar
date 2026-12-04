@@ -95,6 +95,8 @@ func inputFn(kind string) *bfn {
 			switch {
 			case def.source != "":
 				k = "source"
+			case def.konst && def.lit != "": // input(true), input(#089981), input(GREEN)
+				k = def.lit
 			case def.k == kStr:
 				k = "string"
 			case def.k == kFloat && def.konst && def.kv == math.Trunc(def.kv) && !strings.Contains(def.tok.text, "."):
@@ -212,11 +214,12 @@ func (c *compiler) options(x *callX, o cx) ([]string, error) {
 			}
 			var out []string
 			for _, e := range tu.xs {
-				s, ok := e.(*strLit)
-				if !ok {
+				// A literal, or a global holding one, as PRESENT = 'Present'.
+				v, err := c.expr(e, c.global)
+				if err != nil || v.k != kStr || !v.konst {
 					return nil, errAt(e.at(), "options 里要是固定的文字")
 				}
-				out = append(out, s.t.text)
+				out = append(out, v.ks)
 			}
 			return out, nil
 		}
@@ -473,24 +476,22 @@ func init() {
 		"plot.style_columns": StyleColumns, "plot.style_circles": StyleCircles, "plot.style_cross": StyleCross,
 		"plot.style_area": StyleArea, "plot.style_areabr": StyleAreaBr,
 		"hline.style_solid": LineSolid, "hline.style_dashed": LineDashed, "hline.style_dotted": LineDotted,
-		"shape.triangleup": ShapeTriangleUp, "shape.triangledown": ShapeTriangleDown, "shape.circle": ShapeCircle,
-		"shape.cross": ShapeCross, "shape.xcross": ShapeXCross, "shape.arrowup": ShapeArrowUp, "shape.arrowdown": ShapeArrowDown,
-		"shape.labelup": ShapeLabelUp, "shape.labeldown": ShapeLabelDown, "shape.square": ShapeSquare,
-		"shape.diamond": ShapeDiamond, "shape.flag": ShapeFlag,
-		"location.abovebar": LocAboveBar, "location.belowbar": LocBelowBar, "location.top": LocTop,
-		"location.bottom": LocBottom, "location.absolute": LocAbsolute,
-		"size.auto": 0, "size.tiny": 1, "size.small": 2, "size.normal": 3, "size.large": 4, "size.huge": 5,
 		"display.none": 0, "display.all": displayAll, "display.data_window": 2, "display.pane": displayPane,
 		"display.price_scale": 8, "display.status_line": 16,
 		"dayofweek.sunday": 1, "dayofweek.monday": 2, "dayofweek.tuesday": 3, "dayofweek.wednesday": 4,
 		"dayofweek.thursday": 5, "dayofweek.friday": 6, "dayofweek.saturday": 7,
 		"syminfo.pointvalue": 1,
+		"barmerge.gaps_on":   1, "barmerge.gaps_off": 0, "barmerge.lookahead_on": 1, "barmerge.lookahead_off": 0,
 	}
 	for k, v := range consts {
 		builtinVars[k] = func(*compiler) cx { return konstX(v) }
 	}
 	for name, col := range colors {
-		builtinVars["color."+name] = func(*compiler) cx { return konstX(float64(col)) }
+		builtinVars["color."+name] = func(*compiler) cx {
+			v := konstX(float64(col))
+			v.lit = "color"
+			return v
+		}
 	}
 	for k, v := range map[string]string{"format.inherit": "inherit", "format.price": "price", "format.volume": "volume",
 		"format.percent": "percent", "format.mintick": "mintick",

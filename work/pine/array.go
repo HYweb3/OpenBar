@@ -179,6 +179,33 @@ var arrOps = map[string]arrOp{
 		}
 		return -1
 	}},
+	// On an array sorted ascending: where value is, or -1; binary_search_leftmost
+	// the element left of where it would be, binary_search_rightmost right of it.
+	"binary_search": {params: []string{"val"}, gives: kFloat, run: func(_ *Machine, _ float64, a, v []float64) float64 {
+		if i, ok := slices.BinarySearch(a, v[0]); ok {
+			return float64(i)
+		}
+		return -1
+	}},
+	"binary_search_leftmost": {params: []string{"val"}, gives: kFloat, run: func(_ *Machine, _ float64, a, v []float64) float64 {
+		i, ok := slices.BinarySearch(a, v[0])
+		if ok {
+			return float64(i)
+		}
+		return float64(i - 1)
+	}},
+	"binary_search_rightmost": {params: []string{"val"}, gives: kFloat, run: func(_ *Machine, _ float64, a, v []float64) float64 {
+		j, _ := slices.BinarySearchFunc(a, v[0], func(x, t float64) int {
+			if x <= t {
+				return -1
+			}
+			return 1
+		}) // the first greater than value
+		if j > 0 && a[j-1] == v[0] {
+			return float64(j - 1)
+		}
+		return float64(j)
+	}},
 	"includes": {params: []string{"value"}, gives: kFloat, run: func(_ *Machine, _ float64, a, v []float64) float64 {
 		return boolF(slices.ContainsFunc(a, func(x float64) bool { return eqNa(x, v[0]) }))
 	}},

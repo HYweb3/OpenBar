@@ -36,6 +36,7 @@ type cx struct {
 	konst  bool // known as it compiles: kv or ks
 	kv     float64
 	ks     string
+	lit    string // "bool" or "color": what a constant was written as, for input()
 	simple bool   // the same on every bar: built of constants and inputs
 	source string // which bar value a series is, for input.source
 	id     int    // a plot's or level's index
@@ -84,6 +85,10 @@ type variable struct {
 	simple bool
 	ref    // what the number it holds refers to
 	tok    token
+	// konst is the constant a global holds that is never assigned again, as
+	// GREEN = #089981: where it is used it is that constant, so that it can
+	// be an input's default or one of its options.
+	konst *cx
 }
 
 type scope struct {
@@ -113,6 +118,11 @@ type compiler struct {
 	lazy    bool // and and or skip their right side when the left decides, as in version 6
 	hint    string
 	version int
+	// assigned are the names the script assigns with := and the like.
+	assigned map[string]bool
+	// outer is the scope around request.security, for its expression's
+	// compiler: see outerName.
+	outer *scope
 }
 
 var versionRE = regexp.MustCompile(`//\s*@version\s*=\s*(\d+)`)
@@ -161,16 +171,21 @@ func Compile(src string) (*Script, error) {
 	if !s.declared {
 		return nil, &Error{Start: 0, End: min(len(src), 1), Msg: lang.T("缺少 indicator(\"名字\") 这一行")}
 	}
+	c.finish()
+	s.run = run
+	return s, nil
+}
+
+// finish notes the var buffers whose arrays and objects live on.
+func (c *compiler) finish() {
 	for _, v := range c.held {
 		switch {
 		case v.arr:
-			s.arrSlots = append(s.arrSlots, v.slot)
+			c.s.arrSlots = append(c.s.arrSlots, v.slot)
 		case v.obj == objPoint || c.types[v.obj] != nil:
-			s.objSlots = append(s.objSlots, v.slot)
+			c.s.objSlots = append(c.s.objSlots, v.slot)
 		}
 	}
-	s.run = run
-	return s, nil
 }
 
 func (c *compiler) newBuf(carry bool) int {
@@ -405,6 +420,11 @@ func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
 			v.ref = r.or(v.ref)
 		}
 	}
+	var konst *cx
+	if st.mode == "" && sc == c.global && v.konst && (v.k == kFloat || v.k == kStr) && !c.reassigned(st.name) {
+		k := v
+		konst = &k
+	}
 	switch v.k {
 	case kTuple:
 		return nil, errAt(st.t, "右边有好几个值，要写成 [a, b] = …")
@@ -415,7 +435,7 @@ func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
 		return func(m *Machine) { v.f(m) }, nil
 	case kStr:
 		slot := c.newStr()
-		sc.vars[st.name] = &variable{k: kStr, slot: slot, simple: v.simple && st.mode == "", tok: st.t}
+		sc.vars[st.name] = &variable{k: kStr, slot: slot, simple: v.simple && st.mode == "", tok: st.t, konst: konst}
 		if st.mode != "" {
 			init := c.newBuf(true)
 			return func(m *Machine) {
@@ -428,7 +448,7 @@ func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
 		return func(m *Machine) { m.str[slot] = v.s(m) }, nil
 	}
 	slot := c.newBuf(st.mode != "")
-	vr := &variable{k: kFloat, slot: slot, simple: v.simple && st.mode == "", ref: v.ref, tok: st.t}
+	vr := &variable{k: kFloat, slot: slot, simple: v.simple && st.mode == "", ref: v.ref, tok: st.t, konst: konst}
 	sc.vars[st.name] = vr
 	if st.mode != "" {
 		c.held = append(c.held, vr)
@@ -600,9 +620,13 @@ func (c *compiler) expr1(x expr, sc *scope) (cx, error) {
 	case *strLit:
 		return strX(x.t.text), nil
 	case *colorLit:
-		return konstX(parseColor(x.t.text)), nil
+		v := konstX(parseColor(x.t.text))
+		v.lit = "color"
+		return v, nil
 	case *boolLit:
-		return konstX(boolF(x.v)), nil
+		v := konstX(boolF(x.v))
+		v.lit = "bool"
+		return v, nil
 	case *naLit:
 		return naX, nil
 	case *nameRef:
@@ -970,6 +994,15 @@ func (c *compiler) index(x *indexX, sc *scope) (cx, error) {
 		return cx{}, errAt(x.t, "历史引用不能是负数")
 	}
 	hist := base.hist
+	if base.konst { // a constant was the same on every bar before
+		kv := base.kv
+		hist = func(m *Machine, k int) float64 {
+			if k > m.i {
+				return math.NaN()
+			}
+			return kv
+		}
+	}
 	if hist == nil { // kept as it is worked out
 		buf := c.newBuf(false)
 		eval := base.f
@@ -1004,6 +1037,11 @@ func bufHist(buf int) func(m *Machine, k int) float64 {
 
 func (c *compiler) name(t token, sc *scope) (cx, error) {
 	if v := sc.find(t.text); v != nil {
+		if v.konst != nil {
+			k := *v.konst
+			k.tok = t
+			return k, nil
+		}
 		switch v.k {
 		case kStr:
 			slot := v.slot
@@ -1013,6 +1051,9 @@ func (c *compiler) name(t token, sc *scope) (cx, error) {
 		}
 		slot := v.slot
 		return cx{k: kFloat, simple: v.simple, ref: v.ref, f: func(m *Machine) float64 { return m.buf[slot][m.i] }, hist: bufHist(slot)}, nil
+	}
+	if v, ok, err := c.outerName(t); ok {
+		return v, err
 	}
 	if b, ok := builtinVars[t.text]; ok {
 		return b(c), nil
@@ -1037,6 +1078,21 @@ func (c *compiler) name(t token, sc *scope) (cx, error) {
 	}
 	return cx{}, errAt(t, "不认识 %s", t.text)
 }
+
+// reassigned is whether the script assigns name again anywhere, with :=
+// or += and the like: read off its text, a match in a comment or of a
+// field of the same name only keeping a global from being a constant.
+func (c *compiler) reassigned(name string) bool {
+	if c.assigned == nil {
+		c.assigned = map[string]bool{}
+		for _, m := range assignRE.FindAllStringSubmatch(c.s.src, -1) {
+			c.assigned[m[1]] = true
+		}
+	}
+	return c.assigned[name]
+}
+
+var assignRE = regexp.MustCompile(`([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|\+=|-=|\*=|/=|%=)`)
 
 func isBuiltinName(n string) bool {
 	_, ok := builtinVars[n]
@@ -1105,6 +1161,9 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 	if f, ok := c.funcs[x.fn]; ok {
 		return c.inline(f, x, sc, nil)
 	}
+	if x.fn == "request.security" || x.fn == "security" && c.version < 5 {
+		return c.security(x, sc)
+	}
 	ns, name, dotted := strings.Cut(x.fn, ".")
 	if dotted && sc.find(ns) != nil { // a.push(x), l.delete()
 		recv, err := c.name(token{kind: tkIdent, text: ns, start: x.t.start, end: x.t.start + len(ns)}, sc)
@@ -1136,7 +1195,7 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 		c.warn(x.t, "OpenBar 还不画 %s，会被跳过", x.fn)
 		return naX, nil
 	case "request":
-		return cx{}, errAt(x.t, "OpenBar 拿不到别的品种或周期的数据（%s）", x.fn)
+		return cx{}, errAt(x.t, "OpenBar 还不支持 %s", x.fn)
 	case "array":
 		return c.arrayCall(name, nil, x, sc)
 	case "matrix", "map":
@@ -1170,6 +1229,11 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 	args, err := c.args(x, b.params, sc)
 	if err != nil {
 		return cx{}, err
+	}
+	for i, p := range b.params { // plotshape(style = shape.circle): the shape's number
+		if enumParams[p] {
+			args[i] = enumNum(args[i])
+		}
 	}
 	if b.global && (c.local > 0 || c.depth > 0) {
 		return cx{}, errAt(x.t, "%s 只能写在最外层，不能放在 if、for 或函数里", x.fn)
@@ -1308,13 +1372,20 @@ func (c *compiler) inline(f *funcS, x *callX, sc *scope, recv *cx) (cx, error) {
 				a.ref = r.or(a.ref)
 			}
 		}
+		// A constant given, as tf in levels('D'), is that constant in the body
+		// but where the body assigns it again.
+		var konst *cx
+		if a.konst && !c.reassigned(params[i]) {
+			k := a
+			konst = &k
+		}
 		switch a.k {
 		case kStr:
 			binds[i] = bind{a, c.newStr()}
-			inner.vars[params[i]] = &variable{k: kStr, slot: binds[i].slot, simple: a.simple}
+			inner.vars[params[i]] = &variable{k: kStr, slot: binds[i].slot, simple: a.simple, konst: konst}
 		case kFloat:
 			binds[i] = bind{a, c.newBuf(false)}
-			inner.vars[params[i]] = &variable{k: kFloat, slot: binds[i].slot, simple: a.simple, ref: a.ref}
+			inner.vars[params[i]] = &variable{k: kFloat, slot: binds[i].slot, simple: a.simple, ref: a.ref, konst: konst}
 		default:
 			return cx{}, errAt(a.tok, "这个参数要是数值或文字")
 		}

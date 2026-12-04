@@ -39,11 +39,13 @@ When the user asks you to write an indicator for OpenBar:
 - label.all, line.all, box.all, and arrays of them like array<line> (for l in lines and l.delete() work).
 - Types of your own: type pivot with a field a line below it (float price, int bar = bar_index, line ln, array<float> xs, or another type of yours); pivot.new(…) takes values in order or by field name, the rest their defaults (worked out at each new), false for a bool; read p.price, change it with p.price := x or +=, chain as p.ln.delete() or pivots.get(0).price; copy with pivot.copy(p) or p.copy(). An object a var holds stays, and so do the objects and arrays in its fields and arrays.
 - Methods: method touch(pivot this, float x) => …, called as p.touch(x); the first parameter can be a type of yours, an array<…>, a line and so on, and methods of one name are told apart by its type.
+- request.security(syminfo.tickerid, "D", expression): the chart's market at a longer interval, as daily, weekly or monthly values on an hourly chart. The expression can be numbers as [a, b], with ta.*, inputs and constants in it; lookahead and gaps are honored.
+- size.*, line.style_*, shape.*, extend.* and the like are text, as in TradingView: they go in input.string's options, string fields and constants of your own (TINY = size.tiny).
 
 ## What does not
 
-- request.security and the like, which take other markets' or intervals' data: an error.
-- strategy (backtesting), library, import, enum, matrix / map, arrays of text (array<string>, so str.split too): an error.
+- request.security on other markets: an error; at an interval shorter than the chart's, it works on the chart's own bars.
+- library, import, enum, matrix / map, arrays of text (array<string>, so str.split too): an error.
 - table, polyline: no error, but skipped, not drawn (warnings say so).
 - plotcandle, plotbar, barcolor, alertcondition: skipped.
 

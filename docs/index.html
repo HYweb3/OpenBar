@@ -418,7 +418,7 @@
               <tr>
                 <th scope="row">Pine Script &amp; backtesting</th>
                 <td>Pine v5/v6 indicators and <code>strategy()</code> backtesting (<kbd>Alt+B</kbd>) with local folder hot-reload</td>
-                <td>Full Pine Script runtime, <code>request.security</code>, and community library</td>
+                <td>Full Pine Script runtime, cross-symbol <code>request.security</code>, and community library</td>
               </tr>
               <tr>
                 <th scope="row">Bar Replay, Paper Trading &amp; Alerts</th>
@@ -478,7 +478,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
             <ul>
               <li><strong>Analysis only</strong>: OpenBar is not a live trading execution terminal and does not connect to brokers or provide investment advice (Bar Replay paper trading and Pine <code>strategy()</code> backtests are local offline simulations).</li>
               <li><strong>Public feed delays</strong>: CME futures are delayed 10 minutes, Korean KOSPI and Tokyo stocks 20 minutes, Cboe VIX 15 minutes, and the Nikkei 225 30 minutes. China futures need a free Shinnytech account. China/HK intraday history depth is bounded by public provider windows.</li>
-              <li><strong>Pine Script scope</strong>: Does not yet support <code>request.security</code>, <code>map</code>/<code>matrix</code>, string arrays, <code>enum</code>, or <code>table</code>/<code>polyline</code>.</li>
+              <li><strong>Pine Script scope</strong>: Does not yet support cross-symbol or lower-timeframe <code>request.security</code>, <code>map</code>/<code>matrix</code>, string arrays, <code>enum</code>, or <code>table</code>/<code>polyline</code>.</li>
               <li><strong>Platform coverage</strong>: macOS builds target Apple Silicon (arm64) only; Intel Macs are not packaged.</li>
             </ul>
           </div>

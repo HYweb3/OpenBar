@@ -48,5 +48,5 @@
 ## Explicit Boundaries
 - Visualization and technical analysis only; no live broker integration, real-money order execution, or investment advice (Bar Replay paper trading and Pine strategy() backtests run strictly as local offline simulations)
 - No cloud sync or user accounts; all state is stored locally in settings.json
-- Pine Script does not yet support request.security, map/matrix, string arrays, enum, or table/polyline
+- Pine Script supports request.security on the chart's own symbol at longer intervals; it does not yet support cross-symbol or lower-timeframe request.security, map/matrix, string arrays, enum, or table/polyline
 - macOS prebuilt packages target Apple Silicon (arm64) only

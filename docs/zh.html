@@ -108,7 +108,7 @@
             "name": "OpenBar 兼容 TradingView 的 Pine Script 指标和策略吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "支持大部分 Pine Script v5 与 v6 指标与 strategy() 策略脚本，包括 indicator/study、strategy() 及 strategy.entry/close/exit/cancel 与 strategy.* 绩效变量、input.*、数组 array.*、plot/hline/fill/bgcolor、plotshape、label、line、box、linefill、chart.point 以及自定义类型与方法（type/method）。可直接从剪贴板导入或把 .pine 文件放进本机指标文件夹热加载，按 Alt+B 在策略回测器查看权益、回撤与成交明细；暂不支持 request.security 跨品种/跨周期调用、map/matrix、字符串数组以及 table/polyline。"
+              "text": "支持大部分 Pine Script v5 与 v6 指标与 strategy() 策略脚本，包括 indicator/study、strategy() 及 strategy.entry/close/exit/cancel 与 strategy.* 绩效变量、input.*、数组 array.*、plot/hline/fill/bgcolor、plotshape、label、line、box、linefill、chart.point 以及自定义类型与方法（type/method）。可直接从剪贴板导入或把 .pine 文件放进本机指标文件夹热加载，按 Alt+B 在策略回测器查看权益、回撤与成交明细；暂不支持跨品种或比图表更小周期的 request.security、map/matrix、字符串数组以及 table/polyline。"
             }
           },
           {
@@ -418,7 +418,7 @@
               <tr>
                 <th scope="row">Pine Script 与策略回测</th>
                 <td>支持 Pine v5/v6 指标与 <code>strategy()</code> 回测（<kbd>Alt+B</kbd>），本机文件夹热加载</td>
-                <td>完整官方 Pine Script 生态、<code>request.security</code> 与云端脚本社区</td>
+                <td>完整官方 Pine Script 生态、跨品种 <code>request.security</code> 与云端脚本社区</td>
               </tr>
               <tr>
                 <th scope="row">K 线回放、模拟下单与警报</th>
@@ -478,7 +478,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
             <ul>
               <li><strong>非实盘交易终端</strong>：仅用于看盘与技术分析，不能实盘下单，不构成投资建议（K 线回放模拟下单与 Pine <code>strategy()</code> 回测均为本地离线模拟）。</li>
               <li><strong>行情延迟说明</strong>：CME 期货晚 10 分钟、韩股与日股晚 20 分钟、VIX 晚 15 分钟、日经 225 晚 30 分钟；国内期货需要免费快期账号；A 股/港股分钟线历史长度受公开源上限约束（东财约 1.5 个月，腾讯兜底时约 320–800 根）。</li>
-              <li><strong>Pine Script 范围</strong>：暂不支持 <code>request.security</code> 跨品种/跨周期调用、<code>map</code>/<code>matrix</code>、字符串数组、<code>enum</code> 以及 <code>table</code>/<code>polyline</code>。</li>
+              <li><strong>Pine Script 范围</strong>：暂不支持跨品种或比图表更小周期的 <code>request.security</code>、<code>map</code>/<code>matrix</code>、字符串数组、<code>enum</code> 以及 <code>table</code>/<code>polyline</code>。</li>
               <li><strong>平台支持</strong>：macOS 当前仅发布 Apple 芯片（arm64）版本，暂不提供 Intel x64 构建；中国大陆访问币安永续、Bybit、MEXC 与 Yahoo 需开启系统代理。</li>
             </ul>
           </div>
@@ -513,7 +513,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
           <details>
             <summary>OpenBar 兼容 TradingView 的 Pine Script 指标和策略吗？</summary>
             <div class="faq-body">
-              <p>支持大部分 Pine Script v5 与 v6 指标与 <code>strategy()</code> 策略脚本，包括 <code>indicator</code>/<code>study</code>、<code>strategy()</code> 及 <code>strategy.entry</code>/<code>close</code>/<code>exit</code>/<code>cancel</code> 与 <code>strategy.*</code> 绩效变量、<code>input.*</code>、数组 <code>array.*</code>、<code>plot</code>/<code>hline</code>/<code>fill</code>/<code>bgcolor</code>、<code>plotshape</code>、<code>label</code>、<code>line</code>、<code>box</code>、<code>linefill</code>、<code>chart.point</code> 以及自定义类型与方法（<code>type</code>/<code>method</code>）。可直接从剪贴板导入或把 <code>.pine</code> 文件放进本机指标文件夹热加载，按 <kbd>Alt+B</kbd> 在策略回测器查看权益、回撤与成交明细；暂不支持 <code>request.security</code> 跨品种/跨周期调用、<code>map</code>/<code>matrix</code>、字符串数组以及 <code>table</code>/<code>polyline</code>。</p>
+              <p>支持大部分 Pine Script v5 与 v6 指标与 <code>strategy()</code> 策略脚本，包括 <code>indicator</code>/<code>study</code>、<code>strategy()</code> 及 <code>strategy.entry</code>/<code>close</code>/<code>exit</code>/<code>cancel</code> 与 <code>strategy.*</code> 绩效变量、<code>input.*</code>、数组 <code>array.*</code>、<code>plot</code>/<code>hline</code>/<code>fill</code>/<code>bgcolor</code>、<code>plotshape</code>、<code>label</code>、<code>line</code>、<code>box</code>、<code>linefill</code>、<code>chart.point</code> 以及自定义类型与方法（<code>type</code>/<code>method</code>）。可直接从剪贴板导入或把 <code>.pine</code> 文件放进本机指标文件夹热加载，按 <kbd>Alt+B</kbd> 在策略回测器查看权益、回撤与成交明细；暂不支持跨品种或比图表更小周期的 <code>request.security</code>、<code>map</code>/<code>matrix</code>、字符串数组以及 <code>table</code>/<code>polyline</code>。</p>
             </div>
           </details>
           <details>

@@ -863,6 +863,16 @@ func init() {
 				return boolF(m.periodOf(tf, m.bars[m.i].T) != m.periodOf(tf, m.bars[m.i-1].T))
 			}), nil
 		}},
+		"timeframe.in_seconds": {params: []string{"timeframe"}, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			if !given(a[0]) {
+				return numX(func(m *Machine) float64 { return float64(m.env.IntervalMs / 1000) }), nil
+			}
+			if a[0].k != kStr {
+				return cx{}, errAt(a[0].tok, "timeframe.in_seconds 的周期要是文字，如 \"D\"")
+			}
+			tf := a[0].s
+			return numX(func(m *Machine) float64 { return float64(tfMillis(tf(m), m.env) / 1000) }), nil
+		}},
 		"time": {params: []string{"timeframe", "session", "timezone"}, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
 			if given(a[1]) {
 				return cx{}, errAt(a[1].tok, "OpenBar 不支持 time() 的交易时段参数")

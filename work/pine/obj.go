@@ -232,10 +232,22 @@ func has[T any](k kept[T], id int) bool {
 	return ok
 }
 
-// Labels, Lines and Boxes are those the script left, the oldest first.
-func (m *Machine) Labels() []Label  { return m.obj.labels.list() }
-func (m *Machine) Lines() []Segment { return m.obj.lines.list() }
-func (m *Machine) Boxes() []Box     { return m.obj.boxes.list() }
+// Labels, Lines and Boxes are those the script left that have a place on
+// the chart, the oldest first: one made with na, as box.new(na, na, na, na)
+// to be placed later, shows once it is.
+func (m *Machine) Labels() []Label {
+	return slices.DeleteFunc(m.obj.labels.list(), func(l Label) bool {
+		return l.X == noBar || l.YLoc == LocAbsolute && math.IsNaN(l.Y)
+	})
+}
+func (m *Machine) Lines() []Segment {
+	return slices.DeleteFunc(m.obj.lines.list(), func(l Segment) bool { return !l.HasEndpoints() })
+}
+func (m *Machine) Boxes() []Box {
+	return slices.DeleteFunc(m.obj.boxes.list(), func(b Box) bool {
+		return b.Left == noBar || b.Right == noBar || math.IsNaN(b.Top) || math.IsNaN(b.Bottom)
+	})
+}
 
 func (o *objects) liveFill(id int) (lineFillRef, bool) {
 	f, ok := o.fills.byID[id]
@@ -478,6 +490,17 @@ func (o objArgs) get(p string) cx {
 
 func (o objArgs) num(p string, def float64) func(m *Machine) float64 {
 	v := o.get(p)
+	if enumParams[p] {
+		if v = enumNum(v); given(v) && !v.konst {
+			f := v.f
+			return func(m *Machine) float64 { // na, or text of none: the default
+				if n := f(m); !math.IsNaN(n) {
+					return n
+				}
+				return def
+			}
+		}
+	}
 	if !given(v) || v.f == nil {
 		return func(*Machine) float64 { return def }
 	}
@@ -500,7 +523,7 @@ var anyParams = map[string]bool{"text_font_family": true, "text_formatting": tru
 func (o objArgs) fits() bool {
 	for i, p := range o.params {
 		v := o.a[i]
-		if !given(v) || anyParams[p] || isNaX(v) {
+		if !given(v) || anyParams[p] || isNaX(v) || enumParams[p] && v.k == kStr {
 			continue
 		}
 		if textParams[p] != (v.k == kStr) || v.k != kStr && v.k != kFloat {
@@ -744,9 +767,6 @@ func init() {
 				xloc := xl(m)
 				bar, y := pt(m, xloc)
 				yloc := int(yl(m))
-				if bar == noBar || yloc == LocAbsolute && math.IsNaN(y) {
-					return nan
-				}
 				id := m.newID()
 				m.obj.labels.add(id, Label{X: bar, Y: y, YLoc: yloc, Text: text(m), Style: int(st(m)), Color: col(m),
 					TextColor: tcol(m), Size: int(sz(m)), time: xloc == xlocTime}, m.s.MaxLabels)
@@ -791,9 +811,6 @@ func init() {
 				xloc := xl(m)
 				x1, y1 := p1(m, xloc)
 				x2, y2 := p2(m, xloc)
-				if x1 == noBar || x2 == noBar || math.IsNaN(y1) || math.IsNaN(y2) {
-					return nan
-				}
 				id := m.newID()
 				m.obj.lines.add(id, Segment{X1: x1, Y1: y1, X2: x2, Y2: y2, Extend: int(ext(m)), Color: col(m), Style: int(st(m)),
 					Width: w(m), time: xloc == xlocTime}, m.s.MaxLines)
@@ -903,9 +920,6 @@ func init() {
 				xloc := xl(m)
 				l, t := lt(m, xloc)
 				r, b := rb(m, xloc)
-				if l == noBar || r == noBar || math.IsNaN(t) || math.IsNaN(b) {
-					return nan
-				}
 				id := m.newID()
 				m.obj.boxes.add(id, Box{Left: l, Top: t, Right: r, Bottom: b, Border: border(m), BorderWidth: bw(m), BorderStyle: int(bs(m)),
 					Extend: int(ext(m)), Bg: bg(m), Text: text(m), TextColor: tc(m), TextSize: int(ts(m)),
@@ -956,8 +970,8 @@ func init() {
 		m.obj.boxes.set(id, func(b *Box) { b.Right, b.Bottom = bar, price })
 	})
 
-	for k, v := range objConsts {
-		builtinVars[k] = func(*compiler) cx { return konstX(v) }
+	for name, e := range enums {
+		builtinVars[name] = func(*compiler) cx { return strX(e.text) }
 	}
 	// label.all and the others: an array of the ids, the oldest first.
 	for kind, k := range map[string]func(m *Machine) []int{
@@ -1027,21 +1041,81 @@ var pointFields = map[string]func(point) float64{
 	"price": func(p point) float64 { return p.price },
 }
 
-var objConsts = map[string]float64{
-	"label.style_none": LabelNone, "label.style_label_center": LabelCenter,
-	"label.style_label_left": LabelLeft, "label.style_label_right": LabelRight,
-	"label.style_label_up": ShapeLabelUp, "label.style_label_down": ShapeLabelDown,
-	"label.style_label_upper_left": ShapeLabelUp, "label.style_label_upper_right": ShapeLabelUp,
-	"label.style_label_lower_left": ShapeLabelDown, "label.style_label_lower_right": ShapeLabelDown,
-	"label.style_xcross": ShapeXCross, "label.style_cross": ShapeCross, "label.style_circle": ShapeCircle,
-	"label.style_triangleup": ShapeTriangleUp, "label.style_triangledown": ShapeTriangleDown,
-	"label.style_arrowup": ShapeArrowUp, "label.style_arrowdown": ShapeArrowDown,
-	"label.style_square": ShapeSquare, "label.style_diamond": ShapeDiamond, "label.style_flag": ShapeFlag,
-	"line.style_solid": LineSolid, "line.style_dashed": LineDashed, "line.style_dotted": LineDotted,
-	"line.style_arrow_left": LineArrowLeft, "line.style_arrow_right": LineArrowRight, "line.style_arrow_both": LineArrowBoth,
-	"extend.none": ExtendNone, "extend.left": ExtendLeft, "extend.right": ExtendRight, "extend.both": ExtendBoth,
-	"text.align_left": AlignLeft, "text.align_center": AlignCenter, "text.align_right": AlignRight,
-	"text.align_top": AlignTop, "text.align_bottom": AlignBottom,
-	"yloc.price": LocAbsolute, "yloc.abovebar": LocAboveBar, "yloc.belowbar": LocBelowBar,
-	"xloc.bar_index": xlocIndex, "xloc.bar_time": xlocTime,
+// enums are the constants that TradingView has as text, as size.small and
+// line.style_dashed: by name, that text, TradingView's own, and the number
+// OpenBar draws by. Text, a script can keep one in a string, a field or an
+// input's options; the parameters of enumParams read it back as its number.
+var enums = map[string]enum{
+	"size.auto": {"auto", 0}, "size.tiny": {"tiny", 1}, "size.small": {"small", 2}, "size.normal": {"normal", 3},
+	"size.large": {"large", 4}, "size.huge": {"huge", 5},
+	"shape.triangleup": {"shape_triangle_up", ShapeTriangleUp}, "shape.triangledown": {"shape_triangle_down", ShapeTriangleDown},
+	"shape.circle": {"shape_circle", ShapeCircle}, "shape.cross": {"shape_cross", ShapeCross}, "shape.xcross": {"shape_xcross", ShapeXCross},
+	"shape.arrowup": {"shape_arrow_up", ShapeArrowUp}, "shape.arrowdown": {"shape_arrow_down", ShapeArrowDown},
+	"shape.labelup": {"shape_label_up", ShapeLabelUp}, "shape.labeldown": {"shape_label_down", ShapeLabelDown},
+	"shape.square": {"shape_square", ShapeSquare}, "shape.diamond": {"shape_diamond", ShapeDiamond}, "shape.flag": {"shape_flag", ShapeFlag},
+	"location.abovebar": {"AboveBar", LocAboveBar}, "location.belowbar": {"BelowBar", LocBelowBar}, "location.top": {"Top", LocTop},
+	"location.bottom": {"Bottom", LocBottom}, "location.absolute": {"Absolute", LocAbsolute},
+	"label.style_none": {"none", LabelNone}, "label.style_label_center": {"label_center", LabelCenter},
+	"label.style_label_left": {"label_left", LabelLeft}, "label.style_label_right": {"label_right", LabelRight},
+	"label.style_label_up": {"label_up", ShapeLabelUp}, "label.style_label_down": {"label_down", ShapeLabelDown},
+	"label.style_label_upper_left": {"label_upper_left", ShapeLabelUp}, "label.style_label_upper_right": {"label_upper_right", ShapeLabelUp},
+	"label.style_label_lower_left": {"label_lower_left", ShapeLabelDown}, "label.style_label_lower_right": {"label_lower_right", ShapeLabelDown},
+	"label.style_xcross": {"xcross", ShapeXCross}, "label.style_cross": {"cross", ShapeCross}, "label.style_circle": {"circle", ShapeCircle},
+	"label.style_triangleup": {"triangleup", ShapeTriangleUp}, "label.style_triangledown": {"triangledown", ShapeTriangleDown},
+	"label.style_arrowup": {"arrowup", ShapeArrowUp}, "label.style_arrowdown": {"arrowdown", ShapeArrowDown},
+	"label.style_square": {"square", ShapeSquare}, "label.style_diamond": {"diamond", ShapeDiamond}, "label.style_flag": {"flag", ShapeFlag},
+	"line.style_solid": {"solid", LineSolid}, "line.style_dashed": {"dashed", LineDashed}, "line.style_dotted": {"dotted", LineDotted},
+	"line.style_arrow_left": {"arrow_left", LineArrowLeft}, "line.style_arrow_right": {"arrow_right", LineArrowRight},
+	"line.style_arrow_both": {"arrow_both", LineArrowBoth},
+	"extend.none":           {"n", ExtendNone}, "extend.left": {"l", ExtendLeft}, "extend.right": {"r", ExtendRight}, "extend.both": {"b", ExtendBoth},
+	"text.align_left": {"left", AlignLeft}, "text.align_center": {"center", AlignCenter}, "text.align_right": {"right", AlignRight},
+	"text.align_top": {"top", AlignTop}, "text.align_bottom": {"bottom", AlignBottom},
+	"yloc.price": {"pr", LocAbsolute}, "yloc.abovebar": {"ab", LocAboveBar}, "yloc.belowbar": {"bl", LocBelowBar},
+	"xloc.bar_index": {"bi", xlocIndex}, "xloc.bar_time": {"bt", xlocTime},
+}
+
+type enum struct {
+	text string
+	code float64
+}
+
+// enumCodes are the numbers of enums by their text.
+var enumCodes = func() map[string]float64 {
+	m := map[string]float64{}
+	for _, e := range enums {
+		m[e.text] = e.code
+	}
+	return m
+}()
+
+// enumParams are the parameters that take one of enumCodes.
+var enumParams = map[string]bool{"style": true, "size": true, "shape": true, "location": true, "extend": true,
+	"xloc": true, "yloc": true, "textalign": true, "text_size": true, "text_halign": true, "text_valign": true,
+	"border_style": true}
+
+// enumNum is v, text from enumCodes, as its number; other values as they are.
+// Other text is as if not given, its parameter's default, or na when it
+// is only known on a bar.
+func enumNum(v cx) cx {
+	if v.k != kStr {
+		return v
+	}
+	if v.konst {
+		n, ok := enumCodes[v.ks]
+		if !ok {
+			return cx{k: kMissing, tok: v.tok}
+		}
+		k := konstX(n)
+		k.tok = v.tok
+		return k
+	}
+	s := v.s
+	out := numX(func(m *Machine) float64 {
+		if n, ok := enumCodes[s(m)]; ok {
+			return n
+		}
+		return nan
+	})
+	out.tok, out.simple = v.tok, v.simple
+	return out
 }

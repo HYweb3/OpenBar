@@ -851,7 +851,6 @@ var en = map[string]string{
 	"OpenBar 还不支持 %s，会被跳过":                   "OpenBar does not support %s yet: it is skipped",
 	"OpenBar 画不了这个 %s（参数的写法还不支持），会被跳过":       "OpenBar cannot draw this %s (its arguments are not supported yet): it is skipped",
 	"chart.point.%s 的参数要是数值":                 "chart.point.%s takes numbers",
-	"OpenBar 拿不到别的品种或周期的数据（%s）":              "OpenBar cannot get other markets' or intervals' data (%s)",
 	"这是策略脚本里的 %s，OpenBar 只跑指标":               "%s belongs to strategies: OpenBar runs indicators only",
 	"这是%s脚本，OpenBar 只跑指标（indicator）":         "This is a %s script: OpenBar runs indicators only",
 	"这是%s脚本，OpenBar 只跑指标和策略":                "This is a %s script: OpenBar runs indicators and strategies only",
@@ -1395,4 +1394,13 @@ var en = map[string]string{
 	"启动失败：%s":                     "Failed to start: %s",
 	"未启用":                         "Disabled",
 	"可用接口":                        "Endpoints",
+
+	// request.security on longer bars.
+	"OpenBar 还不支持 %s":              "OpenBar does not support %s yet",
+	"request.security 要有品种、周期和表达式": "request.security takes a symbol, an interval and an expression",
+	"OpenBar 拿不到别的品种的数据（request.security 只支持 syminfo.tickerid）": "OpenBar cannot get other markets' data (request.security takes syminfo.tickerid only)",
+	"request.security 的周期要是固定的，如 \"D\"、\"240\"":                 "request.security's interval must be fixed, as \"D\" or \"240\"",
+	"request.security 的表达式要是数或 [a, b] 这样的几个数":                   "request.security's expression must be a number, or numbers as [a, b]",
+	"request.security 里的 %s 是按图表的 K 线算的，OpenBar 还不能把它搬到别的周期上算":  "%s in request.security is worked out on the chart's bars: OpenBar cannot work it out on another interval yet",
+	"timeframe.in_seconds 的周期要是文字，如 \"D\"":                      "timeframe.in_seconds takes an interval as text, as \"D\"",
 }
