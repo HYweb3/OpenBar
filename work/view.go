@@ -1034,6 +1034,11 @@ func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title
 // open over the charts, which edits the same query, it waits, empty.
 func (a *application) columnSearch(c *ui.Context, t *ui.Theme, k palette) {
 	if !a.symSearch {
+		if a.searchQuery() == "" {
+			a.searchIdx, a.searchReveal = 0, false
+			a.searchShown = searchFilter{}
+			a.visibleSearchHits = a.visibleSearchHits[:0]
+		}
 		a.searchBox(c, t, k)
 		return
 	}
@@ -1085,9 +1090,29 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 			}
 		})
 	}
-	groups := a.foundFor(q).groups
-	if len(groups) == 0 {
+	f := searchFilter{q, a.searchKind, a.searchExchange}
+	groups := a.searchGroups(f)
+	if !a.symSearch && f.kind != "" && len(groups) == 0 {
+		a.searchKind, f.kind = "", ""
+		groups = a.searchGroups(f)
+	}
+	if f != a.searchShown {
+		a.searchShown, a.searchIdx, a.searchReveal = f, 0, true
+	}
+	n := searchPeek
+	if f.kind != "" || f.exchange != "" {
+		n = searchWhole
+	}
+	shown := a.visibleSearchHits[:0]
+	for _, g := range groups {
+		shown = append(shown, g.hits[:min(n, len(g.hits))]...)
+	}
+	a.visibleSearchHits = shown
+	a.searchIdx = min(a.searchIdx, max(0, len(shown)-1))
+	if len(shown) == 0 {
 		switch {
+		case q == "":
+			note(lang.T("没有可浏览的品种"))
 		case a.allState < 2 || a.perpState < 2 && a.perpState != 0 || a.usAsking == q || a.zhAsking == q:
 			note(lang.F("正在搜索「%s」…", q))
 		default:
@@ -1095,19 +1120,6 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		a.perpNote(c, t)
 		return
-	}
-	whole := slices.IndexFunc(groups, func(g hitGroup) bool { return g.sec.key == a.searchKind })
-	if whole < 0 {
-		a.searchKind = "" // the section has nothing for this query
-	}
-	var shown []market.Ticker
-	for i, g := range groups {
-		switch {
-		case whole < 0:
-			shown = append(shown, g.hits[:min(searchPeek, len(g.hits))]...)
-		case i == whole:
-			shown = append(shown, g.hits[:min(searchWhole, len(g.hits))]...)
-		}
 	}
 	a.priceHits(q, shown)
 	kind := rowFound
@@ -1119,25 +1131,20 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 	var picked, expand, toggled string
 	back := false
 	ui.Scroll(c.Key("results")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		for i, g := range groups {
-			if whole >= 0 && i != whole {
-				continue
-			}
-			n := searchPeek
-			if whole >= 0 {
-				n = searchWhole
-			}
-			if a.hitGroupHeading(c, t, k, g, whole >= 0, len(g.hits) > n || whole >= 0 && len(g.hits) > searchPeek) {
-				if whole >= 0 {
+		for _, g := range groups {
+			whole := !a.symSearch && f.kind != ""
+			if a.hitGroupHeading(c, t, k, g, whole, !a.symSearch && len(g.hits) > n) {
+				if whole {
 					back = true
 				} else {
 					expand = g.sec.key
 				}
 			}
-			for _, h := range g.hits[:min(n, len(g.hits))] {
+			count := min(n, len(g.hits))
+			for _, h := range shown[:count] {
 				qt, hasQ := a.quotes[h.Symbol]
-				if !market.IsListed(h.Symbol) {
-					qt, hasQ = h, true // Binance's list has the day's move
+				if h.Last > 0 {
+					qt, hasQ = h, true
 				}
 				switch open, act := a.quoteRow(c, t, k, h.Symbol, qt, hasQ, kind, amount); {
 				case act:
@@ -1146,15 +1153,16 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 					picked = h.Symbol
 				}
 			}
-			if whole >= 0 && len(g.hits) > n {
+			shown = shown[count:]
+			if n == searchWhole && len(g.hits) > n {
 				note(lang.F("还有 %d 个，打得再具体些", len(g.hits)-n))
 			}
 		}
 		a.perpNote(c, t)
-		if a.usAsking == q {
+		if q != "" && a.usAsking == q {
 			note(lang.T("正在问 Yahoo 美股…"))
 		}
-		if a.zhAsking == q {
+		if q != "" && a.zhAsking == q {
 			note(lang.T("正在问东方财富…"))
 		}
 	})
@@ -1249,7 +1257,14 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 	in, _ := market.InstrumentOf(sym)
 	row := ui.Row(c.Key("row-"+sym)).FillWidth().Height(38).Shrink(0).Padding(0, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
 	hovered := row.Hovered()
+	selected := kind != rowWatched && len(a.visibleSearchHits) > a.searchIdx && a.visibleSearchHits[a.searchIdx].Symbol == sym
 	switch {
+	case selected:
+		row.Background(k.accent.Alpha(0.25)).AccessSelected(true)
+		if a.searchReveal {
+			row.ScrollIntoView()
+			a.searchReveal = false
+		}
 	case sym == a.symbol || kind == rowPicker && a.symSearchCompare && a.hasCompare(sym):
 		row.Background(k.chosen)
 	case hovered:

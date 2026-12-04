@@ -98,7 +98,7 @@ type application struct {
 	others     []market.Ticker // the other exchanges' markets, for the search
 	funding    market.Funding  // the perpetual on the chart's, once in
 	fundingOf  string          // whose funding is in funding
-	searchKind string          // the search's section shown whole, "" for the first few of each
+	searchKind string          // empty shows every category
 	query      string          // what is typed in the search box
 	qb         searchBox       // the box's caret, selection and composition
 	stopWatch  context.CancelFunc
@@ -120,6 +120,12 @@ type application struct {
 	priced     map[string]time.Time // when the results' prices were asked for
 	dayOpens   map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
 
+	searchExchange    string // empty shows every exchange
+	searchIdx         int
+	searchReveal      bool
+	searchShown       searchFilter
+	visibleSearchHits []market.Ticker
+
 	// The drawings: the tool in hand, what is copied and on which market.
 	tool    string
 	hide    bool
@@ -137,6 +143,9 @@ type application struct {
 	// changes once it is built.
 	indList    bool
 	indQuery   string
+	indSeen    string
+	indIdx     int
+	indReveal  bool
 	indFocus   bool
 	indDialog  bool
 	indEditing bool
@@ -683,8 +692,17 @@ func (a *application) findings(query string, limit int) []market.Ticker {
 func (a *application) foundFor(query string) *foundCache {
 	q := strings.TrimSpace(query)
 	f := &a.found
-	if !f.done || f.q != q || f.gen != a.searchGen {
+	var watch []string
+	if q == "" {
+		watch = a.watchedSymbols()
+	}
+	if !f.done || f.q != q || f.gen != a.searchGen || !slices.Equal(f.watch, watch) {
 		pairs := slices.Concat(a.all, a.perps, a.others)
+		if q == "" {
+			hits := browseHits(pairs, watch)
+			*f = foundCache{done: true, gen: a.searchGen, watch: slices.Clone(watch), hits: hits, groups: groupHits(hits)}
+			return f
+		}
 		local := localMarkets
 		if in, ok := market.CnContract(q); ok { // a month of China's futures: au2606
 			local = slices.Concat(local, []market.Instrument{in})
@@ -693,17 +711,6 @@ func (a *application) foundFor(query string) *foundCache {
 		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits)}
 	}
 	return f
-}
-
-// firstFinding is what Enter in the search opens: the best of the section
-// shown whole, or of all.
-func (a *application) firstFinding() string {
-	for _, g := range a.foundFor(a.searchQuery()).groups {
-		if a.searchKind == "" || g.sec.key == a.searchKind {
-			return g.hits[0].Symbol
-		}
-	}
-	return ""
 }
 
 // stocksFor is the US stocks the search looks through: Nasdaq's list, or
@@ -910,6 +917,7 @@ type foundCache struct {
 	done   bool
 	q      string
 	gen    int
+	watch  []string
 	hits   []market.Ticker
 	groups []hitGroup
 }

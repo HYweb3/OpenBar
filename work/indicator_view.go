@@ -326,6 +326,7 @@ func searchKinds(query string) []*indKind {
 // adds one, the dialog staying open to add more.
 func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 	if !a.indList {
+		a.indSeen, a.indIdx, a.indReveal = "", 0, false
 		return
 	}
 	_, wh := c.Size()
@@ -335,19 +336,36 @@ func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("添加指标"))
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
 			dialogHeader(c, t, k, "指标", "关闭指标列表", func() { a.indList = false })
-			hits := searchKinds(a.indQuery)
+			byCategory := make(map[string][]*indKind)
+			for _, kind := range searchKinds(a.indQuery) {
+				byCategory[kind.category] = append(byCategory[kind.category], kind)
+			}
+			var hits []*indKind
+			for _, cat := range categories {
+				hits = append(hits, byCategory[cat]...)
+			}
+			if a.indSeen != a.indQuery {
+				a.indSeen, a.indIdx, a.indReveal = a.indQuery, 0, true
+			}
+			a.indIdx = min(a.indIdx, max(0, len(hits)-1))
 			ui.Row(c).FillWidth().Shrink(0).Padding(0, 24, 10, 24).Children(func() {
 				ui.Row(c).FillWidth().Height(34).Padding(0, 10).Gap(6).AlignItems(ui.Center).Radius(6).Background(k.field).Children(func() {
 					ui.Icon(c, searchIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 					in := ui.TextInput(c.Key("ind-query"), &a.indQuery).Grow(1).MinWidth(0).Background(ui.Transparent).Border(0, ui.Transparent).
-						Padding(0).FontSize(13).Placeholder(lang.T("搜索指标，如 MA、MACD、布林")).Label(lang.T("搜索指标"))
+						Padding(0).FontSize(13).Placeholder(lang.T("搜索指标，如 MA、MACD、布林")).Label(lang.T("搜索指标")).
+						OnTextKey(func(key ui.TextKey) bool {
+							if key.Mods == 0 && stepSearchIndex(&a.indIdx, len(hits), key.Key) {
+								a.indReveal = true
+								return true
+							}
+							return false
+						})
 					if a.indFocus {
 						in.Focus()
 						a.indFocus = false
 					}
 					if in.Submitted() && len(hits) > 0 {
-						first := hits[0]
-						a.afterBuild(func() { a.addIndicator(first) })
+						a.chooseKind(hits[a.indIdx])
 					}
 				})
 			})
@@ -362,12 +380,7 @@ func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 						ui.Text(c, lang.F("没有找到「%s」", strings.TrimSpace(a.indQuery))).FontSize(13).TextColor(t.TextMuted).Padding(12, 8)
 					}
 					for _, cat := range categories {
-						var in []*indKind
-						for _, kind := range hits {
-							if kind.category == cat {
-								in = append(in, kind)
-							}
-						}
+						in := byCategory[cat]
 						switch {
 						case cat == "自定义" && len(in) == 0 && !searching:
 							ui.Text(c, lang.T("还没有自己的指标。可以新建、把 TradingView 上指标的代码复制后从剪贴板导入，或者让 Agent 把 .pine 文件写进指标文件夹（文件夹里的 README 写了怎么写）。")).
@@ -376,7 +389,7 @@ func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 							section(c, t, cat)
 						}
 						for _, kind := range in {
-							a.kindRow(c, t, k, kind)
+							a.kindRow(c, t, k, kind, kind == hits[a.indIdx])
 						}
 					}
 				})
@@ -385,7 +398,7 @@ func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKind) {
+func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKind, selected bool) {
 	count := 0
 	for _, ind := range a.indicators {
 		if ind.Kind == kind.key {
@@ -394,7 +407,13 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 	}
 	row := ui.Row(c.Key("kind-"+kind.key)).FillWidth().Height(44).Shrink(0).Padding(0, 12).Gap(12).AlignItems(ui.Center).
 		Radius(6).Cursor(ui.CursorPointer).Label(lang.F("添加 %s", kind.short))
-	if row.Hovered() {
+	if selected {
+		row.Background(k.accent.Alpha(0.25)).AccessSelected(true)
+		if a.indReveal {
+			row.ScrollIntoView()
+			a.indReveal = false
+		}
+	} else if row.Hovered() {
 		row.Background(k.hover)
 	}
 	row.Children(func() {
@@ -418,12 +437,18 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 		}
 	})
 	if row.Clicked() {
-		if kind.broken != "" {
-			a.afterBuild(func() { a.openEditor(kind.key, "") })
-		} else {
-			a.afterBuild(func() { a.addIndicator(kind) })
-		}
+		a.chooseKind(kind)
 	}
+}
+
+func (a *application) chooseKind(kind *indKind) {
+	a.afterBuild(func() {
+		if kind.broken != "" {
+			a.openEditor(kind.key, "")
+		} else {
+			a.addIndicator(kind)
+		}
+	})
 }
 
 func (a *application) openIndicator(id int64) {

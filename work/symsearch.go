@@ -1,12 +1,152 @@
 package main
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/market"
 )
+
+type searchFilter struct{ query, kind, exchange string }
+
+var searchVenues = []struct {
+	option
+	kinds string
+}{
+	{option{"Binance", "Binance"}, "crypto perp"},
+	{option{"Bybit", "Bybit"}, "crypto perp"},
+	{option{"MEXC", "MEXC"}, "crypto perp"},
+	{option{"CME", "CME"}, "futures"},
+	{option{"SHFE", "上期所"}, "futures"},
+	{option{"DCE", "大商所"}, "futures"},
+	{option{"CZCE", "郑商所"}, "futures"},
+	{option{"CFFEX", "中金所"}, "futures"},
+	{option{"GFEX", "广期所"}, "futures"},
+	{option{"INE", "上期能源"}, "futures"},
+	{option{"FX", "外汇"}, "fx"},
+	{option{"US", "美股"}, "us"},
+	{option{"CBOE", "Cboe"}, "us"},
+	{option{"SSE", "上交所"}, "cn"},
+	{option{"SZSE", "深交所"}, "cn"},
+	{option{"HKEX", "港交所"}, "hk"},
+	{option{"KRX", "韩国交易所"}, "kr"},
+	{option{"TSE", "东京证券交易所"}, "jp"},
+	{option{"TVC", "TVC"}, "jp"},
+}
+
+func symbolExchange(sym string) string {
+	if ex, ok := market.ExchangeOf(sym); ok {
+		return ex.Name
+	}
+	ex, _, _ := strings.Cut(sym, ":")
+	return ex
+}
+
+func browseHits(pairs []market.Ticker, watch []string) []market.Ticker {
+	byID := make(map[string]market.Ticker, len(pairs))
+	for _, pair := range pairs {
+		byID[pair.Symbol] = pair
+	}
+	seen := make(map[string]bool, len(pairs)+len(watch))
+	var hits []market.Ticker
+	add := func(h market.Ticker) {
+		if !seen[h.Symbol] {
+			seen[h.Symbol] = true
+			hits = append(hits, h)
+		}
+	}
+	for _, sym := range watch {
+		h := byID[sym]
+		h.Symbol = sym
+		add(h)
+	}
+	for _, in := range localMarkets {
+		add(market.Ticker{Symbol: in.ID})
+	}
+	for _, in := range market.PopularOnly() {
+		add(market.Ticker{Symbol: in.ID})
+	}
+	usd := dollars(pairs)
+	slices.SortStableFunc(pairs, func(a, b market.Ticker) int { return cmp.Compare(usd(b), usd(a)) })
+	for _, pair := range pairs {
+		add(pair)
+	}
+	return hits
+}
+
+func (a *application) searchGroups(f searchFilter) []hitGroup {
+	groups := a.foundFor(f.query).groups
+	if f.kind == "" && f.exchange == "" {
+		return groups
+	}
+	var filtered []hitGroup
+	for _, g := range groups {
+		if f.kind != "" && g.sec.key != f.kind {
+			continue
+		}
+		if f.exchange != "" {
+			var hits []market.Ticker
+			for _, h := range g.hits {
+				if symbolExchange(h.Symbol) == f.exchange {
+					hits = append(hits, h)
+				}
+			}
+			g.hits = hits
+		}
+		if len(g.hits) > 0 {
+			filtered = append(filtered, g)
+		}
+	}
+	return filtered
+}
+
+func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field ui.Element) {
+	pill := func(key, label string, on bool) bool {
+		b := ui.ButtonBase(c.Key(key)).Height(25).PaddingX(8).Center().Radius(12).Cursor(ui.CursorPointer).Label(lang.T(label)).AccessSelected(on)
+		ink := t.TextMuted
+		switch {
+		case on:
+			b.Background(k.chosen)
+			ink = k.accent
+		case b.Hovered():
+			b.Background(k.hover)
+			ink = t.Text
+		}
+		return b.Children(func() { ui.Text(c, lang.T(label)).FontSize(12).TextColor(ink).SingleLine() }).Clicked()
+	}
+	ui.Row(c.Key("market-filters")).FillWidth().Shrink(0).Wrap().Padding(0, 20, 6, 20).Gap(4).Children(func() {
+		category := func(key, label string) {
+			if pill("category-"+key, label, a.searchKind == key) {
+				if a.searchKind != key {
+					a.searchKind, a.searchExchange = key, ""
+				}
+				field.Focus()
+			}
+		}
+		category("", "全部")
+		for _, sec := range sections {
+			category(sec.key, sec.label)
+		}
+	})
+	ui.Row(c.Key("exchange-filters")).FillWidth().Shrink(0).Wrap().Padding(0, 20, 6, 20).Gap(4).Children(func() {
+		exchange := func(key, label string) {
+			if pill("exchange-"+key, label, a.searchExchange == key) {
+				a.searchExchange = key
+				field.Focus()
+			}
+		}
+		exchange("", "全部交易所")
+		for _, ex := range searchVenues {
+			if a.searchKind == "" || slices.Contains(strings.Fields(ex.kinds), a.searchKind) {
+				exchange(ex.key, ex.label)
+			}
+		}
+	})
+}
 
 // symbolSearch is the search over the charts, as TradingView's: opened by
 // a click on the market's name in the top bar, by ⌘K, or by typing a letter
@@ -42,11 +182,14 @@ func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 			} else {
 				dialogHeader(c, t, k, "搜索品种", "关闭搜索", closeDialog)
 			}
+			var field ui.Element
 			ui.Box(c).FillWidth().Shrink(0).Padding(0, 20, 10, 20).Children(func() {
-				if field := a.searchBox(c, t, k); first {
+				field = a.searchBox(c, t, k)
+				if first {
 					field.Focus()
 				}
 			})
+			a.symbolFilters(c, t, k, field)
 			if compare && len(a.compares) > 0 {
 				ui.Row(c.Key("compare-pills")).FillWidth().Shrink(0).Wrap().Padding(0, 20, 8, 20).Gap(6).AlignItems(ui.Center).Children(func() {
 					for _, cs := range a.compares {
@@ -68,14 +211,6 @@ func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 						})
 					}
 				})
-			}
-			if a.searchQuery() == "" {
-				tip := lang.T("输入代码、拼音或中文：BTC、NQ、QQQ、600795、英伟达。点结果切到图表上，右边的 + 把它加进自选")
-				if compare {
-					tip = lang.T("输入代码、拼音或中文搜索并叠加对比品种，按可视起点归一化对比涨跌幅")
-				}
-				ui.Text(c, tip).FontSize(12).TextColor(t.TextMuted).Padding(8, 24).FillWidth()
-				return
 			}
 			a.results(c, t, k)
 		})

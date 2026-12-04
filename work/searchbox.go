@@ -81,7 +81,10 @@ func (a *application) searchQuery() string {
 
 // clearSearch empties the search, as picking a market or the box's ✕ does.
 func (a *application) clearSearch() {
-	a.query, a.searchKind = "", ""
+	a.query, a.searchKind, a.searchExchange = "", "", ""
+	a.searchIdx, a.searchReveal = 0, false
+	a.searchShown = searchFilter{}
+	a.visibleSearchHits = a.visibleSearchHits[:0]
 	a.qb.sync("")
 	a.qb.compose = ""
 }
@@ -273,6 +276,32 @@ func (a *application) searchCommand(cmd string) bool {
 	return true
 }
 
+func stepSearchIndex(idx *int, count int, key ui.Key) bool {
+	if count == 0 {
+		return false
+	}
+	switch key {
+	case ui.KeyDown:
+		*idx = (*idx + 1) % count
+	case ui.KeyUp:
+		*idx = (*idx + count - 1) % count
+	default:
+		return false
+	}
+	return true
+}
+
+func (a *application) firstFinding() string {
+	q := a.searchQuery()
+	if q == "" && !a.symSearch {
+		return ""
+	}
+	for _, g := range a.searchGroups(searchFilter{q, a.searchKind, a.searchExchange}) {
+		return g.hits[0].Symbol
+	}
+	return ""
+}
+
 // searchKey takes the keys that edit and move: those typing text come as
 // text after them, and while an input method composes, the keys are its own.
 func (a *application) searchKey(ev ui.InputEvent) bool {
@@ -287,8 +316,20 @@ func (a *application) searchKey(ev ui.InputEvent) bool {
 	line := lineMod != 0 && ev.Mods&lineMod != 0
 	cmd := ev.Mods&ui.Cmd != 0
 	switch ev.Key {
+	case ui.KeyDown, ui.KeyUp:
+		f := searchFilter{a.searchQuery(), a.searchKind, a.searchExchange}
+		if ev.Mods == 0 && f == a.searchShown && (f.query != "" || a.symSearch) {
+			a.searchReveal = stepSearchIndex(&a.searchIdx, len(a.visibleSearchHits), ev.Key)
+		}
 	case ui.KeyEnter:
-		switch sym := a.firstFinding(); {
+		f := searchFilter{a.searchQuery(), a.searchKind, a.searchExchange}
+		sym := ""
+		if f == a.searchShown && (f.query != "" || a.symSearch) && a.searchIdx < len(a.visibleSearchHits) {
+			sym = a.visibleSearchHits[a.searchIdx].Symbol
+		} else {
+			sym = a.firstFinding()
+		}
+		switch {
 		case sym != "" && a.symSearch:
 			a.choose(sym)
 		case sym != "":

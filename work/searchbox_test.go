@@ -10,12 +10,132 @@ import (
 	"testing"
 	"time"
 
+	"candle/lang"
 	"candle/market"
 
 	"github.com/egoist/mygo/ui"
 )
 
 const searchLabel = "搜索交易对、期货、美股"
+
+func TestSymbolSearchVenueFilters(t *testing.T) {
+	a := testApp()
+	a.perps = []market.Ticker{{Symbol: "BTCUSDT.P", QuoteVolume: 10}}
+	a.others = []market.Ticker{{Symbol: "BYBIT:BTCUSDT.P", QuoteVolume: 8}, {Symbol: "BYBIT:ETHUSDT.P", QuoteVolume: 5}, {Symbol: "MEXC:BTCUSDT.P", QuoteVolume: 3}}
+	tt := newTester(a, true)
+	click(t, tt, "切换品种")
+	panel := findBounds(t, tt, "搜索品种")
+	visible := func(sym string) bool {
+		base, _ := a.names(sym)
+		label := base + a.after(sym)
+		if ex := exchangeTag(sym); ex != "" {
+			label += "  " + ex
+		}
+		r, _ := tt.Find(label)
+		return containsBounds(panel, r) && r.W > panel.W/2
+	}
+	t.Run("browse futures", func(t *testing.T) {
+		click(t, tt, "期货")
+		click(t, tt, "上期所")
+		if !visible("SHFE:au") || visible("CME:NQ") {
+			t.Fatal("empty query did not show Shanghai futures alone")
+		}
+	})
+	t.Run("browse and search perpetuals", func(t *testing.T) {
+		click(t, tt, "永续合约")
+		click(t, tt, "Bybit")
+		if !visible("BYBIT:BTCUSDT.P") || !visible("BYBIT:ETHUSDT.P") || visible("BTCUSDT.P") || visible("MEXC:BTCUSDT.P") {
+			t.Fatal("empty query did not show Bybit perpetuals alone")
+		}
+		tt.Type("btc")
+		tt.Frame()
+		if !visible("BYBIT:BTCUSDT.P") || visible("BYBIT:ETHUSDT.P") || visible("BTCUSDT.P") || visible("MEXC:BTCUSDT.P") {
+			t.Fatal("query did not keep the Bybit perpetual filter")
+		}
+		press(tt, 0, ui.KeyEnter)
+		if a.symbol != "BYBIT:BTCUSDT.P" || a.symSearch {
+			t.Fatalf("Enter opened %s, search open = %v", a.symbol, a.symSearch)
+		}
+	})
+}
+
+func TestSymbolSearchArrowSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		modal bool
+		key   ui.Key
+	}{
+		{"dialog down", true, ui.KeyDown},
+		{"dialog up", true, ui.KeyUp},
+		{"watchlist down", false, ui.KeyDown},
+		{"watchlist up", false, ui.KeyUp},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := testApp()
+			tt := newTester(a, true)
+			if tc.modal {
+				click(t, tt, "切换品种")
+			} else {
+				click(t, tt, searchLabel)
+			}
+			tt.Type("pepe")
+			tt.Frame()
+			press(tt, 0, tc.key)
+			press(tt, 0, ui.KeyEnter)
+			const want = "PEPEFDUSD"
+			if a.symbol != want {
+				t.Fatalf("arrows and Enter opened %s, want %s", a.symbol, want)
+			}
+			if a.watched(want) == tc.modal {
+				t.Fatalf("%s watched = %v", want, a.watched(want))
+			}
+		})
+	}
+}
+
+func TestSymbolSearchRevealsAndResetsSelection(t *testing.T) {
+	a := testApp()
+	for i := range 24 {
+		a.all = append(a.all, market.Ticker{Symbol: fmt.Sprintf("BROWSE%02dUSDT", i), Last: 1, QuoteVolume: float64(24 - i)})
+	}
+	tt := newTester(a, true)
+	click(t, tt, "切换品种")
+	click(t, tt, "加密货币")
+	tt.Type("browse")
+	tt.Frame()
+	panel := findBounds(t, tt, "搜索品种")
+	const last = "BROWSE23/USDT"
+	if r, _ := tt.Find(last); containsBounds(panel, r) {
+		t.Fatalf("last result is already visible at %v", r)
+	}
+	press(tt, 0, ui.KeyUp)
+	if r := findBounds(t, tt, last); !containsBounds(panel, r) {
+		t.Fatalf("Up did not bring the last result into view: %v", r)
+	}
+	tt.Type("0")
+	tt.Frame()
+	press(tt, 0, ui.KeyEnter)
+	if a.symbol != "BROWSE00USDT" {
+		t.Fatalf("typing a new query and pressing Enter opened %s, want first result BROWSE00USDT", a.symbol)
+	}
+}
+
+func TestSymbolSearchEnglishFilters(t *testing.T) {
+	lang.Set("en")
+	t.Cleanup(func() { lang.Set("") })
+	tt := newTester(testApp(), true)
+	click(t, tt, "Change symbol")
+	for _, label := range []string{"All exchanges", "CME", "SHFE", "SSE", "HKEX"} {
+		if r := findBounds(t, tt, label); r.W <= 0 || r.H <= 0 {
+			t.Errorf("exchange filter %q is clipped", label)
+		}
+	}
+	for _, text := range tt.Texts() {
+		if han(text) {
+			t.Errorf("English symbol search shows Chinese text %q", text)
+		}
+	}
+}
 
 // The search goes by the Chinese names of coins, of what TradFi perpetuals
 // trade and of US stocks, Eastmoney's among them; a stock found by its

@@ -1096,6 +1096,8 @@ var en = map[string]string{
 	"价格要是大于 0 的数字": "The price must be a number above 0",
 	"当前品种":         "This symbol",
 	"全部":           "All",
+	"全部交易所":        "All exchanges",
+	"没有可浏览的品种":     "No symbols to browse",
 	"显示哪些警报":       "Which alerts to show",
 	"%d 个监控中":      "%d watching",
 	"还没有警报。在价格轴上点 ⊕，或在上面填好价格创建一个": "No alerts yet. Click ⊕ by the price axis, or fill in a price above to create one",

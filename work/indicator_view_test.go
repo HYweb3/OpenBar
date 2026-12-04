@@ -85,6 +85,24 @@ func TestAddIndicatorsFromTheList(t *testing.T) {
 	}
 }
 
+func TestIndicatorSearchArrowSelection(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	click(t, tt, "指标")
+	tt.Type("rsi")
+	tt.Frame()
+	press(tt, 0, ui.KeyDown)
+	press(tt, 0, ui.KeyEnter)
+	if len(a.indicators) != 1 || a.indicators[0].Kind != "stochrsi" {
+		t.Fatalf("Down and Enter did not add StochRSI, the second displayed result: %+v", a.indicators)
+	}
+	press(tt, 0, ui.KeyUp)
+	press(tt, 0, ui.KeyEnter)
+	if len(a.indicators) != 2 || a.indicators[1].Kind != "rsi" {
+		t.Fatalf("Up and Enter did not add RSI, the first displayed result: %+v", a.indicators)
+	}
+}
+
 func TestIndicatorSettingsScroll(t *testing.T) {
 	kind := indKind{key: "test-many-inputs", short: "Many Inputs", name: "Many Inputs", plots: []plotDef{line("Last Plot", "#2962ff")}, calc: calcMA}
 	for i := 0; i < 25; i++ {
