@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -128,8 +129,10 @@ func dialTq(ctx context.Context, client *http.Client, user, pass string) (*tqCon
 		return nil, fmt.Errorf("tqsdk: %w", err)
 	}
 	ws.SetReadLimit(-1) // a chart of ten thousand bars comes in one message
-	c := &tqConn{ws: ws, data: map[string]any{}, moved: make(chan struct{}), quotes: map[string]int{}}
+	noFocus := strings.Contains(ns.MdURL, "/nfmd/") || strings.Contains(ns.MdURL, "free-api")
+	c := &tqConn{ws: ws, noFocus: noFocus, data: map[string]any{}, moved: make(chan struct{}), done: make(chan struct{}), quotes: map[string]int{}}
 	go c.read()
+	go c.keepalive()
 	c.send(map[string]any{"aid": "peek_message"})
 	return c, nil
 }
@@ -168,12 +171,14 @@ func tqRequest(ctx context.Context, client *http.Client, method, u, token string
 // made so far, moved closed (and replaced) at each change, and the quotes
 // subscribed to, by how many ask for each.
 type tqConn struct {
-	ws     *websocket.Conn
-	mu     sync.Mutex
-	data   map[string]any
-	moved  chan struct{}
-	err    error // why it closed; nil while open
-	quotes map[string]int
+	ws      *websocket.Conn
+	noFocus bool // free-api's nfmd closes the socket if set_chart sends focus_datetime
+	mu      sync.Mutex
+	data    map[string]any
+	moved   chan struct{}
+	done    chan struct{}
+	err     error // why it closed; nil while open
+	quotes  map[string]int
 }
 
 func (c *tqConn) alive() bool {
@@ -183,13 +188,36 @@ func (c *tqConn) alive() bool {
 }
 
 func (c *tqConn) close(err error) {
+	if err == nil {
+		err = net.ErrClosed
+	}
 	c.mu.Lock()
 	if c.err == nil {
 		c.err = err
 		close(c.moved)
+		close(c.done)
 	}
 	c.mu.Unlock()
 	c.ws.CloseNow()
+}
+
+func (c *tqConn) keepalive() {
+	tick := time.NewTicker(20 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-c.done:
+			return
+		case <-tick.C:
+			ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+			err := c.ws.Ping(ctx)
+			stop()
+			if err != nil {
+				c.close(fmt.Errorf("tqsdk: %w", err))
+				return
+			}
+		}
+	}
 }
 
 func (c *tqConn) send(v any) {
@@ -317,16 +345,16 @@ func num(v any) float64 {
 // false while it does not have them all.
 func tqBars(data map[string]any, chart, sym string, dur int64) ([]Bar, bool) {
 	ch := tqAt(data, "charts", chart)
-	if ch["ready"] != true || data["mdhis_more_data"] == true {
+	if ch["ready"] != true || ch["more_data"] == true || data["mdhis_more_data"] == true {
 		return nil, false
 	}
 	left, right := num(ch["left_id"]), num(ch["right_id"])
-	if !(left >= 0 && right >= left) { // nothing on the chart
+	if !(right >= 0 && right >= left) { // nothing on the chart
 		return nil, true
 	}
 	rows := tqAt(data, "klines", sym, strconv.FormatInt(dur, 10), "data")
 	var bars []Bar
-	for id := int(left); id <= int(right); id++ {
+	for id := max(int(left), 0); id <= int(right); id++ {
 		r, ok := rows[strconv.Itoa(id)].(map[string]any)
 		if !ok {
 			return nil, false
@@ -384,12 +412,16 @@ func (t *TqSdk) Klines(ctx context.Context, symbol, interval string, end int64, 
 	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
 	id := t.chartID()
-	req := map[string]any{"aid": "set_chart", "chart_id": id, "ins_list": sym, "duration": dur, "view_width": limit}
-	if end > 0 { // the bar at end+1 ms or after just off the chart's right
+	width := limit
+	if end > 0 && c.noFocus {
+		width = 10000
+	}
+	req := map[string]any{"aid": "set_chart", "chart_id": id, "ins_list": sym, "duration": dur, "view_width": width}
+	if end > 0 && !c.noFocus { // the bar at end+1 ms or after just off the chart's right
 		req["focus_datetime"], req["focus_position"] = (end+1)*1e6, limit
 	}
 	c.send(req)
-	defer c.send(map[string]any{"aid": "set_chart", "chart_id": id, "ins_list": "", "duration": dur, "view_width": limit})
+	defer c.send(map[string]any{"aid": "set_chart", "chart_id": id, "ins_list": "", "duration": dur, "view_width": width})
 	var bars []Bar
 	err = c.watch(ctx, func(data map[string]any) (done bool) {
 		bars, done = tqBars(data, id, sym, dur)
@@ -400,6 +432,9 @@ func (t *TqSdk) Klines(ctx context.Context, symbol, interval string, end int64, 
 	}
 	if end > 0 {
 		bars = slices.DeleteFunc(bars, func(b Bar) bool { return b.T > end })
+		if len(bars) > limit {
+			bars = bars[len(bars)-limit:]
+		}
 	}
 	return bars, nil
 }

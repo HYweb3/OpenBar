@@ -72,6 +72,7 @@ func TestCnFutureSessions(t *testing.T) {
 type fakeTq struct {
 	bars map[string][]Bar // by symbol and duration in ns: "KQ.m@SHFE.au/3600000000000"
 	push chan map[string]any
+	nfmd bool // serves /t/nfmd/front/mobile and drops connections that send focus_datetime
 }
 
 func newFakeTq(t *testing.T, bars map[string][]Bar) *fakeTq {
@@ -99,8 +100,12 @@ func (f *fakeTq) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "", http.StatusUnauthorized)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]string{"mdurl": "ws://" + r.Host + "/md"})
-	case "/md":
+		path := "/md"
+		if f.nfmd {
+			path = "/t/nfmd/front/mobile"
+		}
+		json.NewEncoder(w).Encode(map[string]string{"mdurl": "ws://" + r.Host + path})
+	case "/md", "/t/nfmd/front/mobile":
 		if r.Header.Get("Authorization") != "Bearer token" {
 			http.Error(w, "", http.StatusUnauthorized)
 			return
@@ -144,6 +149,10 @@ func (f *fakeTq) talk(ctx context.Context, c *websocket.Conn) {
 			case "peek_message":
 				peeked = true
 			case "set_chart":
+				if f.nfmd && m["focus_datetime"] != nil {
+					c.CloseNow()
+					return
+				}
 				pending = append(pending, f.chart(m)...)
 			case "subscribe_quote":
 				q := map[string]any{}
@@ -183,17 +192,17 @@ func (f *fakeTq) chart(m map[string]any) []map[string]any {
 		right = i - int(m["focus_position"].(float64)) + width - 1
 	}
 	right = min(right, len(bars)-1)
-	left := max(right-width+1, 0)
+	left := right - width + 1 // negative when fewer than view_width bars exist, as Shinnytech sends
 	rows := map[string]any{}
-	for i := left; i <= right; i++ {
+	for i := max(left, 0); i <= right; i++ {
 		rows[strconv.Itoa(i)] = tqRow(bars[i])
 	}
 	if len(bars) == 0 {
 		left, right = -1, -1
 	}
 	return []map[string]any{
-		{"klines": map[string]any{sym: map[string]any{dur: map[string]any{"last_id": len(bars) - 1, "data": rows}}}, "mdhis_more_data": true},
-		{"charts": map[string]any{id: map[string]any{"left_id": left, "right_id": right, "ready": true, "state": m}}, "mdhis_more_data": false},
+		{"charts": map[string]any{id: map[string]any{"left_id": left, "right_id": right, "ready": false, "more_data": true}}, "klines": map[string]any{sym: map[string]any{dur: map[string]any{"last_id": len(bars) - 1, "data": rows}}}, "mdhis_more_data": true},
+		{"charts": map[string]any{id: map[string]any{"left_id": left, "right_id": right, "ready": true, "more_data": false, "state": m}}, "mdhis_more_data": false},
 	}
 }
 
@@ -308,5 +317,42 @@ func TestTqSdkStreamAndWatch(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no quote")
+	}
+}
+
+func TestTqSdkFreeAPINoFocusKeepsStreamAlive(t *testing.T) {
+	hours := hourBars(50)
+	f := newFakeTq(t, map[string][]Bar{"KQ.m@SHFE.au/3600000000000": hours})
+	f.nfmd = true
+	tq := &TqSdk{}
+	tq.SetLogin("me", "secret")
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+
+	streamErr := make(chan error, 1)
+	updates := make(chan Bar, 8)
+	go func() {
+		streamErr <- tq.Stream(ctx, "SHFE:au", "1h", func(b Bar, _ bool, _ int64) { updates <- b })
+	}()
+	for range 2 {
+		select {
+		case <-updates:
+		case <-time.After(5 * time.Second):
+			t.Fatal("stream did not start")
+		}
+	}
+
+	got, err := tq.Klines(ctx, "SHFE:au", "1h", hours[20].T, 5)
+	if err != nil || len(got) != 5 || got[4] != hours[20] || got[0] != hours[16] {
+		t.Fatalf("nfmd older page: %v %v", got, err)
+	}
+	older, err := tq.Klines(ctx, "SHFE:au", "1h", hours[0].T-1, 5)
+	if err != nil || len(older) != 0 {
+		t.Fatalf("nfmd before start: %v %v", older, err)
+	}
+	select {
+	case err := <-streamErr:
+		t.Fatalf("nfmd pagination severed live stream: %v", err)
+	default:
 	}
 }
