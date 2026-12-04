@@ -5,11 +5,64 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/market"
 )
+
+func findBounds(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+	t.Helper()
+	r, ok := tt.Find(label)
+	if !ok {
+		t.Errorf("no visible bounds for %q", label)
+	}
+	return r
+}
+
+func containsBounds(outer, inner ui.Rect) bool {
+	return inner.W > 0 && inner.H > 0 && inner.X >= outer.X && inner.Y >= outer.Y &&
+		inner.X+inner.W <= outer.X+outer.W && inner.Y+inner.H <= outer.Y+outer.H
+}
+
+func TestTradingDialogsScrollAtSmallHeight(t *testing.T) {
+	for _, name := range []string{"strategy", "replay"} {
+		t.Run(name, func(t *testing.T) {
+			a := testApp()
+			a.bars = readmeBars(400, 3_600_000)
+			panelLabel, tradeLabel, footerLabel := "策略回测", "跳转到第 1 笔交易", "参数设置"
+			if name == "strategy" {
+				kind, _ := kindOf("strat_ma_cross")
+				a.addIndicator(kind)
+				a.stratOpen = true
+			} else {
+				a.replay.sim.marketOrder(1, market.Bar{T: 1000, C: 12345}, 0)
+				a.replay.sim.marketOrder(-1, market.Bar{T: 2000, C: 13000}, 1)
+				a.replay.sim.ReportOpen = true
+				panelLabel, tradeLabel, footerLabel = "回放交易统计", a.commaPrice(a.symbol, 12345), "重置模拟账户"
+			}
+			tt := newTester(a, true)
+			tt.SetSize(1320, 440)
+			tt.Frame()
+			tt.Frame()
+			panel := findBounds(t, tt, panelLabel)
+			footer := findBounds(t, tt, footerLabel)
+			if panel.H > 392 || !containsBounds(panel, footer) {
+				t.Errorf("footer %v is outside the 440px window's capped panel %v", footer, panel)
+			}
+			tt.Wheel(panel.X+panel.W/2, panel.Y+140, 0, 230)
+			tt.Advance(time.Second)
+			if trade, ok := tt.Find(tradeLabel); !ok || !containsBounds(panel, trade) || trade.Y+trade.H > footer.Y {
+				t.Errorf("wheel did not reveal the first trade above the footer: %v", trade)
+			}
+			if got, _ := tt.Find(footerLabel); got != footer {
+				t.Errorf("footer moved from %v to %v while scrolling", footer, got)
+			}
+		})
+	}
+}
 
 func TestStrategyTesterUI(t *testing.T) {
 	a := testApp()

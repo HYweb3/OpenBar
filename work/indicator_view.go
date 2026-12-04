@@ -460,59 +460,63 @@ func (a *application) indicatorDialog(c *ui.Context, t *ui.Theme, k palette) {
 	_, wh := c.Size()
 	ui.DialogBase(c.Key("indicator-dialog"), &a.indDialog, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(480).MaxHeight(wh-48).Radius(10).Background(k.bg).Border(1, k.line).
+		const headerH, footerH = 56, 64
+		height := min(640, wh-48)
+		panel.Width(480).MaxHeight(height).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.F("%s 设置", kind.short))
 		ui.Column(c).FillWidth().Children(func() {
 			dialogHeader(c, t, k, kind.short+" · "+lang.T(kind.name), "关闭指标设置", func() { a.closeIndicator(false) })
-			ui.Column(c).FillWidth().Padding(0, 28, 16, 24).Children(func() {
-				if len(kind.params) > 0 {
-					section(c, t, "参数")
-				}
-				for j, pd := range kind.params {
-					a.paramRow(c, kind, ind, id, j, pd)
-				}
-				if kind.source {
-					row(c, "源", func() {
-						a.dropdown(c, kind.short+" 源", sources, ind.Source, func(v string) { ind.Source = v }).Width(170).MinWidth(170).Label(lang.F("%s 源", kind.short))
-					})
-				}
-				if kind.offset {
-					row(c, "偏移", func() {
-						ui.NumberInput(c.Key("ind-offset-"+id), &ind.Offset, -maxOffset, maxOffset, 1).Width(170).Shrink(0).Label(lang.F("%s 偏移", kind.short))
-						ui.Text(c, lang.T("根K线")).FontSize(13).TextColor(t.TextMuted)
-					})
-				}
-				section(c, t, "样式")
-				for j, pl := range kind.plots {
-					if pl.hidden {
-						continue
+			ui.Scroll(c.Key("ind-settings-" + id)).Grow(1).FillWidth().MinHeight(0).MaxHeight(max(0, height-headerH-footerH-2)).Children(func() {
+				ui.Column(c).FillWidth().Padding(0, 28, 16, 24).Children(func() {
+					if len(kind.params) > 0 {
+						section(c, t, "参数")
 					}
-					key := "ind-" + id + "-" + strconv.Itoa(j)
-					if pl.dynamic {
-						row(c, pl.name, func() {
-							ui.Text(c, lang.T("颜色随脚本")).FontSize(12).TextColor(t.TextMuted).Width(60)
-							widthButtons(c, t, k, key+"-width", ind.Widths[j], func(w float64) { ind.Widths[j] = w })
+					for j, pd := range kind.params {
+						a.paramRow(c, kind, ind, id, j, pd)
+					}
+					if kind.source {
+						row(c, "源", func() {
+							a.dropdown(c, kind.short+" 源", sources, ind.Source, func(v string) { ind.Source = v }).Width(170).MinWidth(170).Label(lang.F("%s 源", kind.short))
 						})
-						continue
 					}
-					if pl.style != plotLine {
-						up, down := "上涨", "下跌"
-						if pl.style == plotHist {
-							up, down = "零轴上方", "零轴下方"
+					if kind.offset {
+						row(c, "偏移", func() {
+							ui.NumberInput(c.Key("ind-offset-"+id), &ind.Offset, -maxOffset, maxOffset, 1).Width(170).Shrink(0).Label(lang.F("%s 偏移", kind.short))
+							ui.Text(c, lang.T("根K线")).FontSize(13).TextColor(t.TextMuted)
+						})
+					}
+					section(c, t, "样式")
+					for j, pl := range kind.plots {
+						if pl.hidden {
+							continue
+						}
+						key := "ind-" + id + "-" + strconv.Itoa(j)
+						if pl.dynamic {
+							row(c, pl.name, func() {
+								ui.Text(c, lang.T("颜色随脚本")).FontSize(12).TextColor(t.TextMuted).Width(60)
+								widthButtons(c, t, k, key+"-width", ind.Widths[j], func(w float64) { ind.Widths[j] = w })
+							})
+							continue
+						}
+						if pl.style != plotLine {
+							up, down := "上涨", "下跌"
+							if pl.style == plotHist {
+								up, down = "零轴上方", "零轴下方"
+							}
+							row(c, pl.name, func() {
+								a.well(c, key+"-up", ind.color(kind, j), func(h hexColor) { ind.Colors[j] = h }).Label(lang.F("%s%s颜色", lang.T(pl.name), lang.T(up))).Tooltip(lang.T(up))
+								a.well(c, key+"-down", ind.downColor(kind, j), func(h hexColor) { ind.Downs[j] = h }).Label(lang.F("%s%s颜色", lang.T(pl.name), lang.T(down))).Tooltip(lang.T(down))
+							})
+							continue
 						}
 						row(c, pl.name, func() {
-							a.well(c, key+"-up", ind.color(kind, j), func(h hexColor) { ind.Colors[j] = h }).Label(lang.F("%s%s颜色", lang.T(pl.name), lang.T(up))).Tooltip(lang.T(up))
-							a.well(c, key+"-down", ind.downColor(kind, j), func(h hexColor) { ind.Downs[j] = h }).Label(lang.F("%s%s颜色", lang.T(pl.name), lang.T(down))).Tooltip(lang.T(down))
+							a.well(c, key+"-color", ind.color(kind, j), func(h hexColor) { ind.Colors[j] = h }).Label(lang.F("%s线色", lang.T(pl.name))).Tooltip(lang.T("线色"))
+							widthButtons(c, t, k, key+"-width", ind.Widths[j], func(w float64) { ind.Widths[j] = w })
 						})
-						continue
 					}
-					row(c, pl.name, func() {
-						a.well(c, key+"-color", ind.color(kind, j), func(h hexColor) { ind.Colors[j] = h }).Label(lang.F("%s线色", lang.T(pl.name))).Tooltip(lang.T("线色"))
-						widthButtons(c, t, k, key+"-width", ind.Widths[j], func(w float64) { ind.Widths[j] = w })
-					})
-				}
+				})
 			})
-			ui.Row(c).FillWidth().Height(64).Shrink(0).Padding(0, 20).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
+			ui.Row(c).FillWidth().Height(footerH).Shrink(0).Padding(0, 20).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
 				if ui.Button(c, lang.T("恢复默认")).Clicked() {
 					fresh := indicator{ID: ind.ID, Kind: ind.Kind, Hidden: ind.Hidden, Height: ind.Height}
 					fresh.fix()

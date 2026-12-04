@@ -162,132 +162,131 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 			}
 			a.stratID = active.ind.ID
 
-			// Strategy selector tabs when multiple strategies are active on the chart.
-			if len(entries) > 1 {
-				ui.Row(c.Key("strat-tabs")).FillWidth().Shrink(0).Padding(0, 24, 8, 24).Gap(6).AlignItems(ui.Center).Children(func() {
-					for _, e := range entries {
-						sel := e.ind.ID == active.ind.ID
-						eid := e.ind.ID
-						tab := ui.ButtonBase(c.Key(fmt.Sprintf("strat-tab-%d", eid))).Height(28).PaddingX(10).Radius(6).Center().
-							Cursor(ui.CursorPointer).Label(lang.T(e.kind.name))
-						ink := t.TextMuted
-						switch {
-						case sel:
-							tab.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
-							ink = k.accent
-						case tab.Hovered():
-							tab.Background(k.hover).Border(1, k.line)
-							ink = t.Text
-						default:
-							tab.Background(k.field).Border(1, k.line)
-						}
-						if tab.Children(func() {
-							text := lang.T(e.kind.name)
-							if e.res != nil {
-								text += " " + pctText(e.res.NetProfitPct, 1)
+			ui.Scroll(c.Key("strat-report-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Children(func() {
+					if len(entries) > 1 {
+						ui.Row(c.Key("strat-tabs")).FillWidth().Shrink(0).Padding(0, 24, 8, 24).Gap(6).AlignItems(ui.Center).Children(func() {
+							for _, e := range entries {
+								sel := e.ind.ID == active.ind.ID
+								eid := e.ind.ID
+								tab := ui.ButtonBase(c.Key(fmt.Sprintf("strat-tab-%d", eid))).Height(28).PaddingX(10).Radius(6).Center().
+									Cursor(ui.CursorPointer).Label(lang.T(e.kind.name))
+								ink := t.TextMuted
+								switch {
+								case sel:
+									tab.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
+									ink = k.accent
+								case tab.Hovered():
+									tab.Background(k.hover).Border(1, k.line)
+									ink = t.Text
+								default:
+									tab.Background(k.field).Border(1, k.line)
+								}
+								if tab.Children(func() {
+									text := lang.T(e.kind.name)
+									if e.res != nil {
+										text += " " + pctText(e.res.NetProfitPct, 1)
+									}
+									fixedText(c, ui.Span{Text: text, Size: 12, Weight: 600, Color: ink, Features: "tnum"})
+								}).Clicked() {
+									a.stratID = eid
+								}
 							}
-							fixedText(c, ui.Span{Text: text, Size: 12, Weight: 600, Color: ink, Features: "tnum"})
-						}).Clicked() {
-							a.stratID = eid
-						}
-					}
-				})
-			}
-
-			res := active.res
-			if res == nil {
-				res = &pine.StrategyResult{InitialCapital: active.kind.script.Strategy.InitialCapital, Equity: active.kind.script.Strategy.InitialCapital, Cash: active.kind.script.Strategy.InitialCapital}
-			}
-			cfg := active.kind.script.Strategy
-			base, _ := a.names(a.symbol)
-			iv, _ := intervalOf(a.interval)
-			sub := fmt.Sprintf("%s · %s · %s · %s",
-				lang.T(active.kind.name),
-				base+a.after(a.symbol),
-				iv.name(),
-				lang.F("初始资金 %s · 手续费 %s", formatWholeUSD(res.InitialCapital), strategyCommissionText(cfg)),
-			)
-			ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).Padding(0, 24, 10, 24).SingleLine()
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
-
-			// 8 KPI cards (2 rows x 4 cards).
-			a.strategyKPIs(c, t, k, res)
-
-			// Native Equity Curve + Underwater Drawdown chart.
-			ui.Column(c).FillWidth().Shrink(0).Padding(2, 24, 10, 24).Gap(6).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, lang.T("资金曲线与回撤")).FontSize(12.5).FontWeight(600).Grow(1).SingleLine()
-					ui.Text(c, lang.F("当前权益 %s · 基准 %s", formatUSD(res.Equity), formatWholeUSD(res.InitialCapital))).
-						FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-				})
-				ui.Box(c.Key("strat-equity-curve")).FillWidth().Height(148).Radius(8).Background(k.field).Border(1, k.line).
-					Draw(func(p *ui.Painter, r ui.Rect) {
-						drawStrategyEquityCurve(p, r, res, k)
-					})
-			})
-
-			// Scrollable Trade List with click-to-jump.
-			ui.Row(c).FillWidth().Shrink(0).Padding(0, 24, 6, 24).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, lang.T("成交明细")).FontSize(12.5).FontWeight(600).SingleLine()
-				ui.Text(c, strconv.Itoa(len(res.Trades))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-				ui.Box(c).Grow(1)
-				ui.Text(c, lang.T("点击任意一笔跳转到图表对应 K 线")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-			})
-			ui.Row(c).FillWidth().Shrink(0).Height(28).Padding(0, 24).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-				ui.Text(c, "#").FontSize(11.5).TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
-				ui.Text(c, lang.T("方向")).FontSize(11.5).TextColor(t.TextMuted).Width(48).Shrink(0).SingleLine()
-				ui.Text(c, lang.T("信号")).FontSize(11.5).TextColor(t.TextMuted).Width(164).Shrink(0).SingleLine()
-				ui.Text(c, lang.T("开仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, lang.T("平仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, lang.T("收益率")).FontSize(11.5).TextColor(t.TextMuted).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
-				ui.Text(c, lang.T("净盈亏")).FontSize(11.5).TextColor(t.TextMuted).Width(98).Shrink(0).TextAlign(ui.End).SingleLine()
-			})
-			ui.Scroll(c.Key("strat-trades")).Grow(1).FillWidth().MinHeight(64).Children(func() {
-				if len(res.Trades) == 0 {
-					ui.Column(c).FillWidth().Padding(26, 24).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, lang.T("当前 K 线范围内还没有产生完整平仓交易")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
-					})
-					return
-				}
-				ui.Column(c).FillWidth().Padding(2, 0, 10, 0).Children(func() {
-					for _, tr := range res.Trades {
-						trade := tr
-						sideText, sideTint, sideInk := lang.T("多"), k.up, k.upInk
-						if trade.Side < 0 {
-							sideText, sideTint, sideInk = lang.T("空"), k.down, k.downInk
-						}
-						pnlCol := k.move(trade.PnL)
-						row := ui.Row(c.Key(fmt.Sprintf("strat-trade-%d", trade.ID))).FillWidth().Height(32).Shrink(0).Padding(0, 24).Gap(8).
-							AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).
-							Cursor(ui.CursorPointer).Label(lang.F("跳转到第 %d 笔交易", trade.ID))
-						if row.Hovered() {
-							row.Background(k.hover)
-						}
-						row.Children(func() {
-							ui.Text(c, strconv.Itoa(trade.ID)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
-							ui.Row(c).Width(48).Shrink(0).AlignItems(ui.Center).Children(func() {
-								ui.Box(c).Padding(2, 7).Radius(4).Background(sideTint.Alpha(0.16)).Children(func() {
-									ui.Text(c, sideText).FontSize(11.5).FontWeight(600).TextColor(sideInk).SingleLine()
-								})
-							})
-							ui.Text(c, strategySignalText(trade)).FontSize(12).TextColor(t.TextMuted).Width(164).Shrink(0).SingleLine()
-							ui.Text(c, a.commaPrice(a.symbol, trade.Entry)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
-							ui.Text(c, a.commaPrice(a.symbol, trade.Exit)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
-							ui.Text(c, pctText(trade.ReturnPct, 2)).FontSize(12).FontFeatures("tnum").TextColor(pnlCol).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
-							ui.Text(c, formatSignedUSD(trade.PnL)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pnlCol).Width(98).Shrink(0).TextAlign(ui.End).SingleLine()
 						})
-						if row.Clicked() {
-							barIdx := trade.EntryBar
-							a.afterBuild(func() {
-								a.jumpToStrategyBar(barIdx)
-								a.stratOpen = false
-							})
-						}
 					}
+
+					res := active.res
+					if res == nil {
+						res = &pine.StrategyResult{InitialCapital: active.kind.script.Strategy.InitialCapital, Equity: active.kind.script.Strategy.InitialCapital, Cash: active.kind.script.Strategy.InitialCapital}
+					}
+					cfg := active.kind.script.Strategy
+					base, _ := a.names(a.symbol)
+					iv, _ := intervalOf(a.interval)
+					sub := fmt.Sprintf("%s · %s · %s · %s",
+						lang.T(active.kind.name),
+						base+a.after(a.symbol),
+						iv.name(),
+						lang.F("初始资金 %s · 手续费 %s", formatWholeUSD(res.InitialCapital), strategyCommissionText(cfg)),
+					)
+					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).Padding(0, 24, 10, 24).SingleLine()
+					ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
+
+					a.strategyKPIs(c, t, k, res)
+
+					ui.Column(c).FillWidth().Shrink(0).Padding(2, 24, 10, 24).Gap(6).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+							ui.Text(c, lang.T("资金曲线与回撤")).FontSize(12.5).FontWeight(600).Grow(1).SingleLine()
+							ui.Text(c, lang.F("当前权益 %s · 基准 %s", formatUSD(res.Equity), formatWholeUSD(res.InitialCapital))).
+								FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+						})
+						ui.Box(c.Key("strat-equity-curve")).FillWidth().Height(148).Radius(8).Background(k.field).Border(1, k.line).
+							Draw(func(p *ui.Painter, r ui.Rect) {
+								drawStrategyEquityCurve(p, r, res, k)
+							})
+					})
+
+					ui.Row(c).FillWidth().Shrink(0).Padding(0, 24, 6, 24).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, lang.T("成交明细")).FontSize(12.5).FontWeight(600).SingleLine()
+						ui.Text(c, strconv.Itoa(len(res.Trades))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+						ui.Box(c).Grow(1)
+						ui.Text(c, lang.T("点击任意一笔跳转到图表对应 K 线")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+					})
+					ui.Row(c).FillWidth().Shrink(0).Height(28).Padding(0, 24).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
+						ui.Text(c, "#").FontSize(11.5).TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
+						ui.Text(c, lang.T("方向")).FontSize(11.5).TextColor(t.TextMuted).Width(48).Shrink(0).SingleLine()
+						ui.Text(c, lang.T("信号")).FontSize(11.5).TextColor(t.TextMuted).Width(164).Shrink(0).SingleLine()
+						ui.Text(c, lang.T("开仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+						ui.Text(c, lang.T("平仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+						ui.Text(c, lang.T("收益率")).FontSize(11.5).TextColor(t.TextMuted).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
+						ui.Text(c, lang.T("净盈亏")).FontSize(11.5).TextColor(t.TextMuted).Width(98).Shrink(0).TextAlign(ui.End).SingleLine()
+					})
+					ui.Column(c).FillWidth().Children(func() {
+						if len(res.Trades) == 0 {
+							ui.Column(c).FillWidth().Padding(26, 24).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+								ui.Text(c, lang.T("当前 K 线范围内还没有产生完整平仓交易")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+							})
+							return
+						}
+						ui.Column(c).FillWidth().Padding(2, 0, 10, 0).Children(func() {
+							for _, tr := range res.Trades {
+								trade := tr
+								sideText, sideTint, sideInk := lang.T("多"), k.up, k.upInk
+								if trade.Side < 0 {
+									sideText, sideTint, sideInk = lang.T("空"), k.down, k.downInk
+								}
+								pnlCol := k.move(trade.PnL)
+								row := ui.Row(c.Key(fmt.Sprintf("strat-trade-%d", trade.ID))).FillWidth().Height(32).Shrink(0).Padding(0, 24).Gap(8).
+									AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).
+									Cursor(ui.CursorPointer).Label(lang.F("跳转到第 %d 笔交易", trade.ID))
+								if row.Hovered() {
+									row.Background(k.hover)
+								}
+								row.Children(func() {
+									ui.Text(c, strconv.Itoa(trade.ID)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
+									ui.Row(c).Width(48).Shrink(0).AlignItems(ui.Center).Children(func() {
+										ui.Box(c).Padding(2, 7).Radius(4).Background(sideTint.Alpha(0.16)).Children(func() {
+											ui.Text(c, sideText).FontSize(11.5).FontWeight(600).TextColor(sideInk).SingleLine()
+										})
+									})
+									ui.Text(c, strategySignalText(trade)).FontSize(12).TextColor(t.TextMuted).Width(164).Shrink(0).SingleLine()
+									ui.Text(c, a.commaPrice(a.symbol, trade.Entry)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
+									ui.Text(c, a.commaPrice(a.symbol, trade.Exit)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
+									ui.Text(c, pctText(trade.ReturnPct, 2)).FontSize(12).FontFeatures("tnum").TextColor(pnlCol).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
+									ui.Text(c, formatSignedUSD(trade.PnL)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pnlCol).Width(98).Shrink(0).TextAlign(ui.End).SingleLine()
+								})
+								if row.Clicked() {
+									barIdx := trade.EntryBar
+									a.afterBuild(func() {
+										a.jumpToStrategyBar(barIdx)
+										a.stratOpen = false
+									})
+								}
+							}
+						})
+					})
 				})
 			})
 
-			// Footer.
 			ui.Row(c).FillWidth().Height(54).Shrink(0).Padding(0, 24).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
 				indID := active.ind.ID
 				if ui.Button(c.Key("strat-settings"), lang.T("参数设置")).Clicked() {

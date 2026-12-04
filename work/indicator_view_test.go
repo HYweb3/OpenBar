@@ -85,6 +85,53 @@ func TestAddIndicatorsFromTheList(t *testing.T) {
 	}
 }
 
+func TestIndicatorSettingsScroll(t *testing.T) {
+	kind := indKind{key: "test-many-inputs", short: "Many Inputs", name: "Many Inputs", plots: []plotDef{line("Last Plot", "#2962ff")}, calc: calcMA}
+	for i := 0; i < 25; i++ {
+		kind.params = append(kind.params, pnum("周期", 5, 1, 100, 1))
+	}
+	original := indKinds
+	indKinds = append(indKinds, kind)
+	t.Cleanup(func() { indKinds = original })
+
+	a := withIndicators(kind.key)
+	tt := newTester(a, true)
+	tt.SetSize(1320, 420)
+	a.openIndicator(a.indicators[0].ID)
+	tt.Frame()
+	tt.Frame()
+	panel := findBounds(t, tt, "Many Inputs 设置")
+	footer := findBounds(t, tt, "确认")
+	if panel.H > 372 || !containsBounds(panel, footer) {
+		t.Errorf("settings footer %v is outside the 420px window's capped panel %v", footer, panel)
+	}
+	if last, _ := tt.Find("Last Plot线色"); last.W > 0 && last.H > 0 {
+		t.Error("last style control is visible before scrolling")
+	}
+	tt.Wheel(panel.X+panel.W/2, panel.Y+150, 0, 2000)
+	tt.Advance(time.Second)
+	if last, ok := tt.Find("Last Plot线色"); !ok || !containsBounds(panel, last) || last.Y+last.H > footer.Y {
+		t.Errorf("wheel did not reveal the last style control above the footer: %v", last)
+	}
+	if got, _ := tt.Find("确认"); got != footer {
+		t.Errorf("footer moved from %v to %v while scrolling", footer, got)
+	}
+}
+
+func TestSingleIndicatorSettingsFit(t *testing.T) {
+	a := withIndicators("ma")
+	tt := newTester(a, true)
+	a.openIndicator(a.indicators[0].ID)
+	tt.Frame()
+	tt.Frame()
+	panel := findBounds(t, tt, "MA 设置")
+	style := findBounds(t, tt, "MA线色")
+	footer := findBounds(t, tt, "确认")
+	if !containsBounds(panel, footer) || footer.Y-style.Y > 100 {
+		t.Fatalf("MA style %v and footer %v do not fit compactly in %v", style, footer, panel)
+	}
+}
+
 // The search finds kinds by their Chinese names too.
 func TestSearchKinds(t *testing.T) {
 	all := "MA EMA BOLL MACD RSI KDJ VOL VPVR WMA HMA VWMA VWAP KC DC Ichimoku SAR SuperTrend DMI Aroon Pivots HL StochRSI CCI WR ROC TRIX BIAS ATR OBV MFI CMF EMA Cross ST Strategy SMC Patterns LinReg RSI Div"

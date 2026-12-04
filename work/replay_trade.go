@@ -623,116 +623,116 @@ func (a *application) replayReportDialog(c *ui.Context, t *ui.Theme, k palette) 
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("回放交易统计"))
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
 			dialogHeader(c, t, k, "回放交易统计", "关闭回放统计", func() { sim.ReportOpen = false })
-			base, _ := a.names(a.symbol)
-			iv, _ := intervalOf(a.interval)
-			sub := fmt.Sprintf("%s · %s · %s", base+a.after(a.symbol), iv.name(), lang.F("初始资金 %s · 手续费 %s", formatWholeUSD(st.Initial), "0.04%"))
-			ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).Padding(0, 24, 10, 24).SingleLine()
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
+			ui.Scroll(c.Key("replay-report-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Children(func() {
+					base, _ := a.names(a.symbol)
+					iv, _ := intervalOf(a.interval)
+					sub := fmt.Sprintf("%s · %s · %s", base+a.after(a.symbol), iv.name(), lang.F("初始资金 %s · 手续费 %s", formatWholeUSD(st.Initial), "0.04%"))
+					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).Padding(0, 24, 10, 24).SingleLine()
+					ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
 
-			// KPI 2x3 grid.
-			winRateText := "—"
-			if st.TotalTrades > 0 {
-				winRateText = fmt.Sprintf("%.1f%%", st.WinRate)
-			}
-			pfText, pfSub := "—", ""
-			switch {
-			case st.TotalTrades == 0:
-				pfText = "—"
-			case st.Losses == 0 && st.Wins > 0:
-				pfText = "∞"
-				pfSub = lang.T("无亏损")
-			default:
-				pfText = fmt.Sprintf("%.2f", st.ProfitFactor)
-			}
-			ddText := "0.00%"
-			ddCol := t.Text
-			if st.MaxDrawdown >= 0.005 {
-				ddText = fmt.Sprintf("-%.2f%%", st.MaxDrawdown)
-				ddCol = k.downInk
-			}
-			tradesSub := lang.T("空仓")
-			if sim.Pos.Side != 0 {
-				tradesSub = lang.T("持仓中")
-			}
-			kpiCard := func(title, value, note string, valCol, noteCol ui.Color) {
-				ui.Column(c).Grow(1).MinWidth(0).Height(74).Padding(10, 12).Gap(2).Radius(8).Background(k.field).Border(1, k.line).Children(func() {
-					ui.Text(c, title).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-					ui.Text(c, value).FontSize(16).FontWeight(700).FontFeatures("tnum").TextColor(valCol).SingleLine()
-					if note != "" {
-						ui.Text(c, note).FontSize(11.5).FontFeatures("tnum").TextColor(noteCol).SingleLine()
+					winRateText := "—"
+					if st.TotalTrades > 0 {
+						winRateText = fmt.Sprintf("%.1f%%", st.WinRate)
 					}
-				})
-			}
-			ui.Column(c).FillWidth().Shrink(0).Padding(12, 24, 8, 24).Gap(8).Children(func() {
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					kpiCard(lang.T("模拟权益"), formatUSD(st.Equity), lang.F("可用 %s", formatUSD(st.Cash)), t.Text, t.TextMuted)
-					kpiCard(lang.T("净盈亏"), formatSignedUSD(st.NetPnL), pctText(st.NetPct, 2), k.move(st.NetPnL), k.move(st.NetPnL))
-					kpiCard(lang.T("胜率"), winRateText, lang.F("%d胜 / %d负", st.Wins, st.Losses), t.Text, t.TextMuted)
-				})
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					kpiCard(lang.T("盈亏比"), pfText, pfSub, t.Text, t.TextMuted)
-					kpiCard(lang.T("最大回撤"), ddText, "", ddCol, t.TextMuted)
-					kpiCard(lang.T("成交笔数"), strconv.Itoa(st.TotalTrades), tradesSub, t.Text, t.TextMuted)
-				})
-			})
-
-			// Native Equity Curve.
-			ui.Column(c).FillWidth().Shrink(0).Padding(4, 24, 10, 24).Gap(6).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, lang.T("资金曲线")).FontSize(12.5).FontWeight(600).Grow(1).SingleLine()
-					ui.Text(c, lang.F("基准 %s", formatWholeUSD(st.Initial))).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-				})
-				ui.Box(c.Key("replay-equity-curve")).FillWidth().Height(130).Radius(8).Background(k.field).Border(1, k.line).
-					Draw(func(p *ui.Painter, r ui.Rect) {
-						drawReplayEquityCurve(p, r, st, k)
-					})
-			})
-
-			// Scrollable Trade History table.
-			ui.Row(c).FillWidth().Shrink(0).Padding(2, 24, 6, 24).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, lang.T("成交记录")).FontSize(12.5).FontWeight(600).SingleLine()
-				ui.Text(c, strconv.Itoa(len(sim.Trades))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-			})
-			ui.Row(c).FillWidth().Shrink(0).Height(28).Padding(0, 24).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-				ui.Text(c, "#").FontSize(11.5).TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
-				ui.Text(c, lang.T("方向")).FontSize(11.5).TextColor(t.TextMuted).Width(56).Shrink(0).SingleLine()
-				ui.Text(c, lang.T("开仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, lang.T("平仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, lang.T("收益率")).FontSize(11.5).TextColor(t.TextMuted).Width(84).Shrink(0).TextAlign(ui.End).SingleLine()
-				ui.Text(c, lang.T("净盈亏")).FontSize(11.5).TextColor(t.TextMuted).Width(104).Shrink(0).TextAlign(ui.End).SingleLine()
-			})
-			ui.Scroll(c.Key("replay-trades")).Grow(1).FillWidth().MinHeight(64).Children(func() {
-				if len(sim.Trades) == 0 {
-					ui.Column(c).FillWidth().Padding(28, 24).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, lang.T("回放时点「买入」或「卖出」即可记录模拟成交")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
-					})
-					return
-				}
-				ui.Column(c).FillWidth().Padding(2, 0, 10, 0).Children(func() {
-					for _, tr := range sim.Trades {
-						sideText, sideTint, sideInk := lang.T("多"), k.up, k.upInk
-						if tr.Side < 0 {
-							sideText, sideTint, sideInk = lang.T("空"), k.down, k.downInk
-						}
-						pnlCol := k.move(tr.PnL)
-						ui.Row(c.Key(fmt.Sprintf("replay-trade-%d", tr.ID))).FillWidth().Height(32).Shrink(0).Padding(0, 24).Gap(8).
-							AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).Children(func() {
-							ui.Text(c, strconv.Itoa(tr.ID)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
-							ui.Row(c).Width(56).Shrink(0).AlignItems(ui.Center).Children(func() {
-								ui.Box(c).Padding(2, 7).Radius(4).Background(sideTint.Alpha(0.16)).Children(func() {
-									ui.Text(c, sideText).FontSize(11.5).FontWeight(600).TextColor(sideInk).SingleLine()
-								})
-							})
-							ui.Text(c, a.commaPrice(a.symbol, tr.Entry)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
-							ui.Text(c, a.commaPrice(a.symbol, tr.Exit)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
-							ui.Text(c, pctText(tr.ReturnPct, 2)).FontSize(12).FontFeatures("tnum").TextColor(pnlCol).Width(84).Shrink(0).TextAlign(ui.End).SingleLine()
-							ui.Text(c, formatSignedUSD(tr.PnL)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pnlCol).Width(104).Shrink(0).TextAlign(ui.End).SingleLine()
+					pfText, pfSub := "—", ""
+					switch {
+					case st.TotalTrades == 0:
+						pfText = "—"
+					case st.Losses == 0 && st.Wins > 0:
+						pfText = "∞"
+						pfSub = lang.T("无亏损")
+					default:
+						pfText = fmt.Sprintf("%.2f", st.ProfitFactor)
+					}
+					ddText := "0.00%"
+					ddCol := t.Text
+					if st.MaxDrawdown >= 0.005 {
+						ddText = fmt.Sprintf("-%.2f%%", st.MaxDrawdown)
+						ddCol = k.downInk
+					}
+					tradesSub := lang.T("空仓")
+					if sim.Pos.Side != 0 {
+						tradesSub = lang.T("持仓中")
+					}
+					kpiCard := func(title, value, note string, valCol, noteCol ui.Color) {
+						ui.Column(c).Grow(1).MinWidth(0).Height(74).Padding(10, 12).Gap(2).Radius(8).Background(k.field).Border(1, k.line).Children(func() {
+							ui.Text(c, title).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+							ui.Text(c, value).FontSize(16).FontWeight(700).FontFeatures("tnum").TextColor(valCol).SingleLine()
+							if note != "" {
+								ui.Text(c, note).FontSize(11.5).FontFeatures("tnum").TextColor(noteCol).SingleLine()
+							}
 						})
 					}
+					ui.Column(c).FillWidth().Shrink(0).Padding(12, 24, 8, 24).Gap(8).Children(func() {
+						ui.Row(c).FillWidth().Gap(8).Children(func() {
+							kpiCard(lang.T("模拟权益"), formatUSD(st.Equity), lang.F("可用 %s", formatUSD(st.Cash)), t.Text, t.TextMuted)
+							kpiCard(lang.T("净盈亏"), formatSignedUSD(st.NetPnL), pctText(st.NetPct, 2), k.move(st.NetPnL), k.move(st.NetPnL))
+							kpiCard(lang.T("胜率"), winRateText, lang.F("%d胜 / %d负", st.Wins, st.Losses), t.Text, t.TextMuted)
+						})
+						ui.Row(c).FillWidth().Gap(8).Children(func() {
+							kpiCard(lang.T("盈亏比"), pfText, pfSub, t.Text, t.TextMuted)
+							kpiCard(lang.T("最大回撤"), ddText, "", ddCol, t.TextMuted)
+							kpiCard(lang.T("成交笔数"), strconv.Itoa(st.TotalTrades), tradesSub, t.Text, t.TextMuted)
+						})
+					})
+
+					ui.Column(c).FillWidth().Shrink(0).Padding(4, 24, 10, 24).Gap(6).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+							ui.Text(c, lang.T("资金曲线")).FontSize(12.5).FontWeight(600).Grow(1).SingleLine()
+							ui.Text(c, lang.F("基准 %s", formatWholeUSD(st.Initial))).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+						})
+						ui.Box(c.Key("replay-equity-curve")).FillWidth().Height(130).Radius(8).Background(k.field).Border(1, k.line).
+							Draw(func(p *ui.Painter, r ui.Rect) {
+								drawReplayEquityCurve(p, r, st, k)
+							})
+					})
+
+					ui.Row(c).FillWidth().Shrink(0).Padding(2, 24, 6, 24).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, lang.T("成交记录")).FontSize(12.5).FontWeight(600).SingleLine()
+						ui.Text(c, strconv.Itoa(len(sim.Trades))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+					})
+					ui.Row(c).FillWidth().Shrink(0).Height(28).Padding(0, 24).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
+						ui.Text(c, "#").FontSize(11.5).TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
+						ui.Text(c, lang.T("方向")).FontSize(11.5).TextColor(t.TextMuted).Width(56).Shrink(0).SingleLine()
+						ui.Text(c, lang.T("开仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+						ui.Text(c, lang.T("平仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+						ui.Text(c, lang.T("收益率")).FontSize(11.5).TextColor(t.TextMuted).Width(84).Shrink(0).TextAlign(ui.End).SingleLine()
+						ui.Text(c, lang.T("净盈亏")).FontSize(11.5).TextColor(t.TextMuted).Width(104).Shrink(0).TextAlign(ui.End).SingleLine()
+					})
+					ui.Column(c).FillWidth().Children(func() {
+						if len(sim.Trades) == 0 {
+							ui.Column(c).FillWidth().Padding(28, 24).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+								ui.Text(c, lang.T("回放时点「买入」或「卖出」即可记录模拟成交")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+							})
+							return
+						}
+						ui.Column(c).FillWidth().Padding(2, 0, 10, 0).Children(func() {
+							for _, tr := range sim.Trades {
+								sideText, sideTint, sideInk := lang.T("多"), k.up, k.upInk
+								if tr.Side < 0 {
+									sideText, sideTint, sideInk = lang.T("空"), k.down, k.downInk
+								}
+								pnlCol := k.move(tr.PnL)
+								ui.Row(c.Key(fmt.Sprintf("replay-trade-%d", tr.ID))).FillWidth().Height(32).Shrink(0).Padding(0, 24).Gap(8).
+									AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).Children(func() {
+									ui.Text(c, strconv.Itoa(tr.ID)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
+									ui.Row(c).Width(56).Shrink(0).AlignItems(ui.Center).Children(func() {
+										ui.Box(c).Padding(2, 7).Radius(4).Background(sideTint.Alpha(0.16)).Children(func() {
+											ui.Text(c, sideText).FontSize(11.5).FontWeight(600).TextColor(sideInk).SingleLine()
+										})
+									})
+									ui.Text(c, a.commaPrice(a.symbol, tr.Entry)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
+									ui.Text(c, a.commaPrice(a.symbol, tr.Exit)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
+									ui.Text(c, pctText(tr.ReturnPct, 2)).FontSize(12).FontFeatures("tnum").TextColor(pnlCol).Width(84).Shrink(0).TextAlign(ui.End).SingleLine()
+									ui.Text(c, formatSignedUSD(tr.PnL)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pnlCol).Width(104).Shrink(0).TextAlign(ui.End).SingleLine()
+								})
+							}
+						})
+					})
 				})
 			})
 
-			// Footer.
 			ui.Row(c).FillWidth().Height(56).Shrink(0).Padding(0, 24).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
 				if ui.Button(c.Key("replay-reset-sim"), lang.T("重置模拟账户")).Clicked() {
 					sim.reset()
