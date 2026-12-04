@@ -250,6 +250,50 @@ func TestIndicatorSettings(t *testing.T) {
 	}
 }
 
+// RSI's 超买 / 超卖 levels are set in the dialog; the legend stays "RSI 14".
+func TestRSILevelSettings(t *testing.T) {
+	a := withIndicators("rsi")
+	tt := newTester(a, true)
+	rsi := &a.indicators[0]
+	hoverRow(t, tt, "RSI 14")
+	click(t, tt, "指标设置")
+	if !a.indDialog {
+		t.Fatal("指标设置 opened nothing")
+	}
+	r, ok := tt.Find("RSI 超买")
+	if !ok {
+		t.Fatal("no 超买 field")
+	}
+	tt.ClickAt(r.X+30, r.Y+r.H/2)
+	tt.Frame()
+	press(tt, ui.Cmd, ui.KeyA)
+	for _, ch := range "80" {
+		tt.Type(string(ch))
+		tt.Frame()
+	}
+	r, ok = tt.Find("RSI 超卖")
+	if !ok {
+		t.Fatal("no 超卖 field")
+	}
+	tt.ClickAt(r.X+30, r.Y+r.H/2)
+	tt.Frame()
+	press(tt, ui.Cmd, ui.KeyA)
+	for _, ch := range "20" {
+		tt.Type(string(ch))
+		tt.Frame()
+	}
+	click(t, tt, "确认")
+	if rsi.Params[1] != 80 || rsi.Params[2] != 20 || a.indDialog {
+		t.Fatalf("after 确认: %+v", *rsi)
+	}
+	if got := rsi.levels(kindOfMust(t, "rsi")); got[0] != 80 || got[1] != 20 {
+		t.Fatalf("levels %v", got)
+	}
+	if _, ok := tt.Find("RSI 14"); !ok {
+		t.Fatal("legend should still read RSI 14")
+	}
+}
+
 // The line above a pane drags up and down, the candles keeping minMainH.
 func TestPaneSeparatorDrags(t *testing.T) {
 	a := withIndicators("macd", "rsi")
