@@ -235,6 +235,7 @@ func (a *application) navShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(ui.Alt, ui.KeyN, a.openNotes)
 	c.OnWindowShortcut(ui.Alt, ui.KeyO, a.openTree)
 	c.OnWindowShortcut(ui.Alt, ui.KeyS, a.openScreener)
+	c.OnWindowShortcut(ui.Alt, ui.KeyW, a.toggleWatchCurrent)
 	if a.typing() || a.sel != 0 || a.creating != nil || a.drag != dragNone {
 		return
 	}

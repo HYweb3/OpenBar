@@ -123,6 +123,17 @@ func (a *application) watchedSymbols() []string {
 
 func (a *application) watched(sym string) bool { return slices.Contains(a.watchedSymbols(), sym) }
 
+func (a *application) toggleWatchCurrent() {
+	base, _ := a.names(a.symbol)
+	if a.watched(a.symbol) {
+		a.unwatch(a.symbol)
+		a.notify(lang.F("已把 %s 移出自选", base), "")
+	} else {
+		a.watch(a.symbol)
+		a.notify(lang.F("已把 %s 加入自选", base), "")
+	}
+}
+
 // foldedList is where the watchlist shown keeps its sections folded away.
 func (a *application) foldedList() *[]string {
 	if d := a.deck(); d != nil {
@@ -586,7 +597,7 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 	if a.watchSort.col != "" || a.flagFilter != "" { // sorted, a drag would move a row it puts back; filtered, among rows hidden
 		l.Reorder = nil
 	}
-	var open, folding string
+	var open, remove, folding string
 	var moved [2]string
 	row := func(i int) {
 		r := rows[i]
@@ -599,7 +610,10 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 			return
 		}
 		q, ok := a.quotes[r.sym]
-		if o, _ := a.quoteRow(c, t, k, r.sym, q, ok, rowWatched, amount); o && r.sym != a.symbol {
+		switch opened, removed := a.quoteRow(c, t, k, r.sym, q, ok, rowWatched, amount); {
+		case removed:
+			remove = r.sym
+		case opened && r.sym != a.symbol:
 			open = r.sym
 		}
 	}
@@ -633,6 +647,8 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 		unwatch(ui.List(c.Key("watch"), l, len(rows), row).Grow(1).FillWidth().MinHeight(0))
 	}
 	switch {
+	case remove != "":
+		a.unwatch(remove)
 	case open != "":
 		a.open(open, a.interval)
 	case folding != "":

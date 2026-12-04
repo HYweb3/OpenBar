@@ -5,11 +5,87 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
 )
+
+func TestWatchlistHoverRemove(t *testing.T) {
+	for _, name := range []string{"default", "custom"} {
+		t.Run(name, func(t *testing.T) {
+			a := testApp()
+			if name == "custom" {
+				a.set.ActiveDeck = "Mine"
+				a.set.WatchDecks = []watchDeck{{Name: "Mine", Groups: []watchGroup{{Name: "Main", Symbols: []string{"BTCUSDT", "ETHUSDT"}}}}}
+			}
+			a.quotes["ETHUSDT"] = market.Ticker{Symbol: "ETHUSDT", Last: 1234.5}
+			a.dayOpens["ETHUSDT"] = dayOpen{day: a.dayStart(time.Now()), price: 1000}
+			tt := newTester(a, true)
+			const remove = "移出自选 ETH"
+			if r, _ := tt.Find(remove); r.W > 0 && r.H > 0 {
+				t.Fatalf("remove button shows before hover: %v", r)
+			}
+			row := findBounds(t, tt, "ETH/USDT")
+			price := findBounds(t, tt, "1,234.5000")
+			pct := findBounds(t, tt, "+23.45%")
+			tt.Move(row.X+40, row.Y+row.H/2)
+			tt.Frame()
+			tt.Frame()
+			button := findBounds(t, tt, remove)
+			if !containsBounds(row, button) || button.X < pct.X+pct.W {
+				t.Errorf("hover remove button %v overlaps the numbers or leaves row %v", button, row)
+			}
+			if got := findBounds(t, tt, "1,234.5000"); got != price {
+				t.Errorf("hover moved the price from %v to %v", price, got)
+			}
+			if got := findBounds(t, tt, "+23.45%"); got != pct {
+				t.Errorf("hover moved the percentage from %v to %v", pct, got)
+			}
+			click(t, tt, remove)
+			if a.symbol != "BTCUSDT" || a.watched("ETHUSDT") || tt.HasText("ETH/USDT") {
+				t.Fatalf("hover removal left chart at %s with watchlist %v", a.symbol, a.watchedSymbols())
+			}
+			if name == "custom" && !slices.Contains(a.set.Watch, "ETHUSDT") {
+				t.Fatal("removing from a custom list also removed from the default list")
+			}
+		})
+	}
+}
+
+func TestCurrentSymbolWatchToggle(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	press(tt, ui.Alt, ui.KeyW)
+	if a.watched("BTCUSDT") || !tt.HasText("已把 BTC 移出自选") {
+		t.Fatal("Alt+W did not remove BTC and confirm the change")
+	}
+	press(tt, ui.Alt, ui.KeyW)
+	if !a.watched("BTCUSDT") || !tt.HasText("已把 BTC 加入自选") {
+		t.Fatal("Alt+W did not add BTC and confirm the change")
+	}
+	name := findBounds(t, tt, "切换品种")
+	star := findBounds(t, tt, "将当前品种移出自选")
+	if star.X < name.X+name.W || star.X-name.X-name.W > 16 || star.Y < name.Y || star.Y+star.H > name.Y+name.H {
+		t.Fatalf("watchlist star %v is not next to the current symbol %v", star, name)
+	}
+	click(t, tt, "将当前品种移出自选")
+	if a.watched("BTCUSDT") || a.symSearch || a.symbol != "BTCUSDT" {
+		t.Fatal("clicking the filled star did not just remove the current symbol")
+	}
+	click(t, tt, "将当前品种加入自选")
+	if !a.watched("BTCUSDT") {
+		t.Fatal("clicking the empty star did not add the current symbol")
+	}
+	tt.SetSize(960, 560)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "将当前品种移出自选")
+	if a.watched("BTCUSDT") {
+		t.Fatal("the star did not remove the current symbol at minimum window width")
+	}
+}
 
 // mixedApp is testApp watching coins, futures and stocks, mixed up.
 func mixedApp() *application {

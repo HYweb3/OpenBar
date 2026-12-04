@@ -141,6 +141,7 @@ var en = map[string]string{
 	"查看全部%s":               "Show all %s",
 	"全部 ›":                 "All ›",
 	"移出自选":                 "Remove from watchlist",
+	"移出自选 %s":              "Remove %s from watchlist",
 	"加密货币":                 "Crypto",
 	"永续合约":                 "Perpetuals",
 	"期货":                   "Futures",
@@ -1055,6 +1056,10 @@ var en = map[string]string{
 	"搜索品种":        "Symbol search",
 	"关闭搜索":        "Close the search",
 	"加入自选":        "Add to watchlist",
+	"将当前品种加入自选":  "Add current symbol to watchlist",
+	"将当前品种移出自选":  "Remove current symbol from watchlist",
+	"已把 %s 加入自选": "Added %s to the watchlist",
+	"已把 %s 移出自选": "Removed %s from the watchlist",
 	"已在自选，点一下移出":  "On the watchlist; click to remove it",
 	"输入代码、拼音或中文：BTC、NQ、QQQ、600795、英伟达。点结果切到图表上，右边的 + 把它加进自选": "Type a code or a name: BTC, NQ, QQQ, 600795, NVDA. Click a result to show it on the chart; the + on its right adds it to the watchlist",
 
