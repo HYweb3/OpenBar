@@ -55,14 +55,14 @@ func (a *application) favRoom() (float32, float32) {
 	return max(a.area.W-axisW-w, 0), max(a.area.H-timeH-h, 0)
 }
 
-// favAt is the bar's top left in the chart. When kept near the top edge and a
-// narrow chart (e.g. with the Order Book open) would make it overlap the chart
-// legend, it steps visually below the legend without mutating FavX/FavY so it
-// returns to the top-right corner once room reopens.
+// favAt is the bar's top left in the chart. When the docked Order Book panel
+// narrows the chart and the bar is kept near its top-right default, step it
+// visually below the chart legend without mutating FavX/FavY so it returns to
+// the top-right corner once the panel closes.
 func (a *application) favAt() (float32, float32) {
 	rw, rh := a.favRoom()
 	x, y := float32(a.set.FavX)*rw, float32(a.set.FavY)*rh
-	if a.set.FavY > 0.05 || a.area.W <= 0 || len(a.cells) == 0 {
+	if !a.ob.Open || a.set.FavY > 0.05 || a.area.W <= 0 || len(a.cells) == 0 {
 		return x, y
 	}
 	w, h := a.favSize()
@@ -71,7 +71,6 @@ func (a *application) favAt() (float32, float32) {
 		if lb.W <= 0 || lb.H <= 0 || cl.bounds.W <= 0 {
 			continue
 		}
-		// Only check legends anchored near the top of the chart area.
 		lx := lb.X + cl.bounds.X - a.area.X
 		ly := lb.Y + cl.bounds.Y - a.area.Y
 		if ly > 40 {
