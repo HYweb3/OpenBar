@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"strings"
 
@@ -74,12 +75,16 @@ func barSpan(n, from, to, off int) (int, int) {
 // scriptRange widens lo and hi to the values in sight: the plots drawn, the
 // levels, and the bases bars rise from.
 func scriptRange(k *indKind, s *series, from, to int, lo, hi float64) (float64, float64) {
+	return scriptRangeFor(nil, k, s, from, to, lo, hi)
+}
+
+func scriptRangeFor(ind *indicator, k *indKind, s *series, from, to int, lo, hi float64) (float64, float64) {
 	if s == nil || s.vm == nil {
 		return lo, hi
 	}
 	sc := k.script
 	for j, pl := range sc.Plots {
-		if pl.Hidden || j >= len(s.out) {
+		if ind.plotHidden(k, j) || j >= len(s.out) {
 			continue
 		}
 		off := plotShift(s, j)
@@ -96,12 +101,15 @@ func scriptRange(k *indKind, s *series, from, to int, lo, hi float64) (float64, 
 		}
 	}
 	for j := range sc.Hlines {
+		if ind.itemHidden(fmt.Sprintf("hline:%d", j)) {
+			continue
+		}
 		if v := s.vm.HlinePrice[j]; !math.IsNaN(v) && k.pane {
 			lo, hi = min(lo, v), max(hi, v)
 		}
 	}
 	for j, sh := range sc.Shapes {
-		if sh.Location != pine.LocAbsolute {
+		if sh.Location != pine.LocAbsolute || ind.itemHidden(fmt.Sprintf("shape:%d", j)) {
 			continue
 		}
 		off := s.vm.ShapeOff[j]
@@ -113,40 +121,44 @@ func scriptRange(k *indKind, s *series, from, to int, lo, hi float64) (float64, 
 		}
 	}
 	if k.pane {
-		for _, pl := range s.vm.Polylines() {
-			left, right := pl.Points[0].Bar, pl.Points[0].Bar
-			low, high := pl.Points[0].Price, pl.Points[0].Price
-			for _, p := range pl.Points[1:] {
-				left, right = min(left, p.Bar), max(right, p.Bar)
-				low, high = min(low, p.Price), max(high, p.Price)
-			}
-			if left <= to && right >= from {
-				lo, hi = min(lo, low), max(hi, high)
+		if !ind.itemHidden("polylines") {
+			for _, pl := range s.vm.Polylines() {
+				left, right := pl.Points[0].Bar, pl.Points[0].Bar
+				low, high := pl.Points[0].Price, pl.Points[0].Price
+				for _, p := range pl.Points[1:] {
+					left, right = min(left, p.Bar), max(right, p.Bar)
+					low, high = min(low, p.Price), max(high, p.Price)
+				}
+				if left <= to && right >= from {
+					lo, hi = min(lo, low), max(hi, high)
+				}
 			}
 		}
-		for _, f := range s.vm.LineFills() {
-			if _, ok := toColor(f.Color); !ok || !f.First.HasEndpoints() || !f.Second.HasEndpoints() {
-				continue
-			}
-			left := extendsLeft(f.First) && extendsLeft(f.Second)
-			right := extendsRight(f.First) && extendsRight(f.Second)
-			if !left && min(f.First.X1, f.First.X2, f.Second.X1, f.Second.X2) > to ||
-				!right && max(f.First.X1, f.First.X2, f.Second.X1, f.Second.X2) < from {
-				continue
-			}
-			for _, line := range []pine.Segment{f.First, f.Second} {
-				lo, hi = min(lo, line.Y1, line.Y2), max(hi, line.Y1, line.Y2)
-				if line.X1 == line.X2 {
+		if !ind.itemHidden("linefills") {
+			for _, f := range s.vm.LineFills() {
+				if _, ok := toColor(f.Color); !ok || !f.First.HasEndpoints() || !f.Second.HasEndpoints() {
 					continue
 				}
-				slope := (line.Y2 - line.Y1) / float64(line.X2-line.X1)
-				if left && from < min(line.X1, line.X2) {
-					v := line.Y1 + float64(from-line.X1)*slope
-					lo, hi = min(lo, v), max(hi, v)
+				left := extendsLeft(f.First) && extendsLeft(f.Second)
+				right := extendsRight(f.First) && extendsRight(f.Second)
+				if !left && min(f.First.X1, f.First.X2, f.Second.X1, f.Second.X2) > to ||
+					!right && max(f.First.X1, f.First.X2, f.Second.X1, f.Second.X2) < from {
+					continue
 				}
-				if right && to > max(line.X1, line.X2) {
-					v := line.Y1 + float64(to-line.X1)*slope
-					lo, hi = min(lo, v), max(hi, v)
+				for _, line := range []pine.Segment{f.First, f.Second} {
+					lo, hi = min(lo, line.Y1, line.Y2), max(hi, line.Y1, line.Y2)
+					if line.X1 == line.X2 {
+						continue
+					}
+					slope := (line.Y2 - line.Y1) / float64(line.X2-line.X1)
+					if left && from < min(line.X1, line.X2) {
+						v := line.Y1 + float64(from-line.X1)*slope
+						lo, hi = min(lo, v), max(hi, v)
+					}
+					if right && to > max(line.X1, line.X2) {
+						v := line.Y1 + float64(to-line.X1)*slope
+						lo, hi = min(lo, v), max(hi, v)
+					}
 				}
 			}
 		}
@@ -162,6 +174,9 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 	vm, sc, p := s.vm, k.script, cv.p
 	// Backgrounds, behind everything.
 	for j := range sc.Bgs {
+		if ind.itemHidden(fmt.Sprintf("bg:%d", j)) {
+			continue
+		}
 		cols := vm.BgColors[j]
 		for i := max(cv.from, 0); i <= min(cv.to, len(cols)-1); i++ {
 			c, ok := toColor(cols[i])
@@ -173,10 +188,18 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 		}
 	}
 	for j, f := range sc.Fills {
+		if ind.itemHidden(fmt.Sprintf("fill:%d", j)) {
+			continue
+		}
 		drawFill(cv, vm, j, f)
 	}
-	drawLineFills(cv, vm.LineFills())
+	if !ind.itemHidden("linefills") {
+		drawLineFills(cv, vm.LineFills())
+	}
 	for j, h := range sc.Hlines {
+		if ind.itemHidden(fmt.Sprintf("hline:%d", j)) {
+			continue
+		}
 		v := vm.HlinePrice[j]
 		if math.IsNaN(v) {
 			continue
@@ -192,7 +215,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 	// The bars and areas first, behind the lines, which they would cut.
 	for pass := 0; pass < 2; pass++ {
 		for j, pl := range sc.Plots {
-			if pl.Hidden || j >= len(s.out) {
+			if ind.plotHidden(k, j) || j >= len(s.out) {
 				continue
 			}
 			bars := pl.Style == pine.StyleColumns || pl.Style == pine.StyleHistogram || pl.Style == pine.StyleArea || pl.Style == pine.StyleAreaBr
@@ -203,13 +226,24 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 		}
 	}
 	for j, sh := range sc.Shapes {
+		if ind.itemHidden(fmt.Sprintf("shape:%d", j)) {
+			continue
+		}
 		drawShapes(cv, s, j, sh)
 	}
 	// The objects, boxes under lines under labels, as TradingView stacks them.
-	drawPolylines(cv, vm.Polylines())
-	drawBoxes(cv, s)
-	drawLines(cv, s)
-	drawLabels(cv, s)
+	if !ind.itemHidden("polylines") {
+		drawPolylines(cv, vm.Polylines())
+	}
+	if !ind.itemHidden("boxes") {
+		drawBoxes(cv, s)
+	}
+	if !ind.itemHidden("lines") {
+		drawLines(cv, s)
+	}
+	if !ind.itemHidden("labels") {
+		drawLabels(cv, s)
+	}
 	if vm.Strategy != nil && cv.main {
 		a.drawStrategyTrades(cv, s, vm.Strategy)
 	}

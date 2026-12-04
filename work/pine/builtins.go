@@ -852,12 +852,13 @@ func init() {
 
 		"timestamp": {params: []string{"year", "month", "day", "hour", "minute", "second"}, compile: compileTimestamp},
 		"timeframe.change": {params: []string{"timeframe"}, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
-			if !given(a[0]) || a[0].k != kStr || !a[0].konst {
-				return cx{}, errAt(x.t, "timeframe.change 要写固定的周期，如 \"D\"")
+			if !given(a[0]) || a[0].k != kStr {
+				return cx{}, errAt(x.t, "timeframe.change 的周期要是文字，如 \"D\"")
 			}
-			tf := a[0].ks
+			tfFn := a[0].s
 			return numX(func(m *Machine) float64 {
-				if m.i == 0 {
+				tf := tfFn(m)
+				if m.i == 0 || tf == "" || tf == m.env.Period {
 					return 1
 				}
 				return boolF(m.periodOf(tf, m.bars[m.i].T) != m.periodOf(tf, m.bars[m.i-1].T))
@@ -873,23 +874,56 @@ func init() {
 			tf := a[0].s
 			return numX(func(m *Machine) float64 { return float64(tfMillis(tf(m), m.env) / 1000) }), nil
 		}},
-		"time": {params: []string{"timeframe", "session", "timezone"}, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
-			if given(a[1]) {
-				return cx{}, errAt(a[1].tok, "OpenBar 不支持 time() 的交易时段参数")
+		"timeframe.from_seconds": {params: []string{"seconds"}, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			if err := need(x, a, []string{"seconds"}, "seconds"); err != nil {
+				return cx{}, err
 			}
-			tf := ""
-			if given(a[0]) {
-				if a[0].k != kStr || !a[0].konst {
-					return cx{}, errAt(x.t, "time() 的周期要写固定的，如 \"D\"")
+			sec := a[0]
+			return cx{k: kStr, simple: sec.simple, s: func(m *Machine) string {
+				v := sec.f(m)
+				if math.IsNaN(v) || v <= 0 {
+					return ""
 				}
-				tf = a[0].ks
+				return tfFromSeconds(int64(math.Round(v)))
+			}}, nil
+		}},
+		"time":       {params: []string{"timeframe", "session", "timezone"}, compile: compileTimeFn(false)},
+		"time_close": {params: []string{"timeframe", "session", "timezone"}, compile: compileTimeFn(true)},
+		"ticker.standard": {params: []string{"symbol"}, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			if !given(a[0]) || a[0].k != kStr {
+				return cx{k: kStr, s: func(m *Machine) string { return m.env.Ticker }}, nil
 			}
-			return numX(func(m *Machine) float64 {
-				if tf == "" || tf == m.env.Period {
-					return float64(m.bars[m.i].T)
+			sym := a[0]
+			return cx{k: kStr, simple: sym.simple, s: func(m *Machine) string {
+				return strings.TrimPrefix(sym.s(m), "__ha__:")
+			}}, nil
+		}},
+		"ticker.modify": {params: []string{"tickerid", "session", "adjustment", "backadjustment", "settlement_as_close"}, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			if !given(a[0]) || a[0].k != kStr {
+				return cx{k: kStr, s: func(m *Machine) string { return m.env.Ticker }}, nil
+			}
+			return a[0], nil
+		}},
+		"ticker.heikinashi": {params: []string{"symbol"}, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			if !given(a[0]) || a[0].k != kStr {
+				return cx{k: kStr, s: func(m *Machine) string { return "__ha__:" + m.env.Ticker }}, nil
+			}
+			sym := a[0]
+			return cx{k: kStr, simple: sym.simple, s: func(m *Machine) string {
+				return "__ha__:" + strings.TrimPrefix(sym.s(m), "__ha__:")
+			}}, nil
+		}},
+		"ticker.new": {params: []string{"prefix", "ticker", "session", "adjustment"}, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			if !given(a[1]) || a[1].k != kStr {
+				return cx{k: kStr, s: func(m *Machine) string { return m.env.Ticker }}, nil
+			}
+			pre, tk := a[0], a[1]
+			return cx{k: kStr, simple: (!given(pre) || pre.simple) && tk.simple, s: func(m *Machine) string {
+				if given(pre) && pre.k == kStr && pre.s(m) != "" {
+					return pre.s(m) + ":" + tk.s(m)
 				}
-				return float64(m.periodOf(tf, m.bars[m.i].T))
-			}), nil
+				return tk.s(m)
+			}}, nil
 		}},
 	}
 	for _, f := range []string{"year", "month", "dayofmonth", "dayofweek", "hour", "minute", "second", "weekofyear"} {
@@ -909,7 +943,7 @@ func init() {
 	}
 	for name, kind := range map[string]string{"input.int": "int", "input.float": "float", "input.bool": "bool",
 		"input.source": "source", "input.string": "string", "input.color": "color", "input": "", "input.price": "float",
-		"input.timeframe": "fixed", "input.session": "fixed", "input.symbol": "fixed", "input.text_area": "fixed", "input.time": "fixedNum"} {
+		"input.timeframe": "timeframe", "input.session": "fixed", "input.symbol": "fixed", "input.text_area": "fixed", "input.time": "fixedNum"} {
 		builtinFuncs[name] = inputFn(kind)
 	}
 	builtinFuncs["indicator"] = &bfn{params: []string{"title", "shorttitle", "overlay", "format", "precision", "max_labels_count", "max_lines_count", "max_boxes_count", "max_polylines_count"}, global: true, compile: compileIndicator}
@@ -919,6 +953,8 @@ func init() {
 	builtinFuncs["plotshape"] = &bfn{params: []string{"series", "title", "style", "location", "color", "offset", "text", "textcolor", "editable", "size", "show_last", "display", "format", "precision", "force_overlay"}, global: true, compile: shapeFn(false)}
 	builtinFuncs["plotchar"] = &bfn{params: []string{"series", "title", "char", "location", "color", "offset", "text", "textcolor", "editable", "size", "show_last", "display", "format", "precision", "force_overlay"}, global: true, compile: shapeFn(true)}
 	builtinFuncs["plotarrow"] = &bfn{params: []string{"series", "title", "colorup", "colordown", "offset", "minheight", "maxheight", "editable", "show_last", "display", "format", "precision", "force_overlay"}, global: true, compile: compileArrow}
+	builtinFuncs["alertcondition"] = &bfn{params: []string{"condition", "title", "message"}, global: true, compile: compileAlertCond}
+	builtinFuncs["alert"] = &bfn{params: []string{"message", "freq"}, compile: compileAlertCall}
 	initStrategyBuiltins()
 }
 
@@ -1168,20 +1204,108 @@ func (m *Machine) dayOf(t int64) int64 {
 
 // periodOf is when the period tf ("D", "W", "M", or minutes) the bar
 // opening at t is in starts.
-func (m *Machine) periodOf(tf string, t int64) int64 {
-	at := time.UnixMilli(t).In(m.env.Loc)
-	switch strings.TrimLeft(tf, "1") {
-	case "D":
-		return m.dayOf(t)
-	case "W":
-		d := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, m.env.Loc)
-		return d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7)).UnixMilli()
-	case "M":
-		return time.Date(at.Year(), at.Month(), 1, 0, 0, 0, 0, m.env.Loc).UnixMilli()
+func compileTimeFn(closeTime bool) func(c *compiler, a []cx, x *callX) (cx, error) {
+	return func(c *compiler, a []cx, x *callX) (cx, error) {
+		var tfFn func(*Machine) string
+		if given(a[0]) {
+			if a[0].k != kStr {
+				return cx{}, errAt(a[0].tok, "time() 的周期要是文字，如 \"D\"")
+			}
+			tfFn = a[0].s
+		}
+		var sessFn func(*Machine) string
+		if given(a[1]) && a[1].k == kStr {
+			sessFn = a[1].s
+		}
+		var tzFn func(*Machine) string
+		if given(a[2]) && a[2].k == kStr {
+			tzFn = a[2].s
+		}
+		return numX(func(m *Machine) float64 {
+			bt := m.bars[m.i].T
+			if sessFn != nil {
+				if sess := strings.TrimSpace(sessFn(m)); sess != "" {
+					loc := m.env.Loc
+					if tzFn != nil {
+						if tz, err := time.LoadLocation(tzFn(m)); err == nil {
+							loc = tz
+						}
+					}
+					if !inSession(time.UnixMilli(bt).In(loc), sess) {
+						return nan
+					}
+				}
+			}
+			tf := ""
+			if tfFn != nil {
+				tf = tfFn(m)
+			}
+			start, span := bt, m.env.IntervalMs
+			if tf != "" && tf != m.env.Period {
+				start, span = m.periodOf(tf, bt), tfMillis(tf, m.env)
+			}
+			if closeTime {
+				return float64(start + span)
+			}
+			return float64(start)
+		}), nil
 	}
-	if mins, err := strconv.Atoi(tf); err == nil && mins > 0 {
-		span := int64(mins) * 60_000
+}
+
+func inSession(at time.Time, spec string) bool {
+	hours, days, hasDays := strings.Cut(spec, ":")
+	if hasDays && days != "" && !strings.ContainsRune(days, rune('0'+int(at.Weekday())+1)) {
+		return false
+	}
+	cur := at.Hour()*100 + at.Minute()
+	for _, part := range strings.Split(hours, ",") {
+		a, b, ok := strings.Cut(strings.TrimSpace(part), "-")
+		if !ok || len(a) != 4 || len(b) != 4 {
+			return true
+		}
+		s, err1 := strconv.Atoi(a)
+		e, err2 := strconv.Atoi(b)
+		if err1 != nil || err2 != nil {
+			return true
+		}
+		if s <= e && cur >= s && cur < e || s > e && (cur >= s || cur < e) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Machine) periodOf(tf string, t int64) int64 {
+	n, u, ok := parseTF(tf)
+	if !ok {
+		return t
+	}
+	at := time.UnixMilli(t).In(m.env.Loc)
+	switch u {
+	case 'S':
+		span := int64(n) * 1000
 		return t / span * span
+	case 0:
+		span := int64(n) * 60_000
+		return t / span * span
+	case 'D':
+		d := m.dayOf(t)
+		if n == 1 {
+			return d
+		}
+		span := int64(n) * 86_400_000
+		return d / span * span
+	case 'W':
+		d := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, m.env.Loc)
+		mon := d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7)).UnixMilli()
+		if n == 1 {
+			return mon
+		}
+		span := int64(n) * 7 * 86_400_000
+		return mon / span * span
+	case 'M':
+		m0 := (int(at.Month())-1)/n*n + 1
+		return time.Date(at.Year(), time.Month(m0), 1, 0, 0, 0, 0, m.env.Loc).UnixMilli()
 	}
 	return t
 }

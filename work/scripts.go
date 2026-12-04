@@ -114,6 +114,11 @@ func scriptKind(key string, s *pine.Script, category, alias string) indKind {
 					pd.opts = append(pd.opts, option{strconv.Itoa(i), o})
 				}
 			}
+		case "timeframe":
+			pd.kind = paramChoice
+			for i, o := range in.Options {
+				pd.opts = append(pd.opts, option{strconv.Itoa(i), tfOptionLabel(o)})
+			}
 		case "color":
 			pd.kind = paramColor
 		}
@@ -200,3 +205,19 @@ func tvPeriod(ms int64) string {
 
 // isScriptKey reports whether key is a script of the user's.
 func isScriptKey(key string) bool { return strings.HasPrefix(key, "pine:") }
+
+func tfOptionLabel(tf string) string {
+	switch tf {
+	case "":
+		return "图表周期"
+	case "D", "W", "M":
+		return "1" + tf
+	}
+	if mins, err := strconv.Atoi(tf); err == nil && mins > 0 {
+		if mins%60 == 0 {
+			return strconv.Itoa(mins/60) + "h"
+		}
+		return tf + "m"
+	}
+	return tf
+}

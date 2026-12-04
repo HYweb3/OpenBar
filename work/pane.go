@@ -284,7 +284,7 @@ func (a *application) overlayRange(from, to int, lo, hi float64, log bool) (floa
 			return
 		}
 		if k.script != nil {
-			l, h := scriptRange(k, s, from, to, math.Inf(1), math.Inf(-1))
+			l, h := scriptRangeFor(ind, k, s, from, to, math.Inf(1), math.Inf(-1))
 			if l <= h && (!log || l > 0) {
 				lo, hi = min(lo, l), max(hi, h)
 			}
@@ -292,6 +292,9 @@ func (a *application) overlayRange(from, to int, lo, hi float64, log bool) (floa
 		}
 		off := ind.shift()
 		for j := range k.plots {
+			if ind.plotHidden(k, j) {
+				continue
+			}
 			vals := s.out[j]
 			for i := max(from-off, 0); i <= min(to-off, len(vals)-1); i++ {
 				if v := vals[i]; !math.IsNaN(v) && (!log || v > 0) {
@@ -340,11 +343,13 @@ func (a *application) drawOverlays(cv canvas) {
 			return
 		}
 		off := ind.shift()
-		if len(k.fill) == 2 {
+		if len(k.fill) == 2 && !ind.plotHidden(k, k.fill[0]) && !ind.plotHidden(k, k.fill[1]) {
 			fillBetween(p, x, y, s.out[k.fill[0]], s.out[k.fill[1]], from, to, off, ind.color(k, k.fill[0]).Alpha(0.07))
 		}
 		for j := range k.plots {
-			strokeSeries(p, x, y, s.out[j], from, to, off, ind.width(j), ind.color(k, j))
+			if !ind.plotHidden(k, j) {
+				strokeSeries(p, x, y, s.out[j], from, to, off, ind.width(j), ind.color(k, j))
+			}
 		}
 	})
 }
@@ -397,10 +402,10 @@ func (a *application) newestTags(ind *indicator, k *indKind, s *series) []newest
 	bars, _ := a.displayBars()
 	last := len(bars) - 1
 	for j, pl := range k.plots {
+		if ind.plotHidden(k, j) {
+			continue
+		}
 		if k.script != nil {
-			if pl.hidden {
-				continue
-			}
 			i := last - plotShift(s, j)
 			c, ok := plotColor(ind, k, s, j, i)
 			if v := s.at(j, i); !math.IsNaN(v) && ok {
@@ -540,10 +545,13 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 	lo, hi := math.Inf(1), math.Inf(-1)
 	if !ind.Hidden && kind.script != nil {
 		s = a.seriesFor(ind)
-		lo, hi = scriptRange(kind, s, from, to, lo, hi)
+		lo, hi = scriptRangeFor(ind, kind, s, from, to, lo, hi)
 	} else if !ind.Hidden && kind.broken == "" {
 		s = a.seriesFor(ind)
 		for plIdx, pl := range kind.plots {
+			if ind.plotHidden(kind, plIdx) {
+				continue
+			}
 			vals := s.out[plIdx]
 			i0, i1 := max(from, 0), min(to, len(vals)-1)
 			for i := i0; i <= i1; i++ {
@@ -628,6 +636,9 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 		}
 		// The bars first, behind the lines, which they would cut.
 		for plIdx, pl := range kind.plots {
+			if ind.plotHidden(kind, plIdx) {
+				continue
+			}
 			vals := s.out[plIdx]
 			i0, i1 := max(from, 0), min(to, len(vals)-1)
 			switch pl.style {
@@ -669,7 +680,7 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 			}
 		}
 		for j, pl := range kind.plots {
-			if pl.style == plotLine {
+			if pl.style == plotLine && !ind.plotHidden(kind, j) {
 				strokeSeries(p, x, y, s.out[j], from, to, 0, ind.width(j), ind.color(kind, j))
 			}
 		}

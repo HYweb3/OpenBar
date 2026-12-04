@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"candle/market"
 )
 
 const crossScript = `//@version=6
@@ -370,5 +373,120 @@ func TestEditorAsksBeforeLosingWork(t *testing.T) {
 	click(t, tt, "删除指标")
 	if trashed != filepath.Join(dir, "双均线.pine") || a.ed != nil || len(a.indicators) != 0 || customs["pine:双均线"] != nil {
 		t.Fatalf("trashed %q, editor %v, indicators %+v", trashed, a.ed != nil, a.indicators)
+	}
+}
+
+func TestCustomIndicatorItemVisibilityToggles(t *testing.T) {
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	const src = `//@version=6
+indicator("Layers Test", overlay = true)
+plot(close * 1.01, "Upper Line", color = #00ff00, linewidth = 2)
+plot(close * 0.99, "Lower Line", color = #ff0000, linewidth = 2)
+if barstate.islast
+    box.new(bar_index - 20, close * 1.005, bar_index, close * 0.995, bgcolor = #0000ff, border_color = #0000ff)
+`
+	before := readClipboard
+	readClipboard = func() string { return src }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	ind := findInd(a, "pine:Layers Test")
+	if ind == nil {
+		t.Fatal("Layers Test was not imported")
+	}
+	k, _ := kindOf(ind.Kind)
+	if len(a.newestTags(ind, k, a.seriesFor(ind))) != 2 {
+		t.Fatalf("expected 2 visible plot tags initially")
+	}
+
+	m := a.mapper()
+	last := len(m.bars) - 1
+	bx, by := win(a, m.v.x(last-10, m.w, len(m.bars)), m.y(m.bars[last].C))
+	if got := tt.Image().RGBAAt(int(bx), int(by)); got.B < 200 {
+		t.Fatalf("expected blue box before hiding boxes, got %v", got)
+	}
+
+	a.openIndicator(ind.ID)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "显示 Lower Line")
+	click(t, tt, "显示 方框")
+	click(t, tt, "确认")
+	tt.Frame()
+
+	if len(a.newestTags(ind, k, a.seriesFor(ind))) != 1 {
+		t.Fatalf("expected 1 visible plot tag after hiding Lower Line")
+	}
+	m = a.mapper()
+	bx, by = win(a, m.v.x(last-10, m.w, len(m.bars)), m.y(m.bars[last].C))
+	if got := tt.Image().RGBAAt(int(bx), int(by)); got.B > 180 {
+		t.Fatalf("expected blue box to be hidden, got %v", got)
+	}
+}
+
+func TestCustomIndicatorAlertsConditionAndPlotCross(t *testing.T) {
+	a, _ := customApp(t)
+	var desk []string
+	a.notifyDesktop = func(title, body string) { desk = append(desk, title+"|"+body) }
+	tt := newTester(a, true)
+	lastClose := a.bars[len(a.bars)-1].C
+	triggerLevel := lastClose + 500
+	src := fmt.Sprintf(`//@version=6
+indicator("Signal Bot", overlay = true)
+alertcondition(close >= %g, "Breakout", "Broke above resistance")
+plot(close, "SignalLine")
+`, triggerLevel)
+	before := readClipboard
+	readClipboard = func() string { return src }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	ind := findInd(a, "pine:Signal Bot")
+	if ind == nil {
+		t.Fatal("Signal Bot was not imported")
+	}
+	a.openIndicator(ind.ID)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "添加警报")
+	tt.Frame()
+	tt.Frame()
+	if !a.alertsOpen || !strings.HasPrefix(a.af.target, "cond:") {
+		t.Fatalf("expected alert dialog opened on condition target, got open=%v target=%q", a.alertsOpen, a.af.target)
+	}
+	click(t, tt, "创建警报")
+	tt.Frame()
+	if len(a.set.Alerts) != 1 || a.set.Alerts[0].Cond != "cond" {
+		t.Fatalf("expected saved condition alert, got %+v", a.set.Alerts)
+	}
+
+	// Also add a plot-crossing alert on SignalLine crossing up through triggerLevel.
+	a.pickAlertTarget(fmt.Sprintf("plot:%d:0", ind.ID))
+	a.af.cond = "up"
+	a.af.price = fmt.Sprintf("%.2f", triggerLevel)
+	a.submitAlert()
+	if len(a.set.Alerts) != 2 || a.set.Alerts[1].Cond != "up" {
+		t.Fatalf("expected saved plot alert, got %+v", a.set.Alerts)
+	}
+
+	// Advance the live bar past triggerLevel and check indicator alerts.
+	nb := a.bars[len(a.bars)-1]
+	nb.C = triggerLevel + 10
+	nb.H = max(nb.H, nb.C)
+	a.addBars([]market.Bar{nb})
+	a.checkIndicatorAlerts(a.symbol, a.interval, a.bars, true)
+
+	if len(desk) != 2 {
+		t.Fatalf("expected both condition and plot alerts to fire, got %v", desk)
+	}
+	if a.set.Alerts[0].Active || a.set.Alerts[1].Active {
+		t.Fatalf("expected one-shot alerts to deactivate after firing: %+v", a.set.Alerts)
 	}
 }

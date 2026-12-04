@@ -347,3 +347,94 @@ func TestEndlessLoop(t *testing.T) {
 		t.Fatalf("error %v", m.Err)
 	}
 }
+
+func TestSecurityDynamicTimeframeAndOuterSeries(t *testing.T) {
+	const src = `//@version=6
+indicator("MTF Test", overlay = true)
+htf = input.timeframe("4H", "Higher Timeframe")
+src = input.source(close, "Source")
+fast = ta.sma(src, 2)
+f_sec(sym, tf) =>
+    request.security(sym, tf, [fast, fast[1], timeframe.main_period == "60" ? 1 : 0], lookahead = barmerge.lookahead_on)
+[cur, prev, isMain60] = f_sec(ticker.standard(syminfo.tickerid), htf)
+autoTF = timeframe.from_seconds(timeframe.in_seconds() * 4)
+autoClose = request.security("", autoTF, close, lookahead = barmerge.lookahead_on)
+haClose = request.security(ticker.heikinashi(syminfo.tickerid), "4H", close, lookahead = barmerge.lookahead_on)
+changed = timeframe.change(htf) ? 1 : 0
+plot(cur)
+plot(prev)
+plot(isMain60)
+plot(autoClose)
+plot(haClose)
+plot(changed)
+`
+	s, err := Compile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Inputs) != 2 || s.Inputs[0].Kind != "timeframe" {
+		t.Fatalf("expected timeframe + source inputs, got %+v", s.Inputs)
+	}
+	var bars []market.Bar
+	t0 := int64(1704067200_000) // 2024-01-01 00:00 UTC
+	for i := range 12 {
+		c := float64((i/4 + 1) * 100)
+		bars = append(bars, market.Bar{T: t0 + int64(i)*3_600_000, O: c - 10, H: c + 20, L: c - 20, C: c, V: 1})
+	}
+	env := Env{Ticker: "BTCUSDT", IntervalMs: 3_600_000, Period: "60", DayOf: func(ts int64) int64 { return ts / 86_400_000 * 86_400_000 }}
+	m := s.Run(nil, bars, nil, 0, env)
+	if m.Err != nil {
+		t.Fatal(m.Err)
+	}
+	// Three 4h buckets with closes 100, 200, 300 -> SMA(2) on bucket 1 is 150, bucket 2 is 250 (prev 150).
+	if got := m.Plots[0][8]; got != 250 {
+		t.Fatalf("4H SMA(2) at bar 8 = %v, want 250", got)
+	}
+	if got := m.Plots[1][8]; got != 150 {
+		t.Fatalf("4H prev SMA(2) at bar 8 = %v, want 150", got)
+	}
+	if got := m.Plots[2][8]; got != 1 {
+		t.Fatalf("timeframe.main_period inside security = %v, want 1", got)
+	}
+	if got := m.Plots[3][8]; got != 300 {
+		t.Fatalf("timeframe.from_seconds 4H close = %v, want 300", got)
+	}
+	if math.IsNaN(m.Plots[4][8]) || m.Plots[4][8] == 300 {
+		t.Fatalf("heikinashi close = %v, expected smoothed HA close != raw 300", m.Plots[4][8])
+	}
+	if m.Plots[5][4] != 1 || m.Plots[5][5] != 0 {
+		t.Fatalf("timeframe.change(htf) at bars 4,5 = %v,%v, want 1,0", m.Plots[5][4], m.Plots[5][5])
+	}
+}
+
+func TestAlertConditionAndAlertCall(t *testing.T) {
+	const src = `//@version=6
+indicator("Alerts Test")
+bull = close > open
+alertcondition(bull, "Bullish Bar", "Price closed higher")
+if not bull
+    alert("Bearish close " + str.tostring(close), alert.freq_once_per_bar_close)
+plot(close)
+`
+	s, err := Compile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Alerts) != 1 || s.Alerts[0].Title != "Bullish Bar" || !s.HasAlertCall {
+		t.Fatalf("alerts metadata: %+v hasCall=%v", s.Alerts, s.HasAlertCall)
+	}
+	bars := []market.Bar{
+		{T: 1000, O: 10, H: 12, L: 9, C: 11},
+		{T: 2000, O: 11, H: 11, L: 8, C: 9},
+	}
+	m := s.Run(nil, bars, nil, 0, Env{})
+	if m.Err != nil {
+		t.Fatal(m.Err)
+	}
+	if m.AlertVals[0][0] != 1 || m.AlertVals[0][1] != 0 {
+		t.Fatalf("AlertVals = %v, want [1 0]", m.AlertVals[0])
+	}
+	if len(m.AlertCalls) != 1 || m.AlertCalls[0].Bar != 1 || !m.AlertCalls[0].CloseOnly || !strings.Contains(m.AlertCalls[0].Message, "Bearish close 9") {
+		t.Fatalf("AlertCalls = %+v", m.AlertCalls)
+	}
+}

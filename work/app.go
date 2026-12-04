@@ -217,9 +217,12 @@ type application struct {
 	gotoText  string
 	gotoErr   string
 	gotoFocus bool
-	plus      plusState
-	alertPrev map[string]float64
-	alertID   int64
+	plus           plusState
+	alertPrev      map[string]float64
+	indAlertPrev   map[int64]float64
+	indAlertSeen   map[int64]bool
+	indAlertSeries map[int64]*series
+	alertID        int64
 
 	// Per-symbol chart notes / trade journal: see notes.go.
 	notesOpen  bool
@@ -261,7 +264,10 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		nextID:        maxDrawingID(set.Drawings),
 		alertID:       maxAlertID(set.Alerts),
 		noteID:        maxNoteID(set.Notes),
-		alertPrev:     map[string]float64{},
+		alertPrev:      map[string]float64{},
+		indAlertPrev:   map[int64]float64{},
+		indAlertSeen:   map[int64]bool{},
+		indAlertSeries: map[int64]*series{},
 		notifyDesktop: func(string, string) {},
 		copyImage:     func([]byte) error { return errors.New("no clipboard") },
 		saveImage:     func(string, []byte) (string, error) { return "", nil },
@@ -443,6 +449,9 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 			}
 			a.bars, a.atStart = slices.Clone(bars), len(bars) < 1000
 		})
+		if err == nil {
+			a.seedIndicatorAlerts(sym, iv, bars)
+		}
 	})
 	if err != nil {
 		return
@@ -450,14 +459,19 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 	pause := time.Second
 	for {
 		heard := false
-		feed.Stream(ctx, sym, iv, func(bar market.Bar, _ bool, _ int64) {
+		feed.Stream(ctx, sym, iv, func(bar market.Bar, closed bool, _ int64) {
 			heard = true
 			a.post(func() {
+				var liveBars []market.Bar
 				a.each(f, func() {
 					a.stream = live
 					a.addBars([]market.Bar{bar})
+					liveBars = a.live()
 				})
 				a.checkAlerts(sym, bar.C)
+				if len(liveBars) > 0 {
+					a.checkIndicatorAlerts(sym, iv, liveBars, closed)
+				}
 			})
 		})
 		if ctx.Err() != nil {

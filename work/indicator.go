@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -184,13 +185,51 @@ type indicator struct {
 	ID     int64
 	Kind   string
 	Params []float64
-	Colors []hexColor // by plot; unset, the kind's
-	Downs  []hexColor // by plot, a bar plot's second color
-	Widths []float64  // by plot
-	Hidden bool
-	Height float64 `json:",omitempty"` // a pane's share of the chart's height
-	Source string  `json:",omitempty"` // a key of sources, "" the close
-	Offset float64 `json:",omitempty"` // bars the plots are drawn to the right
+	Colors  []hexColor       // by plot; unset, the kind's
+	Downs   []hexColor       // by plot, a bar plot's second color
+	Widths  []float64        // by plot
+	PlotOff []bool           `json:",omitempty"` // by plot; true hides plot j
+	Hide    map[string]bool  `json:",omitempty"` // script layer keys hidden
+	Hidden  bool
+	Height  float64 `json:",omitempty"` // a pane's share of the chart's height
+	Source  string  `json:",omitempty"` // a key of sources, "" the close
+	Offset  float64 `json:",omitempty"` // bars the plots are drawn to the right
+}
+
+func (ind *indicator) plotHidden(k *indKind, j int) bool {
+	return k != nil && j < len(k.plots) && k.plots[j].hidden || ind != nil && j < len(ind.PlotOff) && ind.PlotOff[j]
+}
+
+func (ind *indicator) setPlotHidden(n, j int, off bool) {
+	if len(ind.PlotOff) < n {
+		po := make([]bool, n)
+		copy(po, ind.PlotOff)
+		ind.PlotOff = po
+	}
+	if j >= 0 && j < len(ind.PlotOff) {
+		ind.PlotOff[j] = off
+	}
+	if !slices.Contains(ind.PlotOff, true) {
+		ind.PlotOff = nil
+	}
+}
+
+func (ind *indicator) itemHidden(key string) bool {
+	return ind != nil && ind.Hide[key]
+}
+
+func (ind *indicator) setItemHidden(key string, off bool) {
+	if !off {
+		delete(ind.Hide, key)
+		if len(ind.Hide) == 0 {
+			ind.Hide = nil
+		}
+		return
+	}
+	if ind.Hide == nil {
+		ind.Hide = map[string]bool{}
+	}
+	ind.Hide[key] = true
 }
 
 // fit is v as the parameter can take it.
@@ -260,6 +299,23 @@ func (ind *indicator) fix() bool {
 		}
 	}
 	ind.Colors, ind.Downs, ind.Widths = cs, ds, ws
+	if len(ind.PlotOff) > 0 {
+		po := make([]bool, len(k.plots))
+		copy(po, ind.PlotOff)
+		if slices.Contains(po, true) {
+			ind.PlotOff = po
+		} else {
+			ind.PlotOff = nil
+		}
+	}
+	for key, off := range ind.Hide {
+		if !off {
+			delete(ind.Hide, key)
+		}
+	}
+	if len(ind.Hide) == 0 {
+		ind.Hide = nil
+	}
 	if !k.source || !slices.ContainsFunc(sources, func(o option) bool { return o.key == ind.Source }) {
 		ind.Source = ""
 	}
@@ -300,6 +356,7 @@ func fixIndicators(list []indicator) []indicator {
 
 func cloneIndicator(ind indicator) indicator {
 	ind.Params, ind.Colors, ind.Downs, ind.Widths = slices.Clone(ind.Params), slices.Clone(ind.Colors), slices.Clone(ind.Downs), slices.Clone(ind.Widths)
+	ind.PlotOff, ind.Hide = slices.Clone(ind.PlotOff), maps.Clone(ind.Hide)
 	return ind
 }
 
@@ -314,7 +371,10 @@ func (ind *indicator) paramText() string {
 			case paramBool, paramColor, paramFixed:
 				continue // as TradingView's legend: the numbers and the choices
 			case paramChoice:
-				parts = append(parts, lang.T(labelOf(pd.opts, strconv.Itoa(int(p)))))
+				lbl := labelOf(pd.opts, strconv.Itoa(int(p)))
+				if lbl != "" && lbl != "图表周期" {
+					parts = append(parts, lang.T(lbl))
+				}
 				continue
 			}
 		}

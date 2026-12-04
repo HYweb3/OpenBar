@@ -74,7 +74,7 @@ func inputFn(kind string) *bfn {
 	switch kind {
 	case "bool", "color", "source", "fixed", "fixedNum":
 		params = []string{"defval", "title", "tooltip"}
-	case "string":
+	case "string", "timeframe":
 		params = []string{"defval", "title", "options", "tooltip"}
 	}
 	return &bfn{params: params, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
@@ -92,7 +92,7 @@ func inputFn(kind string) *bfn {
 		}
 		k := kind
 		if t := get("type"); given(t) && t.k == kStr { // version 4's input(…, type = input.integer)
-			k = map[string]string{"integer": "int", "float": "float", "bool": "bool", "source": "source", "string": "string", "color": "color"}[t.ks]
+			k = map[string]string{"integer": "int", "float": "float", "bool": "bool", "source": "source", "string": "string", "color": "color", "resolution": "timeframe"}[t.ks]
 		}
 		if k == "" {
 			switch {
@@ -152,7 +152,28 @@ func inputFn(kind string) *bfn {
 				}
 				return sourceOf(m.bars[m.i-k], Sources[sourceIdx(m.inputs[j])])
 			}
+			v.hasInputSrc, v.inputSrc = true, j
 			return v, nil
+		case "timeframe":
+			if !def.konst || def.k != kStr {
+				return cx{}, errAt(def.tok, "文字输入的默认值要是固定的文字")
+			}
+			opts := []string{"", "1", "3", "5", "15", "30", "45", "60", "120", "180", "240", "360", "720", "D", "2D", "3D", "W", "M"}
+			if o := get("options"); given(o) {
+				got, err := c.options(x, o)
+				if err != nil {
+					return cx{}, err
+				}
+				opts = got
+			} else if indexOf(opts, def.ks) < 0 {
+				opts = append(opts, def.ks)
+			}
+			in.Options = opts
+			in.Def = float64(max(indexOf(opts, def.ks), 0))
+			j := c.addInput(in)
+			return cx{k: kStr, simple: true, s: func(m *Machine) string {
+				return opts[min(max(int(m.inputs[j]), 0), len(opts)-1)]
+			}}, nil
 		case "string":
 			if !def.konst || def.k != kStr {
 				return cx{}, errAt(def.tok, "文字输入的默认值要是固定的文字")
@@ -475,6 +496,43 @@ func compileArrow(c *compiler, a []cx, x *callX) (cx, error) {
 	return c.addShape(Shape{Title: title, Arrow: true, Style: ShapeArrowUp}, series, col, or(a[4], 0)), nil
 }
 
+func compileAlertCond(c *compiler, a []cx, x *callX) (cx, error) {
+	if err := need(x, a, []string{"condition"}, "condition"); err != nil {
+		return cx{}, err
+	}
+	title, _ := konstStr(a[1], "")
+	if title == "" {
+		title = lang.F("警报条件 %d", len(c.s.Alerts)+1)
+	}
+	msg, _ := konstStr(a[2], "")
+	c.s.Alerts = append(c.s.Alerts, AlertCond{Title: title, Message: msg})
+	j := len(c.s.Alerts) - 1
+	cond := a[0]
+	return cx{k: kVoid, f: func(m *Machine) float64 {
+		m.AlertVals[j][m.i] = boolF(truth(cond.f(m)))
+		return nan
+	}}, nil
+}
+
+func compileAlertCall(c *compiler, a []cx, _ *callX) (cx, error) {
+	c.s.HasAlertCall = true
+	msg := strX("")
+	if given(a[0]) && a[0].k == kStr {
+		msg = a[0]
+	}
+	freq := or(a[1], 1)
+	return cx{k: kVoid, f: func(m *Machine) float64 {
+		closeOnly := int(math.Round(freq.f(m))) == 2
+		text := msg.s(m)
+		if n := len(m.AlertCalls); n > 0 && m.AlertCalls[n-1].Bar == m.i {
+			m.AlertCalls[n-1] = AlertCall{Bar: m.i, Message: text, CloseOnly: closeOnly}
+		} else {
+			m.AlertCalls = append(m.AlertCalls, AlertCall{Bar: m.i, Message: text, CloseOnly: closeOnly})
+		}
+		return nan
+	}}, nil
+}
+
 func (c *compiler) addShape(sh Shape, series, col, off cx) cx {
 	c.s.Shapes = append(c.s.Shapes, sh)
 	j := len(c.s.Shapes) - 1
@@ -521,6 +579,7 @@ func init() {
 		"dayofweek.thursday": 5, "dayofweek.friday": 6, "dayofweek.saturday": 7,
 		"syminfo.pointvalue": 1,
 		"barmerge.gaps_on":   1, "barmerge.gaps_off": 0, "barmerge.lookahead_on": 1, "barmerge.lookahead_off": 0,
+		"alert.freq_all": 0, "alert.freq_once_per_bar": 1, "alert.freq_once_per_bar_close": 2,
 	}
 	for k, v := range consts {
 		builtinVars[k] = func(*compiler) cx { return konstX(v) }
@@ -535,7 +594,7 @@ func init() {
 	for k, v := range map[string]string{"format.inherit": "inherit", "format.price": "price", "format.volume": "volume",
 		"format.percent": "percent", "format.mintick": "mintick",
 		"input.integer": "integer", "input.float": "float", "input.bool": "bool", "input.source": "source",
-		"input.string": "string", "input.color": "color", "input.resolution": "string", "input.session": "string"} {
+		"input.string": "string", "input.color": "color", "input.resolution": "resolution", "input.session": "string"} {
 		builtinVars[k] = func(*compiler) cx { return strX(v) }
 	}
 	// bar_index and the times have their history of their own: bar_index[5]
@@ -609,7 +668,7 @@ func init() {
 		"syminfo.description": func(m *Machine) string { return m.env.Ticker }, "syminfo.timezone": func(m *Machine) string { return m.env.Loc.String() },
 		"syminfo.currency": func(m *Machine) string { return "" }, "syminfo.basecurrency": func(m *Machine) string { return "" },
 		"syminfo.type": func(m *Machine) string { return "" }, "syminfo.session": func(m *Machine) string { return "" },
-		"timeframe.period": func(m *Machine) string { return m.env.Period }, "timeframe.main_period": func(m *Machine) string { return m.env.Period },
+		"timeframe.period": func(m *Machine) string { return m.env.Period }, "timeframe.main_period": func(m *Machine) string { return m.root().env.Period },
 	}
 	for k, f := range strs {
 		builtinVars[k] = func(*compiler) cx { return cx{k: kStr, s: f} }

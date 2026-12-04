@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"os"
@@ -183,6 +184,9 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 					a.openIndicator(id)
 				}
 			}
+			if a.canAlertIndicator(kind) && legendButton(c, t, k, fmt.Sprintf("ind-alert-%d", id), "添加指标警报", bellIcon).Clicked() {
+				a.afterBuild(func() { a.openIndicatorAlert(id) })
+			}
 			if legendButton(c, t, k, fmt.Sprintf("ind-del-%d", id), "删除指标", clearIcon).Clicked() {
 				a.afterBuild(func() { a.deleteIndicator(id) })
 			}
@@ -220,13 +224,13 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 		}
 		var spans []ui.Span
 		shown := 0
-		for _, pl := range kind.plots {
-			if !pl.hidden {
+		for j := range kind.plots {
+			if !ind.plotHidden(kind, j) {
 				shown++
 			}
 		}
 		for j, pl := range kind.plots {
-			if pl.hidden {
+			if ind.plotHidden(kind, j) {
 				continue
 			}
 			off := ind.shift()
@@ -252,7 +256,9 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 			}
 			spans = append(spans, span(text, 12, col, 0))
 		}
-		fixedText(c, spans...).Margin(0, 4)
+		if len(spans) > 0 {
+			fixedText(c, spans...).Margin(0, 4)
+		}
 	})
 }
 
@@ -510,35 +516,7 @@ func (a *application) indicatorDialog(c *ui.Context, t *ui.Theme, k palette) {
 							ui.Text(c, lang.T("根K线")).FontSize(13).TextColor(t.TextMuted)
 						})
 					}
-					section(c, t, "样式")
-					for j, pl := range kind.plots {
-						if pl.hidden {
-							continue
-						}
-						key := "ind-" + id + "-" + strconv.Itoa(j)
-						if pl.dynamic {
-							row(c, pl.name, func() {
-								ui.Text(c, lang.T("颜色随脚本")).FontSize(12).TextColor(t.TextMuted).Width(60)
-								widthButtons(c, t, k, key+"-width", ind.Widths[j], func(w float64) { ind.Widths[j] = w })
-							})
-							continue
-						}
-						if pl.style != plotLine {
-							up, down := "上涨", "下跌"
-							if pl.style == plotHist {
-								up, down = "零轴上方", "零轴下方"
-							}
-							row(c, pl.name, func() {
-								a.well(c, key+"-up", ind.color(kind, j), func(h hexColor) { ind.Colors[j] = h }).Label(lang.F("%s%s颜色", lang.T(pl.name), lang.T(up))).Tooltip(lang.T(up))
-								a.well(c, key+"-down", ind.downColor(kind, j), func(h hexColor) { ind.Downs[j] = h }).Label(lang.F("%s%s颜色", lang.T(pl.name), lang.T(down))).Tooltip(lang.T(down))
-							})
-							continue
-						}
-						row(c, pl.name, func() {
-							a.well(c, key+"-color", ind.color(kind, j), func(h hexColor) { ind.Colors[j] = h }).Label(lang.F("%s线色", lang.T(pl.name))).Tooltip(lang.T("线色"))
-							widthButtons(c, t, k, key+"-width", ind.Widths[j], func(w float64) { ind.Widths[j] = w })
-						})
-					}
+					a.indicatorStyleSection(c, t, k, kind, ind, id)
 				})
 			})
 			ui.Row(c).FillWidth().Height(footerH).Shrink(0).Padding(0, 20).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
@@ -546,6 +524,10 @@ func (a *application) indicatorDialog(c *ui.Context, t *ui.Theme, k palette) {
 					fresh := indicator{ID: ind.ID, Kind: ind.Kind, Hidden: ind.Hidden, Height: ind.Height}
 					fresh.fix()
 					*ind = fresh
+				}
+				if a.canAlertIndicator(kind) && ui.Button(c, lang.T("添加警报")).Clicked() {
+					indID := ind.ID
+					a.later = append(a.later, func() { a.closeIndicator(true); a.openIndicatorAlert(indID) })
 				}
 				if kind.custom != "" && ui.Button(c, lang.T("编辑代码")).Clicked() {
 					key := kind.key
@@ -561,6 +543,97 @@ func (a *application) indicatorDialog(c *ui.Context, t *ui.Theme, k palette) {
 			})
 		})
 	})
+}
+
+func (a *application) indicatorStyleSection(c *ui.Context, t *ui.Theme, k palette, kind *indKind, ind *indicator, id string) {
+	sc := kind.script
+	hasPlots := slices.ContainsFunc(kind.plots, func(pl plotDef) bool { return !pl.hidden })
+	hasExtra := sc != nil && (len(sc.Hlines) > 0 || len(sc.Bgs) > 0 || len(sc.Shapes) > 0 ||
+		slices.ContainsFunc(sc.Fills, func(f pine.Fill) bool { return !f.Hidden }) ||
+		sc.HasBoxes || sc.HasLines || sc.HasLineFills || sc.HasPolylines || sc.HasLabels)
+	if !hasPlots && !hasExtra {
+		return
+	}
+	section(c, t, "样式")
+	toggleRow := func(key, title string, on bool, set func(bool), controls func()) {
+		cur := on
+		ui.Row(c).FillWidth().MinHeight(40).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Checkbox(c.Key(key), &cur, title).Width(150).Shrink(0).Label(lang.F("显示 %s", title))
+			if controls != nil {
+				ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(controls)
+			}
+		})
+		if cur != on {
+			set(cur)
+		}
+	}
+	for j, pl := range kind.plots {
+		if pl.hidden {
+			continue
+		}
+		key := "ind-" + id + "-" + strconv.Itoa(j)
+		on := !ind.plotHidden(kind, j)
+		set := func(v bool) { ind.setPlotHidden(len(kind.plots), j, !v) }
+		title := lang.T(pl.name)
+		if pl.dynamic {
+			toggleRow(key+"-vis", title, on, set, func() {
+				ui.Text(c, lang.T("颜色随脚本")).FontSize(12).TextColor(t.TextMuted).Width(60)
+				widthButtons(c, t, k, key+"-width", ind.Widths[j], func(w float64) { ind.Widths[j] = w })
+			})
+			continue
+		}
+		if pl.style != plotLine {
+			up, down := "上涨", "下跌"
+			if pl.style == plotHist {
+				up, down = "零轴上方", "零轴下方"
+			}
+			toggleRow(key+"-vis", title, on, set, func() {
+				a.well(c, key+"-up", ind.color(kind, j), func(h hexColor) { ind.Colors[j] = h }).Label(lang.F("%s%s颜色", title, lang.T(up))).Tooltip(lang.T(up))
+				a.well(c, key+"-down", ind.downColor(kind, j), func(h hexColor) { ind.Downs[j] = h }).Label(lang.F("%s%s颜色", title, lang.T(down))).Tooltip(lang.T(down))
+			})
+			continue
+		}
+		toggleRow(key+"-vis", title, on, set, func() {
+			a.well(c, key+"-color", ind.color(kind, j), func(h hexColor) { ind.Colors[j] = h }).Label(lang.F("%s线色", title)).Tooltip(lang.T("线色"))
+			widthButtons(c, t, k, key+"-width", ind.Widths[j], func(w float64) { ind.Widths[j] = w })
+		})
+	}
+	if sc == nil {
+		return
+	}
+	itemToggle := func(itemKey, title string) {
+		on := !ind.itemHidden(itemKey)
+		toggleRow("ind-"+id+"-"+itemKey, title, on, func(v bool) { ind.setItemHidden(itemKey, !v) }, nil)
+	}
+	for j, h := range sc.Hlines {
+		itemToggle(fmt.Sprintf("hline:%d", j), cmp.Or(lang.T(h.Title), lang.F("水平线 %d", j+1)))
+	}
+	for j, f := range sc.Fills {
+		if !f.Hidden {
+			itemToggle(fmt.Sprintf("fill:%d", j), cmp.Or(lang.T(f.Title), lang.F("填充 %d", j+1)))
+		}
+	}
+	for j, bg := range sc.Bgs {
+		itemToggle(fmt.Sprintf("bg:%d", j), cmp.Or(lang.T(bg.Title), lang.F("背景 %d", j+1)))
+	}
+	for j, sh := range sc.Shapes {
+		itemToggle(fmt.Sprintf("shape:%d", j), cmp.Or(lang.T(sh.Title), lang.F("标记 %d", j+1)))
+	}
+	for _, layer := range []struct {
+		used bool
+		key  string
+		name string
+	}{
+		{sc.HasBoxes, "boxes", "方框"},
+		{sc.HasLines, "lines", "趋势线"},
+		{sc.HasLineFills, "linefills", "线间填充"},
+		{sc.HasPolylines, "polylines", "多段线"},
+		{sc.HasLabels, "labels", "标签"},
+	} {
+		if layer.used {
+			itemToggle(layer.key, lang.T(layer.name))
+		}
+	}
 }
 
 // widthButtons are buttons for line widths 1 to 4, each drawing its width;

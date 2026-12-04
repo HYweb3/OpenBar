@@ -37,9 +37,11 @@ type cx struct {
 	kv     float64
 	ks     string
 	lit    string // "bool" or "color": what a constant was written as, for input()
-	simple bool   // the same on every bar: built of constants and inputs
-	source string // which bar value a series is, for input.source
-	id     int    // a plot's or level's index
+	simple      bool   // the same on every bar: built of constants and inputs
+	source      string // which bar value a series is, for input.source
+	hasInputSrc bool
+	inputSrc    int // input slot of an input.source
+	id          int // a plot's or level's index
 	ref           // what a kFloat refers to
 }
 
@@ -88,7 +90,10 @@ type variable struct {
 	// konst is the constant a global holds that is never assigned again, as
 	// GREEN = #089981: where it is used it is that constant, so that it can
 	// be an input's default or one of its options.
-	konst *cx
+	konst       *cx
+	hasInputSrc bool
+	inputSrc    int
+	init        expr // immutable top-level expression, for request.security
 }
 
 type scope struct {
@@ -122,7 +127,9 @@ type compiler struct {
 	assigned map[string]bool
 	// outer is the scope around request.security, for its expression's
 	// compiler: see outerName.
-	outer *scope
+	outer   *scope
+	preRun  []func(*Machine)
+	inOuter map[string]bool
 }
 
 var versionRE = regexp.MustCompile(`//\s*@version\s*=\s*(\d+)`)
@@ -421,9 +428,13 @@ func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
 		}
 	}
 	var konst *cx
-	if st.mode == "" && sc == c.global && v.konst && (v.k == kFloat || v.k == kStr) && !c.reassigned(st.name) {
-		k := v
-		konst = &k
+	var initExpr expr
+	if st.mode == "" && sc == c.global && !c.reassigned(st.name) {
+		initExpr = st.x
+		if v.konst && (v.k == kFloat || v.k == kStr) {
+			k := v
+			konst = &k
+		}
 	}
 	switch v.k {
 	case kTuple:
@@ -435,7 +446,7 @@ func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
 		return func(m *Machine) { v.f(m) }, nil
 	case kStr:
 		slot := c.newStr()
-		sc.vars[st.name] = &variable{k: kStr, slot: slot, simple: v.simple && st.mode == "", tok: st.t, konst: konst}
+		sc.vars[st.name] = &variable{k: kStr, slot: slot, simple: v.simple && st.mode == "", tok: st.t, konst: konst, init: initExpr}
 		if st.mode != "" {
 			init := c.newBuf(true)
 			return func(m *Machine) {
@@ -448,7 +459,8 @@ func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
 		return func(m *Machine) { m.str[slot] = v.s(m) }, nil
 	}
 	slot := c.newBuf(st.mode != "")
-	vr := &variable{k: kFloat, slot: slot, simple: v.simple && st.mode == "", ref: v.ref, tok: st.t, konst: konst}
+	vr := &variable{k: kFloat, slot: slot, simple: v.simple && st.mode == "", ref: v.ref, tok: st.t, konst: konst,
+		hasInputSrc: v.hasInputSrc && st.mode == "", inputSrc: v.inputSrc, init: initExpr}
 	sc.vars[st.name] = vr
 	if st.mode != "" {
 		c.held = append(c.held, vr)
@@ -1232,7 +1244,7 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 		switch x.fn {
 		case "library":
 			return cx{}, errAt(x.t, "这是%s脚本，OpenBar 只跑指标和策略", lang.T("库"))
-		case "barcolor", "alertcondition", "alert", "max_bars_back", "plotcandle", "plotbar":
+		case "barcolor", "max_bars_back", "plotcandle", "plotbar":
 			if x.fn == "plotcandle" || x.fn == "plotbar" {
 				c.warn(x.t, "OpenBar 还不画 %s，会被跳过", x.fn)
 			}

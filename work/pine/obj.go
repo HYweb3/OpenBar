@@ -625,6 +625,20 @@ func (c *compiler) objCall(kind, name string, recv *cx, raw []argv, t token) (cx
 			return naX, nil
 		}
 		c.s.objects = true
+		if kind != "" {
+			switch k {
+			case objLine:
+				c.s.HasLines = true
+			case objBox:
+				c.s.HasBoxes = true
+			case objLabel:
+				c.s.HasLabels = true
+			case objPolyline:
+				c.s.HasPolylines = true
+			case objLineFill:
+				c.s.HasLineFills = true
+			}
+		}
 		params, pts := meth.params, false
 		if meth.byPoint != nil {
 			second := len(meth.byPoint) > 1 && !slices.Contains(meth.params, meth.byPoint[1])

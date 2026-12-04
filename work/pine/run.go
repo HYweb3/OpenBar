@@ -21,6 +21,13 @@ type Script struct {
 	Fills        []Fill
 	Bgs          []Bg
 	Shapes       []Shape
+	Alerts       []AlertCond
+	HasAlertCall bool
+	HasLines     bool
+	HasBoxes     bool
+	HasLabels    bool
+	HasPolylines bool
+	HasLineFills bool
 	MaxLabels    int // the labels, lines and boxes it keeps: see obj.go
 	MaxLines     int
 	MaxBoxes     int
@@ -111,6 +118,18 @@ type Fill struct {
 // Bg colors the bars' background.
 type Bg struct{ Title string }
 
+// AlertCond is one alertcondition declared by the script.
+type AlertCond struct {
+	Title, Message string
+}
+
+// AlertCall is a bar on which the script called alert().
+type AlertCall struct {
+	Bar       int
+	Message   string
+	CloseOnly bool
+}
+
 // Shape kinds, locations and sizes.
 const (
 	ShapeTriangleUp = iota
@@ -177,6 +196,8 @@ type Machine struct {
 	ShapeVals  [][]float64
 	ShapeCols  [][]float64
 	ShapeOff   []int
+	AlertVals  [][]float64
+	AlertCalls []AlertCall
 	Strategy   *StrategyResult
 	Err        error // what stopped it
 
@@ -252,13 +273,23 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 		m.arrs, m.obj = arrays{byID: map[int][]float64{}}, objects{}
 		m.saved, m.savedOb, m.savedStrat, m.savedAt = arrays{}, objects{}, nil, -1
 		m.Strategy = nil
+		m.AlertCalls = nil
 		if s.IsStrategy {
 			m.strat = newStrategyState(s.Strategy, len(bars))
 		} else {
 			m.strat = nil
 		}
-	} else if m.strat != nil {
-		m.strat.ensureLen(len(bars), from)
+	} else {
+		if m.strat != nil {
+			m.strat.ensureLen(len(bars), from)
+		}
+		keep := m.AlertCalls[:0]
+		for _, ac := range m.AlertCalls {
+			if ac.Bar < from {
+				keep = append(keep, ac)
+			}
+		}
+		m.AlertCalls = keep
 	}
 	m.lastFrom = from
 	out = m
@@ -299,6 +330,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 	m.BgColors = growAll(m.BgColors, len(s.Bgs))
 	m.ShapeVals = growAll(m.ShapeVals, len(s.Shapes))
 	m.ShapeCols = growAll(m.ShapeCols, len(s.Shapes))
+	m.AlertVals = growAll(m.AlertVals, len(s.Alerts))
 	if len(m.PlotOffset) != len(s.Plots) {
 		m.PlotOffset, m.PlotWidth = make([]int, len(s.Plots)), make([]float64, len(s.Plots))
 		for j, p := range s.Plots {
@@ -330,7 +362,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 				m.buf[b][i] = math.NaN()
 			}
 		}
-		for _, out := range [][][]float64{m.Plots, m.PlotColors, m.FillColors, m.FillTopVal, m.FillBotVal, m.FillTopCol, m.FillBotCol, m.BgColors, m.ShapeVals, m.ShapeCols} {
+		for _, out := range [][][]float64{m.Plots, m.PlotColors, m.FillColors, m.FillTopVal, m.FillBotVal, m.FillTopCol, m.FillBotCol, m.BgColors, m.ShapeVals, m.ShapeCols, m.AlertVals} {
 			for _, o := range out {
 				o[i] = math.NaN()
 			}
@@ -421,3 +453,10 @@ func Truth(v float64) bool { return truth(v) }
 
 // Bar is bar i the machine ran on.
 func (m *Machine) Bar(i int) market.Bar { return m.bars[i] }
+
+func (m *Machine) root() *Machine {
+	for m.parent != nil {
+		m = m.parent
+	}
+	return m
+}
