@@ -62,6 +62,7 @@ type Input struct {
 	NumOptions     []float64
 	Fixed          string // a string input without options: not to be set
 	Tooltip        string
+	Quiet          bool // its display leaves out the status line: not listed in the legend
 }
 
 // Sources are what input.source picks from.
@@ -197,6 +198,10 @@ type Machine struct {
 	ShapeCols  [][]float64
 	ShapeOff   []int
 	AlertVals  [][]float64
+	// Off are the plots, levels, fills, backgrounds and shapes this run
+	// leaves out of the pane, by key ("plot:0", "hline:1"), for a display
+	// the inputs pick.
+	Off        map[string]bool
 	AlertCalls []AlertCall
 	Strategy   *StrategyResult
 	Err        error // what stopped it

@@ -235,12 +235,12 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 		// has more than one visible series.
 		named := 0
 		for j := range kind.plots {
-			if !ind.plotHidden(kind, j) {
+			if !plotOff(ind, kind, s, j) {
 				named++
 			}
 		}
 		for j, pl := range kind.plots {
-			if ind.plotHidden(kind, j) {
+			if plotOff(ind, kind, s, j) {
 				continue
 			}
 			off := ind.shift()

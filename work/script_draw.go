@@ -47,6 +47,15 @@ func plotColor(ind *indicator, k *indKind, s *series, j, i int) (ui.Color, bool)
 	return toColor(s.vm.PlotColors[j][i])
 }
 
+// off is whether s's script leaves item key ("plot:0", "hline:1") out of
+// the pane on this run, by its display as the inputs have it.
+func (s *series) off(key string) bool { return s != nil && s.vm != nil && s.vm.Off[key] }
+
+// plotOff is whether plot j is not drawn: by the settings, or by s's script.
+func plotOff(ind *indicator, k *indKind, s *series, j int) bool {
+	return ind.plotHidden(k, j) || s.off(fmt.Sprintf("plot:%d", j))
+}
+
 // plotShift is how many bars to the right plot j is drawn.
 func plotShift(s *series, j int) int {
 	if s == nil || s.vm == nil || j >= len(s.vm.PlotOffset) {
@@ -84,7 +93,7 @@ func scriptRangeFor(ind *indicator, k *indKind, s *series, from, to int, lo, hi 
 	}
 	sc := k.script
 	for j, pl := range sc.Plots {
-		if ind.plotHidden(k, j) || j >= len(s.out) {
+		if plotOff(ind, k, s, j) || j >= len(s.out) {
 			continue
 		}
 		off := plotShift(s, j)
@@ -101,7 +110,7 @@ func scriptRangeFor(ind *indicator, k *indKind, s *series, from, to int, lo, hi 
 		}
 	}
 	for j := range sc.Hlines {
-		if ind.itemHidden(fmt.Sprintf("hline:%d", j)) {
+		if key := fmt.Sprintf("hline:%d", j); ind.itemHidden(key) || s.off(key) {
 			continue
 		}
 		if v := s.vm.HlinePrice[j]; !math.IsNaN(v) && k.pane {
@@ -109,7 +118,7 @@ func scriptRangeFor(ind *indicator, k *indKind, s *series, from, to int, lo, hi 
 		}
 	}
 	for j, sh := range sc.Shapes {
-		if sh.Location != pine.LocAbsolute || ind.itemHidden(fmt.Sprintf("shape:%d", j)) {
+		if key := fmt.Sprintf("shape:%d", j); sh.Location != pine.LocAbsolute || ind.itemHidden(key) || s.off(key) {
 			continue
 		}
 		off := s.vm.ShapeOff[j]
@@ -174,7 +183,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 	vm, sc, p := s.vm, k.script, cv.p
 	// Backgrounds, behind everything.
 	for j := range sc.Bgs {
-		if ind.itemHidden(fmt.Sprintf("bg:%d", j)) {
+		if key := fmt.Sprintf("bg:%d", j); ind.itemHidden(key) || s.off(key) {
 			continue
 		}
 		cols := vm.BgColors[j]
@@ -188,7 +197,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 		}
 	}
 	for j, f := range sc.Fills {
-		if ind.itemHidden(fmt.Sprintf("fill:%d", j)) {
+		if key := fmt.Sprintf("fill:%d", j); ind.itemHidden(key) || s.off(key) {
 			continue
 		}
 		drawFill(cv, vm, j, f)
@@ -197,7 +206,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 		drawLineFills(cv, vm.LineFills())
 	}
 	for j, h := range sc.Hlines {
-		if ind.itemHidden(fmt.Sprintf("hline:%d", j)) {
+		if key := fmt.Sprintf("hline:%d", j); ind.itemHidden(key) || s.off(key) {
 			continue
 		}
 		v := vm.HlinePrice[j]
@@ -215,7 +224,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 	// The bars and areas first, behind the lines, which they would cut.
 	for pass := 0; pass < 2; pass++ {
 		for j, pl := range sc.Plots {
-			if ind.plotHidden(k, j) || j >= len(s.out) {
+			if plotOff(ind, k, s, j) || j >= len(s.out) {
 				continue
 			}
 			bars := pl.Style == pine.StyleColumns || pl.Style == pine.StyleHistogram || pl.Style == pine.StyleArea || pl.Style == pine.StyleAreaBr
@@ -226,7 +235,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 		}
 	}
 	for j, sh := range sc.Shapes {
-		if ind.itemHidden(fmt.Sprintf("shape:%d", j)) {
+		if key := fmt.Sprintf("shape:%d", j); ind.itemHidden(key) || s.off(key) {
 			continue
 		}
 		drawShapes(cv, s, j, sh)

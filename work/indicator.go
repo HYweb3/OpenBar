@@ -58,6 +58,7 @@ type paramDef struct {
 	kind              int      // paramNumber…
 	opts              []option // a choice's, keyed by place
 	tip               string
+	quiet             bool // a script's input whose display leaves it out of the legend
 }
 
 // What a parameter is.
@@ -378,7 +379,11 @@ func (ind *indicator) paramText() string {
 	parts := make([]string, 0, len(ind.Params))
 	for i, p := range ind.Params {
 		if k != nil && i < len(k.params) && k.broken == "" {
-			switch pd := k.params[i]; pd.kind {
+			pd := k.params[i]
+			if pd.quiet {
+				continue
+			}
+			switch pd.kind {
 			case paramBool, paramColor, paramFixed, paramLevel:
 				continue // as TradingView's legend: the numbers and the choices
 			case paramChoice:

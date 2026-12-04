@@ -402,7 +402,7 @@ func (a *application) newestTags(ind *indicator, k *indKind, s *series) []newest
 	bars, _ := a.displayBars()
 	last := len(bars) - 1
 	for j, pl := range k.plots {
-		if ind.plotHidden(k, j) {
+		if plotOff(ind, k, s, j) {
 			continue
 		}
 		if k.script != nil {

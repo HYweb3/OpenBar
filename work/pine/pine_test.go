@@ -336,6 +336,43 @@ plotshape(close > 2, "s", shape.triangleup, location.belowbar, color.lime, text 
 	}
 }
 
+// display leaves an item out of the pane: fixed, or as an input picks it,
+// on every kind of item; an input's leaves it out of the legend.
+func TestDisplay(t *testing.T) {
+	s, m := run(t, `indicator("x")
+show = input.bool(false, "显示")
+len = input.int(14, "长度", display = display.none)
+src = input.source(close, "源", display = display.data_window)
+d = show ? display.all : display.none
+p1 = plot(close, display = d)
+p2 = plot(open, display = display.all - display.status_line)
+hline(50, display = d)
+hline(30, display = display.none)
+fill(p1, p2, display = d)
+bgcolor(color.red, display = d)
+plotshape(close > 2, display = d)
+plotchar(close > 2, display = display.none)
+plotarrow(close - 2, display = d)
+plot(ta.sma(src, len))
+`, closes(1, 2, 3))
+	off := []string{"plot:0", "hline:0", "hline:1", "fill:0", "bg:0", "shape:0", "shape:1", "shape:2"}
+	for _, key := range off {
+		if !m.Off[key] {
+			t.Errorf("%s drawn with display.none: %v", key, m.Off)
+		}
+	}
+	if m.Off["plot:1"] || s.Plots[1].Hidden || len(m.Off) != len(off) {
+		t.Fatalf("pane left in display.all - display.status_line: %v", m.Off)
+	}
+	if s.Inputs[0].Quiet || !s.Inputs[1].Quiet || !s.Inputs[2].Quiet {
+		t.Fatalf("legend inputs %+v", s.Inputs)
+	}
+	m = s.Run(m, closes(1, 2, 3), []float64{1, 14, 0}, 0, Env{})
+	if len(m.Off) != 2 || !m.Off["hline:1"] || !m.Off["shape:1"] {
+		t.Fatalf("show = true still leaves out %v", m.Off)
+	}
+}
+
 // A loop that does not end is stopped, with an error, not a hang.
 func TestEndlessLoop(t *testing.T) {
 	s, err := Compile("indicator(\"x\")\nk = 0\nwhile true\n    k += 1\nplot(k)")

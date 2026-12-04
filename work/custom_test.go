@@ -376,6 +376,54 @@ func TestEditorAsksBeforeLosingWork(t *testing.T) {
 	}
 }
 
+// A script's display, set by a 显示 switch among its inputs, leaves its plot
+// and background off the chart and the price scale until the switch is on;
+// an input with display = display.none stays out of the legend.
+func TestCustomIndicatorDisplayByInput(t *testing.T) {
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	const src = `//@version=6
+indicator("Display Test", overlay = true)
+show = input.bool(false, "显示上轨")
+len = input.int(20, "长度", display = display.none)
+d = show ? display.all : display.none
+plot(close * 1.01, "Upper", color = #00ff00, display = d)
+plot(ta.sma(close, len), "Mid", color = #ff0000)
+bgcolor(#0000ff, display = d)
+`
+	before := readClipboard
+	readClipboard = func() string { return src }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	ind := findInd(a, "pine:Display Test")
+	if ind == nil {
+		t.Fatal("Display Test was not imported")
+	}
+	k, _ := kindOf(ind.Kind)
+	if got := ind.paramText(); got != "" {
+		t.Fatalf("legend lists %q, display.none inputs included", got)
+	}
+	check := func(shown bool) {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		if n := len(a.newestTags(ind, k, a.seriesFor(ind))); n != map[bool]int{false: 1, true: 2}[shown] {
+			t.Fatalf("show = %v: %d price tags", shown, n)
+		}
+		m := a.mapper()
+		x, y := win(a, m.v.x(len(m.bars)-10, m.w, len(m.bars)), chartTop(a)+20)
+		if got := tt.Image().RGBAAt(int(x), int(y)); (got.B > 200 && got.R < 60 && got.G < 60) != shown {
+			t.Fatalf("show = %v: background pixel %v", shown, got)
+		}
+	}
+	check(false)
+	ind.Params[0] = 1
+	check(true)
+}
+
 func TestCustomIndicatorItemVisibilityToggles(t *testing.T) {
 	a, _ := customApp(t)
 	tt := newTester(a, true)
