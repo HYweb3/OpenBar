@@ -75,7 +75,7 @@ func (c *compiler) security(x *callX, sc *scope) (cx, error) {
 	}
 	// The expression, compiled as a script of its own: its buffers are of
 	// the longer bars. What it reads of this script's it reads in outer.
-	sub := &Script{Precision: -1, Format: "inherit", MaxLabels: defaultObjects, MaxLines: defaultObjects, MaxBoxes: defaultObjects,
+	sub := &Script{Precision: -1, Format: "inherit", MaxLabels: defaultObjects, MaxLines: defaultObjects, MaxBoxes: defaultObjects, MaxPolylines: defaultObjects,
 		src: c.s.src, declared: true, Version: c.s.Version}
 	cc := &compiler{s: sub, funcs: c.funcs, methods: c.methods, types: c.types, global: &scope{vars: map[string]*variable{}},
 		lazy: c.lazy, version: c.version, assigned: c.assigned, outer: sc}

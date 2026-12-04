@@ -57,6 +57,9 @@ func compileIndicator(c *compiler, a []cx, x *callX) (cx, error) {
 			*max_ = min(max(int(n), 1), maxObjects)
 		}
 	}
+	if n, ok := konstNum(a[8], defaultObjects); ok && !math.IsNaN(n) {
+		s.MaxPolylines = min(max(int(n), 1), maxPolylines)
+	}
 	if p, ok := konstNum(a[4], -1); ok && p >= 0 {
 		s.Precision = min(int(p), 10)
 	}
@@ -325,11 +328,11 @@ func compileHline(c *compiler, a []cx, x *callX) (cx, error) {
 		return cx{}, errAt(price.tok, "hline 的价格要是固定的数（可以是输入）")
 	}
 	title, _ := konstStr(a[1], "Hline")
-	_, col, dynamic := colorArg(a[2], defaultHlineColor)
+	color, col, dynamic := colorArg(a[2], defaultHlineColor)
 	if dynamic {
 		col = defaultHlineColor
-		if a[2].simple {
-			c.warn(a[2].tok, "hline 的颜色只认固定的，这里用默认的灰色")
+		if !color.simple || color.f == nil {
+			color = konstX(float64(col))
 		}
 	}
 	st, ok := konstNum(a[3], LineDashed)
@@ -342,6 +345,7 @@ func compileHline(c *compiler, a []cx, x *callX) (cx, error) {
 	return cx{k: kHline, id: j, f: func(m *Machine) float64 {
 		if m.i == 0 {
 			m.HlinePrice[j] = price.f(m)
+			m.HlineColor[j] = color.f(m)
 		}
 		return nan
 	}}, nil

@@ -34,10 +34,11 @@ const readme = `<!-- ` + readmeVersion + ` -->
 - 画：plot（style_line linebr stepline histogram columns circles cross area，color 可以每根 K 线不同，linewidth、offset、display = display.none）、hline、fill（两个 plot 或两个 hline）、bgcolor、plotshape、plotchar、plotarrow。
 - label：label.new(x, y, text, xloc, yloc, color, style, textcolor, size)、label.delete、label.copy、label.set_*（text xy x y xloc yloc color textcolor style size）、label.get_x / get_y / get_text，以及 lb.set_text(...) 这样的方法写法；style 的各种 label.style_*；indicator 的 max_labels_count（默认 50，最多 500，多了删最早的）。str.tostring(x, format.mintick) 按品种的最小变动价位显示。
 - line：line.new(x1, y1, x2, y2, xloc, extend, color, style, width)、delete、copy、get_x1 / x2 / y1 / y2、get_price、set_*（x1 x2 y1 y2 xy1 xy2 xloc extend color style width first_point second_point）；line.style_solid / dashed / dotted / arrow_left / arrow_right / arrow_both，extend.none / left / right / both；max_lines_count。
-- linefill：linefill.new(line1, line2, color) 给两条 line 之间着色；set_color、get_line1、get_line2、delete 也可用方法写法。填充跟着边线移动、延伸，删除任一边线会删除填充。
+- linefill：linefill.new(line1, line2, color) 给两条 line 之间着色；set_color、get_line1、get_line2、copy、delete 也可用方法写法。填充跟着边线移动、延伸，删除任一边线会删除填充。
 - box：box.new(left, top, right, bottom, border_color, border_width, border_style, extend, xloc, bgcolor, text, text_size, text_color, text_halign, text_valign)、delete、copy、get_left / right / top / bottom / text、set_*（left right top bottom lefttop rightbottom xloc extend border_color border_width border_style bgcolor text text_color text_size text_halign text_valign）；text.align_*；max_boxes_count。
 - chart.point：chart.point.new / now / from_index / from_time / copy，p.index、p.time、p.price；label.new、line.new、box.new 都能用点来定位。
-- label.all、line.all、box.all，和 array<line> 这类放对象的数组（for l in lines、l.delete() 都行）。
+- polyline：polyline.new(points, curved, closed, xloc, line_color, fill_color, line_style, line_width) 接收 chart.point 数组。用 polyline.delete(id) 或 id.delete() 删除。max_polylines_count 默认 50，最多 100。
+- label.all、line.all、linefill.all、box.all、polyline.all，和 array<line> 这类放对象的数组（for l in lines、l.delete() 都行）。
 - 自定义类型：type pivot 下面每行一个字段（float price、int bar = bar_index、line ln、array<float> xs，也可以是别的自定义类型），pivot.new(…) 按顺序或字段名给值，没给的用默认值（每次 new 时现算），bool 默认 false；p.price 读，p.price := x、+= 改，p.ln.delete()、pivots.get(0).price 这样连着写也行；pivot.copy(p) 或 p.copy() 复制。var 拿着的对象一直留着，它字段里、数组里的对象和数组也留着。
 - 方法：method touch(pivot this, float x) => …，用 p.touch(x) 调用；第一个参数可以是自定义类型、array<…>、line 这些，同名方法按第一个参数的类型选。
 - request.security(syminfo.tickerid, "D", 表达式)：本品种更大周期的数据，如 1 小时图上取日线、周线、月线。表达式可以是 [a, b] 这样几个数，里面能用 ta.*、输入和常量；lookahead、gaps 都认。
@@ -47,7 +48,7 @@ const readme = `<!-- ` + readmeVersion + ` -->
 
 - request.security 拿别的品种的数据：会报错；比图表更小的周期按图表本身的 K 线算。
 - library、import、enum、matrix / map、文字的数组（array<string>，所以 str.split 也不行）：会报错。
-- table、polyline：不报错，但会跳过不画（warnings 里会写）。
+- table：不报错，但会跳过不画（warnings 里会写）。
 - plotcandle、plotbar、barcolor、alertcondition：跳过。
 
 ## 一个例子

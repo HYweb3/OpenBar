@@ -271,7 +271,7 @@ var (
 		"var": true, "varip": true, "and": true, "or": true, "not": true, "break": true, "continue": true, "import": true,
 		"export": true, "method": true, "type": true, "in": true}
 	pineTypes = map[string]bool{"int": true, "float": true, "bool": true, "color": true, "string": true, "series": true,
-		"simple": true, "const": true, "line": true, "label": true, "box": true, "table": true}
+		"simple": true, "const": true, "line": true, "label": true, "box": true, "linefill": true, "polyline": true, "table": true}
 	pineConsts = map[string]bool{"true": true, "false": true, "na": true}
 )
 

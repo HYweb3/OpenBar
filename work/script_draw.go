@@ -113,6 +113,17 @@ func scriptRange(k *indKind, s *series, from, to int, lo, hi float64) (float64, 
 		}
 	}
 	if k.pane {
+		for _, pl := range s.vm.Polylines() {
+			left, right := pl.Points[0].Bar, pl.Points[0].Bar
+			low, high := pl.Points[0].Price, pl.Points[0].Price
+			for _, p := range pl.Points[1:] {
+				left, right = min(left, p.Bar), max(right, p.Bar)
+				low, high = min(low, p.Price), max(high, p.Price)
+			}
+			if left <= to && right >= from {
+				lo, hi = min(lo, low), max(hi, high)
+			}
+		}
 		for _, f := range s.vm.LineFills() {
 			if _, ok := toColor(f.Color); !ok || !f.First.HasEndpoints() || !f.Second.HasEndpoints() {
 				continue
@@ -170,7 +181,10 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 		if math.IsNaN(v) {
 			continue
 		}
-		c, _ := toColor(float64(h.Color))
+		c, ok := toColor(vm.HlineColor[j])
+		if !ok {
+			continue
+		}
 		pattern := map[int]string{pine.LineSolid: "solid", pine.LineDashed: "", pine.LineDotted: "dotted"}[h.Style]
 		yy := cv.mid(cv.y(v))
 		dash(p, cv.r.X, yy, cv.r.X+cv.r.W, yy, float32(max(h.Width, 1))*cv.px, c, pattern)
@@ -192,6 +206,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 		drawShapes(cv, s, j, sh)
 	}
 	// The objects, boxes under lines under labels, as TradingView stacks them.
+	drawPolylines(cv, vm.Polylines())
 	drawBoxes(cv, s)
 	drawLines(cv, s)
 	drawLabels(cv, s)
@@ -355,8 +370,67 @@ func (e fillEdge) at(x, y float32) ui.Point {
 	return ui.Point{X: x, Y: e.start.Y + t*(e.end.Y-e.start.Y)}
 }
 
-// drawLines draws the lines the script left, run on past their points as
-// extend says, with arrows at their ends for the arrow styles.
+func drawPolylines(cv canvas, polylines []pine.Polyline) {
+	for _, pl := range polylines {
+		pts := make([]ui.Point, 0, len(pl.Points))
+		for _, pt := range pl.Points {
+			y := cv.y(pt.Price)
+			if !math.IsNaN(float64(y)) && !math.IsInf(float64(y), 0) {
+				pts = append(pts, ui.Point{X: cv.x(pt.Bar), Y: y})
+			}
+		}
+		n := len(pts)
+		if n < 2 {
+			continue
+		}
+		at := func(i int) ui.Point {
+			if pl.Closed {
+				return pts[(i+n)%n]
+			}
+			return pts[min(max(i, 0), n-1)]
+		}
+		var path ui.Path
+		path.MoveTo(pts[0].X, pts[0].Y)
+		end := n - 1
+		if pl.Closed && pl.Curved {
+			end = n
+		}
+		for i := 0; i < end; i++ {
+			b := at(i + 1)
+			if !pl.Curved {
+				path.LineTo(b.X, b.Y)
+				continue
+			}
+			// Convert this Catmull-Rom segment to a cubic Bézier.
+			prev, a, next := at(i-1), at(i), at(i+2)
+			path.CubeTo(a.X+(b.X-prev.X)/6, a.Y+(b.Y-prev.Y)/6,
+				b.X-(next.X-a.X)/6, b.Y-(next.Y-a.Y)/6, b.X, b.Y)
+		}
+		if pl.Closed {
+			path.Close()
+		}
+		if c, ok := toColor(pl.FillColor); ok {
+			cv.p.FillPath(&path, c)
+		}
+		if c, ok := toColor(pl.LineColor); ok {
+			w := float32(min(max(pl.LineWidth, 1), 10))
+			switch pl.LineStyle {
+			case pine.LineDashed:
+				path.Dash(0, max(4, 3*w), max(3, 2*w))
+			case pine.LineDotted:
+				path.Dash(0, w, max(2, 1.6*w))
+			}
+			cv.p.StrokePath(&path, w, c)
+			if pl.LineStyle == pine.LineArrowLeft || pl.LineStyle == pine.LineArrowBoth {
+				arrowHead(cv.p, pts[1].X, pts[1].Y, pts[0].X, pts[0].Y, w, c)
+			}
+			if pl.LineStyle == pine.LineArrowRight || pl.LineStyle == pine.LineArrowBoth {
+				arrowHead(cv.p, pts[n-2].X, pts[n-2].Y, pts[n-1].X, pts[n-1].Y, w, c)
+			}
+		}
+	}
+}
+
 func drawLines(cv canvas, s *series) {
 	p, r := cv.p, cv.r
 	for _, l := range s.vm.Lines() {

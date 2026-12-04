@@ -33,10 +33,11 @@ When the user asks you to write an indicator for OpenBar:
 - Drawing: plot (style_line linebr stepline histogram columns circles cross area; color may differ bar by bar; linewidth, offset, display = display.none), hline, fill (two plots or two hlines), bgcolor, plotshape, plotchar, plotarrow.
 - Labels: label.new(x, y, text, xloc, yloc, color, style, textcolor, size), label.delete, label.copy, label.set_* (text xy x y xloc yloc color textcolor style size), label.get_x / get_y / get_text, and methods like lb.set_text(...); every label.style_*; indicator's max_labels_count (50 unless given, 500 at most; past it the oldest go). str.tostring(x, format.mintick) shows the market's tick.
 - Lines: line.new(x1, y1, x2, y2, xloc, extend, color, style, width), delete, copy, get_x1 / x2 / y1 / y2, get_price, set_* (x1 x2 y1 y2 xy1 xy2 xloc extend color style width first_point second_point); line.style_solid / dashed / dotted / arrow_left / arrow_right / arrow_both, extend.none / left / right / both; max_lines_count.
-- Line fills: linefill.new(line1, line2, color) shades between two lines. Use set_color, get_line1, get_line2 and delete as functions or methods. The fill follows its lines and disappears when either line is deleted.
+- Line fills: linefill.new(line1, line2, color) shades between two lines. Use set_color, get_line1, get_line2, copy and delete as functions or methods. The fill follows its lines and disappears when either line is deleted.
 - Boxes: box.new(left, top, right, bottom, border_color, border_width, border_style, extend, xloc, bgcolor, text, text_size, text_color, text_halign, text_valign), delete, copy, get_left / right / top / bottom / text, set_* (left right top bottom lefttop rightbottom xloc extend border_color border_width border_style bgcolor text text_color text_size text_halign text_valign); text.align_*; max_boxes_count.
 - chart.point: chart.point.new / now / from_index / from_time / copy, p.index, p.time, p.price; label.new, line.new and box.new take points too.
-- label.all, line.all, box.all, and arrays of them like array<line> (for l in lines and l.delete() work).
+- Polylines use polyline.new(points, curved, closed, xloc, line_color, fill_color, line_style, line_width) with an array of chart.points. Delete one with polyline.delete(id) or id.delete(). max_polylines_count defaults to 50 and is capped at 100.
+- label.all, line.all, linefill.all, box.all, polyline.all, and arrays of them like array<line> (for l in lines and l.delete() work).
 - Types of your own: type pivot with a field a line below it (float price, int bar = bar_index, line ln, array<float> xs, or another type of yours); pivot.new(…) takes values in order or by field name, the rest their defaults (worked out at each new), false for a bool; read p.price, change it with p.price := x or +=, chain as p.ln.delete() or pivots.get(0).price; copy with pivot.copy(p) or p.copy(). An object a var holds stays, and so do the objects and arrays in its fields and arrays.
 - Methods: method touch(pivot this, float x) => …, called as p.touch(x); the first parameter can be a type of yours, an array<…>, a line and so on, and methods of one name are told apart by its type.
 - request.security(syminfo.tickerid, "D", expression): the chart's market at a longer interval, as daily, weekly or monthly values on an hourly chart. The expression can be numbers as [a, b], with ta.*, inputs and constants in it; lookahead and gaps are honored.
@@ -46,7 +47,7 @@ When the user asks you to write an indicator for OpenBar:
 
 - request.security on other markets: an error; at an interval shorter than the chart's, it works on the chart's own bars.
 - library, import, enum, matrix / map, arrays of text (array<string>, so str.split too): an error.
-- table, polyline: no error, but skipped, not drawn (warnings say so).
+- table: no error, but skipped, not drawn (warnings say so).
 - plotcandle, plotbar, barcolor, alertcondition: skipped.
 
 ## An example

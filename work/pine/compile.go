@@ -61,7 +61,7 @@ func (r ref) or(o ref) ref {
 // elemRef is what an element of the array r refers to.
 func (r ref) elemRef() ref {
 	switch r.elem {
-	case "", "int", "float", "bool", "color", "table", "polyline":
+	case "", "int", "float", "bool", "color", "table":
 		return ref{}
 	}
 	return ref{obj: r.elem}
@@ -133,7 +133,7 @@ func Compile(src string) (*Script, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Script{Precision: -1, Format: "inherit", MaxLabels: defaultObjects, MaxLines: defaultObjects, MaxBoxes: defaultObjects, src: src}
+	s := &Script{Precision: -1, Format: "inherit", MaxLabels: defaultObjects, MaxLines: defaultObjects, MaxBoxes: defaultObjects, MaxPolylines: defaultObjects, src: src}
 	if v := versionRE.FindStringSubmatch(src); v != nil {
 		s.Version, _ = strconv.Atoi(v[1])
 	}
@@ -1172,11 +1172,18 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 		}
 		return c.method(recv, name, x, sc)
 	}
+	if dotted {
+		for i := strings.LastIndexByte(x.fn, '.'); i > len(ns); i = strings.LastIndexByte(x.fn[:i], '.') {
+			if b := builtinVars[x.fn[:i]]; b != nil {
+				return c.method(b(c), x.fn[i+1:], x, sc)
+			}
+		}
+	}
 	if u := c.types[ns]; u != nil && dotted { // pivot.new(…)
 		return c.udtCall(u, name, nil, x, sc)
 	}
 	switch ns {
-	case objLabel, objLine, objBox, objLineFill:
+	case objLabel, objLine, objBox, objLineFill, objPolyline:
 		raw, err := c.rawArgs(x, sc)
 		if err != nil {
 			return cx{}, err
@@ -1191,7 +1198,7 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 			return c.pointCall(pn, raw, x.t)
 		}
 		fallthrough
-	case "table", "polyline":
+	case "table":
 		c.warn(x.t, "OpenBar 还不画 %s，会被跳过", x.fn)
 		return naX, nil
 	case "request":

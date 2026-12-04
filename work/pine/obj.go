@@ -7,7 +7,7 @@ import (
 	"sort"
 )
 
-// The objects a script draws (labels, lines, boxes and line fills) and the
+// The objects a script draws (labels, lines, boxes, line fills and polylines) and the
 // chart points that place them. A variable holding one holds its id, na
 // once deleted. The ids of all of them come from one count, so an id tells
 // what it is: l.delete() on a variable whose kind OpenBar did not follow,
@@ -25,6 +25,7 @@ const (
 	objLine     = "line"
 	objBox      = "box"
 	objLineFill = "linefill"
+	objPolyline = "polyline"
 	objPoint    = "chart.point"
 )
 
@@ -88,6 +89,26 @@ type LineFill struct {
 type lineFillRef struct {
 	first, second int
 	color         float64
+}
+
+type PolylinePoint struct {
+	Bar   int
+	Price float64
+}
+
+// Polyline is a path through chart points resolved to bars.
+type Polyline struct {
+	Points               []PolylinePoint
+	Curved, Closed       bool
+	LineColor, FillColor float64
+	LineStyle            int
+	LineWidth            float64
+}
+
+type polylineRef struct {
+	style  Polyline
+	points []point // copied at creation and immutable
+	xloc   float64
 }
 
 // Where a box's text goes in it.
@@ -180,13 +201,14 @@ func (k kept[T]) list() []T {
 }
 
 type objects struct {
-	next   int
-	labels kept[Label]
-	lines  kept[Segment]
-	boxes  kept[Box]
-	fills  kept[lineFillRef]
-	points kept[point]
-	udts   kept[inst]
+	next      int
+	labels    kept[Label]
+	lines     kept[Segment]
+	boxes     kept[Box]
+	fills     kept[lineFillRef]
+	polylines kept[polylineRef]
+	points    kept[point]
+	udts      kept[inst]
 }
 
 func (o objects) clone() objects {
@@ -196,7 +218,7 @@ func (o objects) clone() objects {
 		udts.byID[id] = v
 	}
 	return objects{next: o.next, labels: o.labels.clone(), lines: o.lines.clone(), boxes: o.boxes.clone(), fills: o.fills.clone(),
-		points: o.points.clone(), udts: udts}
+		polylines: o.polylines.clone(), points: o.points.clone(), udts: udts}
 }
 
 func (m *Machine) newID() int {
@@ -221,6 +243,8 @@ func (m *Machine) kindOf(id float64) string {
 		if _, ok := m.obj.liveFill(i); ok {
 			return objLineFill
 		}
+	case has(m.obj.polylines, i):
+		return objPolyline
 	case has(m.obj.points, i):
 		return objPoint
 	}
@@ -263,6 +287,23 @@ func (m *Machine) LineFills() []LineFill {
 		}
 	}
 	return fills
+}
+
+func (m *Machine) Polylines() []Polyline {
+	var out []Polyline
+	for _, id := range m.obj.polylines.order {
+		ref := m.obj.polylines.byID[id]
+		pl := ref.style
+		for _, p := range ref.points {
+			if bar := m.pointBar(p, ref.xloc); bar != noBar && !math.IsNaN(p.price) && !math.IsInf(p.price, 0) {
+				pl.Points = append(pl.Points, PolylinePoint{Bar: bar, Price: p.price})
+			}
+		}
+		if len(pl.Points) >= 2 {
+			out = append(out, pl)
+		}
+	}
+	return out
 }
 
 // sweep drops, as a bar ends, the arrays, the points and the objects of
@@ -343,6 +384,7 @@ func (r *reach) obj(v float64) {
 const (
 	defaultObjects = 50
 	maxObjects     = 500
+	maxPolylines   = 100
 )
 
 // barOfTime is the bar opening at t, or the one it falls in; past the
@@ -408,13 +450,15 @@ func (m *Machine) pointAt(id, xloc float64) (int, float64, bool) {
 	if !ok {
 		return 0, nan, false
 	}
-	bar := noBar
-	if xloc == xlocTime && !math.IsNaN(p.time) || math.IsNaN(p.index) {
-		bar = m.barOfTime(p.time)
-	} else {
-		bar = int(math.Round(p.index))
-	}
+	bar := m.pointBar(p, xloc)
 	return bar, p.price, bar != noBar
+}
+
+func (m *Machine) pointBar(p point, xloc float64) int {
+	if xloc == xlocTime && !math.IsNaN(p.time) || math.IsNaN(p.index) {
+		return m.barOfTime(p.time)
+	}
+	return int(math.Round(p.index))
 }
 
 func (m *Machine) addPoint(p point) float64 {
@@ -526,6 +570,9 @@ func (o objArgs) fits() bool {
 		if !given(v) || anyParams[p] || isNaX(v) || enumParams[p] && v.k == kStr {
 			continue
 		}
+		if p == "points" && (!v.arr || v.elem != objPoint) {
+			return false
+		}
 		if textParams[p] != (v.k == kStr) || v.k != kStr && v.k != kFloat {
 			return false
 		}
@@ -542,11 +589,12 @@ type objMethod struct {
 
 var objMethods = map[string]map[string]objMethod{}
 
-var drawingKinds = []string{objLabel, objLine, objBox, objLineFill}
+var drawingKinds = []string{objLabel, objLine, objBox, objLineFill, objPolyline}
 
 // objIgnored are the functions that change nothing OpenBar draws.
 var objIgnored = map[string]bool{
 	"label.set_tooltip": true, "label.set_textalign": true, "label.set_text_font_family": true, "label.set_text_formatting": true,
+	"line.set_tooltip": true, "box.set_tooltip": true,
 	"box.set_text_wrap": true, "box.set_text_font_family": true, "box.set_text_formatting": true,
 }
 
@@ -578,10 +626,14 @@ func (c *compiler) objCall(kind, name string, recv *cx, raw []argv, t token) (cx
 		}
 		c.s.objects = true
 		params, pts := meth.params, false
-		if meth.byPoint != nil && len(raw) > 0 {
-			first := raw[0]
-			if first.name == meth.byPoint[0] || first.name == "" && first.v.obj == objPoint {
-				params, pts = meth.byPoint, true
+		if meth.byPoint != nil {
+			second := len(meth.byPoint) > 1 && !slices.Contains(meth.params, meth.byPoint[1])
+			for i, a := range raw {
+				if a.name == meth.byPoint[0] || second && a.name == meth.byPoint[1] ||
+					a.name == "" && i < 2 && a.v.obj == objPoint {
+					params, pts = meth.byPoint, true
+					break
+				}
 			}
 		}
 		if recv != nil {
@@ -882,6 +934,19 @@ func init() {
 				return float64(id)
 			})
 		}}
+	objMethods[objLineFill]["copy"] = objMethod{params: []string{"id"}, build: func(_ *compiler, o objArgs, _ bool) cx {
+		id := o.num("id", nan)
+		return objX(objLineFill, func(m *Machine) float64 {
+			f, ok := m.obj.liveFill(int(id(m)))
+			if !ok {
+				return nan
+			}
+			n := m.newID()
+			k := fills(m)
+			k.add(n, f, len(k.order)+1)
+			return float64(n)
+		})
+	}}
 	objMethods[objLineFill]["delete"] = objMethod{params: []string{"id"}, build: func(_ *compiler, o objArgs, _ bool) cx {
 		id := o.num("id", nan)
 		return voidX(func(m *Machine) { m.obj.fills.del(id(m)) })
@@ -970,14 +1035,52 @@ func init() {
 		m.obj.boxes.set(id, func(b *Box) { b.Right, b.Bottom = bar, price })
 	})
 
+	objMethods[objPolyline]["new"] = objMethod{
+		params: []string{"points", "curved", "closed", "xloc", "line_color", "fill_color", "line_style", "line_width", "force_overlay"},
+		build: func(_ *compiler, o objArgs, _ bool) cx {
+			points, xloc := o.num("points", nan), o.num("xloc", xlocIndex)
+			curved, closed := o.num("curved", 0), o.num("closed", 0)
+			lc, fc := o.num("line_color", defaultPlotColor), o.num("fill_color", nan)
+			style, width := o.num("line_style", LineSolid), o.num("line_width", 1)
+			return objX(objPolyline, func(m *Machine) float64 {
+				a := points(m)
+				if math.IsNaN(a) {
+					return nan
+				}
+				ids := m.array(a)
+				pts := make([]point, 0, len(ids))
+				for _, id := range ids {
+					if p, ok := m.obj.points.get(id); ok {
+						pts = append(pts, p)
+					}
+				}
+				pl := Polyline{Curved: truth(curved(m)), Closed: truth(closed(m)), LineColor: lc(m),
+					FillColor: fc(m), LineStyle: int(style(m)), LineWidth: width(m)}
+				id := m.newID()
+				m.obj.polylines.add(id, polylineRef{style: pl, points: pts, xloc: xloc(m)}, m.s.MaxPolylines)
+				return float64(id)
+			})
+		}}
+	objMethods[objPolyline]["delete"] = objMethod{params: []string{"id"}, build: func(_ *compiler, o objArgs, _ bool) cx {
+		id := o.num("id", nan)
+		return voidX(func(m *Machine) { m.obj.polylines.del(id(m)) })
+	}}
+
 	for name, e := range enums {
 		builtinVars[name] = func(*compiler) cx { return strX(e.text) }
 	}
 	// label.all and the others: an array of the ids, the oldest first.
 	for kind, k := range map[string]func(m *Machine) []int{
-		objLabel: func(m *Machine) []int { return m.obj.labels.order },
-		objLine:  func(m *Machine) []int { return m.obj.lines.order },
-		objBox:   func(m *Machine) []int { return m.obj.boxes.order },
+		objLabel:    func(m *Machine) []int { return m.obj.labels.order },
+		objLine:     func(m *Machine) []int { return m.obj.lines.order },
+		objBox:      func(m *Machine) []int { return m.obj.boxes.order },
+		objPolyline: func(m *Machine) []int { return m.obj.polylines.order },
+		objLineFill: func(m *Machine) []int {
+			return slices.DeleteFunc(slices.Clone(m.obj.fills.order), func(id int) bool {
+				_, ok := m.obj.liveFill(id)
+				return !ok
+			})
+		},
 	} {
 		builtinVars[kind+".all"] = func(c *compiler) cx {
 			c.s.arrays = true
@@ -1091,7 +1194,7 @@ var enumCodes = func() map[string]float64 {
 // enumParams are the parameters that take one of enumCodes.
 var enumParams = map[string]bool{"style": true, "size": true, "shape": true, "location": true, "extend": true,
 	"xloc": true, "yloc": true, "textalign": true, "text_size": true, "text_halign": true, "text_valign": true,
-	"border_style": true}
+	"border_style": true, "line_style": true}
 
 // enumNum is v, text from enumCodes, as its number; other values as they are.
 // Other text is as if not given, its parameter's default, or na when it

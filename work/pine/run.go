@@ -24,6 +24,7 @@ type Script struct {
 	MaxLabels    int // the labels, lines and boxes it keeps: see obj.go
 	MaxLines     int
 	MaxBoxes     int
+	MaxPolylines int
 	IsStrategy   bool
 	Strategy     StrategyConfig
 	Warnings     []*Error // what OpenBar skips
@@ -165,6 +166,7 @@ type Machine struct {
 	PlotOffset []int       // bars to the right each plot is drawn
 	PlotWidth  []float64
 	HlinePrice []float64
+	HlineColor []float64
 	FillColors [][]float64
 	BgColors   [][]float64
 	ShapeVals  [][]float64
@@ -296,6 +298,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 	}
 	if len(m.HlinePrice) != len(s.Hlines) {
 		m.HlinePrice = make([]float64, len(s.Hlines))
+		m.HlineColor = make([]float64, len(s.Hlines))
 	}
 	if len(m.ShapeOff) != len(s.Shapes) {
 		m.ShapeOff = make([]int, len(s.Shapes))

@@ -242,6 +242,59 @@ plot(channel.get_line2().get_y2())
 	}
 }
 
+func TestDrawingCollections(t *testing.T) {
+	s, m := run(t, `//@version=6
+indicator("Drawings")
+p1 = chart.point.from_index(0, 5)
+p2 = chart.point.from_index(1, 6)
+var line a = line.new(second_point = p2, first_point = p1)
+var line b = line.new(na, p2)
+b.set_first_point(chart.point.from_index(0, 2))
+var box bx = box.new(bottom_right = p2, top_left = p1)
+var label lb = label.new(p1)
+line.set_tooltip(a, "line")
+bx.set_tooltip("box")
+var linefill f = linefill.new(line.all.get(0), b, color.red)
+var linefill copy = linefill.copy(f)
+f.delete()
+plot(linefill.all.size())
+plot(box.all.size() + label.all.size())
+if barstate.islast
+    line.all.first().delete()
+plot(line.all.size())
+plot(linefill.all.size())
+`, closes(5, 6))
+	if len(s.Warnings) != 0 {
+		t.Fatalf("drawing warnings: %v", s.Warnings)
+	}
+	checkPlot(t, m, 0, 1, 1)
+	checkPlot(t, m, 1, 2, 2)
+	checkPlot(t, m, 2, 2, 1)
+	checkPlot(t, m, 3, 1, 0)
+	if lines := m.Lines(); len(lines) != 1 || lines[0].Y1 != 2 || lines[0].Y2 != 6 {
+		t.Fatalf("line made with na and second point: %+v", lines)
+	}
+}
+
+func TestPolylineCollection(t *testing.T) {
+	for _, decl := range []string{`indicator("Curve", max_polylines_count = 2)`, `strategy("Curve", max_polylines_count = 2)`} {
+		s, m := run(t, "//@version=6\n"+decl+`
+points = array.from(chart.point.from_index(0, 1), chart.point.from_index(1, close))
+polyline pl = polyline.new(points, curved = true)
+if close == 4
+    polyline.all.first().delete()
+plot(polyline.all.size())
+`, closes(2, 3, 5, 4))
+		if len(s.Warnings) != 0 {
+			t.Fatalf("polyline warnings: %v", s.Warnings)
+		}
+		checkPlot(t, m, 0, 1, 2, 2, 1)
+		bars := closes(2, 3, 5, 6)
+		m = s.Run(m, bars, nil, 3, Env{})
+		checkPlot(t, m, 0, 1, 2, 2, 2)
+	}
+}
+
 // A method called on what a call gives, as keep.shift().delete(), runs.
 func TestChainedMethods(t *testing.T) {
 	_, m := run(t, strings.Replace(lineScript, "    old = keep.shift()\n    old.delete()\n", "    keep.shift().delete()\n", 1), closes(1, 2, 3, 4, 5))

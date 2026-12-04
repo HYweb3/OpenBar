@@ -999,6 +999,10 @@ func compileStrategy(c *compiler, a []cx, x *callX) (cx, error) {
 		}
 	}
 
+	if n, ok := konstNum(get("max_polylines_count"), defaultObjects); ok && !math.IsNaN(n) {
+		s.MaxPolylines = min(max(int(n), 1), maxPolylines)
+	}
+
 	cfg := StrategyConfig{
 		InitialCapital:  10000,
 		DefaultQtyType:  "percent_of_equity",

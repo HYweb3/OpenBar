@@ -68,9 +68,9 @@ func (c *compiler) typeRef(typ string, t token) (r ref, str bool, err error) {
 	switch typ {
 	case "string":
 		return ref{}, true, nil
-	case "int", "float", "bool", "color", "table", "polyline":
+	case "int", "float", "bool", "color", "table":
 		return ref{}, false, nil
-	case objLabel, objLine, objBox, objLineFill, objPoint:
+	case objLabel, objLine, objBox, objLineFill, objPolyline, objPoint:
 		return ref{obj: typ}, false, nil
 	}
 	if c.types[typ] == nil {

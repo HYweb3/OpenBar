@@ -18,6 +18,70 @@ import (
 	"candle/pine"
 )
 
+func renderPineTest(t *testing.T, sc *pine.Script, vm *pine.Machine, n int) *image.RGBA {
+	t.Helper()
+	if vm.Err != nil {
+		t.Fatal(vm.Err)
+	}
+	s := &series{vm: vm, out: vm.Plots}
+	tt := ui.NewTester(func(cx *ui.Context) {
+		ui.Box(cx).Size(240, 120).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, ui.Hex("#000000"), 0)
+			cv := canvas{p: p, r: r, from: 0, to: n - 1, px: 1, sp: 200 / float32(n-1),
+				x: func(i int) float32 { return r.X + 20 + float32(i)*200/float32(n-1) },
+				y: func(v float64) float32 { return r.Y + 110 - float32(v) }, mid: func(v float32) float32 { return v }}
+			(&application{}).drawScript(cv, &indicator{}, &indKind{script: sc, pane: true}, s)
+		})
+	}, 240, 120)
+	tt.Frame()
+	return tt.Image()
+}
+
+func TestPineHlineInputColor(t *testing.T) {
+	sc, err := pine.Compile(`indicator("Level")
+col = input.color(color.red)
+hline(50, color = color.new(col, 50), linestyle = hline.style_solid, linewidth = 3)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sc.Warnings) != 0 {
+		t.Fatalf("hline warnings: %v", sc.Warnings)
+	}
+	bars := []market.Bar{makeBar(0, 1, 1, 1, 1), makeBar(1, 1, 1, 1, 1)}
+	for _, color := range []string{"#ff0000", "#0000ff"} {
+		c := ui.Hex(color)
+		vm := sc.Run(nil, bars, []float64{float64(pine.Pack(c.R, c.G, c.B, 255))}, 0, pine.Env{})
+		img := renderPineTest(t, sc, vm, len(bars))
+		c.R, c.B = c.R/2, c.B/2
+		if got := img.RGBAAt(120, 60); !near8(got, c, 4) {
+			t.Fatalf("input %s: hline pixel %v, want %v", color, got, c)
+		}
+	}
+}
+
+func TestPinePolylineRendering(t *testing.T) {
+	sc, err := pine.Compile(`indicator("Triangle")
+if barstate.islast
+    points = array.from(chart.point.from_time(time[2], 20), chart.point.from_time(time[1], 80), chart.point.from_time(time, 20))
+    polyline.new(points, curved = true, closed = true, xloc = xloc.bar_time, line_color = #ff0000, fill_color = #0000ff, line_width = 3)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sc.Warnings) != 0 {
+		t.Fatalf("polyline warnings: %v", sc.Warnings)
+	}
+	bars := []market.Bar{makeBar(0, 1, 1, 1, 1), makeBar(1, 1, 1, 1, 1), makeBar(2, 1, 1, 1, 1)}
+	vm := sc.Run(nil, bars, nil, 0, pine.Env{})
+	k := &indKind{script: sc, pane: true}
+	if lo, hi := scriptRange(k, &series{vm: vm}, 0, 2, math.Inf(1), math.Inf(-1)); lo != 20 || hi != 80 {
+		t.Fatalf("polyline pane range: %v..%v", lo, hi)
+	}
+	img := renderPineTest(t, sc, vm, len(bars))
+	if fill, stroke := img.RGBAAt(120, 55), img.RGBAAt(120, 30); fill.B < 240 || stroke.R < 200 {
+		t.Fatalf("polyline fill %v, stroke %v", fill, stroke)
+	}
+}
+
 func runShippedScript(t *testing.T, key string, bars []market.Bar, inputs []float64) (*pine.Script, *pine.Machine) {
 	t.Helper()
 	k, ok := kindOf(key)
