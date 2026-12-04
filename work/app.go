@@ -98,7 +98,7 @@ type application struct {
 	others     []market.Ticker // the other exchanges' markets, for the search
 	funding    market.Funding  // the perpetual on the chart's, once in
 	fundingOf  string          // whose funding is in funding
-	searchKind string          // empty shows every category
+	searchKind string          // the watchlist search's section shown whole, empty for every one
 	query      string          // what is typed in the search box
 	qb         searchBox       // the box's caret, selection and composition
 	stopWatch  context.CancelFunc
@@ -120,7 +120,6 @@ type application struct {
 	priced     map[string]time.Time // when the results' prices were asked for
 	dayOpens   map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
 
-	searchExchange    string // empty shows every exchange
 	searchIdx         int
 	searchReveal      bool
 	searchShown       searchFilter

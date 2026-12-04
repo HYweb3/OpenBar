@@ -79,9 +79,10 @@ func (a *application) searchQuery() string {
 	return strings.TrimSpace(string(r[:at]) + comp + string(r[at:]))
 }
 
-// clearSearch empties the search, as picking a market or the box's ✕ does.
+// clearSearch empties the search, as picking a market or the box's ✕ does,
+// the symbol search's filters kept.
 func (a *application) clearSearch() {
-	a.query, a.searchKind, a.searchExchange = "", "", ""
+	a.query, a.searchKind = "", ""
 	a.searchIdx, a.searchReveal = 0, false
 	a.searchShown = searchFilter{}
 	a.visibleSearchHits = a.visibleSearchHits[:0]
@@ -296,7 +297,7 @@ func (a *application) firstFinding() string {
 	if q == "" && !a.symSearch {
 		return ""
 	}
-	for _, g := range a.searchGroups(searchFilter{q, a.searchKind, a.searchExchange}) {
+	for _, g := range a.searchGroups(a.filter(q)) {
 		return g.hits[0].Symbol
 	}
 	return ""
@@ -317,12 +318,12 @@ func (a *application) searchKey(ev ui.InputEvent) bool {
 	cmd := ev.Mods&ui.Cmd != 0
 	switch ev.Key {
 	case ui.KeyDown, ui.KeyUp:
-		f := searchFilter{a.searchQuery(), a.searchKind, a.searchExchange}
+		f := a.filter(a.searchQuery())
 		if ev.Mods == 0 && f == a.searchShown && (f.query != "" || a.symSearch) {
 			a.searchReveal = stepSearchIndex(&a.searchIdx, len(a.visibleSearchHits), ev.Key)
 		}
 	case ui.KeyEnter:
-		f := searchFilter{a.searchQuery(), a.searchKind, a.searchExchange}
+		f := a.filter(a.searchQuery())
 		sym := ""
 		if f == a.searchShown && (f.query != "" || a.symSearch) && a.searchIdx < len(a.visibleSearchHits) {
 			sym = a.visibleSearchHits[a.searchIdx].Symbol

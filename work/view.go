@@ -1098,7 +1098,7 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 			}
 		})
 	}
-	f := searchFilter{q, a.searchKind, a.searchExchange}
+	f := a.filter(q)
 	groups := a.searchGroups(f)
 	if !a.symSearch && f.kind != "" && len(groups) == 0 {
 		a.searchKind, f.kind = "", ""

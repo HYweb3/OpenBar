@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -24,16 +25,7 @@ func TestSymbolSearchVenueFilters(t *testing.T) {
 	a.others = []market.Ticker{{Symbol: "BYBIT:BTCUSDT.P", QuoteVolume: 8}, {Symbol: "BYBIT:ETHUSDT.P", QuoteVolume: 5}, {Symbol: "MEXC:BTCUSDT.P", QuoteVolume: 3}}
 	tt := newTester(a, true)
 	click(t, tt, "切换品种")
-	panel := findBounds(t, tt, "搜索品种")
-	visible := func(sym string) bool {
-		base, _ := a.names(sym)
-		label := base + a.after(sym)
-		if ex := exchangeTag(sym); ex != "" {
-			label += "  " + ex
-		}
-		r, _ := tt.Find(label)
-		return containsBounds(panel, r) && r.W > panel.W/2
-	}
+	visible := func(sym string) bool { return symbolRowShown(t, a, tt, sym) }
 	t.Run("browse futures", func(t *testing.T) {
 		click(t, tt, "期货")
 		click(t, tt, "上期所")
@@ -57,6 +49,47 @@ func TestSymbolSearchVenueFilters(t *testing.T) {
 			t.Fatalf("Enter opened %s, search open = %v", a.symbol, a.symSearch)
 		}
 	})
+}
+
+// symbolRowShown is whether the symbol search shows sym's row.
+func symbolRowShown(t *testing.T, a *application, tt *ui.Tester, sym string) bool {
+	panel := findBounds(t, tt, "搜索品种")
+	base, _ := a.names(sym)
+	label := base + a.after(sym)
+	if ex := exchangeTag(sym); ex != "" {
+		label += "  " + ex
+	}
+	r, _ := tt.Find(label)
+	return containsBounds(panel, r) && r.W > panel.W/2
+}
+
+// The symbol search opens with the category and exchange picked last, after
+// a market is picked and after a restart.
+func TestSymbolSearchKeepsFilters(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	shanghaiOnly := func(t *testing.T, a *application, tt *ui.Tester) {
+		t.Helper()
+		click(t, tt, "切换品种")
+		if !symbolRowShown(t, a, tt, "SHFE:ag") || symbolRowShown(t, a, tt, "CME:NQ") {
+			t.Fatal("the search did not open on Shanghai futures alone")
+		}
+	}
+
+	a := testApp()
+	a.file = file
+	tt := newTester(a, true)
+	click(t, tt, "切换品种")
+	click(t, tt, "期货")
+	click(t, tt, "上期所")
+	press(tt, 0, ui.KeyEnter)
+	if a.symSearch || !strings.HasPrefix(a.symbol, "SHFE:") {
+		t.Fatalf("Enter opened %s, search open = %v", a.symbol, a.symSearch)
+	}
+	shanghaiOnly(t, a, tt)
+
+	saved, b := loadSettings(file), testApp()
+	b.set.SearchKind, b.set.SearchExchange = saved.SearchKind, saved.SearchExchange
+	shanghaiOnly(t, b, newTester(b, true))
 }
 
 func TestSymbolSearchArrowSelection(t *testing.T) {

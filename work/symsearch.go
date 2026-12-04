@@ -13,6 +13,16 @@ import (
 
 type searchFilter struct{ query, kind, exchange string }
 
+// filter is what the search for q shows: in the symbol search, the category
+// and exchange picked last, kept in the settings as TradingView keeps them;
+// in the watchlist's, the section opened whole.
+func (a *application) filter(q string) searchFilter {
+	if a.symSearch {
+		return searchFilter{q, a.set.SearchKind, a.set.SearchExchange}
+	}
+	return searchFilter{q, a.searchKind, ""}
+}
+
 var searchVenues = []struct {
 	option
 	kinds string
@@ -118,9 +128,10 @@ func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field
 	}
 	ui.Row(c.Key("market-filters")).FillWidth().Shrink(0).Wrap().Padding(0, 20, 6, 20).Gap(4).Children(func() {
 		category := func(key, label string) {
-			if pill("category-"+key, label, a.searchKind == key) {
-				if a.searchKind != key {
-					a.searchKind, a.searchExchange = key, ""
+			if pill("category-"+key, label, a.set.SearchKind == key) {
+				if a.set.SearchKind != key {
+					a.set.SearchKind, a.set.SearchExchange = key, ""
+					a.save()
 				}
 				field.Focus()
 			}
@@ -132,7 +143,7 @@ func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field
 	})
 	var venues []option
 	for _, ex := range searchVenues {
-		if a.searchKind == "" || slices.Contains(strings.Fields(ex.kinds), a.searchKind) {
+		if a.set.SearchKind == "" || slices.Contains(strings.Fields(ex.kinds), a.set.SearchKind) {
 			venues = append(venues, ex.option)
 		}
 	}
@@ -141,8 +152,11 @@ func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field
 	}
 	ui.Row(c.Key("exchange-filters")).FillWidth().Shrink(0).Wrap().Padding(0, 20, 6, 20).Gap(4).Children(func() {
 		exchange := func(key, label string) {
-			if pill("exchange-"+key, label, a.searchExchange == key) {
-				a.searchExchange = key
+			if pill("exchange-"+key, label, a.set.SearchExchange == key) {
+				if a.set.SearchExchange != key {
+					a.set.SearchExchange = key
+					a.save()
+				}
 				field.Focus()
 			}
 		}
