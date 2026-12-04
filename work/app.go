@@ -652,6 +652,14 @@ func (a *application) watchQuotes() {
 // follow passes on the quotes of list at most twice a second, each time
 // all that came in since (each pass rebuilds the window), reconnecting with
 // a growing pause until ctx ends.
+// Timers for quote batching and search debouncing (overridable in tests).
+var (
+	followFlushDelay = 500 * time.Millisecond
+	searchUSDelay    = 200 * time.Millisecond
+	searchZhDelay    = 150 * time.Millisecond
+	priceHitsDelay   = 150 * time.Millisecond
+)
+
 func (a *application) follow(ctx context.Context, feed market.Feed, list []string) {
 	var mu sync.Mutex
 	pending := map[string]market.Ticker{}
@@ -678,7 +686,7 @@ func (a *application) follow(ctx context.Context, feed market.Feed, list []strin
 			mu.Lock()
 			pending[t.Symbol] = t
 			if timer == nil {
-				timer = time.AfterFunc(500*time.Millisecond, send)
+				timer = time.AfterFunc(followFlushDelay, send)
 			}
 			mu.Unlock()
 		})
@@ -794,7 +802,7 @@ func (a *application) searchUS(query string) {
 	}
 	a.usAsking = q
 	a.spawn(func() {
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(searchUSDelay)
 		a.post(func() {
 			if a.searchQuery() != q { // typed on: that query asks
 				if a.usAsking == q {
@@ -840,7 +848,7 @@ func (a *application) searchZh(query string) {
 	}
 	a.zhAsking = q
 	a.spawn(func() {
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(searchZhDelay)
 		a.post(func() {
 			if a.searchQuery() != q { // typed on: that query asks
 				if a.zhAsking == q {
@@ -899,7 +907,7 @@ func (a *application) priceHits(q string, hits []market.Ticker) {
 		a.priced[id] = time.Now()
 	}
 	a.spawn(func() {
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(priceHitsDelay)
 		a.post(func() {
 			if a.searchQuery() != q { // typed on: ask for these again when they show
 				for _, id := range ids {

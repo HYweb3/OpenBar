@@ -217,6 +217,9 @@ func TestForexOnTheChart(t *testing.T) {
 // finds shows under A股 with its name, and its price comes from Eastmoney,
 // not Yahoo.
 func TestSearchAsksEastmoneyForCodes(t *testing.T) {
+	prevZh, prevPrice := searchZhDelay, priceHitsDelay
+	searchZhDelay, priceHitsDelay = 15*time.Millisecond, 15*time.Millisecond
+	t.Cleanup(func() { searchZhDelay, priceHitsDelay = prevZh, prevPrice })
 	var mu sync.Mutex
 	var asked []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

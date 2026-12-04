@@ -1,0 +1,35 @@
+name: Pine Script Compatibility / Pine 指标兼容反馈
+description: Report a Pine Script v5/v6 indicator or strategy that fails to compile or renders differently from TradingView.
+labels: ["pine"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Paste a minimal runnable script inside a fenced ` ```pine ` block below. CI will automatically run `pinecheck` on it and post the exact compile/runtime result.
+  - type: input
+    id: version
+    attributes:
+      label: OpenBar Version / 版本号
+      placeholder: e.g. v0.12.13
+    validations:
+      required: true
+  - type: textarea
+    id: script
+    attributes:
+      label: Minimal Pine Script / 最小可复现脚本
+      description: Wrap the script in ```pine ... ``` so automated validation can run it directly.
+      value: |
+        ```pine
+        //@version=6
+        indicator("Repro", overlay=true)
+        plot(close)
+        ```
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual / 预期与实际表现
+      placeholder: What does TradingView show, and what error or visual difference happens in OpenBar?
+    validations:
+      required: true

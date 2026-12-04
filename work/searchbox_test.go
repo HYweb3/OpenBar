@@ -431,6 +431,9 @@ func TestSearchLeavesDrawingKeys(t *testing.T) {
 // a query; what it finds shows with the Chinese name. Letters are not
 // asked, and a query whose answer did not come is asked again.
 func TestSearchAsksEastmoney(t *testing.T) {
+	prevZh := searchZhDelay
+	searchZhDelay = 15 * time.Millisecond
+	t.Cleanup(func() { searchZhDelay = prevZh })
 	var mu sync.Mutex
 	var asked []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -495,7 +498,7 @@ func TestSearchAsksEastmoney(t *testing.T) {
 		t.Fatal("no word of the search")
 	}
 	until("an answer", func() bool { return a.zhFound["测试科技"] != nil })
-	wait(300 * time.Millisecond)
+	wait(40 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
 	if got := asks(); !slices.Equal(got, []string{"测试科技"}) {
@@ -509,10 +512,10 @@ func TestSearchAsksEastmoney(t *testing.T) {
 	}
 	a.query = "ztst"
 	tt.Frame()
-	wait(300 * time.Millisecond)
+	wait(40 * time.Millisecond)
 	a.query = "测试科技"
 	tt.Frame()
-	wait(300 * time.Millisecond)
+	wait(40 * time.Millisecond)
 	if got := asks(); len(got) != 1 {
 		t.Fatalf("asked again: %q", got)
 	}
@@ -524,7 +527,7 @@ func TestSearchAsksEastmoney(t *testing.T) {
 	}
 	a.query = "坏"
 	tt.Frame()
-	wait(200 * time.Millisecond)
+	wait(30 * time.Millisecond)
 	a.query = "坏了"
 	tt.Frame()
 	until("asking again", func() bool { return len(asks()) == 4 && a.zhAsking == "" })

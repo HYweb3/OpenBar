@@ -1,0 +1,18 @@
+name: Feature or Exchange Request / 功能或数据源建议
+description: Suggest a charting feature, indicator, shortcut, or market data source.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use Case / 使用场景
+      placeholder: What workflow are you trying to complete?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Behavior / 期望效果
+      placeholder: How does TradingView or another desktop terminal handle this?
+    validations:
+      required: true

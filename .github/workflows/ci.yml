@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: work/go.mod
+          cache-dependency-path: work/go.sum
+
+      - name: Vet
+        working-directory: work
+        run: go vet ./...
+
+      - name: Unit & UI Tests (offline)
+        working-directory: work
+        run: go test -count=1 ./...
+
+      - name: Race Detector (core packages)
+        if: runner.os != 'Windows'
+        working-directory: work
+        run: go test -race ./pine ./lang ./market ./signalbot ./cmd/pinecheck
+
+  cross-compile:
+    name: Cross-compile & Tools
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: work/go.mod
+          cache-dependency-path: work/go.sum
+
+      - name: Build darwin/arm64, windows/amd64, candleshim, tools
+        run: |
+          (cd work && GOOS=darwin GOARCH=arm64 go build -o /dev/null .)
+          (cd work && GOOS=windows GOARCH=amd64 go build -o /dev/null .)
+          (cd work && GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/candleshim)
+          go build -o /dev/null tools/release.go
+          go build -o /dev/null tools/licenses.go
+
+  pr-preview:
+    name: PR Preview (${{ matrix.platform }})
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: darwin/arm64
+            name: pr-preview-macos-arm64
+          - os: ubuntu-latest
+            platform: windows/amd64
+            name: pr-preview-windows-x64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: work/go.mod
+          cache-dependency-path: work/go.sum
+
+      - name: Build unsigned preview
+        run: go run tools/release.go build -allow-unsigned -platform ${{ matrix.platform }} -out outputs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: outputs/release/*
+          retention-days: 14

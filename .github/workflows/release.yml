@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build and release (e.g. v0.12.14)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    outputs:
+      has_key: ${{ steps.check.outputs.has_key }}
+    steps:
+      - id: check
+        env:
+          KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::MYGO_UPDATER_PRIVATE_KEY secret is not configured; skipping cloud release (use 'openbar-release cut <ver> -mode local' or add the secret to enable tag-triggered releases)."
+          else
+            echo "has_key=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: preflight
+    if: needs.preflight.outputs.has_key == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-15
+            platform: darwin/arm64
+            slug: darwin-arm64
+          - os: ubuntu-latest
+            platform: windows/amd64
+            slug: windows-amd64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: work/go.mod
+          cache-dependency-path: work/go.sum
+
+      - name: Run offline tests
+        working-directory: work
+        run: go test -count=1 ./...
+
+      - name: Install pinned mygo CLI
+        run: go install github.com/egoist/mygo/cmd/mygo@v0.11.1
+
+      - name: Build signed artifacts
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: go run tools/release.go build -platform ${{ matrix.platform }} -out outputs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.slug }}
+          path: outputs/release/*
+          retention-days: 1
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: work/go.mod
+          cache-dependency-path: work/go.sum
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: outputs/release
+
+      - name: Verify required release assets
+        run: |
+          ls -la outputs/release
+          test -f outputs/release/update-darwin-arm64.json
+          test -f outputs/release/update-windows-amd64.json
+          ls outputs/release/OpenBar-v*-macos-arm64.dmg
+          ls outputs/release/OpenBar-v*-windows-x64.zip
+          test -f outputs/release/OpenBar.exe
+
+      - name: Upload concurrently and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: go run tools/release.go upload -out outputs -publish

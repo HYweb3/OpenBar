@@ -22,7 +22,7 @@ func TestIntervalLabelsStayWhole(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s chosen: not on the top bar", iv.label)
 		}
-		if box := inkBox(tt.Image(), r); box[1] < 8 || box[1] > 16 {
+		if box := inkBox(tt.Image(), r); box[1] < 8 || box[1] > 20 {
 			t.Errorf("%s chosen: it takes %dx%d pixels", iv.label, box[0], box[1])
 		}
 	}

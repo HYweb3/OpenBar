@@ -1,0 +1,41 @@
+name: Bug Report / 问题反馈
+description: Report a crash, rendering glitch, or market data bug in OpenBar.
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: OpenBar Version / 版本号
+      placeholder: e.g. v0.12.13 (check Settings > About / 设置 › 关于)
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System / 操作系统
+      options:
+        - macOS (Apple Silicon)
+        - Windows 10 / 11 (x64)
+        - Built from source (other)
+    validations:
+      required: true
+  - type: input
+    id: symbol
+    attributes:
+      label: Symbol & Timeframe / 品种与周期 (optional)
+      placeholder: e.g. BTCUSDT 15m, US:NVDA 1d, SHFE:rb2610 1h
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / 复现步骤
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Expected vs. actual result
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or Logs / 截图或补充说明
+      placeholder: Paste screenshots or error messages here.

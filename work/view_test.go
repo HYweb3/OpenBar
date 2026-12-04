@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"image/png"
 	"math"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,9 +37,20 @@ func fakeBars(n int, ivMs int64) []market.Bar {
 
 func init() { applyTheme = func(string) {} }
 
+type offlineRoundTripper struct{}
+
+func (offlineRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("offline test client")
+}
+
+var offlineHTTP = &http.Client{Transport: offlineRoundTripper{}}
+
 // testApp shows fake hourly BTC bars without touching the network.
 func testApp() *application {
-	a := newApplication(defaultSettings(), "", market.Binance{}, func(f func()) { f() })
+	a := newApplication(defaultSettings(), "", market.Binance{HTTP: offlineHTTP}, func(f func()) { f() })
+	a.yahoo.HTTP = offlineHTTP
+	a.east.HTTP = offlineHTTP
+	a.usFetch = func(context.Context) ([]byte, error) { return nil, errors.New("offline test") }
 	a.spawn = func(func()) {}
 	a.set.DrawTools = true // the tests draw from the column, which starts folded away
 	a.open("BTCUSDT", "1h")
@@ -54,6 +68,10 @@ func testApp() *application {
 		{Symbol: "BTCUSDT", Open: 79000, Last: 80000, QuoteVolume: 2e9},
 	}
 	a.allState = 2
+	a.icons = newIcons("",
+		func(context.Context) (map[string]string, error) { return map[string]string{}, nil },
+		func(context.Context, string) ([]byte, error) { return nil, errors.New("offline") },
+	)
 	return a
 }
 

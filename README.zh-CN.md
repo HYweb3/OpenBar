@@ -349,26 +349,33 @@ go run tools/macicon.go docs/icon-macos.svg work/assets/icon-macos.png
 
 ### 发版流程
 
-两个平台都在 macOS 上一次签名构建。应用内更新只认更新私钥签名的包，必须用 `mygo build` 带私钥打包：
+使用 [`tools/release.go`](tools/release.go) 自动完成版本同步、Windows `.syso` 与 `Candle.exe` 转接程序构建、双平台并行 `mygo build`、DMG/ZIP 打包和并发上传：
 
-1. 若改动了 `work/go.mod`，在根目录运行 `go run tools/licenses.go` 同步 `licenses/`。
-2. 更新版本号：`work/mygo.json` 的 `version`、上面两条 `go-winres` 命令并重新生成两份 `.syso`。
-3. 在 [`CHANGELOG.md`](CHANGELOG.md) 顶部写好该版本说明（「设置 › 关于」直接读取它，缺失会导致 `mygo build` 中止）。
-4. 在干净的工作区编译转接程序并签名打包（注意将 Homebrew 的 `makensis` 移出 `PATH`，避免 NSIS 3.13 崩溃）：
+1. **一次性预装工具**（装进 `GOBIN`，省去每次 `go run` 编译开销）：
 
    ```sh
-   cd work
-   GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -H=windowsgui" -o resources/windows-amd64/Candle.exe ./cmd/candleshim
-   MYGO_UPDATER_PRIVATE_KEY="$(cat "$HOME/Library/Application Support/mygo/update-keys/Candle/mygo-update.key")" \
-     go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -platform darwin/arm64,windows/amd64
+   go run tools/release.go setup
    ```
 
-   第一行编译的 `Candle.exe` 用于帮助 0.6.1 及以前的 Windows 旧版用户平滑转接到 `OpenBar.exe`。
-5. 在 GitHub 创建 `v<版本>` **草稿 Release**，上传全部 13 个附件确认完整后再公开并设为 Latest：
-   - `outputs/darwin-arm64/`：改名为 `OpenBar-v<版本>-macos-arm64.dmg` 的 DMG、`openbar-<版本>-darwin-arm64.tar.gz`、`*.delta`、`update-darwin-arm64.json`
-   - `outputs/windows-amd64/`：将 `OpenBar.exe`、`LICENSE` 与 `licenses/` 放进 `OpenBar/` 打成 `OpenBar-v<版本>-windows-x64.zip`（不含 `Candle.exe`），另附单独的 `OpenBar.exe`、`openbar-<版本>-windows-amd64.tar.gz`、`*.delta`、`update-windows-amd64.json`
+2. 若改动了 `work/go.mod`，先在根目录运行 `go run tools/licenses.go` 同步 `licenses/`。
+3. 生成或编辑 [`CHANGELOG.md`](CHANGELOG.md) 顶部的 `## <版本>` 说明：
 
-私钥仅保存在发版机上（权限 600，绝不提交到仓库），公钥配置在 `work/mygo.json` 的 `updates.publicKey`。
+   ```sh
+   openbar-release changelog 0.12.14
+   ```
+
+4. 一键测试、改版本号、提交打 tag 并发布：
+
+   ```sh
+   # 本机全并行签名构建 + 并发上传（私钥不出本机）
+   openbar-release cut 0.12.14 -mode local
+
+   # 或仅推送 tag，由 GitHub Actions (.github/workflows/release.yml) 双端并行构建发布
+   # （需先在仓库 Secrets 配置 MYGO_UPDATER_PRIVATE_KEY）
+   openbar-release cut 0.12.14 -mode tag
+   ```
+
+分步调用同样支持：`openbar-release bump <版本>`、`openbar-release build`、`openbar-release upload -publish`。私钥默认读取 `$HOME/Library/Application Support/mygo/update-keys/Candle/mygo-update.key`（权限 600，绝不提交到仓库），也可通过 `MYGO_UPDATER_PRIVATE_KEY` 传入；公钥配置在 `work/mygo.json` 的 `updates.publicKey`。
 
 ### 官网维护
 

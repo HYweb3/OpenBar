@@ -220,6 +220,9 @@ func (burst) Watch(ctx context.Context, syms []string, fn func(market.Ticker)) e
 
 // Every quote of a burst is passed on within half a second, not only the first.
 func TestFollowPassesEveryQuote(t *testing.T) {
+	prevFlush := followFlushDelay
+	followFlushDelay = 20 * time.Millisecond
+	t.Cleanup(func() { followFlushDelay = prevFlush })
 	got := make(chan map[string]market.Ticker, 10)
 	a := testApp()
 	a.quotes = map[string]market.Ticker{}
