@@ -223,10 +223,13 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 			return
 		}
 		var spans []ui.Span
-		shown := 0
+		// Skip na plots so SuperTrend's inactive 上升/下降趋势 (and the like)
+		// do not show as "—" beside the name; keep plot titles when the kind
+		// has more than one visible series.
+		named := 0
 		for j := range kind.plots {
 			if !ind.plotHidden(kind, j) {
-				shown++
+				named++
 			}
 		}
 		for j, pl := range kind.plots {
@@ -238,6 +241,9 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 				off = plotShift(s, j)
 			}
 			v := s.at(j, i-off)
+			if math.IsNaN(v) {
+				continue
+			}
 			text, col := a.valueText(kind, v), ind.color(kind, j)
 			switch {
 			case kind.script != nil:
@@ -245,10 +251,10 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 				if c, ok := plotColor(ind, kind, s, j, i-off); ok {
 					col = c.Alpha(1)
 				}
-			case pl.style != plotLine && !math.IsNaN(v):
+			case pl.style != plotLine:
 				col = a.plotBarColor(ind, kind, j, s.out[j], i).Alpha(1)
 			}
-			if shown > 1 {
+			if named > 1 {
 				text = lang.T(pl.name) + " " + text
 			}
 			if len(spans) > 0 {
