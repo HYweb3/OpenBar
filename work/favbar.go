@@ -55,10 +55,33 @@ func (a *application) favRoom() (float32, float32) {
 	return max(a.area.W-axisW-w, 0), max(a.area.H-timeH-h, 0)
 }
 
-// favAt is the bar's top left in the chart.
+// favAt is the bar's top left in the chart. When kept near the top edge and a
+// narrow chart (e.g. with the Order Book open) would make it overlap the chart
+// legend, it steps visually below the legend without mutating FavX/FavY so it
+// returns to the top-right corner once room reopens.
 func (a *application) favAt() (float32, float32) {
 	rw, rh := a.favRoom()
-	return float32(a.set.FavX) * rw, float32(a.set.FavY) * rh
+	x, y := float32(a.set.FavX)*rw, float32(a.set.FavY)*rh
+	if a.set.FavY > 0.05 || a.area.W <= 0 || len(a.cells) == 0 {
+		return x, y
+	}
+	w, h := a.favSize()
+	for _, cl := range a.cells {
+		lb := cl.legendBox
+		if lb.W <= 0 || lb.H <= 0 || cl.bounds.W <= 0 {
+			continue
+		}
+		// Only check legends anchored near the top of the chart area.
+		lx := lb.X + cl.bounds.X - a.area.X
+		ly := lb.Y + cl.bounds.Y - a.area.Y
+		if ly > 40 {
+			continue
+		}
+		if x < lx+lb.W+8 && x+w > lx-4 && y < ly+lb.H+6 && y+h > ly {
+			y = min(max(y, ly+lb.H+6), rh)
+		}
+	}
+	return x, y
 }
 
 // moveFav moves the bar by dx, dy, keeping it on the chart.

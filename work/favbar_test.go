@@ -147,3 +147,40 @@ func TestFavoritesInTheSettings(t *testing.T) {
 		t.Fatalf("damaged: %v %v %v", s.FavTools, s.FavX, s.FavY)
 	}
 }
+
+// Opening the Order Book narrows the chart; the default top-right favorites bar
+// steps below the legend instead of covering it, and returns when closed.
+func TestFavBarAvoidsLegendWhenNarrow(t *testing.T) {
+	a := readmeApp("ma", "ema")
+	a.set.DrawTools = false
+	tt := newTester(a, true)
+	wideBar, ok := tt.Find("常用工具栏")
+	if !ok {
+		t.Fatal("missing favorites bar")
+	}
+	origFavY := a.set.FavY
+
+	a.toggleOrderBook()
+	tt.Frame()
+	tt.Frame()
+	narrowBar, ok := tt.Find("常用工具栏")
+	if !ok {
+		t.Fatal("missing favorites bar with order book open")
+	}
+	leg := a.legendBox
+	legWin := ui.Rect{X: a.bounds.X + leg.X, Y: a.bounds.Y + leg.Y, W: leg.W, H: leg.H}
+	if meets(narrowBar, legWin) {
+		t.Fatalf("favorites bar %+v overlaps legend %+v when Order Book is open", narrowBar, legWin)
+	}
+	if a.set.FavY != origFavY {
+		t.Fatalf("FavY mutated from %v to %v", origFavY, a.set.FavY)
+	}
+
+	a.toggleOrderBook()
+	tt.Frame()
+	tt.Frame()
+	restoredBar, _ := tt.Find("常用工具栏")
+	if abs32(restoredBar.Y-wideBar.Y) > 1 {
+		t.Fatalf("bar did not return to original Y after closing Order Book: got %v want %v", restoredBar.Y, wideBar.Y)
+	}
+}
