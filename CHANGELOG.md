@@ -2,6 +2,17 @@
 
 应用里「设置 › 关于」显示的更新说明来自这里对应版本的一节；发版前先写好，`mygo build` 找不到这一节会停下。
 
+## 0.12.15
+
+- 自定义指标的 `display` 生效了：`plot`、`hline`、`fill`、`bgcolor`、`plotshape` 等的 `display = show ? display.all : display.none` 由开关决定画不画；`display.pane` 只画在图上、不进图例和价格轴，`display.status_line` 只在图例里显示；`input` 带 `display = display.none` 的参数不再列在图例里（#8）
+- 指标设置里的参数按 `group` 分组、同一个 `inline` 排在一行，和 TradingView 一样；同一行里不带标题的颜色不再叫「参数 N」（#8）
+- Pine 新支持：`barcolor` 给 K 线上色、`show_last`、`bgcolor` 的 `offset`、v4 脚本的 `transp`、跟着输入变的 `textcolor`、副图指标的 `force_overlay`（买卖点和背离线画在主图上，不再把副图坐标撑大）
+- 修：指标编辑窗口误报「OpenBar 还不支持 line.」，`line(na)`、`label(na)`、`box(na)` 这类写法是类型转换；提示现在带行号，从指标列表打开的编辑窗口关掉后回到列表（#8）
+- 修：`line.new(na, na, xloc.bar_time, …)`、`[p1, p2] = f()` 后画线、`_ = f()` 写两次、`for line in line.all` 里 `line.delete(line)` 误报或报错；自定义方法参数不对时说清楚是哪个方法
+- 记住上次的选择，重启后还在：品种搜索的类别和交易所（#8）、技术扫描器的周期、筛选和排序，自选的排序和旗标筛选，隐藏画线，文字工具，盘口深度，笔记和警报的「全部品种」，回放倍速，收起指标
+- 修：加对比品种自动切成百分比坐标后，重启再移除对比，坐标回不到价格
+- 指标列表里已添加的指标旁边有 `✕`，手滑加错了直接在列表里删（#17）
+
 ## 0.12.14
 
 - 底层界面框架 MyGo 升级至 `v0.11.1`
