@@ -37,7 +37,6 @@ type replayState struct {
 	picking bool         // the next click on the chart picks the bar to cut at
 	active  bool         // the chart shows full up to cut
 	playing bool         // stepping on by itself, at speed
-	speed   float64      // bars a second, 0 for 1
 	full    []market.Bar // every bar: the live ones go on here
 	cut     int          // the newest bar shown, in full
 	next    time.Time     // when playing steps next
@@ -45,9 +44,10 @@ type replayState struct {
 	sim     replayAccount // interactive paper trading account during replay
 }
 
-func (r *replayState) rate() float64 {
-	if r.speed > 0 {
-		return r.speed
+// replayRate is the replay's bars a second, as last picked.
+func (a *application) replayRate() float64 {
+	if a.set.ReplaySpeed > 0 {
+		return a.set.ReplaySpeed
 	}
 	return 1
 }
@@ -145,7 +145,7 @@ func (a *application) exitReplay() {
 		a.bars = r.full
 		a.view.offset, a.scale = a.home(), prices{}
 	}
-	a.replay = replayState{speed: r.speed}
+	a.replay = replayState{}
 }
 
 // togglePlay plays the replay, or pauses it.
@@ -159,7 +159,7 @@ func (a *application) togglePlay(now time.Time) {
 		return
 	}
 	r.playing = true
-	r.next = now.Add(time.Duration(float64(time.Second) / r.rate()))
+	r.next = now.Add(time.Duration(float64(time.Second) / a.replayRate()))
 }
 
 // playReplay steps a playing replay on when its time comes, and asks for
@@ -176,7 +176,7 @@ func (a *application) playReplay(c *ui.Context) {
 			a.notify(lang.T("已回放到最新 K 线"), "")
 			return
 		}
-		r.next = now.Add(time.Duration(float64(time.Second) / r.rate()))
+		r.next = now.Add(time.Duration(float64(time.Second) / a.replayRate()))
 	}
 	c.After(r.next.Sub(now))
 }
@@ -394,7 +394,7 @@ func (a *application) speedButton(c *ui.Context, t *ui.Theme, k palette, tight b
 		b.Background(k.hover)
 	}
 	b.Children(func() {
-		fixedText(c, ui.Span{Text: speedText(r.rate()), Size: 13, Weight: 600, Color: t.Text, Features: "tnum"})
+		fixedText(c, ui.Span{Text: speedText(a.replayRate()), Size: 13, Weight: 600, Color: t.Text, Features: "tnum"})
 	})
 	if b.Clicked() {
 		r.menu = !r.menu
@@ -406,7 +406,7 @@ func (a *application) speedButton(c *ui.Context, t *ui.Theme, k palette, tight b
 					Cursor(ui.CursorPointer).Label(speedText(s))
 				ink := t.Text
 				switch {
-				case s == r.rate():
+				case s == a.replayRate():
 					row.Background(k.chosen)
 					ink = k.accent
 				case row.Hovered():
@@ -414,14 +414,15 @@ func (a *application) speedButton(c *ui.Context, t *ui.Theme, k palette, tight b
 				}
 				row.Children(func() {
 					ui.Text(c, speedText(s)).FontSize(13).FontFeatures("tnum").TextColor(ink).Grow(1).SingleLine()
-					if s == r.rate() {
+					if s == a.replayRate() {
 						ui.Icon(c, checkIcon).Size(14, 14).TextColor(ink)
 					}
 				})
 				if row.Clicked() {
-					r.speed, r.menu = s, false
+					a.set.ReplaySpeed, r.menu = s, false
+					a.save()
 					if r.playing { // the next step at the new speed
-						r.next = c.Now().Add(time.Duration(float64(time.Second) / r.rate()))
+						r.next = c.Now().Add(time.Duration(float64(time.Second) / a.replayRate()))
 					}
 				}
 			}

@@ -43,8 +43,8 @@ func TestArrowMarkers(t *testing.T) {
 	if len(ds) != 2 || ds[0].Kind != "arrow_up" || ds[1].Kind != "arrow_down" || a.tool != "" {
 		t.Fatalf("drew %+v, tool %q", ds, a.tool)
 	}
-	if _, ok := tt.Find("向下箭头"); !ok || a.textTool != "arrow_down" {
-		t.Fatalf("文字 shows %q", a.textTool)
+	if _, ok := tt.Find("向下箭头"); !ok || a.set.TextTool != "arrow_down" {
+		t.Fatalf("文字 shows %q", a.set.TextTool)
 	}
 	tt.Move(1319, 819)
 	tt.Frame()

@@ -442,7 +442,7 @@ func (a *application) gripAt(m mapper, d *drawing, x, y float32) int {
 // there (-1 for none): the selected one's, or, as TradingView shows them on
 // hover, those of the one under the pointer, which take a drag unselected.
 func (a *application) hitDrawing(m mapper, x, y float32) (*drawing, int) {
-	if a.hide {
+	if a.set.HideDrawings {
 		return nil, -1
 	}
 	if d := a.selected(); d != nil && a.visible(d) {
@@ -472,7 +472,7 @@ func (a *application) drawingLocked(d *drawing) bool { return a.set.LockDrawings
 // pointer at hx, hy; the caller clips to it.
 func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k palette, hx, hy float32, over bool) {
 	clear(a.textBox)
-	if a.hide {
+	if a.set.HideDrawings {
 		return
 	}
 	ds := a.set.Drawings[a.symbol]
@@ -814,7 +814,7 @@ func spanText(ms int64) string {
 // drawDrawingLabels puts where drawings are on the axes, as they show it:
 // prices on the price axis, times on the time axis, whose top is bottom.
 func (a *application) drawDrawingLabels(p *ui.Painter, plot ui.Rect, m mapper, k palette, priceText func(float64) string, size, bottom float32) {
-	if a.hide {
+	if a.set.HideDrawings {
 		return
 	}
 	st, iv := &a.set.Chart, a.intervalMs()

@@ -431,7 +431,6 @@ type alertForm struct {
 	symbol, target, cond, price, note string
 	repeat                            bool // fires every time, not once
 	err                               string
-	every                             bool // the list shows every market's alerts, not the chart's only
 	focus                             bool
 }
 
@@ -446,7 +445,7 @@ func (a *application) openAlerts(price float64) {
 		text = a.priceText(a.symbol, a.roundPrice(a.symbol, price))
 	}
 	a.alertsOpen = true
-	a.af = alertForm{symbol: a.symbol, target: "price", cond: "cross", price: text, every: a.af.every, focus: true}
+	a.af = alertForm{symbol: a.symbol, target: "price", cond: cmp.Or(a.af.cond, "cross"), repeat: a.af.repeat, price: text, focus: true}
 }
 
 func (a *application) openIndicatorAlert(indID int64) {
@@ -699,14 +698,17 @@ func (a *application) submitAlert() {
 func (a *application) alertList(c *ui.Context, t *ui.Theme, k palette, f *alertForm) {
 	var shown []priceAlert
 	for _, al := range slices.Backward(a.set.Alerts) {
-		if f.every || al.Symbol == f.symbol {
+		if a.set.AlertsEvery || al.Symbol == f.symbol {
 			shown = append(shown, al)
 		}
 	}
 	ui.Row(c).FillWidth().Height(44).Shrink(0).Padding(0, 20).Gap(10).AlignItems(ui.Center).Children(func() {
-		which := map[bool]int{false: 0, true: 1}[f.every]
+		which := map[bool]int{false: 0, true: 1}[a.set.AlertsEvery]
 		ui.Segmented(c.Key("alert-filter"), &which, lang.T("当前品种"), lang.T("全部")).Label(lang.T("显示哪些警报"))
-		f.every = which == 1
+		if every := which == 1; every != a.set.AlertsEvery {
+			a.set.AlertsEvery = every
+			a.save()
+		}
 		ui.Box(c).Grow(1)
 		ui.Text(c, lang.F("%d 个监控中", a.activeAlertCount())).FontSize(12).TextColor(t.TextMuted).SingleLine()
 	})

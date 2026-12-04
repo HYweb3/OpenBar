@@ -74,7 +74,6 @@ func computeBookMetrics(ob market.OrderBook) bookMetrics {
 // polling loop. All fields belong to the UI thread; background polls hand back
 // results via a.post guarded by Gen.
 type orderBookState struct {
-	Open      bool
 	Symbol    string
 	Book      market.OrderBook
 	Loading   bool
@@ -96,8 +95,9 @@ func (a *application) stopOrderBook() {
 
 func (a *application) toggleOrderBook() {
 	a.toolsMenu = false
-	a.ob.Open = !a.ob.Open
-	if !a.ob.Open {
+	a.set.OrderBook = !a.set.OrderBook
+	a.save()
+	if !a.set.OrderBook {
 		a.stopOrderBook()
 		return
 	}
@@ -105,7 +105,7 @@ func (a *application) toggleOrderBook() {
 }
 
 func (a *application) refreshOrderBook() {
-	if !a.ob.Open {
+	if !a.set.OrderBook {
 		return
 	}
 	a.stopOrderBook()
@@ -114,7 +114,7 @@ func (a *application) refreshOrderBook() {
 }
 
 func (a *application) syncOrderBook() {
-	if !a.ob.Open {
+	if !a.set.OrderBook {
 		a.stopOrderBook()
 		return
 	}
@@ -169,7 +169,7 @@ func (a *application) pollOrderBook(
 			return
 		}
 		a.post(func() {
-			if a.ob.Gen != gen || !a.ob.Open || a.ob.Symbol != sym {
+			if a.ob.Gen != gen || !a.set.OrderBook || a.ob.Symbol != sym {
 				return
 			}
 			a.ob.Loading = false
@@ -209,7 +209,7 @@ func (a *application) orderBookSymbolName(sym string) string {
 
 // orderBookPanel renders the docked L2 Order Book & Depth Curve side panel.
 func (a *application) orderBookPanel(c *ui.Context, t *ui.Theme, k palette) {
-	if !a.ob.Open {
+	if !a.set.OrderBook {
 		return
 	}
 	if a.ob.Symbol != a.symbol {

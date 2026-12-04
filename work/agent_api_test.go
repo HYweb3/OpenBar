@@ -504,11 +504,11 @@ func TestNotesCSVAndSettingsUI(t *testing.T) {
 
 	// 3. Toggle "全部品种", verify ETH note shows, toggle back, delete a note, verify settings.json persistence.
 	click(t, tt, "全部品种")
-	if !a.notesAll || !tt.HasText("ETH 联动走强，观察 1h 均线支撑") {
-		t.Fatalf("全部品种 did not show ETH note: notesAll=%v texts=%v", a.notesAll, tt.Texts())
+	if !a.set.NotesAll || !tt.HasText("ETH 联动走强，观察 1h 均线支撑") {
+		t.Fatalf("全部品种 did not show ETH note: notesAll=%v texts=%v", a.set.NotesAll, tt.Texts())
 	}
 	click(t, tt, "当前品种")
-	if a.notesAll {
+	if a.set.NotesAll {
 		t.Fatal("clicking 当前品种 did not switch filter back")
 	}
 	click(t, tt, "删除笔记")

@@ -46,8 +46,11 @@ func (offlineRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
 var offlineHTTP = &http.Client{Transport: offlineRoundTripper{}}
 
 // testApp shows fake hourly BTC bars without touching the network.
-func testApp() *application {
-	a := newApplication(defaultSettings(), "", market.Binance{HTTP: offlineHTTP}, func(f func()) { f() })
+func testApp() *application { return testAppFrom(defaultSettings()) }
+
+// testAppFrom is testApp started on set, as from a settings file.
+func testAppFrom(set settings) *application {
+	a := newApplication(set, "", market.Binance{HTTP: offlineHTTP}, func(f func()) { f() })
 	a.yahoo.HTTP = offlineHTTP
 	a.east.HTTP = offlineHTTP
 	a.usFetch = func(context.Context) ([]byte, error) { return nil, errors.New("offline test") }

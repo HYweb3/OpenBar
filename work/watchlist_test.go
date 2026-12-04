@@ -316,14 +316,14 @@ func TestWatchSorts(t *testing.T) {
 	for _, want := range [][]string{{"CME:NQ", "CME:MNQ"}, {"CME:MNQ", "CME:NQ"}, {"CME:NQ", "CME:MNQ"}} {
 		click(t, tt, "按最新价排序")
 		if got := futures(); !slices.Equal(got, want) {
-			t.Fatalf("sorted %+v: %v, want %v", a.watchSort, got, want)
+			t.Fatalf("sorted %+v: %v, want %v", a.set.WatchSort, got, want)
 		}
-		if sorted := a.watchSort.col != ""; sorted != (a.watchList.Reorder == nil) {
+		if sorted := a.set.WatchSort.Col != ""; sorted != (a.watchList.Reorder == nil) {
 			t.Fatalf("sorted %v, rows drag %v", sorted, a.watchList.Reorder != nil)
 		}
 	}
-	if a.watchSort.col != "" {
-		t.Fatalf("three clicks leave it sorted %+v", a.watchSort)
+	if a.set.WatchSort.Col != "" {
+		t.Fatalf("three clicks leave it sorted %+v", a.set.WatchSort)
 	}
 }
 

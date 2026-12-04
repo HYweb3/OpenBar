@@ -46,6 +46,18 @@ type settings struct {
 	// section's key and an exchange, as last picked: "" for every one.
 	SearchKind, SearchExchange string        `json:",omitempty"`
 	Screener                   screenerPrefs `json:",omitzero"`
+	// The choices kept from one run to the next, as last made: the
+	// watchlist's sort and flag filter ("" all, "any" or a flag's key),
+	// drawings hidden, the text tool the column shows, the order book open,
+	// the notes and the alerts of every market, the replay's speed.
+	WatchSort    sortBy  `json:",omitzero"`
+	FlagFilter   string  `json:",omitempty"`
+	HideDrawings bool    `json:",omitempty"`
+	TextTool     string  `json:",omitempty"`
+	OrderBook    bool    `json:",omitempty"`
+	NotesAll     bool    `json:",omitempty"`
+	AlertsEvery  bool    `json:",omitempty"`
+	ReplaySpeed  float64 `json:",omitempty"`
 	// FavTools are the drawing tools on the bar of favorites, which floats
 	// over the chart, its top left FavX and FavY of the way across and down
 	// it; FavBar shows it.
@@ -94,6 +106,11 @@ type chartSettings struct {
 	Interval   string
 	Indicators []indicator
 	Compares   []compareSpec `json:",omitempty"`
+	// IndCollapsed folds away the rows of the indicators over the candles;
+	// CompareAutoPct is that a comparison switched the scale to percent,
+	// which taking the last one off switches back.
+	IndCollapsed   bool `json:",omitempty"`
+	CompareAutoPct bool `json:",omitempty"`
 }
 
 // savedSettings are what the file holds: the settings, and the active

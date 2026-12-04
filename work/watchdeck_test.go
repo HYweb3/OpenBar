@@ -33,6 +33,39 @@ func rightClick(t *testing.T, tt *ui.Tester, s string) {
 	tt.Frame()
 }
 
+// The choices made in the window come back after a restart: the
+// watchlist's sort and flag filter, drawings hidden, the order book, the
+// indicators folded, the alerts of every market.
+func TestChoicesKeptAcrossRestart(t *testing.T) {
+	a := withIndicators("ma")
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	tt := newTester(a, true)
+	click(t, tt, "最新价")
+	click(t, tt, "按旗标筛选")
+	choose(t, tt, "所有带旗标的")
+	click(t, tt, "隐藏画线")
+	click(t, tt, "收起指标")
+	press(tt, ui.Alt, ui.KeyD)
+	press(tt, ui.Alt, ui.KeyA)
+	click(t, tt, "全部")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	b := testAppFrom(loadSettings(a.file))
+	tb := newTester(b, true)
+	want := sortBy{Col: "last", Desc: true}
+	if b.set.WatchSort != want || b.set.FlagFilter != "any" || !b.set.HideDrawings || !b.set.OrderBook || !b.set.AlertsEvery {
+		t.Fatalf("after a restart: sort %+v, flags %q, hidden %v, order book %v, every alert %v",
+			b.set.WatchSort, b.set.FlagFilter, b.set.HideDrawings, b.set.OrderBook, b.set.AlertsEvery)
+	}
+	if !b.indCollapsed || !tb.HasText("没有带这种旗标的品种：右键一行，或点它左边，给它加上旗标") {
+		t.Fatalf("after a restart: indicators folded %v, flag filter shown %v", b.indCollapsed, tb.Texts())
+	}
+	if _, ok := tb.Find("展开指标"); !ok {
+		t.Fatal("the indicators' rows are not folded on screen")
+	}
+}
+
 // A click on a row's left edge puts a red flag on it and another takes it
 // off; its menu picks any color; the filter shows the flagged only, and
 // the flags are kept in the settings.

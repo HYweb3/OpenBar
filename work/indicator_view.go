@@ -296,6 +296,7 @@ func (a *application) legendFold(c *ui.Context, t *ui.Theme, k palette, n int) {
 	})
 	if b.Clicked() {
 		a.indCollapsed = !a.indCollapsed
+		a.save()
 	}
 }
 

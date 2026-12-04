@@ -186,8 +186,8 @@ func (a *application) notesDialog(c *ui.Context, t *ui.Theme, k palette) {
 					pill(c, iv.name(), t.TextMuted, 18)
 				}
 				ui.Box(c).Grow(1)
-				a.notesFilterPill(c, t, k, "notes-cur", "当前品种", a.notesCount(cl.symbol), !a.notesAll, func() { a.notesAll = false })
-				a.notesFilterPill(c, t, k, "notes-all", "全部品种", a.totalNotesCount(), a.notesAll, func() { a.notesAll = true })
+				a.notesFilterPill(c, t, k, "notes-cur", "当前品种", a.notesCount(cl.symbol), !a.set.NotesAll, func() { a.set.NotesAll = false; a.save() })
+				a.notesFilterPill(c, t, k, "notes-all", "全部品种", a.totalNotesCount(), a.set.NotesAll, func() { a.set.NotesAll = true; a.save() })
 			})
 
 			// Note composer row.
@@ -213,7 +213,7 @@ func (a *application) notesDialog(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
 
 			// Scrollable newest-first list.
-			entries := a.sortedNotes(a.notesAll, cl.symbol)
+			entries := a.sortedNotes(a.set.NotesAll, cl.symbol)
 			if len(entries) == 0 {
 				ui.Column(c).Grow(1).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(24).Gap(6).Children(func() {
 					ui.Icon(c, notesIcon).Size(28, 28).TextColor(t.TextMuted.Alpha(0.5))
@@ -264,8 +264,8 @@ func (a *application) noteRow(c *ui.Context, t *ui.Theme, k palette, e noteEntry
 	ui.Column(c.Key("note-row-"+id)).FillWidth().Shrink(0).Padding(12, 16, 12, 20).Gap(6).
 		BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.6)).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			if a.notesAll {
-				symBtn := ui.Row(c.Key("note-sym-"+id)).Height(24).PaddingX(6).Gap(5).Radius(4).AlignItems(ui.Center).
+			if a.set.NotesAll {
+				symBtn := ui.Row(c.Key("note-sym-" + id)).Height(24).PaddingX(6).Gap(5).Radius(4).AlignItems(ui.Center).
 					Cursor(ui.CursorPointer).Background(k.field).Label(lang.F("切换到 %s", a.alertName(e.sym)))
 				if symBtn.Hovered() {
 					symBtn.Background(k.hover)

@@ -190,7 +190,7 @@ func TestFavBarAvoidsLegendWhenNarrow(t *testing.T) {
 func TestFavBarIgnoresHiddenCellLegend(t *testing.T) {
 	a := testApp()
 	a.set.FavX, a.set.FavY = 1, 0
-	a.ob.Open = true
+	a.set.OrderBook = true
 	a.area = ui.Rect{X: 0, Y: 0, W: 900, H: 600}
 	a.cells[0].bounds = ui.Rect{X: 0, Y: 0, W: 900, H: 600}
 	a.cells[0].legendBox = ui.Rect{X: 12, Y: 8, W: 220, H: 44} // far left, does not overlap top-right favBar

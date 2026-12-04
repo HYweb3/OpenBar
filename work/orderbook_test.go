@@ -149,7 +149,7 @@ func TestOrderBookAsyncPollingAndShutdown(t *testing.T) {
 	}
 
 	a.toggleOrderBook()
-	if !a.ob.Open {
+	if !a.set.OrderBook {
 		t.Fatal("toggleOrderBook did not open")
 	}
 
@@ -217,8 +217,8 @@ func TestOrderBookUI(t *testing.T) {
 		}
 	}
 	click(t, tt, "盘口深度")
-	if !a.ob.Open || a.modalOpen() {
-		t.Fatalf("Order Book should open as docked non-modal panel: open=%v modalOpen=%v", a.ob.Open, a.modalOpen())
+	if !a.set.OrderBook || a.modalOpen() {
+		t.Fatalf("Order Book should open as docked non-modal panel: open=%v modalOpen=%v", a.set.OrderBook, a.modalOpen())
 	}
 	if math.Abs(float64(origAreaW-a.area.W)-orderBookWidth) > 1.5 {
 		t.Fatalf("chart area width did not shrink by %d: before=%.1f after=%.1f", orderBookWidth, origAreaW, a.area.W)
@@ -302,7 +302,7 @@ func TestOrderBookUI(t *testing.T) {
 
 	// 8. Toggle closed via Alt+D and confirm chart width restores cleanly.
 	press(tt, ui.Alt, ui.KeyD)
-	if a.ob.Open {
+	if a.set.OrderBook {
 		t.Fatal("Alt+D did not close Order Book panel")
 	}
 	if math.Abs(float64(a.area.W-origAreaW)) > 1.5 || math.Abs(float64(a.plotW-origPlotW)) > 1.5 {

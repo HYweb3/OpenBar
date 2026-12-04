@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -501,6 +502,22 @@ func TestCompareOverlayUI(t *testing.T) {
 	}
 	if got := loadSettings(a.file).Charts[0].Compares; len(got) != 1 || got[0].Symbol != "SOLUSDT" {
 		t.Fatalf("persisted compares after remove = %+v", got)
+	}
+}
+
+// The percent scale a comparison switched on goes back to prices when the
+// last comparison is taken off after a restart too.
+func TestCompareAutoScaleAcrossRestart(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.addCompare("ETHUSDT")
+	if a.set.Chart.Scale != "percent" {
+		t.Fatalf("a comparison left the scale %q", a.set.Chart.Scale)
+	}
+	b := testAppFrom(loadSettings(a.file))
+	b.removeCompare("ETHUSDT")
+	if b.set.Chart.Scale != "" {
+		t.Fatalf("after a restart, taking the comparison off left the scale %q", b.set.Chart.Scale)
 	}
 }
 

@@ -62,7 +62,7 @@ func (a *application) favRoom() (float32, float32) {
 func (a *application) favAt() (float32, float32) {
 	rw, rh := a.favRoom()
 	x, y := float32(a.set.FavX)*rw, float32(a.set.FavY)*rh
-	if !a.ob.Open || a.set.FavY > 0.05 || a.area.W <= 0 || len(a.cells) == 0 {
+	if !a.set.OrderBook || a.set.FavY > 0.05 || a.area.W <= 0 || len(a.cells) == 0 {
 		return x, y
 	}
 	w, h := a.favSize()
@@ -104,7 +104,7 @@ func (a *application) moveFav(dx, dy float32) {
 // favShown is whether the bar shows: switched on, with tools, over the
 // active chart's bars.
 func (a *application) favShown() bool {
-	return a.set.FavBar && len(a.set.FavTools) > 0 && a.area.W > axisW && !a.hide && len(a.activeCell().bars) > 0
+	return a.set.FavBar && len(a.set.FavTools) > 0 && a.area.W > axisW && !a.set.HideDrawings && len(a.activeCell().bars) > 0
 }
 
 // favRect is the bar in the window, as the last frame laid the charts out;

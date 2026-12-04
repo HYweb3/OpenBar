@@ -183,13 +183,13 @@ func (a *application) setFlag(sym, key string) {
 // flagShown is whether sym shows with the flag filter as chosen: "" all,
 // "any" those with a flag, else those with that one.
 func (a *application) flagShown(sym string) bool {
-	switch f := a.set.Flags[sym]; a.flagFilter {
+	switch f := a.set.Flags[sym]; a.set.FlagFilter {
 	case "":
 		return true
 	case "any":
 		return f != ""
 	default:
-		return f == a.flagFilter
+		return f == a.set.FlagFilter
 	}
 }
 
@@ -210,7 +210,7 @@ func (a *application) watchRows() []watchRow {
 	folded := *a.foldedList()
 	add := func(s watchSection, syms []string, keepEmpty bool) {
 		syms = slices.DeleteFunc(syms, func(w string) bool { return !a.flagShown(w) })
-		if len(syms) == 0 && (!keepEmpty || a.flagFilter != "") {
+		if len(syms) == 0 && (!keepEmpty || a.set.FlagFilter != "") {
 			return
 		}
 		a.sortWatch(syms)
@@ -243,8 +243,8 @@ func (a *application) watchRows() []watchRow {
 // sortWatch sorts a section's markets as a click on a column's name chose,
 // those without the number last either way; unsorted, they stay as dragged.
 func (a *application) sortWatch(syms []string) {
-	s := a.watchSort
-	if s.col == "" {
+	s := a.set.WatchSort
+	if s.Col == "" {
 		return
 	}
 	value := func(sym string) (float64, bool) {
@@ -253,7 +253,7 @@ func (a *application) sortWatch(syms []string) {
 			return 0, false
 		}
 		chg, moved := a.change(sym, q)
-		switch s.col {
+		switch s.Col {
 		case "last":
 			return q.Last, true
 		case "chg":
@@ -263,7 +263,7 @@ func (a *application) sortWatch(syms []string) {
 	}
 	slices.SortStableFunc(syms, func(x, y string) int {
 		var r int
-		if s.col == "sym" {
+		if s.Col == "sym" {
 			bx, _ := a.names(x)
 			by, _ := a.names(y)
 			r = strings.Compare(bx, by)
@@ -278,7 +278,7 @@ func (a *application) sortWatch(syms []string) {
 			}
 			r = cmp.Compare(vx, vy)
 		}
-		if s.desc {
+		if s.Desc {
 			return -r
 		}
 		return r
@@ -575,7 +575,7 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 	rows := a.watchRows()
 	if len(rows) == 0 {
 		empty := "在上面搜索币、期货或美股，点一下就会加进来"
-		if a.flagFilter != "" {
+		if a.set.FlagFilter != "" {
 			empty = "没有带这种旗标的品种：右键一行，或点它左边，给它加上旗标"
 		}
 		ui.Text(c, lang.T(empty)).FontSize(12).TextColor(t.TextMuted).Padding(12)
@@ -594,7 +594,7 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 			a.moveWatch(rows, from[0], to)
 		}
 	}
-	if a.watchSort.col != "" || a.flagFilter != "" { // sorted, a drag would move a row it puts back; filtered, among rows hidden
+	if a.set.WatchSort.Col != "" || a.set.FlagFilter != "" { // sorted, a drag would move a row it puts back; filtered, among rows hidden
 		l.Reorder = nil
 	}
 	var open, remove, folding string
@@ -799,16 +799,16 @@ func (a *application) deckMenu(m *ui.Menu) {
 // one color of flag, as chosen in its menu.
 func (a *application) flagFilterButton(c *ui.Context, t *ui.Theme, k palette) {
 	col := t.TextMuted
-	switch f, ok := flagColorOf(a.flagFilter); {
+	switch f, ok := flagColorOf(a.set.FlagFilter); {
 	case ok:
 		col = f.color
-	case a.flagFilter == "any":
+	case a.set.FlagFilter == "any":
 		col = k.text
 	}
 	label := lang.T("按旗标筛选")
 	b := ui.ButtonBase(c.Key("flag-filter")).Size(28, 28).Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).Label(label).Tooltip(label)
 	switch {
-	case a.flagFilter != "":
+	case a.set.FlagFilter != "":
 		b.Background(k.chosen)
 	case b.Hovered():
 		b.Background(k.hover)
@@ -816,8 +816,8 @@ func (a *application) flagFilterButton(c *ui.Context, t *ui.Theme, k palette) {
 	b.Children(func() { ui.Icon(c, flagLine).Size(16, 16).TextColor(col) })
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		pick := func(label, key string) {
-			if m.Item(lang.T(label)).Radio(a.flagFilter == key).Chosen() {
-				a.later = append(a.later, func() { a.flagFilter = key })
+			if m.Item(lang.T(label)).Radio(a.set.FlagFilter == key).Chosen() {
+				a.later = append(a.later, func() { a.set.FlagFilter = key; a.save() })
 			}
 		}
 		pick("显示全部", "")

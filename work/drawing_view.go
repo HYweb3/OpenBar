@@ -87,7 +87,10 @@ func (a *application) pickTool(kind string) {
 	a.clearRuler()
 	a.tool = kind
 	if slices.Contains(textTools, kind) {
-		a.textTool = kind
+		if a.set.TextTool != kind {
+			a.set.TextTool = kind
+			a.save()
+		}
 	}
 }
 
@@ -507,11 +510,12 @@ func (a *application) toolsColumn(c *ui.Context, t *ui.Theme, k palette) {
 				a.save()
 			}
 			eye := eyeIcon
-			if a.hide {
+			if a.set.HideDrawings {
 				eye = eyeOffIcon
 			}
-			if toolButton(c, t, k, "tool-hide", "隐藏画线", eye, a.hide).Clicked() {
-				a.hide = !a.hide
+			if toolButton(c, t, k, "tool-hide", "隐藏画线", eye, a.set.HideDrawings).Clicked() {
+				a.set.HideDrawings = !a.set.HideDrawings
+				a.save()
 				a.sel, a.creating = 0, nil
 			}
 			if toolButton(c, t, k, "tool-tree", "对象树", layersIcon, a.treeOpen).Tooltip(lang.T("对象树：图上的指标、画线和警报（Alt+O）")).Clicked() {
@@ -542,7 +546,7 @@ func toolSeparator(c *ui.Context, k palette) {
 // textToolsButton is 文字 in the column: the text tool taken up last, and,
 // from the corner, a menu of them all, each with its star.
 func (a *application) textToolsButton(c *ui.Context, t *ui.Theme, k palette) {
-	shown, _ := toolOf(cmp.Or(a.textTool, "text"))
+	shown, _ := toolOf(cmp.Or(a.set.TextTool, "text"))
 	ui.Box(c.Key("text-tools")).Size(toolBtn, toolBtn).Shrink(0).Children(func() {
 		a.toolWithStar(c, t, k, shown)
 		more := ui.ButtonBase(c.Key("text-tools-more")).Absolute().Right(-6).Bottom(-2).Size(14, 14).Center().Radius(3).
@@ -630,7 +634,7 @@ func barButton(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, ic
 // drawingBar floats over the chart while a drawing is selected.
 func (a *application) drawingBar(c *ui.Context, t *ui.Theme, k palette) {
 	d := a.selected()
-	if d == nil || a.hide || a.creating != nil || !a.visible(d) {
+	if d == nil || a.set.HideDrawings || a.creating != nil || !a.visible(d) {
 		a.barFor = 0
 		return
 	}

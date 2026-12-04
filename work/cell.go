@@ -111,6 +111,7 @@ func newCell(cs chartSettings, st style) *cell {
 	}
 	return &cell{
 		symbol: cs.Symbol, interval: cs.Interval, indicators: cs.Indicators, compares: compares,
+		indCollapsed: cs.IndCollapsed, compareAutoPct: cs.CompareAutoPct,
 		view: defaultView(), scaleMode: st.Scale, homeShown: float32(st.RightBars),
 		series: map[int64]*series{}, paneViews: map[int64]*paneView{}, textBox: map[int64]ui.Rect{},
 	}
@@ -122,7 +123,8 @@ func (c *cell) saved() chartSettings {
 	for _, cs := range c.compares {
 		compares = append(compares, compareSpec{Symbol: cs.Symbol, Color: cs.Color, Hidden: cs.Hidden})
 	}
-	return chartSettings{Symbol: c.symbol, Interval: c.interval, Indicators: c.indicators, Compares: compares}
+	return chartSettings{Symbol: c.symbol, Interval: c.interval, Indicators: c.indicators, Compares: compares,
+		IndCollapsed: c.indCollapsed, CompareAutoPct: c.compareAutoPct}
 }
 
 // on runs fn with c as the cell, as for building, drawing or handling it.

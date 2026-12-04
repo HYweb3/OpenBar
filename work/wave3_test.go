@@ -643,7 +643,7 @@ func TestWave3Shots(t *testing.T) {
 		a = wave3App()
 		tt = newTester(a, dark)
 		click(t, tt, "警报")
-		a.af.every = true
+		a.set.AlertsEvery = true
 		tt.Frame()
 		tt.Frame()
 		shot(t, tt, "alerts-dialog-"+name)
