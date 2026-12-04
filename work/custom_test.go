@@ -448,7 +448,7 @@ bgcolor(#0000ff, display = d)
 		t.Helper()
 		tt.Frame()
 		tt.Frame()
-		if n := len(a.newestTags(ind, k, a.seriesFor(ind))); n != map[bool]int{false: 1, true: 2}[shown] {
+		if n := len(a.newestTags(ind, k, a.seriesFor(ind), true)); n != map[bool]int{false: 1, true: 2}[shown] {
 			t.Fatalf("show = %v: %d price tags", shown, n)
 		}
 		m := a.mapper()
@@ -514,6 +514,52 @@ plot(ta.sma(close, len))
 	}
 }
 
+// force_overlay draws an item of a script in a pane over the candles: its
+// prices leave the pane's scale alone, and its tag goes on the candles' axis.
+func TestCustomIndicatorForceOverlay(t *testing.T) {
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	const src = `//@version=6
+indicator("Forced Test", overlay = false)
+plot(ta.rsi(close, 14), "RSI")
+plot(close * 1.02, "Forced", color = #ff00ff, linewidth = 4, force_overlay = true)
+if barstate.islast
+    line.new(bar_index - 20, close * 0.98, bar_index, close * 0.98, color = #00ffff, width = 4, force_overlay = true)
+`
+	before := readClipboard
+	readClipboard = func() string { return src }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	ind := findInd(a, "pine:Forced Test")
+	if ind == nil {
+		t.Fatal("Forced Test was not imported")
+	}
+	if pv := a.paneView(ind.ID); pv.shown.hi > 1000 {
+		t.Fatalf("the prices forced over the candles stretch the pane to %v", pv.shown.hi)
+	}
+	k, _ := kindOf(ind.Kind)
+	s := a.seriesFor(ind)
+	if main, pane := len(a.newestTags(ind, k, s, true)), len(a.newestTags(ind, k, s, false)); main != 1 || pane != 1 {
+		t.Fatalf("tags over the candles %d, in the pane %d: want Forced's and RSI's", main, pane)
+	}
+	m := a.mapper()
+	last := len(m.bars) - 1
+	at := func(back int, price float64) color.RGBA {
+		x, y := win(a, m.v.x(last-back, m.w, len(m.bars)), m.y(price))
+		return tt.Image().RGBAAt(int(x), int(y))
+	}
+	if c := at(3, m.bars[last-3].C*1.02); c.R < 200 || c.B < 200 || c.G > 80 {
+		t.Errorf("the forced plot is not over the candles: %v", c)
+	}
+	if c := at(5, m.bars[last].C*0.98); c.G < 200 || c.B < 200 || c.R > 80 {
+		t.Errorf("the forced line is not over the candles: %v", c)
+	}
+}
+
 // display.pane draws a plot with no tag on the price scale; display.status_line
 // leaves it off the chart.
 func TestCustomIndicatorDisplayParts(t *testing.T) {
@@ -538,7 +584,7 @@ plot(close, "Both", color = #ff0000)
 		t.Fatal("Display Parts was not imported")
 	}
 	k, _ := kindOf(ind.Kind)
-	if n := len(a.newestTags(ind, k, a.seriesFor(ind))); n != 1 {
+	if n := len(a.newestTags(ind, k, a.seriesFor(ind), true)); n != 1 {
 		t.Fatalf("%d price tags, want the one of Both", n)
 	}
 	m := a.mapper()
@@ -672,7 +718,7 @@ if barstate.islast
 		t.Fatal("Layers Test was not imported")
 	}
 	k, _ := kindOf(ind.Kind)
-	if len(a.newestTags(ind, k, a.seriesFor(ind))) != 2 {
+	if len(a.newestTags(ind, k, a.seriesFor(ind), true)) != 2 {
 		t.Fatalf("expected 2 visible plot tags initially")
 	}
 
@@ -691,7 +737,7 @@ if barstate.islast
 	click(t, tt, "确认")
 	tt.Frame()
 
-	if len(a.newestTags(ind, k, a.seriesFor(ind))) != 1 {
+	if len(a.newestTags(ind, k, a.seriesFor(ind), true)) != 1 {
 		t.Fatalf("expected 1 visible plot tag after hiding Lower Line")
 	}
 	m = a.mapper()

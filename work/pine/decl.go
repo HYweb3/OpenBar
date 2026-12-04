@@ -385,7 +385,7 @@ func compilePlot(c *compiler, a []cx, x *callX) (cx, error) {
 		return cx{}, errAt(a[6].tok, "histbase 要是固定的数")
 	}
 	hidden, shown := drawArgs(fmt.Sprintf("plot:%d", len(c.s.Plots)), a[11], a[10])
-	p := Plot{Title: title, Color: first, Dynamic: dynamic, Style: int(style), Width: width, Histbase: hb, Hidden: hidden}
+	p := Plot{Title: title, Color: first, Dynamic: dynamic, Style: int(style), Width: width, Histbase: hb, Hidden: hidden, ForceOverlay: c.forced(a[14])}
 	c.s.Plots = append(c.s.Plots, p)
 	j := len(c.s.Plots) - 1
 	series, lw, off := a[0], a[3], or(a[7], 0)
@@ -407,6 +407,16 @@ func compilePlot(c *compiler, a []cx, x *callX) (cx, error) {
 }
 
 const defaultHlineColor = 0x787b86ff
+
+// forced reads a force_overlay argument, true marking the script as drawing
+// over the candles.
+func (c *compiler) forced(a cx) bool {
+	if v, ok := konstNum(a, 0); ok && truth(v) {
+		c.s.ForceOverlay = true
+		return true
+	}
+	return false
+}
 
 func compileHline(c *compiler, a []cx, x *callX) (cx, error) {
 	if err := need(x, a, []string{"price"}, "price"); err != nil {
@@ -515,7 +525,7 @@ func compileBg(c *compiler, a []cx, x *callX) (cx, error) {
 	}
 	title, _ := konstStr(a[4], "Background")
 	_, shown := drawArgs(fmt.Sprintf("bg:%d", len(c.s.Bgs)), a[5], a[3])
-	c.s.Bgs = append(c.s.Bgs, Bg{Title: title})
+	c.s.Bgs = append(c.s.Bgs, Bg{Title: title, ForceOverlay: c.forced(a[7])})
 	j := len(c.s.Bgs) - 1
 	col, off := a[0], or(a[1], 0)
 	return cx{k: kVoid, f: func(m *Machine) float64 {
@@ -580,6 +590,7 @@ func shapeFn(char bool) func(c *compiler, a []cx, x *callX) (cx, error) {
 			sh.Size = int(sz)
 		}
 		col, _, _ := colorArg(a[4], defaultPlotColor)
+		sh.ForceOverlay = c.forced(a[14])
 		return c.addShape(sh, a[0], col, or(a[5], 0), a[11], a[10], textCol), nil
 	}
 }
@@ -598,7 +609,7 @@ func compileArrow(c *compiler, a []cx, x *callX) (cx, error) {
 		}
 		return down.f(m)
 	})
-	return c.addShape(Shape{Title: title, Arrow: true, Style: ShapeArrowUp}, series, col, or(a[4], 0), a[9], a[8], cx{k: kMissing}), nil
+	return c.addShape(Shape{Title: title, Arrow: true, Style: ShapeArrowUp, ForceOverlay: c.forced(a[12])}, series, col, or(a[4], 0), a[9], a[8], cx{k: kMissing}), nil
 }
 
 func compileAlertCond(c *compiler, a []cx, x *callX) (cx, error) {

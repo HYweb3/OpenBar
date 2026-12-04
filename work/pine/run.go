@@ -24,6 +24,9 @@ type Script struct {
 	Shapes       []Shape
 	Alerts       []AlertCond
 	HasAlertCall bool
+	// ForceOverlay is that something it draws is drawn over the candles,
+	// though the script has a pane of its own: see the items' ForceOverlay.
+	ForceOverlay bool
 	HasLines     bool
 	HasBoxes     bool
 	HasLabels    bool
@@ -95,6 +98,8 @@ type Plot struct {
 	Width    float64
 	Histbase float64
 	Hidden   bool // display.none: worked out, not drawn
+	// ForceOverlay draws it over the candles, its script in a pane.
+	ForceOverlay bool
 }
 
 // Line styles.
@@ -121,7 +126,10 @@ type Fill struct {
 }
 
 // Bg colors the bars' background.
-type Bg struct{ Title string }
+type Bg struct {
+	Title        string
+	ForceOverlay bool // over the candles, its script in a pane
+}
 
 // Barcolor colors the candles.
 type Barcolor struct{ Title string }
@@ -174,6 +182,8 @@ type Shape struct {
 	Text      string
 	TextColor uint32
 	Arrow     bool // plotarrow's: up below the bar when positive, down above it when negative
+	// ForceOverlay draws it over the candles, its script in a pane.
+	ForceOverlay bool
 }
 
 // Env is what a script knows of the chart it runs on.

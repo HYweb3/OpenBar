@@ -268,11 +268,12 @@ func (a *application) valueText(k *indKind, v float64) string {
 	return formatPrice(v, k.decimals)
 }
 
-// overlays calls fn with every indicator drawn over the candles and shown.
+// overlays calls fn with every indicator drawn over the candles and shown,
+// or with something of it forced there.
 func (a *application) overlays(fn func(ind *indicator, k *indKind, s *series)) {
 	for i := range a.indicators {
 		ind := &a.indicators[i]
-		if k, ok := kindOf(ind.Kind); ok && !k.pane && !ind.Hidden {
+		if k, ok := kindOf(ind.Kind); ok && (!k.pane || k.script != nil && k.script.ForceOverlay) && !ind.Hidden {
 			fn(ind, k, a.seriesFor(ind))
 		}
 	}
@@ -286,7 +287,7 @@ func (a *application) overlayRange(from, to int, lo, hi float64, log bool) (floa
 			return
 		}
 		if k.script != nil {
-			l, h := scriptRangeFor(ind, k, s, from, to, math.Inf(1), math.Inf(-1))
+			l, h := scriptRangeFor(ind, k, s, from, to, math.Inf(1), math.Inf(-1), true)
 			if l <= h && (!log || l > 0) {
 				lo, hi = min(lo, l), max(hi, h)
 			}
@@ -380,7 +381,7 @@ func (a *application) overlayTags(y func(float64) float32, text func(float64) st
 				}
 				return
 			}
-			for _, t := range a.newestTags(ind, k, s) {
+			for _, t := range a.newestTags(ind, k, s, true) {
 				if yy := y(t.v); yy >= top && yy <= bottom {
 					tags = append(tags, axisTag{yy, text(t.v), t.c})
 				}
@@ -398,13 +399,14 @@ type newest struct {
 	c ui.Color
 }
 
-// newestTags are the values of ind's lines on the newest bar, in their colors.
-func (a *application) newestTags(ind *indicator, k *indKind, s *series) []newest {
+// newestTags are the values of ind's lines on the newest bar, in their colors:
+// of those over the candles, main, or of those in its pane.
+func (a *application) newestTags(ind *indicator, k *indKind, s *series, main bool) []newest {
 	var out []newest
 	bars, _ := a.displayBars()
 	last := len(bars) - 1
 	for j, pl := range k.plots {
-		if plotNotIn(ind, k, s, j, pine.DisplayPriceScale) {
+		if plotNotIn(ind, k, s, j, pine.DisplayPriceScale) || k.script != nil && onCandles(k.pane, k.script.Plots[j].ForceOverlay) != main {
 			continue
 		}
 		if k.script != nil {
@@ -547,7 +549,7 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 	lo, hi := math.Inf(1), math.Inf(-1)
 	if !ind.Hidden && kind.script != nil {
 		s = a.seriesFor(ind)
-		lo, hi = scriptRangeFor(ind, kind, s, from, to, lo, hi)
+		lo, hi = scriptRangeFor(ind, kind, s, from, to, lo, hi, false)
 	} else if !ind.Hidden && kind.broken == "" {
 		s = a.seriesFor(ind)
 		for plIdx, pl := range kind.plots {
@@ -589,7 +591,7 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 
 	var tags []axisTag
 	if s != nil && st.IndValues {
-		for _, t := range a.newestTags(ind, kind, s) {
+		for _, t := range a.newestTags(ind, kind, s, false) {
 			if yy := mid(y(t.v)); yy >= r.Y && yy <= r.Y+r.H {
 				tags = append(tags, axisTag{yy, a.valueText(kind, t.v), t.c})
 			}

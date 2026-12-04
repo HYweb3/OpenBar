@@ -46,6 +46,7 @@ type Label struct {
 	Style            int     // a Shape kind, or LabelNone…
 	Color, TextColor float64 // packed, NaN for none
 	Size             int     // as plotshape's: 0 auto … 5 huge, past that points
+	Overlay          bool    // force_overlay: over the candles, its script in a pane of its own
 	time             bool    // placed by time: its getters give times
 }
 
@@ -67,13 +68,14 @@ const (
 
 // Segment is a line as it stands: Line is taken, for the line of a place in the source.
 type Segment struct {
-	X1, X2 int // the bars
-	Y1, Y2 float64
-	Extend int
-	Color  float64
-	Style  int
-	Width  float64
-	time   bool
+	X1, X2  int // the bars
+	Y1, Y2  float64
+	Extend  int
+	Color   float64
+	Style   int
+	Width   float64
+	Overlay bool // as Label's
+	time    bool
 }
 
 func (l Segment) HasEndpoints() bool {
@@ -103,6 +105,7 @@ type Polyline struct {
 	LineColor, FillColor float64
 	LineStyle            int
 	LineWidth            float64
+	Overlay              bool // as Label's
 }
 
 type polylineRef struct {
@@ -132,6 +135,7 @@ type Box struct {
 	TextColor      float64
 	TextSize       int
 	HAlign, VAlign int
+	Overlay        bool // as Label's
 	time           bool
 }
 
@@ -538,6 +542,17 @@ func (o objArgs) get(p string) cx {
 	return cx{k: kMissing}
 }
 
+// overlay reads force_overlay, which also marks c's script as drawing over
+// the candles.
+func (o objArgs) overlay(c *compiler) func(m *Machine) bool {
+	if !given(o.get("force_overlay")) {
+		return func(*Machine) bool { return false }
+	}
+	c.s.ForceOverlay = true
+	f := o.num("force_overlay", 0)
+	return func(m *Machine) bool { return truth(f(m)) }
+}
+
 func (o objArgs) num(p string, def float64) func(m *Machine) float64 {
 	v := o.get(p)
 	if enumParams[p] {
@@ -847,13 +862,14 @@ func init() {
 			}
 			pt, xl, yl := at(o, pts, "point", "x", "y"), o.num("xloc", xlocIndex), o.num("yloc", LocAbsolute)
 			col, tcol, st, sz, text := o.num("color", float64(colors["blue"])), o.num("textcolor", float64(textDef)), o.num("style", ShapeLabelDown), o.num("size", 0), o.text("text")
+			ov := o.overlay(c)
 			return objX(objLabel, func(m *Machine) float64 {
 				xloc := xl(m)
 				bar, y := pt(m, xloc)
 				yloc := int(yl(m))
 				id := m.newID()
 				m.obj.labels.add(id, Label{X: bar, Y: y, YLoc: yloc, Text: text(m), Style: int(st(m)), Color: col(m),
-					TextColor: tcol(m), Size: int(sz(m)), time: xloc == xlocTime}, m.s.MaxLabels)
+					TextColor: tcol(m), Size: int(sz(m)), Overlay: ov(m), time: xloc == xlocTime}, m.s.MaxLabels)
 				return float64(id)
 			})
 		}}
@@ -891,13 +907,14 @@ func init() {
 		build: func(c *compiler, o objArgs, pts bool) cx {
 			p1, p2 := at(o, pts, "first_point", "x1", "y1"), at(o, pts, "second_point", "x2", "y2")
 			xl, ext, col, st, w := o.num("xloc", xlocIndex), o.num("extend", ExtendNone), o.num("color", float64(colors["blue"])), o.num("style", LineSolid), o.num("width", 1)
+			ov := o.overlay(c)
 			return objX(objLine, func(m *Machine) float64 {
 				xloc := xl(m)
 				x1, y1 := p1(m, xloc)
 				x2, y2 := p2(m, xloc)
 				id := m.newID()
 				m.obj.lines.add(id, Segment{X1: x1, Y1: y1, X2: x2, Y2: y2, Extend: int(ext(m)), Color: col(m), Style: int(st(m)),
-					Width: w(m), time: xloc == xlocTime}, m.s.MaxLines)
+					Width: w(m), Overlay: ov(m), time: xloc == xlocTime}, m.s.MaxLines)
 				return float64(id)
 			})
 		}}
@@ -1013,6 +1030,7 @@ func init() {
 			border, bw, bs := o.num("border_color", float64(colors["blue"])), o.num("border_width", 1), o.num("border_style", LineSolid)
 			bg, text, tc, ts := o.num("bgcolor", float64(colors["blue"])), o.text("text"), o.num("text_color", float64(colors["black"])), o.num("text_size", 0)
 			ha, va := o.num("text_halign", AlignCenter), o.num("text_valign", AlignCenter)
+			ov := o.overlay(c)
 			return objX(objBox, func(m *Machine) float64 {
 				xloc := xl(m)
 				l, t := lt(m, xloc)
@@ -1020,7 +1038,7 @@ func init() {
 				id := m.newID()
 				m.obj.boxes.add(id, Box{Left: l, Top: t, Right: r, Bottom: b, Border: border(m), BorderWidth: bw(m), BorderStyle: int(bs(m)),
 					Extend: int(ext(m)), Bg: bg(m), Text: text(m), TextColor: tc(m), TextSize: int(ts(m)),
-					HAlign: int(ha(m)), VAlign: int(va(m)), time: xloc == xlocTime}, m.s.MaxBoxes)
+					HAlign: int(ha(m)), VAlign: int(va(m)), Overlay: ov(m), time: xloc == xlocTime}, m.s.MaxBoxes)
 				return float64(id)
 			})
 		}}
@@ -1069,11 +1087,12 @@ func init() {
 
 	objMethods[objPolyline]["new"] = objMethod{
 		params: []string{"points", "curved", "closed", "xloc", "line_color", "fill_color", "line_style", "line_width", "force_overlay"},
-		build: func(_ *compiler, o objArgs, _ bool) cx {
+		build: func(c *compiler, o objArgs, _ bool) cx {
 			points, xloc := o.num("points", nan), o.num("xloc", xlocIndex)
 			curved, closed := o.num("curved", 0), o.num("closed", 0)
 			lc, fc := o.num("line_color", defaultPlotColor), o.num("fill_color", nan)
 			style, width := o.num("line_style", LineSolid), o.num("line_width", 1)
+			ov := o.overlay(c)
 			return objX(objPolyline, func(m *Machine) float64 {
 				a := points(m)
 				if math.IsNaN(a) {
@@ -1087,7 +1106,7 @@ func init() {
 					}
 				}
 				pl := Polyline{Curved: truth(curved(m)), Closed: truth(closed(m)), LineColor: lc(m),
-					FillColor: fc(m), LineStyle: int(style(m)), LineWidth: width(m)}
+					FillColor: fc(m), LineStyle: int(style(m)), LineWidth: width(m), Overlay: ov(m)}
 				id := m.newID()
 				m.obj.polylines.add(id, polylineRef{style: pl, points: pts, xloc: xloc(m)}, m.s.MaxPolylines)
 				return float64(id)
