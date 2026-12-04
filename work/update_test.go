@@ -82,6 +82,33 @@ func TestUpdateInstallFails(t *testing.T) {
 	}
 }
 
+// A version released after the one shown is the one 更新并重启 installs,
+// not the one shown, which would leave another update to do.
+func TestUpdateInstallsNewest(t *testing.T) {
+	var installed []string
+	rel := func(v string) *release {
+		r := &release{Version: v}
+		r.install = func(context.Context, func(int64, int64)) error { installed = append(installed, v); return nil }
+		return r
+	}
+	a, relaunched := updateApp(rel("9.9.0"), nil)
+	tt := newTester(a, false)
+	a.checkUpdate(false)
+	a.openAbout()
+	tt.Frame()
+	if !tt.HasText("有新版本 9.9.0") {
+		t.Fatal("no 有新版本 9.9.0")
+	}
+	a.upd.check = func(context.Context) (*release, error) { return rel("9.9.1"), nil }
+	click(t, tt, "更新并重启")
+	if !reflect.DeepEqual(installed, []string{"9.9.1"}) || *relaunched != 1 {
+		t.Fatalf("installed %v, relaunched %d times", installed, *relaunched)
+	}
+	if a.upd.found.Version != "9.9.1" {
+		t.Fatalf("shows %s after installing 9.9.1", a.upd.found.Version)
+	}
+}
+
 // Asking finds it up to date, or says why it could not tell; a check of
 // its own that fails says nothing.
 func TestUpdateCheck(t *testing.T) {

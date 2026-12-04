@@ -101,15 +101,23 @@ func (a *application) checkUpdate(manual bool) {
 }
 
 // installUpdate downloads the update, checks its signature and puts it in
-// place of this copy on the disk, then starts it.
+// place of this copy on the disk, then starts it. The version shown may have
+// been found hours ago, and a release only installs the version it was found
+// with, so it asks again first and installs the newest.
 func (a *application) installUpdate() {
 	u := &a.upd
-	found := u.found
+	found, check := u.found, u.check
 	if u.stage != updateAvailable || found == nil {
 		return
 	}
 	u.stage, u.progress, u.err, u.detail = updateDownloading, 0, "", ""
 	a.spawn(func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if newest, err := check(cctx); err == nil && newest != nil {
+			found = newest
+			a.post(func() { u.found = newest })
+		}
+		ccancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
 		shown := -1
