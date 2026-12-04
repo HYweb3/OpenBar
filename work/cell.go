@@ -25,6 +25,7 @@ type cell struct {
 	view             view
 	plotW, plotH     float32 // the candles' pane
 	boxH             float32 // the whole chart, the time axis too
+	dpi              float32 // the device pixels a DIP is, as the last frame drew it
 	bounds           ui.Rect // the chart in the window, as the last frame had it
 	gen              int
 	ctx              context.Context

@@ -390,6 +390,31 @@ func colorNear(c interface{ RGBA() (r, g, b, a uint32) }, want ui.Color) bool {
 	return d(r, want.R) && d(g, want.G) && d(b, want.B)
 }
 
+// The price synced to the other charts is the one the chart the crosshair is
+// on reads out at the pixel its line is drawn at, not the one under the
+// pointer half a pixel either way: on a high-DPI screen those differ by a
+// tick, and the line across the other charts would sit at another price.
+func TestSyncedPriceIsTheOneDrawn(t *testing.T) {
+	a := layoutApp("2v", [2]string{"BTCUSDT", "5m"})
+	tt := newTester(a, true)
+	tt.Frame()
+	c := a.cells[0]
+	y := c.bounds.Y + 60.3 // off the middle of any pixel
+	tt.Move(c.bounds.X+c.plotW-80, y)
+	tt.Frame()
+	tt.Frame()
+	if a.cross.from != c || math.IsNaN(a.cross.price) {
+		t.Fatalf("the crosshair is on %v at %v", a.cross.from, a.cross.price)
+	}
+	a.on(c, func() {
+		raw := c.shown.at(y-c.bounds.Y, c.axis)
+		drawn := c.shown.at(midPixel(y, a.dpi)-c.bounds.Y, c.axis)
+		if a.cross.price != drawn || a.cross.price == raw {
+			t.Fatalf("the synced price is %v, drawn at %v, under the pointer %v", a.cross.price, drawn, raw)
+		}
+	})
+}
+
 // Synced, the time follows a chart dragged: one in bars as long to the
 // same place and zoom, one in others to the time at the right edge; back
 // at the newest bar they all are.
