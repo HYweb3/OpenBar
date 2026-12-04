@@ -173,7 +173,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 		}
 	}
 	for j, f := range sc.Fills {
-		a.drawFill(cv, s, sc, j, f)
+		drawFill(cv, vm, j, f)
 	}
 	drawLineFills(cv, vm.LineFills())
 	for j, h := range sc.Hlines {
@@ -782,8 +782,14 @@ func (a *application) fillArea(cv canvas, ind *indicator, k *indKind, s *series,
 
 // drawFill shades between two plots, or two levels, in the colors the
 // script gives each bar.
-func (a *application) drawFill(cv canvas, s *series, sc *pine.Script, j int, f pine.Fill) {
-	vm := s.vm
+func drawFill(cv canvas, vm *pine.Machine, j int, f pine.Fill) {
+	if f.Hidden {
+		return
+	}
+	if f.Gradient {
+		drawGradientFill(cv, vm, j, f)
+		return
+	}
 	cols := vm.FillColors[j]
 	if f.Levels {
 		ya, yb := vm.HlinePrice[f.A], vm.HlinePrice[f.B]
@@ -839,6 +845,141 @@ func (a *application) drawFill(cv canvas, s *series, sc *pine.Script, j int, f p
 		}
 	}
 	flush(i1)
+}
+
+type fillVertex struct {
+	x     float32
+	price float64
+}
+
+func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
+type fillGradient struct {
+	top, bottom           float64
+	topColor, bottomColor [4]uint8
+}
+
+func gradientAt(vm *pine.Machine, j, i int, a, b float64) (fillGradient, bool) {
+	top, bottom := vm.FillTopVal[j][i], vm.FillBotVal[j][i]
+	if !finite(top) || !finite(bottom) {
+		top, bottom = max(a, b), min(a, b)
+	}
+	tc, topOK := packedColor(vm.FillTopCol[j][i])
+	bc, botOK := packedColor(vm.FillBotCol[j][i])
+	if !topOK {
+		tc = [4]uint8{bc[0], bc[1], bc[2], 0}
+	}
+	if !botOK {
+		bc = [4]uint8{tc[0], tc[1], tc[2], 0}
+	}
+	return fillGradient{top, bottom, tc, bc}, top != bottom && (tc[3] != 0 || bc[3] != 0)
+}
+
+func (g fillGradient) colors(cv canvas, lo, hi float32) (ui.LinearGradient, bool) {
+	top, bottom := cv.y(g.top), cv.y(g.bottom)
+	if !finite(float64(top)) || !finite(float64(bottom)) || top == bottom || lo >= hi {
+		return ui.LinearGradient{}, false
+	}
+	colorAt := func(y float32) ui.Color {
+		t := float64(min(max((y-top)/(bottom-top), 0), 1))
+		var c [4]uint8
+		for i := range c {
+			a, b := float64(g.topColor[i]), float64(g.bottomColor[i])
+			c[i] = uint8(math.Round(a + t*(b-a)))
+		}
+		return ui.Color{R: c[0], G: c[1], B: c[2], A: c[3]}
+	}
+	return ui.LinearGradient{From: colorAt(lo), To: colorAt(hi), Angle: 180}, true
+}
+
+func drawGradientFill(cv canvas, vm *pine.Machine, j int, f pine.Fill) {
+	if f.Levels {
+		a, b := vm.HlinePrice[f.A], vm.HlinePrice[f.B]
+		i := len(vm.FillTopVal[j]) - 1
+		if i < 0 || !finite(a) || !finite(b) {
+			return
+		}
+		g, ok := gradientAt(vm, j, i, a, b)
+		lo, hi := max(min(a, b), min(g.top, g.bottom)), min(max(a, b), max(g.top, g.bottom))
+		if ok && lo < hi {
+			y0, y1 := cv.y(hi), cv.y(lo)
+			if colors, ok := g.colors(cv, y0, y1); ok {
+				cv.p.FillGradient(ui.Rect{X: cv.r.X, Y: y0, W: cv.r.W, H: y1 - y0}, colors, 0)
+			}
+		}
+		return
+	}
+	a, b := vm.Plots[f.A], vm.Plots[f.B]
+	off := vm.PlotOffset[f.A]
+	i0, i1 := barSpan(len(a), cv.from, cv.to, off)
+	var path ui.Path
+	for i := i0 + 1; i <= i1; i++ {
+		a0, a1, b0, b1 := a[i-1], a[i], b[i-1], b[i]
+		if !finite(a0) || !finite(a1) || !finite(b0) || !finite(b1) || a0 == b0 && a1 == b1 {
+			continue
+		}
+		g, ok := gradientAt(vm, j, i, a1, b1)
+		if !ok {
+			continue
+		}
+		x0, x1 := cv.x(i-1+off), cv.x(i+off)
+		d0, d1 := a0-b0, a1-b1
+		if d0 > 0 && d1 < 0 || d0 < 0 && d1 > 0 {
+			t := d0 / (d0 - d1)
+			x, price := x0+float32(t)*(x1-x0), a0+t*(a1-a0)
+			drawGradientStrip(cv, &path, g, x0, x, a0, price, b0, price)
+			drawGradientStrip(cv, &path, g, x, x1, price, a1, price, b1)
+		} else {
+			drawGradientStrip(cv, &path, g, x0, x1, a0, a1, b0, b1)
+		}
+	}
+}
+
+func drawGradientStrip(cv canvas, path *ui.Path, g fillGradient, x0, x1 float32, a0, a1, b0, b1 float64) {
+	quad := [...]fillVertex{{x0, min(a0, b0)}, {x1, min(a1, b1)}, {x1, max(a1, b1)}, {x0, max(a0, b0)}}
+	var low, high [8]fillVertex
+	poly := clipFill(low[:0], quad[:], min(g.top, g.bottom), true)
+	poly = clipFill(high[:0], poly, max(g.top, g.bottom), false)
+	if len(poly) < 3 || x0 == x1 {
+		return
+	}
+	path.Reset()
+	minY, maxY := float32(math.Inf(1)), float32(math.Inf(-1))
+	for i, v := range poly {
+		y := cv.y(v.price)
+		if !finite(float64(y)) {
+			return
+		}
+		minY, maxY = min(minY, y), max(maxY, y)
+		if i == 0 {
+			path.MoveTo(v.x, y)
+		} else {
+			path.LineTo(v.x, y)
+		}
+	}
+	if colors, ok := g.colors(cv, minY, maxY); ok {
+		cv.p.FillPathGradient(path.Close(), colors)
+	}
+}
+
+// clipFill clips a polygon against one horizontal price boundary.
+func clipFill(out, poly []fillVertex, price float64, above bool) []fillVertex {
+	if len(poly) == 0 {
+		return out
+	}
+	inside := func(v fillVertex) bool { return v.price == price || (v.price > price) == above }
+	prev := poly[len(poly)-1]
+	for _, pt := range poly {
+		if inside(pt) != inside(prev) {
+			t := (price - prev.price) / (pt.price - prev.price)
+			out = append(out, fillVertex{prev.x + float32(t)*(pt.x-prev.x), price})
+		}
+		if inside(pt) {
+			out = append(out, pt)
+		}
+		prev = pt
+	}
+	return out
 }
 
 var shapeSizes = []float32{9, 6, 9, 13, 18, 26}

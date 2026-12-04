@@ -1201,6 +1201,13 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 	case "table":
 		c.warn(x.t, "OpenBar 还不画 %s，会被跳过", x.fn)
 		return naX, nil
+	case "fill":
+		if !dotted {
+			if c.local > 0 || c.depth > 0 {
+				return cx{}, errAt(x.t, "%s 只能写在最外层，不能放在 if、for 或函数里", x.fn)
+			}
+			return c.compileFill(x, sc)
+		}
 	case "request":
 		return cx{}, errAt(x.t, "OpenBar 还不支持 %s", x.fn)
 	case "array":

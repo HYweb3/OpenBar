@@ -351,7 +351,30 @@ func compileHline(c *compiler, a []cx, x *callX) (cx, error) {
 	}}, nil
 }
 
-func compileFill(c *compiler, a []cx, x *callX) (cx, error) {
+func (c *compiler) compileFill(x *callX, sc *scope) (cx, error) {
+	raw, err := c.rawArgs(x, sc)
+	if err != nil {
+		return cx{}, err
+	}
+	gradient := len(raw) >= 4 && raw[3].name == "" && raw[3].v.k == kFloat
+	for i, a := range raw {
+		switch a.name {
+		case "plot1":
+			raw[i].name = "hline1"
+		case "plot2":
+			raw[i].name = "hline2"
+		case "top_value", "bottom_value", "top_color", "bottom_color":
+			gradient = true
+		}
+	}
+	params := []string{"hline1", "hline2", "color", "title", "editable", "show_last", "fillgaps", "display"}
+	if gradient {
+		params = []string{"hline1", "hline2", "top_value", "bottom_value", "top_color", "bottom_color", "title", "display", "editable", "fillgaps"}
+	}
+	a, err := bindArgs(x.fn, x.t, raw, params)
+	if err != nil {
+		return cx{}, err
+	}
 	p1, p2 := a[0], a[1]
 	if !given(p1) || !given(p2) {
 		return cx{}, errAt(x.t, "fill 要两个 plot 或两个 hline")
@@ -359,20 +382,32 @@ func compileFill(c *compiler, a []cx, x *callX) (cx, error) {
 	if p1.k != p2.k || p1.k != kPlot && p1.k != kHline {
 		return cx{}, errAt(x.t, "fill 的前两个参数要都是 plot() 的结果，或都是 hline() 的结果")
 	}
-	colA := a[2]
-	if given(a[7]) { // the gradient: OpenBar takes its top color
-		colA = a[7]
-	} else if given(colA) && colA.k == kFloat && len(x.args) >= 6 && x.args[2].name == "" {
-		return cx{}, errAt(x.t, "OpenBar 只支持纯色的 fill，渐变请写 top_color = …")
+	for i, p := range params {
+		switch p {
+		case "color", "top_value", "bottom_value", "top_color", "bottom_color":
+			if given(a[i]) && a[i].k != kFloat {
+				return cx{}, errAt(a[i].tok, "%s 的参数 %s 要是数值", x.fn, p)
+			}
+		}
 	}
-	col, _, _ := colorArg(colA, 0x2962ff1a)
-	title, _ := konstStr(a[3], "Fill")
-	c.s.Fills = append(c.s.Fills, Fill{Title: title, A: p1.id, B: p2.id, Levels: p1.k == kHline})
-	j := len(c.s.Fills) - 1
-	return cx{k: kVoid, f: func(m *Machine) float64 {
-		m.FillColors[j][m.i] = col.f(m)
-		return nan
-	}}, nil
+	o := objArgs{params, a}
+	title, _ := konstStr(o.get("title"), "Fill")
+	display, fixed := konstNum(o.get("display"), displayAll)
+	j := len(c.s.Fills)
+	c.s.Fills = append(c.s.Fills, Fill{Title: title, A: p1.id, B: p2.id, Levels: p1.k == kHline,
+		Gradient: gradient, Hidden: fixed && int(display)&displayPane == 0})
+	if gradient {
+		tv, bv := or(a[2], nan), or(a[3], nan)
+		tc, bc := or(a[4], nan), or(a[5], nan)
+		return voidX(func(m *Machine) {
+			m.FillTopVal[j][m.i] = tv.f(m)
+			m.FillBotVal[j][m.i] = bv.f(m)
+			m.FillTopCol[j][m.i] = tc.f(m)
+			m.FillBotCol[j][m.i] = bc.f(m)
+		}), nil
+	}
+	col := or(a[2], 0x2962ff1a)
+	return voidX(func(m *Machine) { m.FillColors[j][m.i] = col.f(m) }), nil
 }
 
 func compileBg(c *compiler, a []cx, x *callX) (cx, error) {

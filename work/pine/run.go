@@ -102,9 +102,10 @@ type Hline struct {
 
 // Fill shades the space between two plots, or two levels.
 type Fill struct {
-	Title  string
-	A, B   int
-	Levels bool // A and B are hlines
+	Title            string
+	A, B             int
+	Levels, Gradient bool // Levels means A and B are hlines
+	Hidden           bool
 }
 
 // Bg colors the bars' background.
@@ -168,6 +169,10 @@ type Machine struct {
 	HlinePrice []float64
 	HlineColor []float64
 	FillColors [][]float64
+	FillTopVal [][]float64
+	FillBotVal [][]float64
+	FillTopCol [][]float64
+	FillBotCol [][]float64
 	BgColors   [][]float64
 	ShapeVals  [][]float64
 	ShapeCols  [][]float64
@@ -287,6 +292,10 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 	m.Plots = growAll(m.Plots, len(s.Plots))
 	m.PlotColors = growAll(m.PlotColors, len(s.Plots))
 	m.FillColors = growAll(m.FillColors, len(s.Fills))
+	m.FillTopVal = growAll(m.FillTopVal, len(s.Fills))
+	m.FillBotVal = growAll(m.FillBotVal, len(s.Fills))
+	m.FillTopCol = growAll(m.FillTopCol, len(s.Fills))
+	m.FillBotCol = growAll(m.FillBotCol, len(s.Fills))
 	m.BgColors = growAll(m.BgColors, len(s.Bgs))
 	m.ShapeVals = growAll(m.ShapeVals, len(s.Shapes))
 	m.ShapeCols = growAll(m.ShapeCols, len(s.Shapes))
@@ -321,7 +330,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 				m.buf[b][i] = math.NaN()
 			}
 		}
-		for _, out := range [][][]float64{m.Plots, m.PlotColors, m.FillColors, m.BgColors, m.ShapeVals, m.ShapeCols} {
+		for _, out := range [][][]float64{m.Plots, m.PlotColors, m.FillColors, m.FillTopVal, m.FillBotVal, m.FillTopCol, m.FillBotCol, m.BgColors, m.ShapeVals, m.ShapeCols} {
 			for _, o := range out {
 				o[i] = math.NaN()
 			}
