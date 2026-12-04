@@ -49,7 +49,13 @@ func plotColor(ind *indicator, k *indKind, s *series, j, i int) (ui.Color, bool)
 
 // off is whether s's script leaves item key ("plot:0", "hline:1") out of
 // the pane on this run, by its display as the inputs have it.
-func (s *series) off(key string) bool { return s != nil && s.vm != nil && s.vm.Off[key] }
+func (s *series) off(key string) bool { return !s.shows(key, pine.DisplayPane) }
+
+// shows is whether s's script shows item key in where (pine.DisplayPane,
+// pine.DisplayStatusLine, pine.DisplayPriceScale) on this run.
+func (s *series) shows(key string, where int) bool {
+	return s == nil || s.vm == nil || s.vm.Shows(key, where)
+}
 
 // firstShown is the first bar item key of vm's script is drawn on: of the
 // newest show_last, else 0.
@@ -62,7 +68,13 @@ func firstShown(vm *pine.Machine, key string) int {
 
 // plotOff is whether plot j is not drawn: by the settings, or by s's script.
 func plotOff(ind *indicator, k *indKind, s *series, j int) bool {
-	return ind.plotHidden(k, j) || s.off(fmt.Sprintf("plot:%d", j))
+	return plotNotIn(ind, k, s, j, pine.DisplayPane)
+}
+
+// plotNotIn is whether plot j is not shown in where: off in the settings,
+// or left out of where by its display.
+func plotNotIn(ind *indicator, k *indKind, s *series, j, where int) bool {
+	return ind.plotHidden(k, j) || !s.shows(fmt.Sprintf("plot:%d", j), where)
 }
 
 // plotShift is how many bars to the right plot j is drawn.

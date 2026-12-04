@@ -208,10 +208,10 @@ type Machine struct {
 	ShapeTextCols [][]float64
 	ShapeOff      []int
 	AlertVals     [][]float64
-	// Off are the plots, levels, fills, backgrounds and shapes this run
-	// leaves out of the pane, by key ("plot:0", "hline:1"), for a display
-	// the inputs pick.
-	Off map[string]bool
+	// Display is where this run shows the plots, levels, fills, backgrounds
+	// and shapes whose display leaves something out, by key ("plot:0",
+	// "hline:1"): bits of DisplayPane and the others. See Shows.
+	Display map[string]int
 	// ShowLast are the newest bars the items given show_last are drawn on,
 	// by the keys of Off.
 	ShowLast   map[string]int
@@ -237,6 +237,13 @@ type Machine struct {
 	lastFrom   int             // actual start bar of the last Run, for tests
 	secs       map[int]*secRun // request.security's longer bars and values, by call
 	parent     *Machine        // the script's, for request.security's expression: what it reads of it
+}
+
+// Shows is whether item key shows in where (DisplayPane, DisplayStatusLine,
+// DisplayPriceScale) on this run.
+func (m *Machine) Shows(key string, where int) bool {
+	d, ok := m.Display[key]
+	return !ok || d&where != 0
 }
 
 // Source is the script's text.

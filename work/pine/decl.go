@@ -35,23 +35,24 @@ func konstNum(a cx, def float64) (float64, bool) {
 
 // drawArgs reads the display and show_last arguments of the item key
 // ("plot:0"): hidden when display is fixed and leaves out the pane, and
-// atStart, which the item calls on the first bar to put key in m.Off as the
-// inputs leave it out (display = show ? display.all : display.none), and in
-// m.ShowLast with the newest bars it is drawn on.
+// atStart, which the item calls on the first bar to put key in m.Display
+// with where the inputs show it (display = show ? display.all :
+// display.none), and in m.ShowLast with the newest bars it is drawn on.
 func drawArgs(key string, disp, last cx) (hidden bool, atStart func(m *Machine)) {
-	off := func(*Machine) bool { return false }
+	mask := func(*Machine) int { return displayAll }
 	if v, ok := konstNum(disp, displayAll); ok {
-		hidden = int(v)&displayPane == 0
-		off = func(*Machine) bool { return hidden }
+		hidden = int(v)&DisplayPane == 0
+		mask = func(*Machine) int { return int(v) }
 	} else if disp.k == kFloat && disp.f != nil {
-		off = func(m *Machine) bool { return int(disp.f(m))&displayPane == 0 }
+		mask = func(m *Machine) int { return int(disp.f(m)) }
 	}
 	bars := func(*Machine) float64 { return nan }
 	if given(last) && last.k == kFloat && last.f != nil {
 		bars = last.f
 	}
 	return hidden, func(m *Machine) {
-		setKey(&m.Off, key, true, off(m))
+		d := mask(m)
+		setKey(&m.Display, key, d, d&displayAll != displayAll)
 		n := bars(m)
 		setKey(&m.ShowLast, key, int(n), n >= 1)
 	}
@@ -156,7 +157,7 @@ func inputFn(kind string) *bfn {
 		in.Title = title
 		in.Tooltip, _ = konstStr(get("tooltip"), "")
 		if d, ok := konstNum(get("display"), displayAll); ok {
-			in.Quiet = int(d)&displayStatusLine == 0
+			in.Quiet = int(d)&DisplayStatusLine == 0
 		}
 		for _, f := range []struct {
 			n string
@@ -658,9 +659,11 @@ func (c *compiler) addShape(sh Shape, series, col, off, disp, last, textCol cx) 
 // The built-in variables and constants.
 
 const (
-	displayAll        = 31
-	displayPane       = 4
-	displayStatusLine = 16
+	displayAll = 31
+	// Where an item shows, of its display.
+	DisplayPane       = 4
+	DisplayPriceScale = 8
+	DisplayStatusLine = 16
 )
 
 var colors = map[string]uint32{
@@ -683,8 +686,8 @@ func init() {
 		"plot.style_columns": StyleColumns, "plot.style_circles": StyleCircles, "plot.style_cross": StyleCross,
 		"plot.style_area": StyleArea, "plot.style_areabr": StyleAreaBr,
 		"hline.style_solid": LineSolid, "hline.style_dashed": LineDashed, "hline.style_dotted": LineDotted,
-		"display.none": 0, "display.all": displayAll, "display.data_window": 2, "display.pane": displayPane,
-		"display.price_scale": 8, "display.status_line": displayStatusLine,
+		"display.none": 0, "display.all": displayAll, "display.data_window": 2, "display.pane": DisplayPane,
+		"display.price_scale": DisplayPriceScale, "display.status_line": DisplayStatusLine,
 		"dayofweek.sunday": 1, "dayofweek.monday": 2, "dayofweek.tuesday": 3, "dayofweek.wednesday": 4,
 		"dayofweek.thursday": 5, "dayofweek.friday": 6, "dayofweek.saturday": 7,
 		"syminfo.pointvalue": 1,

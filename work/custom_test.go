@@ -462,6 +462,47 @@ bgcolor(#0000ff, display = d)
 	check(true)
 }
 
+// display.pane draws a plot with no tag on the price scale; display.status_line
+// leaves it off the chart.
+func TestCustomIndicatorDisplayParts(t *testing.T) {
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	const src = `//@version=6
+indicator("Display Parts", overlay = true)
+plot(close * 1.02, "OnPane", color = #00ff00, linewidth = 4, display = display.pane)
+plot(close * 0.98, "InLegend", color = #ff00ff, linewidth = 4, display = display.status_line)
+plot(close, "Both", color = #ff0000)
+`
+	before := readClipboard
+	readClipboard = func() string { return src }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	ind := findInd(a, "pine:Display Parts")
+	if ind == nil {
+		t.Fatal("Display Parts was not imported")
+	}
+	k, _ := kindOf(ind.Kind)
+	if n := len(a.newestTags(ind, k, a.seriesFor(ind))); n != 1 {
+		t.Fatalf("%d price tags, want the one of Both", n)
+	}
+	m := a.mapper()
+	last := len(m.bars) - 1
+	at := func(price float64) color.RGBA {
+		x, y := win(a, m.v.x(last-3, m.w, len(m.bars)), m.y(price))
+		return tt.Image().RGBAAt(int(x), int(y))
+	}
+	if c := at(m.bars[last-3].C * 1.02); c.G < 200 || c.R > 80 {
+		t.Errorf("display.pane not drawn: %v", c)
+	}
+	if c := at(m.bars[last-3].C * 0.98); c.R > 200 && c.B > 200 && c.G < 80 {
+		t.Errorf("display.status_line drawn on the chart: %v", c)
+	}
+}
+
 // show_last draws a plot on the newest bars alone; bgcolor's offset draws
 // the background that many bars to the right.
 func TestCustomIndicatorShowLastAndBgOffset(t *testing.T) {

@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/ui"
+
+	"candle/pine"
 )
 
 // The panes: the candles' on top, below it one for each indicator drawn in
@@ -402,7 +404,7 @@ func (a *application) newestTags(ind *indicator, k *indKind, s *series) []newest
 	bars, _ := a.displayBars()
 	last := len(bars) - 1
 	for j, pl := range k.plots {
-		if plotOff(ind, k, s, j) {
+		if plotNotIn(ind, k, s, j, pine.DisplayPriceScale) {
 			continue
 		}
 		if k.script != nil {
