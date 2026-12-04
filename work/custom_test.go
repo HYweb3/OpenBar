@@ -491,7 +491,7 @@ bgcolor(bar_index == last_bar_index - 10 ? #0000ff : na, offset = 3)
 		return img.RGBAAt(int(x), int(y))
 	}
 	magenta := func(c color.RGBA) bool { return c.R > 200 && c.B > 200 && c.G < 80 }
-	if !magenta(at(2, m.bars[last-2].C*1.02)) || magenta(at(20, m.bars[last-20].C*1.02)) {
+	if !magenta(at(2, m.bars[last-2].C*1.02)) || magenta(at(20, m.bars[last-20].C*1.02)) || magenta(at(5, m.bars[last-5].C*1.02)) {
 		t.Fatalf("show_last = 5: 2 bars back %v, 20 bars back %v", at(2, m.bars[last-2].C*1.02), at(20, m.bars[last-20].C*1.02))
 	}
 	bg := func(back int) color.RGBA {

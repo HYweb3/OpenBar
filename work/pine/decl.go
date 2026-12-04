@@ -312,6 +312,33 @@ func (c *compiler) numOptions(x *callX, o cx) ([]float64, error) {
 
 const defaultPlotColor = 0x2962ffff
 
+// foldTransp puts version 4's transp, 0 opaque to 100 clear, in the colors
+// of params: bgcolor(color.red, transp = 90).
+func foldTransp(params []string, out []cx, tr cx) {
+	if !given(tr) || tr.k != kFloat {
+		return
+	}
+	for j, p := range params {
+		if p != "color" && p != "colorup" && p != "colordown" || !given(out[j]) || out[j].k != kFloat {
+			continue
+		}
+		col := out[j]
+		set := func(m *Machine) float64 {
+			c, t := col.f(m), tr.f(m)
+			r, g, b, _, ok := Unpack(c)
+			if !ok || math.IsNaN(t) {
+				return c
+			}
+			return Pack(r, g, b, alphaOf(t))
+		}
+		if col.konst && tr.konst {
+			out[j] = konstX(set(nil))
+		} else {
+			out[j] = numX(set)
+		}
+	}
+}
+
 // colorArg is a call's color argument: its value now and whether that
 // changes from bar to bar.
 func colorArg(a cx, def uint32) (cx, uint32, bool) {
@@ -430,7 +457,7 @@ func (c *compiler) compileFill(x *callX, sc *scope) (cx, error) {
 	}
 	params := []string{"hline1", "hline2", "color", "title", "editable", "show_last", "fillgaps", "display"}
 	if gradient {
-		params = []string{"hline1", "hline2", "top_value", "bottom_value", "top_color", "bottom_color", "title", "display", "editable", "fillgaps"}
+		params = []string{"hline1", "hline2", "top_value", "bottom_value", "top_color", "bottom_color", "title", "display", "editable", "fillgaps", "show_last"}
 	}
 	a, err := bindArgs(x.fn, x.t, raw, params)
 	if err != nil {
@@ -540,14 +567,17 @@ func shapeFn(char bool) func(c *compiler, a []cx, x *callX) (cx, error) {
 			return cx{}, errAt(a[3].tok, "location 要是固定的，如 location.abovebar")
 		}
 		sh.Text, _ = konstStr(a[6], "")
+		textCol := cx{k: kMissing}
 		if tc, ok := konstNum(a[7], defaultPlotColor); ok && !math.IsNaN(tc) {
 			sh.TextColor = uint32(tc)
+		} else if !ok && a[7].k == kFloat { // input.color(color.white), or a color by the bar
+			textCol = a[7]
 		}
 		if sz, ok := konstNum(a[9], 0); ok {
 			sh.Size = int(sz)
 		}
 		col, _, _ := colorArg(a[4], defaultPlotColor)
-		return c.addShape(sh, a[0], col, or(a[5], 0), a[11], a[10]), nil
+		return c.addShape(sh, a[0], col, or(a[5], 0), a[11], a[10], textCol), nil
 	}
 }
 
@@ -565,7 +595,7 @@ func compileArrow(c *compiler, a []cx, x *callX) (cx, error) {
 		}
 		return down.f(m)
 	})
-	return c.addShape(Shape{Title: title, Arrow: true, Style: ShapeArrowUp}, series, col, or(a[4], 0), a[9], a[8]), nil
+	return c.addShape(Shape{Title: title, Arrow: true, Style: ShapeArrowUp}, series, col, or(a[4], 0), a[9], a[8], cx{k: kMissing}), nil
 }
 
 func compileAlertCond(c *compiler, a []cx, x *callX) (cx, error) {
@@ -605,13 +635,18 @@ func compileAlertCall(c *compiler, a []cx, _ *callX) (cx, error) {
 	}}, nil
 }
 
-func (c *compiler) addShape(sh Shape, series, col, off, disp, last cx) cx {
+// addShape adds sh, drawn where series holds in col; textCol, when given,
+// is its text's color on each bar in place of sh.TextColor.
+func (c *compiler) addShape(sh Shape, series, col, off, disp, last, textCol cx) cx {
 	_, shown := drawArgs(fmt.Sprintf("shape:%d", len(c.s.Shapes)), disp, last)
 	c.s.Shapes = append(c.s.Shapes, sh)
 	j := len(c.s.Shapes) - 1
 	return cx{k: kVoid, f: func(m *Machine) float64 {
 		m.ShapeVals[j][m.i] = series.f(m)
 		m.ShapeCols[j][m.i] = col.f(m)
+		if given(textCol) {
+			m.ShapeTextCols[j][m.i] = textCol.f(m)
+		}
 		if m.i == 0 {
 			shown(m)
 			m.ShapeOff[j] = int(math.Round(off.f(m)))

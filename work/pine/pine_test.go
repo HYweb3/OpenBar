@@ -393,6 +393,37 @@ fill(p, plot(open), show_last = 1)
 	}
 }
 
+// Version 4's transp makes colors see-through; a shape's text color may come
+// from an input; a gradient fill keeps to show_last too.
+func TestTranspTextColorGradientShowLast(t *testing.T) {
+	_, m := run(t, `//@version=4
+study("v4", overlay = true)
+bgcolor(color.red, transp = 90)
+p1 = plot(high, color = color.blue, transp = 50)
+p2 = plot(low)
+fill(p1, p2, color = color.green, transp = 80)
+`, closes(1, 2, 3))
+	for name, c := range map[string]float64{"bgcolor": m.BgColors[0][1], "plot": m.PlotColors[0][1], "fill": m.FillColors[0][1]} {
+		if _, _, _, a, _ := Unpack(c); a == 255 {
+			t.Errorf("%s with transp is opaque", name)
+		}
+	}
+	_, m = run(t, `//@version=6
+indicator("x", overlay = true)
+tc = input.color(color.white)
+plotshape(true, style = shape.labelup, text = "UP", textcolor = tc)
+p1 = plot(high)
+p2 = plot(low)
+fill(p1, p2, top_value = high, bottom_value = low, top_color = color.blue, bottom_color = color.aqua, show_last = 2)
+`, closes(1, 2, 3))
+	if uint32(m.ShapeTextCols[0][1]) != colors["white"] {
+		t.Errorf("text color %x, want the input's white", uint32(m.ShapeTextCols[0][1]))
+	}
+	if m.ShowLast["fill:0"] != 2 {
+		t.Errorf("gradient fill show_last %v", m.ShowLast)
+	}
+}
+
 // A loop that does not end is stopped, with an error, not a hang.
 func TestEndlessLoop(t *testing.T) {
 	s, err := Compile("indicator(\"x\")\nk = 0\nwhile true\n    k += 1\nplot(k)")

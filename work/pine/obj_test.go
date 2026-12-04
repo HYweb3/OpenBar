@@ -223,6 +223,29 @@ plot(close)
 	}
 }
 
+// Ways of writing drawings that TradingView takes: none warns or fails.
+func TestDrawingIdiomsCompileClean(t *testing.T) {
+	for name, body := range map[string]string{
+		"points na":    "var ln = line.new(na, na, xloc.bar_time, extend.right, color.blue)\nvar lb = label.new(na, \"hi\")",
+		"points tuple": "pts() =>\n    [chart.point.now(high), chart.point.now(low)]\n[p1, p2] = pts()\nline.new(p1, p2, xloc.bar_index)",
+		"underscore":   "_ = ta.sma(close, 10)\n_ = ta.ema(close, 20)",
+		"shadowed":     "for line in line.all\n    line.delete(line)\nfor box in box.all\n    box.set_bgcolor(box, color.red)\n    box.set_border_width(2)",
+	} {
+		s, err := Compile("//@version=6\nindicator(\"x\", overlay = true)\n" + body + "\nplot(close)")
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if len(s.Warnings) != 0 {
+			t.Errorf("%s warned: %v", name, s.Warnings)
+		}
+	}
+	// A method of the script's own given arguments it does not take says so,
+	// not that OpenBar lacks line.stretch.
+	_, err := Compile("//@version=6\nindicator(\"x\", overlay = true)\nmethod stretch(line this, int bars) =>\n    this.set_x2(bar_index + bars)\nvar ln = line.new(0, 1, 1, 1)\nln.stretch(5, 6)\nplot(close)")
+	if err == nil || !strings.Contains(err.Error(), "方法 stretch 的参数") {
+		t.Fatalf("method given too many arguments: %v", err)
+	}
+}
+
 func TestLineFill(t *testing.T) {
 	const src = `//@version=6
 indicator("Channel", overlay = true)

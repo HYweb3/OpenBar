@@ -500,10 +500,15 @@ func bindArgs(fn string, t token, raw []argv, params []string) ([]cx, error) {
 	for i := range out {
 		out[i] = cx{k: kMissing}
 	}
+	transp := cx{k: kMissing}
 	for i, a := range raw {
 		at := i
 		if a.name != "" {
 			at = slices.Index(params, a.name)
+			if at < 0 && a.name == "transp" {
+				transp = a.v
+				continue
+			}
 			if at < 0 {
 				if ignoredArgs[a.name] {
 					continue
@@ -516,6 +521,7 @@ func bindArgs(fn string, t token, raw []argv, params []string) ([]cx, error) {
 		}
 		out[at] = a.v
 	}
+	foldTransp(params, out, transp)
 	return out, nil
 }
 
@@ -578,6 +584,17 @@ func (o objArgs) fits() bool {
 		}
 	}
 	return true
+}
+
+// textInPointsOnly is whether the argument in place i is text in meth's
+// form with points but a number in the other: text there picks the form
+// with points, its points na.
+func textInPointsOnly(meth objMethod, i int) bool {
+	if i >= len(meth.params) || i >= len(meth.byPoint) {
+		return false
+	}
+	byXY, byPt := meth.params[i], meth.byPoint[i]
+	return !textParams[byXY] && !enumParams[byXY] && (textParams[byPt] || enumParams[byPt])
 }
 
 // An objMethod is a function of a kind: its parameters, those of its form
@@ -644,7 +661,8 @@ func (c *compiler) objCall(kind, name string, recv *cx, raw []argv, t token) (cx
 			second := len(meth.byPoint) > 1 && !slices.Contains(meth.params, meth.byPoint[1])
 			for i, a := range raw {
 				if a.name == meth.byPoint[0] || second && a.name == meth.byPoint[1] ||
-					a.name == "" && i < 2 && a.v.obj == objPoint {
+					a.name == "" && i < 2 && a.v.obj == objPoint ||
+					a.name == "" && a.v.k == kStr && textInPointsOnly(meth, i) { // line.new(na, na, xloc.bar_time)
 					params, pts = meth.byPoint, true
 					break
 				}

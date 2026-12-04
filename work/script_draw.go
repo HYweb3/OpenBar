@@ -776,8 +776,9 @@ func strokePlot(cv canvas, ind *indicator, k *indKind, s *series, j, style, i0, 
 		open = false
 	}
 	prev, px, py := -1, float32(0), float32(0)
-	// Start from the last value before the span, so the line comes in.
-	for i := i0 - 1; i >= 0 && !breaks; i-- {
+	// Start from the last value before the span, so the line comes in, but
+	// not from before the bars show_last keeps it to.
+	for i := i0 - 1; i >= firstShown(s.vm, fmt.Sprintf("plot:%d", j)) && !breaks; i-- {
 		if !math.IsNaN(vals[i]) {
 			prev, px, py = i, cv.x(i+off), cv.y(vals[i])
 			break
@@ -995,6 +996,7 @@ func drawGradientFill(cv canvas, vm *pine.Machine, j int, f pine.Fill) {
 	a, b := vm.Plots[f.A], vm.Plots[f.B]
 	off := vm.PlotOffset[f.A]
 	i0, i1 := barSpan(len(a), cv.from, cv.to, off)
+	i0 = max(i0, firstShown(vm, fmt.Sprintf("fill:%d", j)))
 	if cv.sp <= 3 {
 		drawGradientColumns(cv, vm, j, a, b, off, i0, i1)
 		return
@@ -1124,7 +1126,7 @@ func drawShapes(cv canvas, s *series, j int, sh pine.Shape) {
 	vm, p := s.vm, cv.p
 	vals, cols, off := vm.ShapeVals[j], vm.ShapeCols[j], vm.ShapeOff[j]
 	sz := shapeSizes[min(max(sh.Size, 0), len(shapeSizes)-1)]
-	textCol, _ := toColor(float64(sh.TextColor))
+	shapeText, _ := toColor(float64(sh.TextColor))
 	i0, i1 := barSpan(len(vals), cv.from, cv.to, off)
 	i0 = max(i0, firstShown(vm, fmt.Sprintf("shape:%d", j)))
 	for i := i0; i <= i1; i++ {
@@ -1139,6 +1141,10 @@ func drawShapes(cv canvas, s *series, j int, sh pine.Shape) {
 		c, ok := toColor(cols[i])
 		if !ok {
 			continue
+		}
+		textCol := shapeText
+		if tc, ok := toColor(vm.ShapeTextCols[j][i]); ok {
+			textCol = tc
 		}
 		xc := cv.x(i + off)
 		loc, style := sh.Location, sh.Style

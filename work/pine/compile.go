@@ -30,7 +30,8 @@ type cx struct {
 	f    func(m *Machine) float64
 	s    func(m *Machine) string
 	tu   func(m *Machine) []float64
-	n    int // a tuple's size
+	n    int   // a tuple's size
+	refs []ref // what a tuple's numbers refer to, by place
 	tok  token
 	hist func(m *Machine, k int) float64 // the value k bars back, for x[k], when it has one of its own
 
@@ -269,7 +270,11 @@ func (c *compiler) value(x expr, sc *scope) (cx, error) {
 			}
 			parts[i] = v
 		}
-		return cx{k: kTuple, n: len(parts), tok: tu.t, tu: func(m *Machine) []float64 {
+		refs := make([]ref, len(parts))
+		for i, p := range parts {
+			refs[i] = p.ref
+		}
+		return cx{k: kTuple, n: len(parts), refs: refs, tok: tu.t, tu: func(m *Machine) []float64 {
 			out := make([]float64, len(parts))
 			for i, p := range parts {
 				out[i] = p.f(m)
@@ -342,6 +347,9 @@ func (c *compiler) stmt(st stmt, sc *scope) (func(*Machine), error) {
 			}
 			slots[i] = c.newBuf(false)
 			sc.vars[n.text] = &variable{k: kFloat, slot: slots[i], tok: n}
+			if i < len(v.refs) {
+				sc.vars[n.text].ref = v.refs[i]
+			}
 		}
 		return func(m *Machine) {
 			vals := v.tu(m)
@@ -406,6 +414,9 @@ const (
 )
 
 func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
+	if st.name == "_" { // _ = f(): run for what it does, as often as written
+		delete(sc.vars, "_")
+	}
 	if _, ok := sc.vars[st.name]; ok {
 		return nil, errAt(st.t, "%s 已经声明过了，要改它的值请用 :=", st.name)
 	}
@@ -1107,6 +1118,15 @@ func (c *compiler) reassigned(name string) bool {
 
 var assignRE = regexp.MustCompile(`([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|\+=|-=|\*=|/=|%=)`)
 
+// shadowedCall is whether ns.name(…), ns a variable of the script's named as
+// a kind of drawing (for line in line.all), is that kind's function: one
+// that is no method, as line.new, or given more arguments than its method
+// takes, as line.delete(line).
+func shadowedCall(ns, name string, x *callX) bool {
+	meth, ok := objMethods[ns][name]
+	return ok && (meth.params[0] != "id" || len(x.args) > len(meth.params)-1)
+}
+
 func isBuiltinName(n string) bool {
 	_, ok := builtinVars[n]
 	return ok
@@ -1125,6 +1145,9 @@ func (c *compiler) method(recv cx, name string, x *callX, sc *scope) (cx, error)
 	}
 	if f := c.userMethod(name, recv, x); f != nil {
 		return c.inline(f, x, sc, &recv)
+	}
+	if _, builtin := objMethods[recv.obj][name]; objMethods[recv.obj] != nil && !recv.arr && !builtin && len(c.methods[name]) > 0 {
+		return cx{}, errAt(x.t, "方法 %s 的参数和它的定义对不上", name)
 	}
 	if recv.k != kFloat {
 		return naX, nil
@@ -1178,7 +1201,7 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 		return c.security(x, sc)
 	}
 	ns, name, dotted := strings.Cut(x.fn, ".")
-	if dotted && sc.find(ns) != nil { // a.push(x), l.delete()
+	if dotted && (sc.find(ns) != nil || c.outer != nil && c.outer.find(ns) != nil) && !shadowedCall(ns, name, x) { // a.push(x), l.delete()
 		recv, err := c.name(token{kind: tkIdent, text: ns, start: x.t.start, end: x.t.start + len(ns)}, sc)
 		if err != nil {
 			return cx{}, err
@@ -1305,6 +1328,7 @@ func (c *compiler) args(x *callX, params []string, sc *scope) ([]cx, error) {
 		out[i] = cx{k: kMissing}
 	}
 	named := false
+	transp := cx{k: kMissing}
 	for i, a := range x.args {
 		at := i
 		if a.name != "" {
@@ -1314,6 +1338,14 @@ func (c *compiler) args(x *callX, params []string, sc *scope) ([]cx, error) {
 				if p == a.name {
 					at = j
 				}
+			}
+			if at < 0 && a.name == "transp" {
+				v, err := c.expr(a.x, sc)
+				if err != nil {
+					return nil, err
+				}
+				transp = v
+				continue
 			}
 			if at < 0 {
 				if ignoredArgs[a.name] {
@@ -1348,6 +1380,7 @@ func (c *compiler) args(x *callX, params []string, sc *scope) ([]cx, error) {
 		v.tok = a.x.at()
 		out[at] = v
 	}
+	foldTransp(params, out, transp)
 	return out, nil
 }
 
@@ -1360,7 +1393,7 @@ var ignoredArgs = map[string]bool{"editable": true, "tooltip": true, "inline": t
 	"display": true, "show_last": true, "trackprice": true, "join": true, "fillgaps": true, "force_overlay": true,
 	"max_bars_back": true, "explicit_plot_zorder": true, "max_lines_count": true, "max_labels_count": true,
 	"max_boxes_count": true, "max_polylines_count": true, "calc_bars_count": true, "dynamic_requests": true,
-	"behind_chart": true, "timeframe": true, "timeframe_gaps": true, "scale": true, "transp": true, "active": true,
+	"behind_chart": true, "timeframe": true, "timeframe_gaps": true, "scale": true, "active": true,
 	"histbase": true, "textcolor": true, "size": true, "text": true, "offset": true}
 
 // inline compiles a call of the script's own function f where it is
@@ -1451,7 +1484,7 @@ func (c *compiler) inline(f *funcS, x *callX, sc *scope, recv *cx) (cx, error) {
 	case kStr:
 		return cx{k: kStr, s: func(m *Machine) string { setup(m); return v.s(m) }}, nil
 	case kTuple:
-		return cx{k: kTuple, n: v.n, tu: func(m *Machine) []float64 { setup(m); return v.tu(m) }}, nil
+		return cx{k: kTuple, n: v.n, refs: v.refs, tu: func(m *Machine) []float64 { setup(m); return v.tu(m) }}, nil
 	case kFloat:
 		out := numX(func(m *Machine) float64 { setup(m); return v.f(m) })
 		out.ref = v.ref

@@ -203,8 +203,11 @@ type Machine struct {
 	BarColorOff []int
 	ShapeVals   [][]float64
 	ShapeCols   [][]float64
-	ShapeOff    []int
-	AlertVals   [][]float64
+	// ShapeTextCols are the shapes' text colors by bar, NaN where the
+	// shape's TextColor holds.
+	ShapeTextCols [][]float64
+	ShapeOff      []int
+	AlertVals     [][]float64
 	// Off are the plots, levels, fills, backgrounds and shapes this run
 	// leaves out of the pane, by key ("plot:0", "hline:1"), for a display
 	// the inputs pick.
@@ -346,6 +349,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 	m.BarColors = growAll(m.BarColors, len(s.Barcolors))
 	m.ShapeVals = growAll(m.ShapeVals, len(s.Shapes))
 	m.ShapeCols = growAll(m.ShapeCols, len(s.Shapes))
+	m.ShapeTextCols = growAll(m.ShapeTextCols, len(s.Shapes))
 	m.AlertVals = growAll(m.AlertVals, len(s.Alerts))
 	if len(m.PlotOffset) != len(s.Plots) {
 		m.PlotOffset, m.PlotWidth = make([]int, len(s.Plots)), make([]float64, len(s.Plots))
@@ -384,7 +388,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 				m.buf[b][i] = math.NaN()
 			}
 		}
-		for _, out := range [][][]float64{m.Plots, m.PlotColors, m.FillColors, m.FillTopVal, m.FillBotVal, m.FillTopCol, m.FillBotCol, m.BgColors, m.ShapeVals, m.ShapeCols, m.AlertVals} {
+		for _, out := range [][][]float64{m.Plots, m.PlotColors, m.FillColors, m.FillTopVal, m.FillBotVal, m.FillTopCol, m.FillBotCol, m.BgColors, m.BarColors, m.ShapeVals, m.ShapeCols, m.ShapeTextCols, m.AlertVals} {
 			for _, o := range out {
 				o[i] = math.NaN()
 			}
