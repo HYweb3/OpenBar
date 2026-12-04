@@ -185,6 +185,32 @@ func TestIndicatorSettings(t *testing.T) {
 	}
 }
 
+// SuperTrend's legend only names the live side: 上升趋势 or 下降趋势, never
+// both, and never a "—" for the inactive one.
+func TestSuperTrendLegendSkipsInactive(t *testing.T) {
+	a := withIndicators("supertrend")
+	tt := newTester(a, true)
+	ind := &a.indicators[0]
+	s := a.seriesFor(ind)
+	last := len(a.bars) - 1
+	up, down := !math.IsNaN(s.at(0, last)), !math.IsNaN(s.at(1, last))
+	if up == down {
+		t.Fatalf("last bar needs one live SuperTrend side: up=%v down=%v", up, down)
+	}
+	tt.Frame()
+	live, dead := "上升趋势", "下降趋势"
+	if down {
+		live, dead = "下降趋势", "上升趋势"
+	}
+	if !tt.HasText(live) {
+		t.Fatalf("legend missing live %q; texts=%v", live, tt.Texts())
+	}
+	if tt.HasText(dead) {
+		t.Fatalf("legend still shows inactive %q; texts=%v", dead, tt.Texts())
+	}
+	_ = ind
+}
+
 // The line above a pane drags up and down, the candles keeping minMainH.
 func TestPaneSeparatorDrags(t *testing.T) {
 	a := withIndicators("macd", "rsi")
