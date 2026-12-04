@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -65,11 +66,11 @@ func TestRenkoBars(t *testing.T) {
 		t.Fatalf("brickSize = %v, want 10", sz)
 	}
 	want := []market.Bar{
-		{T: 3, O: 100, H: 110, L: 100, C: 110, V: 12},
-		{T: 3, O: 110, H: 120, L: 110, C: 120, V: 12},
-		{T: 5, O: 110, H: 110, L: 100, C: 100, V: 14},
-		{T: 7, O: 110, H: 120, L: 110, C: 120, V: 16},
-		{T: 7, O: 120, H: 130, L: 120, C: 130, V: 16},
+		{T: 3, O: 100, H: 110, L: 100, C: 110, V: 16.5},
+		{T: 4, O: 110, H: 120, L: 110, C: 120, V: 16.5},
+		{T: 5, O: 110, H: 110, L: 100, C: 100, V: 27},
+		{T: 7, O: 110, H: 120, L: 110, C: 120, V: 15.5},
+		{T: 8, O: 120, H: 130, L: 120, C: 130, V: 15.5},
 	}
 	if len(bricks) != len(want) {
 		t.Fatalf("got %d bricks (%+v), want %d", len(bricks), bricks, len(want))
@@ -113,8 +114,8 @@ func TestRenkoBars(t *testing.T) {
 	if math.Abs(flatSize-1.0) > 1e-9 {
 		t.Fatalf("flat fallback brick size = %v, want 1.0", flatSize)
 	}
-	if len(flatBricks) != 1 || flatBricks[0].O != 200 || flatBricks[0].C != 200.2 {
-		t.Fatalf("flat fallback bricks = %+v, want 1 brick 200->200.2", flatBricks)
+	if len(flatBricks) != 1 || flatBricks[0].O != 200 || flatBricks[0].C != 200.2 || math.Abs(flatBricks[0].V-12) > 1e-9 {
+		t.Fatalf("flat fallback bricks = %+v, want 1 brick 200->200.2 V=12", flatBricks)
 	}
 
 	// Pathological huge jump capped cleanly at maxRenkoBricks.
@@ -368,4 +369,362 @@ func TestDisplayBarsCache(t *testing.T) {
 	if &r3[0] == &r1[0] || sz3 == sz1 {
 		t.Fatalf("expected cache invalidation when RenkoBox changes")
 	}
+}
+
+func TestRenkoVolumeAndTimestamps(t *testing.T) {
+	const base int64 = 1_700_000_000_000
+	const iv int64 = 60_000
+	raw := []market.Bar{
+		{T: base + 0*iv, O: 100, H: 100, L: 100, C: 100, V: 100},
+		{T: base + 1*iv, O: 100, H: 105, L: 98, C: 104, V: 25},   // 0-brick stall
+		{T: base + 2*iv, O: 104, H: 108, L: 101, C: 107, V: 35},  // 0-brick stall
+		{T: base + 3*iv, O: 107, H: 155, L: 107, C: 152, V: 90},  // 5 up bricks: accVol=250 -> 50 each
+		{T: base + 4*iv, O: 152, H: 154, L: 141, C: 142, V: 40},  // 0-brick stall
+		{T: base + 5*iv, O: 142, H: 142, L: 118, C: 119, V: 60},  // 2 down bricks [140->130], [130->120]: accVol=100 -> 50 each
+		{T: base + 6*iv, O: 119, H: 125, L: 118, C: 123, V: 17.5}, // trailing 0-brick bar
+		{T: base + 7*iv, O: 123, H: 126, L: 120, C: 124, V: 22.5}, // trailing 0-brick bar -> +40 onto last brick
+	}
+	bricks, sz := renkoBars(raw, 10)
+	if sz != 10 || len(bricks) != 7 {
+		t.Fatalf("got %d bricks (sz=%v), want 7 (sz=10): %+v", len(bricks), sz, bricks)
+	}
+
+	var rawVol, brickVol float64
+	for _, b := range raw {
+		rawVol += b.V
+	}
+	for i, b := range bricks {
+		brickVol += b.V
+		if i > 0 && b.T <= bricks[i-1].T {
+			t.Fatalf("non-monotonic brick timestamps: bricks[%d].T=%d <= bricks[%d].T=%d", i, b.T, i-1, bricks[i-1].T)
+		}
+	}
+	if math.Abs(brickVol-rawVol) > 1e-6 {
+		t.Fatalf("volume not conserved: brickVol=%.9f rawVol=%.9f", brickVol, rawVol)
+	}
+	// First 5 bricks came from raw[3] with 50 volume each and +1ms offsets.
+	for j := range 5 {
+		if bricks[j].T != raw[3].T+int64(j) {
+			t.Errorf("brick %d T=%d, want %d", j, bricks[j].T, raw[3].T+int64(j))
+		}
+		if math.Abs(bricks[j].V-50) > 1e-9 {
+			t.Errorf("brick %d V=%v, want 50", j, bricks[j].V)
+		}
+	}
+	// Last brick holds its 50 + trailing 40 = 90.
+	if math.Abs(bricks[6].V-90) > 1e-9 {
+		t.Errorf("last brick V=%v, want 90", bricks[6].V)
+	}
+
+	// Tightly spaced timestamps where multi-brick +1ms offsets collide with next bar's T still stay strictly increasing.
+	tight := []market.Bar{
+		{T: 100, C: 100, V: 10},
+		{T: 101, C: 155, V: 20}, // 5 bricks: 101,102,103,104,105
+		{T: 102, C: 170, V: 30}, // 2 bricks: must advance past 105 -> 106,107
+	}
+	tightBricks, _ := renkoBars(tight, 10)
+	if len(tightBricks) != 7 {
+		t.Fatalf("tight bricks = %d, want 7", len(tightBricks))
+	}
+	for i := 1; i < len(tightBricks); i++ {
+		if tightBricks[i].T <= tightBricks[i-1].T {
+			t.Fatalf("tight timestamps not strictly increasing at %d: %+v", i, tightBricks)
+		}
+	}
+
+	// Verify mapper.idx, mapper.timeAt, and dragging a drawing across same-bar multi-bricks.
+	v := defaultView()
+	v.clamp(800, len(bricks))
+	m := mapper{
+		v:    v,
+		w:    800,
+		h:    400,
+		bars: bricks,
+		iv:   iv,
+		sc:   prices{lo: 90, hi: 160},
+		ax:   axis{h: 400, top: 0.05, bottom: 0.95},
+	}
+	for i, b := range bricks {
+		if got := m.idx(b.T); math.Abs(got-float64(i)) > 1e-9 {
+			t.Fatalf("mapper.idx(bricks[%d].T) = %v, want %d", i, got, i)
+		}
+		if got := m.timeAt(float64(i)); got != b.T {
+			t.Fatalf("mapper.timeAt(%d) = %d, want %d", i, got, b.T)
+		}
+	}
+	orig := []point{{T: bricks[0].T, P: 110}, {T: bricks[1].T, P: 120}}
+	prevX := m.x(orig[0].T)
+	for step := 1; step <= 4; step++ {
+		moved := m.move(orig, step, 0)
+		if got0, got1 := m.idx(moved[0].T), m.idx(moved[1].T); math.Abs(got0-float64(step)) > 1e-9 || math.Abs(got1-float64(step+1)) > 1e-9 {
+			t.Fatalf("drag step %d stalled/collapsed: idx=(%v,%v), want (%d,%d)", step, got0, got1, step, step+1)
+		}
+		curX := m.x(moved[0].T)
+		if curX <= prevX {
+			t.Fatalf("drag step %d x=%v did not advance past %v", step, curX, prevX)
+		}
+		prevX = curX
+	}
+
+	// Trailing 0-brick bar replay marker still resolves to the last visible brick.
+	if idx, ok := replayBarIndex(bricks, raw[7].T, 7, raw[7].T); !ok || idx != len(bricks)-1 {
+		t.Fatalf("replayBarIndex on trailing 0-brick bar = (%d, %v), want (%d, true)", idx, ok, len(bricks)-1)
+	}
+}
+
+func TestRenkoNavigationAndSyncParity(t *testing.T) {
+	// 1. Renko centerOn, openGoto, seekDate, and fitRange in brick index space.
+	a := testApp()
+	a.set.Chart.Type = "renko"
+	a.set.Chart.RenkoBox = 200 // fewer bricks than len(a.bars)=600
+	tt := newTester(a, false)
+
+	bricks, _ := a.displayBars()
+	if len(bricks) >= len(a.bars) || len(bricks) < 20 {
+		t.Fatalf("expected 20 <= renko bricks < %d, got %d", len(a.bars), len(bricks))
+	}
+	midIdx := func() int {
+		b, _ := a.displayBars()
+		v := a.view
+		v.clamp(a.plotW, len(b))
+		return min(max(int(v.index(a.plotW/2, a.plotW, len(b))+0.5), 0), len(b)-1)
+	}
+
+	target := len(bricks) / 2
+	a.centerOn(target)
+	if got := midIdx(); got != target {
+		t.Fatalf("centerOn(%d): middle brick = %d", target, got)
+	}
+
+	// openGoto reads the middle Renko brick's timestamp, not raw a.bars[mid].
+	a.openGoto()
+	wantGoto := time.UnixMilli(bricks[midIdx()].T).In(a.set.Chart.loc()).Format("2006-01-02 15:04")
+	if !a.gotoOpen || a.gotoText != wantGoto {
+		t.Fatalf("openGoto on Renko: open=%v text=%q want %q", a.gotoOpen, a.gotoText, wantGoto)
+	}
+	a.gotoOpen = false
+
+	// seekDate centers the brick holding targetT.
+	seekTarget := len(bricks) / 3
+	a.gotoAt = bricks[seekTarget].T
+	a.seekDate()
+	if a.gotoAt != 0 || midIdx() != seekTarget {
+		t.Fatalf("seekDate on Renko: gotoAt=%d mid=%d want %d", a.gotoAt, midIdx(), seekTarget)
+	}
+
+	// seekDate older than bricks[0].T triggers loadOlder and completes once olderCame + seekPending run.
+	a.atStart = false
+	olderTarget := a.bars[0].T - 120*3_600_000
+	a.gotoAt = olderTarget
+	a.seekDate()
+	if a.gotoAt != olderTarget {
+		t.Fatalf("older seekDate cleared gotoAt prematurely")
+	}
+	a.loadOlder()
+	if !a.older {
+		t.Fatalf("older seekDate on Renko did not trigger loadOlder")
+	}
+	olderPage := fakeBars(len(a.bars)+1000, 3_600_000)[:1000]
+	a.olderCame(olderPage, nil)
+	a.seekPending()
+	if a.gotoAt != 0 {
+		t.Fatalf("seekPending did not resolve older gotoAt on Renko: gotoAt=%d", a.gotoAt)
+	}
+	bLoaded, _ := a.displayBars()
+	gotMidT := bLoaded[midIdx()].T
+	if d := math.Abs(float64(gotMidT - olderTarget)); d > float64(48*3_600_000) {
+		t.Fatalf("seekPending on Renko centered at %v, far from %v", time.UnixMilli(gotMidT), time.UnixMilli(olderTarget))
+	}
+	a.atStart = true
+
+	// rangeFits fits 5D directly on a 5m Renko chart covering > 5 days without switching interval.
+	a5 := testApp()
+	a5.interval = "5m"
+	a5.bars = fakeBars(2000, 300_000) // ~6.94 days of 5m bars (> 500 raw bars for 5D)
+	a5.set.Chart.Type = "renko"
+	a5.set.Chart.RenkoBox = 0
+	a5.plotW = a.plotW
+	p5D, _ := rangeOf("5D")
+	if !a5.rangeFits(p5D) {
+		t.Fatalf("rangeFits(5D) on 5m Renko covering 6.9 days = false, want true")
+	}
+	a5.pickRange(p5D)
+	if a5.interval != "5m" || a5.pendingFit != "" {
+		t.Fatalf("pickRange(5D) on Renko switched interval to %q pendingFit=%q", a5.interval, a5.pendingFit)
+	}
+	b5, _ := a5.displayBars()
+	from5, to5 := a5.view.span(a5.plotW, len(b5))
+	if from5 < 0 || to5 != len(b5)-1 {
+		t.Fatalf("fitRange(5D) span = [%d..%d] of %d", from5, to5, len(b5))
+	}
+	spanHours := time.UnixMilli(b5[to5].T).Sub(time.UnixMilli(b5[from5].T)).Hours()
+	if spanHours < 4*24 || spanHours > 7*24 {
+		t.Fatalf("fitRange(5D) visible span = %.1fh, want ~120h", spanHours)
+	}
+	p1Y, _ := rangeOf("1Y")
+	if a5.rangeFits(p1Y) {
+		t.Fatalf("rangeFits(1Y) on 6.9 days of Renko bars = true, want false")
+	}
+
+	// 2. loadOlder triggers in Renko brick space (even when len(a.bars)=600 > 200 but len(bricks) <= 200)
+	// and olderCame keeps scrolled view pinned by timestamp.
+	aOld := testApp()
+	aOld.atStart = false
+	aOld.set.Chart.Type = "renko"
+	aOld.set.Chart.RenkoBox = 1200 // yields < 100 bricks from 600 raw bars
+	aOld.plotW = a.plotW
+	bOld, _ := aOld.displayBars()
+	if len(bOld) >= 150 {
+		t.Fatalf("expected < 150 bricks for large box, got %d", len(bOld))
+	}
+	aOld.loadOlder()
+	if !aOld.older {
+		t.Fatalf("loadOlder did not trigger on Renko with %d bricks (raw %d)", len(bOld), len(aOld.bars))
+	}
+	// Scroll left into history, receive older page, and verify right-edge timestamp stays pinned.
+	aOld.centerOn(len(bOld) / 2)
+	if aOld.view.offset >= 0 {
+		aOld.view.offset = -float32(len(bOld) / 2)
+	}
+	vBefore := aOld.view
+	vBefore.clamp(aOld.plotW, len(bOld))
+	edgeBefore := timeAt(bOld, vBefore.right(len(bOld)), aOld.intervalMs())
+	older := fakeBars(len(aOld.bars)+1000, 3_600_000)[:1000]
+	aOld.olderCame(older, nil)
+	bAfter, _ := aOld.displayBars()
+	vAfter := aOld.view
+	vAfter.clamp(aOld.plotW, len(bAfter))
+	edgeAfter := timeAt(bAfter, vAfter.right(len(bAfter)), aOld.intervalMs())
+	if d := math.Abs(float64(edgeAfter - edgeBefore)); d > float64(aOld.intervalMs()*2) {
+		t.Fatalf("olderCame drifted Renko right edge by %v", time.Duration(d)*time.Millisecond)
+	}
+
+	// 3. addBars while scrolled left shifts offset by display brick delta, not raw bar delta.
+	aLive := testApp()
+	aLive.set.Chart.Type = "renko"
+	aLive.set.Chart.RenkoBox = 100
+	aLive.plotW = a.plotW
+	bLive0, _ := aLive.displayBars()
+	aLive.view.offset = -30
+	rightBefore := aLive.view.right(len(bLive0))
+	lastRaw := aLive.bars[len(aLive.bars)-1]
+	// Append 1 raw bar that jumps +450 -> spawns >= 3 bricks.
+	jumpBar := market.Bar{T: lastRaw.T + 3_600_000, O: lastRaw.C, H: lastRaw.C + 450, L: lastRaw.C, C: lastRaw.C + 450, V: 100}
+	aLive.addBars([]market.Bar{jumpBar})
+	bLive1, _ := aLive.displayBars()
+	if len(bLive1)-len(bLive0) < 3 {
+		t.Fatalf("expected >= 3 new bricks from jump bar, got %d", len(bLive1)-len(bLive0))
+	}
+	if got := aLive.view.right(len(bLive1)); math.Abs(float64(got-rightBefore)) > 1e-4 {
+		t.Fatalf("addBars (multi-brick): right drifted from %v to %v", rightBefore, got)
+	}
+	// Append 1 raw bar that moves +1 -> spawns 0 bricks; offset must not shift by -1.
+	stallBar := market.Bar{T: jumpBar.T + 3_600_000, O: jumpBar.C, H: jumpBar.C + 1, L: jumpBar.C, C: jumpBar.C + 1, V: 50}
+	aLive.addBars([]market.Bar{stallBar})
+	bLive2, _ := aLive.displayBars()
+	if len(bLive2) != len(bLive1) {
+		t.Fatalf("expected 0 new bricks from stall bar, got %d", len(bLive2)-len(bLive1))
+	}
+	if got := aLive.view.right(len(bLive2)); math.Abs(float64(got-rightBefore)) > 1e-4 {
+		t.Fatalf("addBars (0-brick stall): right drifted from %v to %v", rightBefore, got)
+	}
+	// Update latest raw bar in-place (raw delta=0) to jump +350 -> spawns >= 3 bricks; view must still stay pinned.
+	inplaceBar := stallBar
+	inplaceBar.C += 350
+	inplaceBar.H = inplaceBar.C
+	aLive.addBars([]market.Bar{inplaceBar})
+	bLive3, _ := aLive.displayBars()
+	if len(bLive3)-len(bLive2) < 3 {
+		t.Fatalf("expected >= 3 new bricks from in-place update, got %d", len(bLive3)-len(bLive2))
+	}
+	if got := aLive.view.right(len(bLive3)); math.Abs(float64(got-rightBefore)) > 1e-4 {
+		t.Fatalf("addBars (in-place multi-brick): right drifted from %v to %v", rightBefore, got)
+	}
+
+	// 4. syncTime aligns Renko panes (same-interval different brick counts and cross-interval)
+	// accurately by timestamp, and handles fallback/Candle switches without OOB.
+	la := layoutApp("3h", [2]string{"ETHUSDT", "1h"}, [2]string{"SOLUSDT", "5m"})
+	la.cells[2].bars = fakeBars(2000, 300_000) // ~7 days of 5m bars so c0 can scroll back inside c2's window
+	la.set.Sync.Time = true
+	la.set.Chart.Type = "renko"
+	la.set.Chart.RenkoBox = 0
+	// Scale cell 1's volatility differently so cell 0 and cell 1 have distinct Renko brick counts on 1h.
+	for i := range la.cells[1].bars {
+		b := &la.cells[1].bars[i]
+		if i%3 == 0 {
+			b.C += 900
+			b.H = max(b.H, b.C)
+		}
+	}
+	ltt := newTester(la, false)
+	c0, c1, c2 := la.cells[0], la.cells[1], la.cells[2]
+	var b0, b1, b2 []market.Bar
+	la.on(c0, func() { b0, _ = la.displayBars() })
+	la.on(c1, func() { b1, _ = la.displayBars() })
+	la.on(c2, func() { b2, _ = la.displayBars() })
+	if len(b0) == len(b1) {
+		t.Fatalf("expected different Renko brick counts on c0 (%d) and c1 (%d)", len(b0), len(b1))
+	}
+
+	// Center c0 in the middle of its Renko history and sync peer panes.
+	la.on(c0, func() {
+		la.centerOn(len(b0) / 2)
+		la.syncTime()
+	})
+	v0, v1, v2 := c0.view, c1.view, c2.view
+	v0.clamp(c0.plotW, len(b0))
+	v1.clamp(c1.plotW, len(b1))
+	v2.clamp(c2.plotW, len(b2))
+	edge0 := timeAt(b0, v0.right(len(b0)), 3_600_000)
+	edge1 := timeAt(b1, v1.right(len(b1)), 3_600_000)
+	if d := math.Abs(float64(edge1 - edge0)); d > float64(4*3_600_000) {
+		t.Fatalf("syncTime on same-interval Renko panes misaligned: edge0=%v edge1=%v diff=%v",
+			time.UnixMilli(edge0), time.UnixMilli(edge1), time.Duration(d)*time.Millisecond)
+	}
+	// Verify c2 (5m pane) stays within valid brick bounds when c0 is scrolled before c2's history.
+	if from2, to2 := v2.span(c2.plotW, len(b2)); from2 < 0 || to2 >= len(b2) {
+		t.Fatalf("syncTime 5m Renko pane span out of bounds: [%d..%d] of %d", from2, to2, len(b2))
+	}
+	// Position c0's right edge inside c2's 5m history (looking back, newest == false) and verify timestamp sync.
+	midC2T := b2[len(b2)/2].T
+	la.on(c0, func() {
+		la.view.offset = indexAt(b0, midC2T, 3_600_000) - float32(len(b0)-1)
+		la.view.clamp(la.plotW, len(b0))
+		la.syncTime()
+	})
+	v0, v2 = c0.view, c2.view
+	v0.clamp(c0.plotW, len(b0))
+	v2.clamp(c2.plotW, len(b2))
+	if _, to0 := v0.span(c0.plotW, len(b0)); to0 >= len(b0)-1 {
+		t.Fatalf("test setup expected c0 looking back (to0=%d < %d)", to0, len(b0)-1)
+	}
+	edge0 = timeAt(b0, v0.right(len(b0)), 3_600_000)
+	edge2 := timeAt(b2, v2.right(len(b2)), 300_000)
+	if d := math.Abs(float64(edge2 - edge0)); d > float64(3_600_000) {
+		t.Fatalf("syncTime 1h->5m Renko misaligned: edge0=%v edge2=%v diff=%v",
+			time.UnixMilli(edge0), time.UnixMilli(edge2), time.Duration(d)*time.Millisecond)
+	}
+	// Resetting c0 back to newest brings both Renko peers back to home().
+	la.on(c0, func() { la.resetView() })
+	if c1.view.offset != la.home() || c2.view.offset != la.home() {
+		t.Fatalf("resetView on Renko did not sync peers to home: c1=%v c2=%v home=%v", c1.view.offset, c2.view.offset, la.home())
+	}
+	// Huge RenkoBox forcing 1 fallback brick on all panes syncs and renders without panic/OOB.
+	la.set.Chart.RenkoBox = 1e8
+	la.on(c0, func() {
+		la.centerOn(0)
+		la.syncTime()
+	})
+	ltt.Frame()
+	// Switch back to Candles and verify syncTime aligns cleanly in raw candle index space.
+	la.set.Chart.Type, la.set.Chart.RenkoBox = "", 0
+	la.on(c0, func() {
+		la.centerOn(len(c0.bars) / 2)
+		la.syncTime()
+	})
+	ltt.Frame()
+	if c1.view != c0.view {
+		t.Fatalf("Candle syncTime after Renko switch: c1=%+v c0=%+v", c1.view, c0.view)
+	}
+	_ = tt
 }

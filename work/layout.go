@@ -244,7 +244,8 @@ func indexAt(bars []market.Bar, t, ivMs int64) float32 {
 // looking back, they have the time at its right edge at theirs. Those in
 // bars as long take its zoom too.
 func (a *application) syncTime() {
-	n := len(a.bars)
+	srcBars, _ := a.displayBars()
+	n := len(srcBars)
 	if !a.set.Sync.Time || a.shownCells() < 2 || n == 0 || a.plotW <= 0 {
 		return
 	}
@@ -252,24 +253,29 @@ func (a *application) syncTime() {
 	v.clamp(a.plotW, n)
 	_, to := v.span(a.plotW, n)
 	newest := to >= n-1
-	edge := timeAt(a.bars, v.right(n), a.intervalMs())
+	edge := timeAt(srcBars, v.right(n), a.intervalMs())
+	renko := a.set.Chart.Type == "renko"
 	for _, c := range a.cells[:a.shownCells()] {
 		if c == src || len(c.bars) == 0 || c.plotW <= 0 {
 			continue
 		}
 		a.on(c, func() {
+			bars, _ := a.displayBars()
+			m := len(bars)
+			if m == 0 {
+				return
+			}
 			same := a.interval == src.interval
 			if same {
 				a.view.spacing = v.spacing
 			}
-			m := len(a.bars)
 			switch {
-			case same && (newest || a.bars[m-1].T == src.bars[n-1].T):
+			case same && (newest || (!renko && bars[m-1].T == srcBars[n-1].T)):
 				a.view.offset = v.offset
 			case newest:
 				a.view.offset = a.home()
 			default:
-				a.view.offset = indexAt(a.bars, edge, a.intervalMs()) - float32(m-1)
+				a.view.offset = indexAt(bars, edge, a.intervalMs()) - float32(m-1)
 			}
 			a.view.clamp(a.plotW, m)
 		})
@@ -650,7 +656,7 @@ func drawSplit(p *ui.Painter, r ui.Rect, sp *split, col ui.Color) {
 // fitLegend keeps a legend on a chart of a layout of more off the price
 // axis: what does not fit is cut off at it.
 func (a *application) fitLegend(el ui.Element) ui.Element {
-	if a.shownCells() > 1 && a.plotW > 20 {
+	if (a.shownCells() > 1 || a.ob.Open) && a.plotW > 20 {
 		el.MaxWidth(a.plotW - 14).ClipX()
 	}
 	return el

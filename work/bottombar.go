@@ -101,7 +101,8 @@ func (a *application) pickRange(p rangePreset) {
 }
 
 func (a *application) rangeFits(p rangePreset) bool {
-	n := len(a.bars)
+	bars, _ := a.displayBars()
+	n := len(bars)
 	if n == 0 || a.loading {
 		return false
 	}
@@ -113,23 +114,31 @@ func (a *application) rangeFits(p rangePreset) bool {
 		want, _ := intervalOf(p.iv)
 		return ivMs >= want.ms
 	}
-	end := time.UnixMilli(a.bars[n-1].T).In(a.set.Chart.loc())
-	bars := (end.UnixMilli() - p.start(end).UnixMilli()) / ivMs
-	return bars >= 20 && bars <= 500
+	end := time.UnixMilli(bars[n-1].T).In(a.set.Chart.loc())
+	from := p.start(end).UnixMilli()
+	if a.set.Chart.Type == "renko" && bars[0].T <= from {
+		i0 := sort.Search(n, func(i int) bool { return bars[i].T >= from })
+		if n-i0 >= 2 {
+			return true
+		}
+	}
+	count := (end.UnixMilli() - from) / ivMs
+	return count >= 20 && count <= 500
 }
 
 // fitRange fits the bars from p's start to the newest into the chart, the
 // room on the right kept, the prices fitted to them.
 func (a *application) fitRange(p rangePreset) {
-	n := len(a.bars)
+	bars, _ := a.displayBars()
+	n := len(bars)
 	if n == 0 || a.plotW <= 0 {
 		return
 	}
 	i0 := 0
 	if p.start != nil {
-		end := time.UnixMilli(a.bars[n-1].T).In(a.set.Chart.loc())
+		end := time.UnixMilli(bars[n-1].T).In(a.set.Chart.loc())
 		from := p.start(end).UnixMilli()
-		i0 = sort.Search(n, func(i int) bool { return a.bars[i].T >= from })
+		i0 = sort.Search(n, func(i int) bool { return bars[i].T >= from })
 	}
 	a.view.spacing = min(max(a.plotW/(float32(n-i0)+a.home()), minSpacing), maxSpacing)
 	a.view.offset = a.home()
@@ -141,7 +150,8 @@ func (a *application) fitRange(p rangePreset) {
 // seekPending does, on the chart being built, what waited for its bars: a
 // range picked, fitted once they come, and a date gone to.
 func (a *application) seekPending() {
-	if a.loading || len(a.bars) == 0 || a.plotW <= 0 {
+	bars, _ := a.displayBars()
+	if a.loading || len(bars) == 0 || a.plotW <= 0 {
 		if a.err != "" {
 			a.pendingFit, a.gotoAt = "", 0
 		}
@@ -160,12 +170,16 @@ func (a *application) seekPending() {
 // waits while the pages before them come, the first bar centered so that
 // loadOlder asks for them; older than the market's first, it is the first.
 func (a *application) seekDate() {
-	n := len(a.bars)
-	if a.gotoAt < a.bars[0].T && !a.atStart {
+	bars, _ := a.displayBars()
+	n := len(bars)
+	if n == 0 {
+		return
+	}
+	if a.gotoAt < bars[0].T && !a.atStart {
 		a.centerOn(0)
 		return
 	}
-	i := max(sort.Search(n, func(i int) bool { return a.bars[i].T > a.gotoAt })-1, 0)
+	i := max(sort.Search(n, func(i int) bool { return bars[i].T > a.gotoAt })-1, 0)
 	a.gotoAt = 0
 	a.centerOn(i)
 	a.scale = prices{}
@@ -174,7 +188,11 @@ func (a *application) seekDate() {
 
 // centerOn scrolls bar i to the middle of the chart.
 func (a *application) centerOn(i int) {
-	n := len(a.bars)
+	bars, _ := a.displayBars()
+	n := len(bars)
+	if n == 0 {
+		return
+	}
 	right := float32(i) + (a.plotW/2-a.view.spacing/2)/a.view.spacing
 	a.view.offset = right - float32(n-1)
 	a.view.clamp(a.plotW, n)
@@ -187,9 +205,12 @@ var gotoLayouts = []string{"2006-01-02 15:04", "2006-01-02", "2006/01/02 15:04",
 // in it.
 func (a *application) openGoto() {
 	at := time.Now()
-	if n := len(a.bars); n > 0 && a.plotW > 0 {
-		i := min(max(int(a.view.index(a.plotW/2, a.plotW, n)+0.5), 0), n-1)
-		at = time.UnixMilli(a.bars[i].T)
+	if bars, _ := a.displayBars(); len(bars) > 0 && a.plotW > 0 {
+		n := len(bars)
+		v := a.view
+		v.clamp(a.plotW, n)
+		i := min(max(int(v.index(a.plotW/2, a.plotW, n)+0.5), 0), n-1)
+		at = time.UnixMilli(bars[i].T)
 	}
 	layout := gotoLayouts[1]
 	if a.intervalMs() < 86_400_000 {

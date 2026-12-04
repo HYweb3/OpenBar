@@ -483,9 +483,23 @@ func (a *application) addBars(got []market.Bar) {
 		a.replay.full, _ = merge(a.replay.full, got)
 		return
 	}
+	renkoScrolled := a.view.offset < 0 && a.set.Chart.Type == "renko"
+	beforeN := 0
+	if renkoScrolled {
+		beforeBars, _ := a.displayBars()
+		beforeN = len(beforeBars)
+	}
 	var added int
 	a.bars, added = merge(a.bars, got)
 	if a.view.offset < 0 {
+		if renkoScrolled {
+			if beforeN > 0 {
+				afterBars, _ := a.displayBars()
+				added = len(afterBars) - beforeN
+			} else {
+				added = 0
+			}
+		}
 		a.view.offset -= float32(added)
 	}
 }
@@ -509,11 +523,14 @@ func holdPrices(sc *prices, shown prices) bool {
 // loadOlder fetches the page before the first bar once the view nears it;
 // not in a replay, whose cut counts from the first bar.
 func (a *application) loadOlder() {
-	n := len(a.bars)
+	bars, _ := a.displayBars()
+	n := len(bars)
 	if n == 0 || a.replay.active || a.loading || a.older || a.atStart || a.plotW <= 0 || time.Since(a.olderFailed) < 5*time.Second {
 		return
 	}
-	if from, _ := a.view.span(a.plotW, n); from > 200 {
+	v := a.view
+	v.clamp(a.plotW, n)
+	if from, _ := v.span(a.plotW, n); from > 200 {
 		return
 	}
 	a.older = true
@@ -543,7 +560,31 @@ func (a *application) olderCame(got []market.Bar, err error) {
 	if len(a.bars) > 0 {
 		got = got[:sort.Search(len(got), func(i int) bool { return got[i].T >= a.bars[0].T })]
 	}
+	if len(got) == 0 {
+		return
+	}
+	var edgeT int64
+	pinRenko := a.set.Chart.Type == "renko" && a.view.offset < 0 && len(a.bars) > 0
+	if pinRenko {
+		if before, _ := a.displayBars(); len(before) > 0 {
+			v := a.view
+			if a.plotW > 0 {
+				v.clamp(a.plotW, len(before))
+			}
+			edgeT = timeAt(before, v.right(len(before)), a.intervalMs())
+		} else {
+			pinRenko = false
+		}
+	}
 	a.bars = append(got, a.bars...)
+	if pinRenko {
+		if after, _ := a.displayBars(); len(after) > 0 {
+			a.view.offset = indexAt(after, edgeT, a.intervalMs()) - float32(len(after)-1)
+			if a.plotW > 0 {
+				a.view.clamp(a.plotW, len(after))
+			}
+		}
+	}
 }
 
 // watchQuotes follows the watchlist's prices and those alerts watch,

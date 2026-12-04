@@ -459,9 +459,9 @@ func (a *application) replayTradeControls(c *ui.Context, t *ui.Theme, k palette,
 // replayBarIndex locates the display bar matching ts, using fallback in O(1)
 // when displayBars aligns 1:1 with raw bars. Returns false if ts lies ahead of
 // the currently visible replay history (e.g. after stepping backward).
-func replayBarIndex(bars []market.Bar, ts int64, fallback int) (int, bool) {
+func replayBarIndex(bars []market.Bar, ts int64, fallback int, maxT int64) (int, bool) {
 	n := len(bars)
-	if n == 0 || ts > bars[n-1].T {
+	if n == 0 || ts > max(bars[n-1].T, maxT) {
 		return -1, false
 	}
 	if fallback >= 0 && fallback < n && bars[fallback].T == ts {
@@ -504,11 +504,15 @@ func (a *application) drawReplayTrades(p *ui.Painter, plot ui.Rect, bars []marke
 	}
 	bg := a.set.Chart.Background.or(k.bg)
 	xAt := func(i int) float32 { return mid(plot.X + v.x(i, plot.W, n)) }
+	maxT := bars[n-1].T
+	if len(a.bars) > 0 {
+		maxT = max(maxT, a.bars[len(a.bars)-1].T)
+	}
 
 	// 1. Closed trades: dotted connector and entry/exit execution triangles.
 	for _, tr := range sim.Trades {
-		ei, eOk := replayBarIndex(bars, tr.EntryTime, tr.EntryIdx)
-		xi, xOk := replayBarIndex(bars, tr.ExitTime, tr.ExitIdx)
+		ei, eOk := replayBarIndex(bars, tr.EntryTime, tr.EntryIdx, maxT)
+		xi, xOk := replayBarIndex(bars, tr.ExitTime, tr.ExitIdx, maxT)
 		if eOk && xOk && ei <= to && xi >= from {
 			ex, ey := xAt(ei), mid(y(tr.Entry))
 			xx, xy := xAt(xi), mid(y(tr.Exit))
@@ -553,7 +557,7 @@ func (a *application) drawReplayTrades(p *ui.Painter, plot ui.Rect, bars []marke
 		posCol = k.down
 		sideLabel = lang.T("空")
 	}
-	if ei, ok := replayBarIndex(bars, pos.EntryTime, pos.EntryIdx); ok && ei >= from && ei <= to {
+	if ei, ok := replayBarIndex(bars, pos.EntryTime, pos.EntryIdx, maxT); ok && ei >= from && ei <= to {
 		ex := xAt(ei)
 		if pos.Side > 0 {
 			tip := min(y(bars[ei].L)+4, plot.Y+plot.H-11)

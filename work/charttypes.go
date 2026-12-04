@@ -77,8 +77,10 @@ func renkoATR(bars []market.Bar, period int) float64 {
 }
 
 // renkoBars converts price bars into Renko bricks using a fixed boxSize or
-// adaptive Wilder ATR(14) when boxSize <= 0. Returns at least 1 brick when
-// len(bars) > 0, and caps total bricks at maxRenkoBricks.
+// adaptive Wilder ATR(14) when boxSize <= 0. It conserves total volume across
+// bricks, assigns strictly increasing timestamps to same-bar multi-bricks,
+// returns at least 1 brick when len(bars) > 0, and caps total bricks at
+// maxRenkoBricks.
 func renkoBars(bars []market.Bar, boxSize float64) (bricks []market.Bar, brickSize float64) {
 	if len(bars) == 0 {
 		return nil, 0
@@ -89,33 +91,44 @@ func renkoBars(bars []market.Bar, boxSize float64) (bricks []market.Bar, brickSi
 	}
 	eps := brickSize * 1e-9
 	top, bot := bars[0].C, bars[0].C
+	accVol := bars[0].V
 	for _, b := range bars[1:] {
-		for b.C >= top+brickSize-eps && len(bricks) < maxRenkoBricks {
-			next := top + brickSize
-			bricks = append(bricks, market.Bar{
-				T: b.T,
-				O: top,
-				H: next,
-				L: top,
-				C: next,
-				V: b.V,
-			})
-			bot, top = top, next
+		accVol += b.V
+		start := len(bricks)
+		if len(bricks) < maxRenkoBricks {
+			for b.C >= top+brickSize-eps && len(bricks) < maxRenkoBricks {
+				next := top + brickSize
+				bricks = append(bricks, market.Bar{
+					O: top,
+					H: next,
+					L: top,
+					C: next,
+				})
+				bot, top = top, next
+			}
+			for b.C <= bot-brickSize+eps && len(bricks) < maxRenkoBricks {
+				next := bot - brickSize
+				bricks = append(bricks, market.Bar{
+					O: bot,
+					H: bot,
+					L: next,
+					C: next,
+				})
+				top, bot = bot, next
+			}
 		}
-		for b.C <= bot-brickSize+eps && len(bricks) < maxRenkoBricks {
-			next := bot - brickSize
-			bricks = append(bricks, market.Bar{
-				T: b.T,
-				O: bot,
-				H: bot,
-				L: next,
-				C: next,
-				V: b.V,
-			})
-			top, bot = bot, next
-		}
-		if len(bricks) >= maxRenkoBricks {
-			break
+		if k := len(bricks) - start; k > 0 {
+			vol := accVol / float64(k)
+			for j := range k {
+				idx := start + j
+				ts := b.T + int64(j)
+				if idx > 0 && ts <= bricks[idx-1].T {
+					ts = bricks[idx-1].T + 1
+				}
+				bricks[idx].T = ts
+				bricks[idx].V = vol
+			}
+			accVol = 0
 		}
 	}
 	if len(bricks) == 0 {
@@ -126,8 +139,10 @@ func renkoBars(bars []market.Bar, boxSize float64) (bricks []market.Bar, brickSi
 			H: max(o, c),
 			L: min(o, c),
 			C: c,
-			V: bars[len(bars)-1].V,
+			V: accVol,
 		}}
+	} else if accVol > 0 {
+		bricks[len(bricks)-1].V += accVol
 	}
 	return bricks, brickSize
 }
