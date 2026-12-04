@@ -170,7 +170,7 @@ go test ./...
 go build -trimpath -ldflags="-H windowsgui -s -w" -o ../outputs/OpenBar.exe .
 
 # macOS (Apple Silicon)
-go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg
+go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -skip-dmg
 ```
 
 macOS 去掉 `-skip-dmg` 会一并打包 DMG；未配 Apple 开发者证书时使用 ad-hoc 签名，本机可直接运行。
@@ -360,7 +360,7 @@ go run tools/macicon.go docs/icon-macos.svg work/assets/icon-macos.png
    cd work
    GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -H=windowsgui" -o resources/windows-amd64/Candle.exe ./cmd/candleshim
    MYGO_UPDATER_PRIVATE_KEY="$(cat "$HOME/Library/Application Support/mygo/update-keys/Candle/mygo-update.key")" \
-     go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -platform darwin/arm64,windows/amd64
+     go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -platform darwin/arm64,windows/amd64
    ```
 
    第一行编译的 `Candle.exe` 用于帮助 0.6.1 及以前的 Windows 旧版用户平滑转接到 `OpenBar.exe`。

@@ -169,7 +169,7 @@ go test ./...
 go build -trimpath -ldflags="-H windowsgui -s -w" -o ../outputs/OpenBar.exe .
 
 # macOS (Apple Silicon)
-go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg
+go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -skip-dmg
 ```
 
 ---
