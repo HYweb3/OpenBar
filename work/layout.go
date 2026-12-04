@@ -175,7 +175,15 @@ func (a *application) findCross(area ui.Element, n int) {
 			}
 			price := math.NaN()
 			if hy < a.plotH {
-				price = a.shown.at(hy, a.axis)
+				// At the middle of the pixel the chart draws its crosshair's
+				// line at: the price it reads there, not the one under the
+				// pointer a half pixel either way, is what the other charts
+				// draw and read out.
+				py := hy
+				if a.dpi > 0 {
+					py = midPixel(r.Y+hy, a.dpi) - r.Y
+				}
+				price = a.shown.at(py, a.axis)
 			}
 			a.cross = crossPoint{from: c, t: bars[a.hoverBar(hx, hy, true)].T, price: price}
 		})

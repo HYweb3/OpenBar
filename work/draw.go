@@ -341,6 +341,10 @@ func (a *application) barColor(i int, k palette) ui.Color {
 	return k.down
 }
 
+// midPixel is where the middle of the device pixel holding v is, at s device
+// pixels a DIP: where a one-pixel line at v comes out sharp.
+func midPixel(v, s float32) float32 { return (float32(math.Floor(float64(v*s))) + 0.5) / s }
+
 // drawChart paints the bars in r: the candles' pane, the indicators' panes
 // below it, the price axis on the right of each and the time axis under
 // them all, as the settings have them. hx, hy is the pointer, relative to r,
@@ -352,9 +356,10 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	plot := ui.Rect{X: r.X, Y: r.Y, W: r.W - axisW, H: mainH}
 	a.plotW, a.plotH, a.boxH = plot.W, plot.H, r.H
 	s := p.Scale()
+	a.dpi = s
 	px := 1 / s
 	// mid is the middle of the device pixel at v, where a one-pixel line is sharp.
-	mid := func(v float32) float32 { return (float32(math.Floor(float64(v*s))) + 0.5) / s }
+	mid := func(v float32) float32 { return midPixel(v, s) }
 	snap := func(v float32) float32 { return float32(math.Round(float64(v*s))) / s }
 	p.Fill(r, st.Background.or(k.bg), 0)
 	p.Line(mid(plot.X+plot.W), r.Y, mid(plot.X+plot.W), r.Y+r.H, px, k.line)
