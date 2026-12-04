@@ -2,6 +2,7 @@ package pine
 
 import (
 	"math"
+	"slices"
 
 	"candle/market"
 )
@@ -111,6 +112,15 @@ type exitOrder struct {
 	placedBar     int
 }
 
+type strategyLot struct {
+	entryID    string
+	qty        float64
+	entryPrice float64
+	entryFee   float64
+	entryBar   int
+	entryTime  int64
+}
+
 type strategyState struct {
 	cfg StrategyConfig
 
@@ -129,6 +139,7 @@ type strategyState struct {
 	posEntryID   string
 	entries      int
 
+	lots    []strategyLot
 	pending []pendingOrder
 	exits   []exitOrder
 	trades  []StrategyTrade
@@ -151,6 +162,38 @@ func newStrategyState(cfg StrategyConfig, bars int) *strategyState {
 		posSizeHist: make([]float64, bars),
 		peakEquity:  cfg.InitialCapital,
 	}
+}
+
+func (st *strategyState) clone() *strategyState {
+	if st == nil {
+		return nil
+	}
+	cp := *st
+	cp.lots = slices.Clone(st.lots)
+	cp.pending = slices.Clone(st.pending)
+	cp.exits = slices.Clone(st.exits)
+	cp.trades = slices.Clone(st.trades)
+	cp.equityCurve = slices.Clone(st.equityCurve)
+	cp.posSizeHist = slices.Clone(st.posSizeHist)
+	return &cp
+}
+
+func (st *strategyState) ensureLen(n, keep int) {
+	st.equityCurve = resizeFloatSlice(st.equityCurve, n, keep)
+	st.posSizeHist = resizeFloatSlice(st.posSizeHist, n, keep)
+}
+
+func resizeFloatSlice(b []float64, n, keep int) []float64 {
+	if cap(b) < n {
+		g := make([]float64, n, n+n/4+64)
+		copy(g, b[:min(keep, len(b))])
+		return g
+	}
+	b = b[:n]
+	if keep < n {
+		clear(b[keep:n])
+	}
+	return b
 }
 
 func validPrice(p float64) bool {
@@ -208,80 +251,8 @@ func (st *strategyState) defaultQty(price float64) float64 {
 	}
 }
 
-func (st *strategyState) openPosition(side int, qty, price float64, barIdx int, barTime int64, id string) {
-	if (side != 1 && side != -1) || !validPrice(price) || qty <= 0 || math.IsNaN(qty) || math.IsInf(qty, 0) {
-		return
-	}
-	entryFee := st.fee(price, qty)
-	if st.posSide == 0 {
-		st.posSide = side
-		st.posQty = qty
-		st.posAvgPrice = price
-		st.posEntryFee = entryFee
-		st.posEntryBar = barIdx
-		st.posEntryTime = barTime
-		st.posEntryID = id
-		st.entries = 1
-		return
-	}
-	if st.posSide == side {
-		maxEntries := max(st.cfg.Pyramiding, 1)
-		if st.entries >= maxEntries {
-			return
-		}
-		totalQty := st.posQty + qty
-		st.posAvgPrice = (st.posAvgPrice*st.posQty + price*qty) / totalQty
-		st.posQty = totalQty
-		st.posEntryFee += entryFee
-		st.entries++
-	}
-}
-
-func (st *strategyState) closePosition(closeQty, exitPrice float64, barIdx int, barTime int64, exitID string) bool {
-	if st.posSide == 0 || st.posQty <= 0 || !validPrice(exitPrice) {
-		return false
-	}
-	if closeQty <= 0 || math.IsNaN(closeQty) || closeQty > st.posQty {
-		closeQty = st.posQty
-	}
-	frac := closeQty / st.posQty
-	entryFeePart := st.posEntryFee * frac
-	exitFee := st.fee(exitPrice, closeQty)
-	totalFee := entryFeePart + exitFee
-	gross := (exitPrice - st.posAvgPrice) * float64(st.posSide) * closeQty
-	pnl := gross - totalFee
-	retPct := 0.0
-	if notional := st.posAvgPrice * closeQty; notional > 0 {
-		retPct = pnl / notional * 100.0
-	}
-	st.cash += pnl
-	if pnl > 0 {
-		st.winningTrades++
-		st.grossProfit += pnl
-	} else if pnl < 0 {
-		st.losingTrades++
-		st.grossLoss += -pnl
-	}
-	st.trades = append(st.trades, StrategyTrade{
-		ID:        len(st.trades) + 1,
-		EntryID:   st.posEntryID,
-		ExitID:    exitID,
-		Side:      st.posSide,
-		Qty:       closeQty,
-		EntryBar:  st.posEntryBar,
-		ExitBar:   barIdx,
-		EntryTime: st.posEntryTime,
-		ExitTime:  barTime,
-		Entry:     st.posAvgPrice,
-		Exit:      exitPrice,
-		Fee:       totalFee,
-		PnL:       pnl,
-		ReturnPct: retPct,
-		CumEquity: st.cash,
-	})
-	st.posQty -= closeQty
-	st.posEntryFee -= entryFeePart
-	if st.posQty <= 1e-12 {
+func (st *strategyState) syncPos() {
+	if len(st.lots) == 0 {
 		st.posSide = 0
 		st.posQty = 0
 		st.posAvgPrice = 0
@@ -290,8 +261,190 @@ func (st *strategyState) closePosition(closeQty, exitPrice float64, barIdx int, 
 		st.posEntryTime = 0
 		st.posEntryID = ""
 		st.entries = 0
+		return
 	}
-	return true
+	var qty, cost, fee float64
+	for _, lot := range st.lots {
+		qty += lot.qty
+		cost += lot.entryPrice * lot.qty
+		fee += lot.entryFee
+	}
+	st.posQty = qty
+	if len(st.lots) == 1 {
+		st.posAvgPrice = st.lots[0].entryPrice
+	} else if qty > 0 {
+		st.posAvgPrice = cost / qty
+	} else {
+		st.posAvgPrice = 0
+	}
+	st.posEntryFee = fee
+	st.posEntryBar = st.lots[0].entryBar
+	st.posEntryTime = st.lots[0].entryTime
+	st.posEntryID = st.lots[0].entryID
+	st.entries = len(st.lots)
+}
+
+func (st *strategyState) matchedLotsInfo(entryID string) (qty, avgPrice float64, ok bool) {
+	if st.posSide == 0 || len(st.lots) == 0 {
+		return 0, 0, false
+	}
+	var cost, firstPrice float64
+	var count int
+	for _, lot := range st.lots {
+		if entryID != "" && lot.entryID != entryID {
+			continue
+		}
+		if count == 0 {
+			firstPrice = lot.entryPrice
+		}
+		qty += lot.qty
+		cost += lot.entryPrice * lot.qty
+		count++
+	}
+	if count == 0 || qty <= 0 {
+		return 0, 0, false
+	}
+	if count == 1 {
+		return qty, firstPrice, true
+	}
+	return qty, cost / qty, true
+}
+
+func (st *strategyState) hasEntry(entryID string) bool {
+	for _, lot := range st.lots {
+		if lot.entryID == entryID {
+			return true
+		}
+	}
+	for _, ord := range st.pending {
+		if ord.kind == ordEntry && ord.id == entryID {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *strategyState) pruneExitsForEntry(entryID string) {
+	if entryID == "" || st.hasEntry(entryID) {
+		return
+	}
+	kept := st.exits[:0]
+	for _, ex := range st.exits {
+		if ex.fromEntry != entryID {
+			kept = append(kept, ex)
+		}
+	}
+	st.exits = kept
+}
+
+func (st *strategyState) openPosition(side int, qty, price float64, barIdx int, barTime int64, id string) {
+	if (side != 1 && side != -1) || !validPrice(price) || qty <= 0 || math.IsNaN(qty) || math.IsInf(qty, 0) {
+		return
+	}
+	if st.posSide != 0 && st.posSide != side {
+		return
+	}
+	if st.posSide == side {
+		maxEntries := max(st.cfg.Pyramiding, 1)
+		if len(st.lots) >= maxEntries {
+			return
+		}
+	}
+	st.posSide = side
+	st.lots = append(st.lots, strategyLot{
+		entryID:    id,
+		qty:        qty,
+		entryPrice: price,
+		entryFee:   st.fee(price, qty),
+		entryBar:   barIdx,
+		entryTime:  barTime,
+	})
+	st.syncPos()
+}
+
+func (st *strategyState) closeLots(entryID string, closeQty, exitPrice float64, barIdx int, barTime int64, exitID string) bool {
+	if st.posSide == 0 || len(st.lots) == 0 || !validPrice(exitPrice) {
+		return false
+	}
+	matchedQty, _, ok := st.matchedLotsInfo(entryID)
+	if !ok {
+		return false
+	}
+	targetQty := closeQty
+	if targetQty <= 0 || math.IsNaN(targetQty) || targetQty > matchedQty {
+		targetQty = matchedQty
+	}
+	orderExitFee := st.fee(exitPrice, targetQty)
+	rem := targetQty
+	kept := st.lots[:0]
+	closed := false
+	for _, lot := range st.lots {
+		if (entryID != "" && lot.entryID != entryID) || rem <= 1e-12 {
+			kept = append(kept, lot)
+			continue
+		}
+		take := lot.qty
+		if take > rem {
+			take = rem
+		}
+		fullLot := lot.qty-take <= 1e-12
+		if fullLot {
+			take = lot.qty
+		}
+		frac := 1.0
+		if !fullLot {
+			frac = take / lot.qty
+		}
+		entryFeePart := lot.entryFee * frac
+		var exitFee float64
+		if st.cfg.CommissionType == "cash_per_order" && take < targetQty {
+			exitFee = orderExitFee * (take / targetQty)
+		} else {
+			exitFee = st.fee(exitPrice, take)
+		}
+		totalFee := entryFeePart + exitFee
+		gross := (exitPrice - lot.entryPrice) * float64(st.posSide) * take
+		pnl := gross - totalFee
+		retPct := 0.0
+		if notional := lot.entryPrice * take; notional > 0 {
+			retPct = pnl / notional * 100.0
+		}
+		st.cash += pnl
+		if pnl > 0 {
+			st.winningTrades++
+			st.grossProfit += pnl
+		} else if pnl < 0 {
+			st.losingTrades++
+			st.grossLoss += -pnl
+		}
+		st.trades = append(st.trades, StrategyTrade{
+			ID:        len(st.trades) + 1,
+			EntryID:   lot.entryID,
+			ExitID:    exitID,
+			Side:      st.posSide,
+			Qty:       take,
+			EntryBar:  lot.entryBar,
+			ExitBar:   barIdx,
+			EntryTime: lot.entryTime,
+			ExitTime:  barTime,
+			Entry:     lot.entryPrice,
+			Exit:      exitPrice,
+			Fee:       totalFee,
+			PnL:       pnl,
+			ReturnPct: retPct,
+			CumEquity: st.cash,
+		})
+		rem -= take
+		closed = true
+		if !fullLot {
+			lot.qty -= take
+			lot.entryFee -= entryFeePart
+			kept = append(kept, lot)
+		}
+	}
+	st.lots = kept
+	st.syncPos()
+	return closed
 }
 
 func (st *strategyState) pruneExitsForFlat(keepEntryID string, placedBar int) {
@@ -359,17 +512,15 @@ func (st *strategyState) queueCloseAll(comment string, immediate bool, barIdx in
 }
 
 func (st *strategyState) execClose(id, comment string, qty, qtyPct float64, barIdx int, barTime int64, price, tick float64) {
-	if st.posSide == 0 {
+	matchedQty, _, ok := st.matchedLotsInfo(id)
+	if !ok {
 		return
 	}
-	if id != "" && st.posEntryID != id {
-		return
-	}
-	closeQty := st.posQty
+	closeQty := matchedQty
 	if !math.IsNaN(qty) && qty > 0 {
-		closeQty = math.Min(qty, st.posQty)
+		closeQty = math.Min(qty, matchedQty)
 	} else if !math.IsNaN(qtyPct) && qtyPct > 0 {
-		closeQty = st.posQty * math.Min(qtyPct, 100.0) / 100.0
+		closeQty = matchedQty * math.Min(qtyPct, 100.0) / 100.0
 	}
 	exitID := comment
 	if exitID == "" {
@@ -379,9 +530,11 @@ func (st *strategyState) execClose(id, comment string, qty, qtyPct float64, barI
 		exitID = "Close"
 	}
 	fill := st.slipPrice(price, st.posSide < 0, tick)
-	st.closePosition(closeQty, fill, barIdx, barTime, exitID)
+	st.closeLots(id, closeQty, fill, barIdx, barTime, exitID)
 	if st.posSide == 0 {
 		st.pruneExitsForFlat("", -1)
+	} else if id != "" {
+		st.pruneExitsForEntry(id)
 	}
 }
 
@@ -432,7 +585,7 @@ func (st *strategyState) fillEntryOrder(ord pendingOrder, fillPrice float64, bar
 		if exitLabel == "" {
 			exitLabel = ord.id
 		}
-		st.closePosition(st.posQty, price, barIdx, barTime, exitLabel)
+		st.closeLots("", st.posQty, price, barIdx, barTime, exitLabel)
 		st.pruneExitsForFlat(ord.id, ord.placedBar)
 	}
 	qty := ord.qty
@@ -457,8 +610,8 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 			case ordCloseAll:
 				st.execClose("", ord.comment, nan, nan, i, bar.T, bar.O, tick)
 			case ordEntry:
-				hasLimit := !math.IsNaN(ord.limit) && ord.limit > 0
-				hasStop := !math.IsNaN(ord.stop) && ord.stop > 0
+				hasLimit := validPrice(ord.limit)
+				hasStop := validPrice(ord.stop)
 				switch {
 				case !hasLimit && !hasStop:
 					st.fillEntryOrder(ord, bar.O, i, bar.T, tick)
@@ -498,22 +651,24 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 		return
 	}
 	kept := st.exits[:0]
+	var closedEntryIDs []string
 	for idx := range st.exits {
 		ex := st.exits[idx]
 		if st.posSide == 0 {
 			continue
 		}
-		if ex.fromEntry != "" && ex.fromEntry != st.posEntryID {
+		matchedQty, refPrice, ok := st.matchedLotsInfo(ex.fromEntry)
+		if !ok {
 			kept = append(kept, ex)
 			continue
 		}
 		stopPrice := ex.stop
-		if math.IsNaN(stopPrice) && !math.IsNaN(ex.loss) && ex.loss > 0 {
-			stopPrice = st.posAvgPrice - float64(st.posSide)*ex.loss*tick
+		if !validPrice(stopPrice) && !math.IsNaN(ex.loss) && ex.loss > 0 {
+			stopPrice = refPrice - float64(st.posSide)*ex.loss*tick
 		}
 		limitPrice := ex.limit
-		if math.IsNaN(limitPrice) && !math.IsNaN(ex.profit) && ex.profit > 0 {
-			limitPrice = st.posAvgPrice + float64(st.posSide)*ex.profit*tick
+		if !validPrice(limitPrice) && !math.IsNaN(ex.profit) && ex.profit > 0 {
+			limitPrice = refPrice + float64(st.posSide)*ex.profit*tick
 		}
 		// Trailing stop resolution.
 		trailHit := false
@@ -522,11 +677,11 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 		if hasTrail {
 			off := ex.trailOffset * tick
 			if !ex.trailActive {
-				act := st.posAvgPrice
-				if !math.IsNaN(ex.trailPrice) && ex.trailPrice > 0 {
+				act := refPrice
+				if validPrice(ex.trailPrice) {
 					act = ex.trailPrice
 				} else if !math.IsNaN(ex.trailPoints) && ex.trailPoints >= 0 {
-					act = st.posAvgPrice + float64(st.posSide)*ex.trailPoints*tick
+					act = refPrice + float64(st.posSide)*ex.trailPoints*tick
 				}
 				if st.posSide > 0 && bar.H >= act {
 					ex.trailActive = true
@@ -566,7 +721,7 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 			reason = ex.comment
 		}
 		if st.posSide > 0 {
-			if !math.IsNaN(stopPrice) && bar.L <= stopPrice {
+			if validPrice(stopPrice) && bar.L <= stopPrice {
 				filled = true
 				fillPrice = st.slipPrice(math.Min(bar.O, stopPrice), false, tick)
 				if ex.commentLoss != "" {
@@ -578,7 +733,7 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 				if ex.commentTrail != "" {
 					reason = ex.commentTrail
 				}
-			} else if !math.IsNaN(limitPrice) && bar.H >= limitPrice {
+			} else if validPrice(limitPrice) && bar.H >= limitPrice {
 				filled = true
 				fillPrice = math.Max(bar.O, limitPrice)
 				if ex.commentProfit != "" {
@@ -586,7 +741,7 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 				}
 			}
 		} else {
-			if !math.IsNaN(stopPrice) && bar.H >= stopPrice {
+			if validPrice(stopPrice) && bar.H >= stopPrice {
 				filled = true
 				fillPrice = st.slipPrice(math.Max(bar.O, stopPrice), true, tick)
 				if ex.commentLoss != "" {
@@ -598,7 +753,7 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 				if ex.commentTrail != "" {
 					reason = ex.commentTrail
 				}
-			} else if !math.IsNaN(limitPrice) && bar.L <= limitPrice {
+			} else if validPrice(limitPrice) && bar.L <= limitPrice {
 				filled = true
 				fillPrice = math.Min(bar.O, limitPrice)
 				if ex.commentProfit != "" {
@@ -607,13 +762,15 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 			}
 		}
 		if filled {
-			closeQty := st.posQty
+			closeQty := matchedQty
 			if !math.IsNaN(ex.qty) && ex.qty > 0 {
-				closeQty = math.Min(ex.qty, st.posQty)
+				closeQty = math.Min(ex.qty, matchedQty)
 			} else if !math.IsNaN(ex.qtyPct) && ex.qtyPct > 0 {
-				closeQty = st.posQty * math.Min(ex.qtyPct, 100.0) / 100.0
+				closeQty = matchedQty * math.Min(ex.qtyPct, 100.0) / 100.0
 			}
-			st.closePosition(closeQty, fillPrice, i, bar.T, reason)
+			if st.closeLots(ex.fromEntry, closeQty, fillPrice, i, bar.T, reason) && ex.fromEntry != "" {
+				closedEntryIDs = append(closedEntryIDs, ex.fromEntry)
+			}
 			continue
 		}
 		kept = append(kept, ex)
@@ -622,6 +779,9 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 		st.exits = nil
 	} else {
 		st.exits = kept
+		for _, id := range closedEntryIDs {
+			st.pruneExitsForEntry(id)
+		}
 	}
 }
 
@@ -635,7 +795,7 @@ func (st *strategyState) afterBar(i int, bar market.Bar, tick float64) {
 			case ordCloseAll:
 				st.execClose("", ord.comment, nan, nan, i, bar.T, bar.C, tick)
 			case ordEntry:
-				if math.IsNaN(ord.limit) && math.IsNaN(ord.stop) {
+				if !validPrice(ord.limit) && !validPrice(ord.stop) {
 					st.fillEntryOrder(ord, bar.C, i, bar.T, tick)
 				} else {
 					remaining = append(remaining, ord)

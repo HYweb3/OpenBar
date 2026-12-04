@@ -85,7 +85,13 @@ func checkIncremental(t *testing.T, name, src string) {
 			from = n - 2 // the bar before was half formed: it is run again
 		}
 		m = s.Run(m, partial, nil, from, env)
+		if from > 0 && m.lastFrom != from {
+			t.Fatalf("%s: n=%d partial fell back to lastFrom=%d, want %d", name, n, m.lastFrom, from)
+		}
 		m = s.Run(m, all[:n], nil, n-1, env)
+		if m.lastFrom != n-1 {
+			t.Fatalf("%s: n=%d close fell back to lastFrom=%d, want %d", name, n, m.lastFrom, n-1)
+		}
 	}
 	full := s.Run(nil, all, nil, 0, env)
 	if m.Err != nil || full.Err != nil {
@@ -98,6 +104,9 @@ func checkIncremental(t *testing.T, name, src string) {
 				t.Fatalf("%s: %s bar %d: %v run bar by bar, %v at once", name, s.Plots[j].Title, i, a, b)
 			}
 		}
+	}
+	if s.IsStrategy {
+		assertStrategyBitIdentical(t, name, m.Strategy, full.Strategy)
 	}
 }
 

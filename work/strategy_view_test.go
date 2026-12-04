@@ -198,3 +198,72 @@ func TestStrategyTesterUI(t *testing.T) {
 	ttEn.Frame()
 	shot(t, ttEn, "strategy-chart-light-en")
 }
+
+func TestStrategySuperTrendEndToEnd(t *testing.T) {
+	a := testApp()
+	a.bars = readmeBars(400, 3_600_000)
+	a.set.DrawTools = false
+	tt := newTester(a, true)
+	k := paletteFor(true)
+
+	// 1. Add "超级趋势策略" from the empty Strategy Tester modal.
+	press(tt, ui.Alt, ui.KeyB)
+	if !a.stratOpen {
+		t.Fatal("Alt+B did not open Strategy Tester")
+	}
+	click(t, tt, "添加超级趋势策略")
+	if len(a.indicators) != 1 || a.indicators[0].Kind != "strat_supertrend" {
+		t.Fatalf("expected strat_supertrend on chart, got %+v", a.indicators)
+	}
+	ind := &a.indicators[0]
+	s := a.seriesFor(ind)
+	if s == nil || s.vm == nil || s.vm.Err != nil || s.vm.Strategy == nil {
+		t.Fatalf("SuperTrend strategy did not execute cleanly: series=%+v", s)
+	}
+	res := s.vm.Strategy
+	if res.TotalTrades < 2 || len(res.EquityCurve) != len(a.bars) {
+		t.Fatalf("expected non-zero SuperTrend trades across reversals: trades=%d curve=%d bars=%d", res.TotalTrades, len(res.EquityCurve), len(a.bars))
+	}
+
+	// 2. Verify Strategy Tester modal renders KPI cards, equity curve pixels, and SuperTrend trade rows.
+	firstTrade := res.Trades[0]
+	for _, want := range []string{
+		"策略回测", "净利润", "胜率", "盈亏比", "最大回撤", "夏普比率", "总成交", "平均盈利", "平均亏损",
+		"资金曲线与回撤", "成交明细",
+		strategySignalText(firstTrade),
+		a.commaPrice(a.symbol, firstTrade.Entry),
+		a.commaPrice(a.symbol, firstTrade.Exit),
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("SuperTrend Strategy Tester missing %q in %v", want, tt.Texts())
+		}
+	}
+	panelR, ok := tt.Find("策略回测")
+	if !ok {
+		t.Fatal("could not find Strategy Tester panel")
+	}
+	curveCol := k.up
+	if res.NetProfit < 0 {
+		curveCol = k.down
+	}
+	curveArea := ui.Rect{X: panelR.X + 20, Y: panelR.Y + 230, W: panelR.W - 40, H: 185}
+	if px := countPixels(tt.Image(), curveArea, func(p color.RGBA) bool { return near8(p, curveCol, 70) }); px < 200 {
+		t.Fatalf("expected colored equity curve for SuperTrend, found only %d pixels", px)
+	}
+
+	// 3. Click first trade row to jump the chart to its EntryBar and close the modal.
+	click(t, tt, "跳转到第 1 笔交易")
+	if a.stratOpen {
+		t.Fatal("clicking SuperTrend trade row did not close Strategy Tester")
+	}
+	centerBar := a.view.index(a.plotW/2, a.plotW, len(a.bars))
+	if math.Abs(float64(centerBar)-float64(firstTrade.EntryBar)) > 2.5 {
+		t.Fatalf("chart did not jump to SuperTrend trade #1 entry bar %d: centerBar=%.1f", firstTrade.EntryBar, centerBar)
+	}
+
+	// 4. Verify chart legend displays the SuperTrend backtest return pill.
+	wantPill := lang.F("回测 %s (%d笔)", pctText(res.NetProfitPct, 1), res.TotalTrades)
+	if !tt.HasText(wantPill) {
+		t.Fatalf("legend missing SuperTrend backtest pill %q in %v", wantPill, tt.Texts())
+	}
+}

@@ -277,7 +277,313 @@ plot(strategy.position_size[1])
 	env := Env{IntervalMs: 3_600_000, Period: "60"}
 	inc := s.Run(nil, bars[:6], nil, 0, env)
 	inc = s.Run(inc, bars, nil, 5, env)
+	if inc.lastFrom != 5 {
+		t.Fatalf("expected incremental run from 5, got lastFrom=%d", inc.lastFrom)
+	}
 	if !near(inc.Strategy.NetProfit, res.NetProfit) || len(inc.Strategy.Trades) != len(res.Trades) || !near(inc.Strategy.MaxDrawdownPct, res.MaxDrawdownPct) {
 		t.Fatalf("incremental run diverged: %+v vs %+v", inc.Strategy, res)
 	}
+}
+
+func TestStrategyPyramidingByEntryID(t *testing.T) {
+	t.Run("close_specific_lot", func(t *testing.T) {
+		bars := []market.Bar{
+			bar(0, 100, 101, 99, 100),  // queue E1
+			bar(1, 100, 104, 99, 103),  // fills E1 @ 100 (qty 10)
+			bar(2, 104, 111, 103, 109), // queue E2
+			bar(3, 110, 115, 109, 114), // fills E2 @ 110 (qty 10); avg = 105, qty = 20
+			bar(4, 115, 121, 114, 119), // queue strategy.close("E2")
+			bar(5, 120, 123, 119, 121), // closes E2 @ 120 (+100); E1 stays open @ 100 (qty 10)
+			bar(6, 121, 126, 120, 125), // E1 still open @ 100
+		}
+		src := `//@version=6
+strategy("PyramidClose", pyramiding = 2, default_qty_type = strategy.fixed, default_qty_value = 10, commission_type = strategy.commission.percent, commission_value = 0.1)
+if bar_index == 0
+    strategy.entry("E1", strategy.long)
+if bar_index == 2
+    strategy.entry("E2", strategy.long)
+if bar_index == 4
+    strategy.close("E2", comment = "CloseE2")
+plot(strategy.position_size)
+plot(strategy.position_avg_price)
+`
+		_, m := run(t, src, bars)
+		res := m.Strategy
+		if len(res.Trades) != 1 {
+			t.Fatalf("trades = %d, want 1: %+v", len(res.Trades), res.Trades)
+		}
+		tr := res.Trades[0]
+		// E2: qty 10 @ 110 -> 120, entryFee = 1.1, exitFee = 1.2, fee = 2.3, PnL = 100 - 2.3 = 97.7.
+		if tr.EntryID != "E2" || tr.ExitID != "CloseE2" || tr.EntryBar != 3 || tr.ExitBar != 5 ||
+			!near(tr.Qty, 10) || !near(tr.Entry, 110) || !near(tr.Exit, 120) || !near(tr.Fee, 2.3) || !near(tr.PnL, 97.7) {
+			t.Fatalf("E2 closed trade mismatch: %+v", tr)
+		}
+		// E1 must remain open with its exact original entry price, qty, entry bar, and ID.
+		if res.PosSide != 1 || !near(res.PosSize, 10) || !near(res.PosAvgPrice, 100) || res.PosEntryID != "E1" || res.PosEntryBar != 1 {
+			t.Fatalf("remaining E1 position mismatch: side=%d size=%v avg=%v id=%q bar=%d",
+				res.PosSide, res.PosSize, res.PosAvgPrice, res.PosEntryID, res.PosEntryBar)
+		}
+		checkPlot(t, m, 0, 0, 10, 10, 20, 20, 10, 10)
+		checkPlot(t, m, 1, na, 100, 100, 105, 105, 100, 100)
+	})
+
+	t.Run("exit_from_entry_specific_lot", func(t *testing.T) {
+		bars := []market.Bar{
+			bar(0, 100, 101, 99, 100),  // queue E1
+			bar(1, 100, 104, 99, 103),  // fills E1 @ 100 (qty 10)
+			bar(2, 105, 110, 104, 109), // queue E2 + exit X2(from_entry="E2", limit=125)
+			bar(3, 110, 118, 109, 116), // fills E2 @ 110 (qty 10); avg = 105, qty = 20
+			bar(4, 116, 127, 115, 124), // high 127 hits X2 limit 125 -> closes E2 @ 125 (+150); E1 stays open @ 100
+			bar(5, 124, 126, 122, 125), // E1 still open @ 100
+		}
+		src := `//@version=6
+strategy("PyramidExit", pyramiding = 2, default_qty_type = strategy.fixed, default_qty_value = 10)
+if bar_index == 0
+    strategy.entry("E1", strategy.long)
+if bar_index == 2
+    strategy.entry("E2", strategy.long)
+    strategy.exit("X2", from_entry = "E2", limit = 125, comment_profit = "TP2")
+plot(strategy.position_size)
+plot(strategy.position_avg_price)
+`
+		_, m := run(t, src, bars)
+		res := m.Strategy
+		if len(res.Trades) != 1 {
+			t.Fatalf("trades = %d, want 1: %+v", len(res.Trades), res.Trades)
+		}
+		tr := res.Trades[0]
+		if tr.EntryID != "E2" || tr.ExitID != "TP2" || tr.EntryBar != 3 || tr.ExitBar != 4 ||
+			!near(tr.Qty, 10) || !near(tr.Entry, 110) || !near(tr.Exit, 125) || !near(tr.PnL, 150) {
+			t.Fatalf("E2 exit trade mismatch: %+v", tr)
+		}
+		if res.PosSide != 1 || !near(res.PosSize, 10) || !near(res.PosAvgPrice, 100) || res.PosEntryID != "E1" || res.PosEntryBar != 1 {
+			t.Fatalf("remaining E1 position mismatch: side=%d size=%v avg=%v id=%q bar=%d",
+				res.PosSide, res.PosSize, res.PosAvgPrice, res.PosEntryID, res.PosEntryBar)
+		}
+		checkPlot(t, m, 0, 0, 10, 10, 20, 10, 10)
+		checkPlot(t, m, 1, na, 100, 100, 105, 100, 100)
+	})
+
+	t.Run("partial_close_and_fifo_reversal", func(t *testing.T) {
+		bars := []market.Bar{
+			bar(0, 100, 101, 99, 100),  // queue E1
+			bar(1, 100, 104, 99, 103),  // fills E1 @ 100 (qty 10)
+			bar(2, 104, 111, 103, 109), // queue E2
+			bar(3, 110, 115, 109, 114), // fills E2 @ 110 (qty 10)
+			bar(4, 115, 121, 114, 119), // queue 50% close of E2
+			bar(5, 120, 123, 119, 121), // closes 5 of E2 @ 120 (+50); remaining: E1 10@100 + E2 5@110 => avg = 1550/15
+			bar(6, 121, 129, 120, 128), // queue reversal S1
+			bar(7, 130, 132, 129, 131), // FIFO closes E1 (10@100->130, +300), E2 (5@110->130, +100); opens S1 short @ 130
+		}
+		src := `//@version=6
+strategy("PyramidPartialRev", pyramiding = 2, default_qty_type = strategy.fixed, default_qty_value = 10)
+if bar_index == 0
+    strategy.entry("E1", strategy.long)
+if bar_index == 2
+    strategy.entry("E2", strategy.long)
+if bar_index == 4
+    strategy.close("E2", qty_percent = 50, comment = "HalfE2")
+if bar_index == 6
+    strategy.entry("S1", strategy.short)
+plot(strategy.position_size)
+plot(strategy.position_avg_price)
+`
+		_, m := run(t, src, bars)
+		res := m.Strategy
+		if len(res.Trades) != 3 {
+			t.Fatalf("trades = %d, want 3: %+v", len(res.Trades), res.Trades)
+		}
+		if res.Trades[0].EntryID != "E2" || res.Trades[0].ExitID != "HalfE2" || !near(res.Trades[0].Qty, 5) || !near(res.Trades[0].Entry, 110) || !near(res.Trades[0].PnL, 50) {
+			t.Fatalf("trade 0 mismatch: %+v", res.Trades[0])
+		}
+		if res.Trades[1].EntryID != "E1" || res.Trades[1].ExitID != "S1" || !near(res.Trades[1].Qty, 10) || !near(res.Trades[1].Entry, 100) || !near(res.Trades[1].PnL, 300) {
+			t.Fatalf("trade 1 mismatch: %+v", res.Trades[1])
+		}
+		if res.Trades[2].EntryID != "E2" || res.Trades[2].ExitID != "S1" || !near(res.Trades[2].Qty, 5) || !near(res.Trades[2].Entry, 110) || !near(res.Trades[2].PnL, 100) {
+			t.Fatalf("trade 2 mismatch: %+v", res.Trades[2])
+		}
+		if res.PosSide != -1 || !near(res.PosSize, -10) || !near(res.PosAvgPrice, 130) || res.PosEntryID != "S1" {
+			t.Fatalf("final short position mismatch: %+v", res)
+		}
+		checkPlot(t, m, 0, 0, 10, 10, 20, 20, 15, 15, -10)
+		checkPlot(t, m, 1, na, 100, 100, 105, 105, 1550.0/15.0, 1550.0/15.0, 130)
+	})
+
+	t.Run("process_on_close_zero_limit_stop_is_market", func(t *testing.T) {
+		bars := []market.Bar{
+			bar(0, 100, 102, 99, 101),  // entry with limit=0, stop=0 fills on bar 0 close (101)
+			bar(1, 102, 107, 101, 106), // close_all fills on bar 1 close (106)
+		}
+		src := `//@version=6
+strategy("OnCloseMarket", process_orders_on_close = true, default_qty_type = strategy.fixed, default_qty_value = 10)
+if bar_index == 0
+    strategy.entry("L1", strategy.long, limit = 0, stop = 0)
+if bar_index == 1
+    strategy.close_all("Exit")
+plot(strategy.position_size)
+`
+		_, m := run(t, src, bars)
+		res := m.Strategy
+		if len(res.Trades) != 1 {
+			t.Fatalf("trades = %d, want 1: %+v", len(res.Trades), res.Trades)
+		}
+		tr := res.Trades[0]
+		if tr.EntryBar != 0 || tr.ExitBar != 1 || !near(tr.Entry, 101) || !near(tr.Exit, 106) || !near(tr.PnL, 50) {
+			t.Fatalf("process_orders_on_close trade mismatch: %+v", tr)
+		}
+	})
+}
+
+func assertStrategyBitIdentical(t *testing.T, label string, got, want *StrategyResult) {
+	t.Helper()
+	if got == nil || want == nil {
+		t.Fatalf("%s: nil StrategyResult: got=%v want=%v", label, got, want)
+	}
+	eqF := func(a, b float64) bool {
+		return math.Float64bits(a) == math.Float64bits(b) || (math.IsNaN(a) && math.IsNaN(b))
+	}
+	if len(got.Trades) != len(want.Trades) {
+		t.Fatalf("%s: trade count %d != %d", label, len(got.Trades), len(want.Trades))
+	}
+	for i := range want.Trades {
+		a, b := got.Trades[i], want.Trades[i]
+		if a.ID != b.ID || a.EntryID != b.EntryID || a.ExitID != b.ExitID || a.Side != b.Side ||
+			a.EntryBar != b.EntryBar || a.ExitBar != b.ExitBar || a.EntryTime != b.EntryTime || a.ExitTime != b.ExitTime ||
+			!eqF(a.Qty, b.Qty) || !eqF(a.Entry, b.Entry) || !eqF(a.Exit, b.Exit) ||
+			!eqF(a.Fee, b.Fee) || !eqF(a.PnL, b.PnL) || !eqF(a.ReturnPct, b.ReturnPct) || !eqF(a.CumEquity, b.CumEquity) {
+			t.Fatalf("%s: trade[%d] diverged:\n got=%+v\nwant=%+v", label, i, a, b)
+		}
+	}
+	if len(got.EquityCurve) != len(want.EquityCurve) {
+		t.Fatalf("%s: equity curve len %d != %d", label, len(got.EquityCurve), len(want.EquityCurve))
+	}
+	for i := range want.EquityCurve {
+		if !eqF(got.EquityCurve[i], want.EquityCurve[i]) {
+			t.Fatalf("%s: EquityCurve[%d] = %v, want %v", label, i, got.EquityCurve[i], want.EquityCurve[i])
+		}
+	}
+	if !eqF(got.Equity, want.Equity) || !eqF(got.Cash, want.Cash) ||
+		!eqF(got.NetProfit, want.NetProfit) || !eqF(got.NetProfitPct, want.NetProfitPct) ||
+		!eqF(got.GrossProfit, want.GrossProfit) || !eqF(got.GrossLoss, want.GrossLoss) ||
+		!eqF(got.MaxDrawdown, want.MaxDrawdown) || !eqF(got.MaxDrawdownPct, want.MaxDrawdownPct) ||
+		!eqF(got.SharpeRatio, want.SharpeRatio) || !eqF(got.WinRate, want.WinRate) ||
+		!eqF(got.ProfitFactor, want.ProfitFactor) ||
+		got.PosSide != want.PosSide || !eqF(got.PosSize, want.PosSize) || !eqF(got.PosAvgPrice, want.PosAvgPrice) ||
+		got.PosEntryBar != want.PosEntryBar || got.PosEntryTime != want.PosEntryTime || got.PosEntryID != want.PosEntryID {
+		t.Fatalf("%s: summary diverged:\n got=%+v\nwant=%+v", label, got, want)
+	}
+}
+
+func TestStrategyIncrementalLiveTicksPerformanceAndParity(t *testing.T) {
+	all := testBars(320)
+	env := Env{IntervalMs: 3_600_000, Period: "60", DayOf: func(t int64) int64 { return t / 86_400_000 }}
+	// Strategy combining pyramiding, per-entry exit brackets, reversals, commissions, and an array.
+	src := `//@version=6
+strategy("IncParity", overlay = true, pyramiding = 2, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 40, commission_type = strategy.commission.percent, commission_value = 0.05)
+var hist = array.new_float()
+fast = ta.ema(close, 8)
+slow = ta.ema(close, 21)
+if ta.crossover(fast, slow)
+    strategy.entry("L1", strategy.long)
+if strategy.position_size > 0 and close > strategy.position_avg_price * 1.008
+    strategy.entry("L2", strategy.long)
+    strategy.exit("X2", from_entry = "L2", limit = close * 1.015, stop = close * 0.99, comment_profit = "TP2", comment_loss = "SL2")
+if ta.crossunder(fast, slow)
+    strategy.entry("S1", strategy.short)
+array.push(hist, strategy.equity)
+if array.size(hist) > 10
+    array.shift(hist)
+plot(fast)
+plot(slow)
+plot(strategy.equity)
+plot(strategy.position_size)
+plot(array.avg(hist))
+`
+	s, err := Compile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := s.Run(nil, all[:200], nil, 0, env)
+	if m.Err != nil {
+		t.Fatal(m.Err)
+	}
+	if m.lastFrom != 0 || m.savedAt != 199 {
+		t.Fatalf("initial run state: lastFrom=%d savedAt=%d", m.lastFrom, m.savedAt)
+	}
+
+	// Simulate live ticks on bars 200..319: each bar arrives with two half-formed ticks before completing.
+	for n := 201; n <= len(all); n++ {
+		for tick := 0; tick < 2; tick++ {
+			partial := append([]market.Bar(nil), all[:n]...)
+			last := &partial[n-1]
+			frac := 0.35 + float64(tick)*0.3
+			last.C = last.O + (last.C-last.O)*frac
+			last.H = math.Max(last.O, last.C) * 1.002
+			last.L = math.Min(last.O, last.C) * 0.998
+
+			from := n - 1
+			if tick == 0 {
+				from = n - 2 // previous bar just finalized, new bar just opened (mirrors series.update)
+			}
+			m = s.Run(m, partial, nil, from, env)
+			if m.Err != nil {
+				t.Fatalf("n=%d tick=%d: %v", n, tick, m.Err)
+			}
+			if m.lastFrom != from {
+				t.Fatalf("n=%d tick=%d: fell back to lastFrom=%d, want %d (savedAt=%d)", n, tick, m.lastFrom, from, m.savedAt)
+			}
+			if m.savedAt != n-1 {
+				t.Fatalf("n=%d tick=%d: savedAt=%d, want %d", n, tick, m.savedAt, n-1)
+			}
+		}
+		// Final completed tick for bar n-1.
+		m = s.Run(m, all[:n], nil, n-1, env)
+		if m.Err != nil {
+			t.Fatalf("n=%d close: %v", n, m.Err)
+		}
+		if m.lastFrom != n-1 {
+			t.Fatalf("n=%d close: fell back to lastFrom=%d, want %d", n, m.lastFrom, n-1)
+		}
+	}
+
+	full := s.Run(nil, all, nil, 0, env)
+	if full.Err != nil {
+		t.Fatal(full.Err)
+	}
+	var incTrades int
+	var sawL1, sawL2, sawS1 bool
+	for _, tr := range full.Strategy.Trades {
+		if tr.ExitBar >= 200 {
+			incTrades++
+		}
+		switch tr.EntryID {
+		case "L1":
+			sawL1 = true
+		case "L2":
+			sawL2 = true
+		case "S1":
+			sawS1 = true
+		}
+	}
+	if full.Strategy.TotalTrades < 2 || incTrades == 0 || !sawL1 || !sawL2 || !sawS1 {
+		t.Fatalf("expected trades covering L1/L2/S1 during incremental window, got total=%d inc=%d L1=%v L2=%v S1=%v",
+			full.Strategy.TotalTrades, incTrades, sawL1, sawL2, sawS1)
+	}
+	assertStrategyBitIdentical(t, "incremental live ticks", m.Strategy, full.Strategy)
+	for j := range s.Plots {
+		for i := range all {
+			a, b := m.Plots[j][i], full.Plots[j][i]
+			if math.Float64bits(a) != math.Float64bits(b) && !(math.IsNaN(a) && math.IsNaN(b)) {
+				t.Fatalf("plot %d bar %d diverged: got=%v want=%v", j, i, a, b)
+			}
+		}
+	}
+
+	// Out-of-order from != savedAt falls back cleanly to bar 0 and still matches bit-for-bit.
+	m = s.Run(m, all, nil, 50, env)
+	if m.lastFrom != 0 {
+		t.Fatalf("out-of-order from=50 should fall back to 0, got lastFrom=%d", m.lastFrom)
+	}
+	assertStrategyBitIdentical(t, "fallback rerun", m.Strategy, full.Strategy)
 }
