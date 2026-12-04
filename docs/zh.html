@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>OpenBar — 替代 TradingView 最好的开源原生桌面看图软件 | Windows / macOS</title>
-  <meta name="description" content="OpenBar 是替代 TradingView 最好的免费开源原生桌面看图软件（Windows/macOS），Go + MyGo 编译，支持 8 大市场、Pine Script、41 种多图布局、价格警报与 K 线回放。">
+  <meta name="description" content="OpenBar 是面向 Windows/macOS 的免费开源原生桌面看图软件，Go + MyGo 编译，支持 10 大市场、8 种图表类型、VPVR、Pine Script v5/v6 与 strategy() 回测、扫描器、L2 盘口深度、41 种多图布局与 K 线回放。">
   <link rel="canonical" href="https://margbug01.github.io/OpenBar/zh.html">
   <link rel="alternate" hreflang="en" href="https://margbug01.github.io/OpenBar/">
   <link rel="alternate" hreflang="zh-CN" href="https://margbug01.github.io/OpenBar/zh.html">
@@ -16,14 +16,14 @@
   <meta property="og:site_name" content="OpenBar">
   <meta property="og:url" content="https://margbug01.github.io/OpenBar/zh.html">
   <meta property="og:title" content="OpenBar — 替代 TradingView 最好的开源原生桌面看图软件">
-  <meta property="og:description" content="免费原生 Go + MyGo 桌面看图软件，免登录免订阅替代 TradingView：支持多市场行情、Pine Script、41 种多图布局、桌面价格警报与 K 线回放。">
+  <meta property="og:description" content="免费原生 Go + MyGo 桌面看图软件，免登录免订阅替代 TradingView：支持 10 大市场、8 种图表类型、VPVR、Pine Script v5/v6 策略回测、技术扫描器、L2 盘口深度、41 种多图布局与 K 线回放模拟交易。">
   <meta property="og:image" content="https://margbug01.github.io/OpenBar/screenshots/hero.webp?v=0.10.0">
   <meta property="og:image:width" content="1800">
   <meta property="og:image:height" content="1119">
   <meta property="og:image:alt" content="OpenBar v0.10.0 浅色与深色主题界面对比，包含 BTC/USDT 主图、MACD 副图、价格警报、K 线回放与右侧自选栏">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="OpenBar — 替代 TradingView 最好的开源原生桌面看图软件">
-  <meta name="twitter:description" content="Go + MyGo 原生桌面看盘软件，支持加密货币、期货、外汇、美股、A 股与港股，内置 Pine Script、价格警报与 K 线回放。">
+  <meta name="twitter:description" content="Go + MyGo 原生桌面看盘软件，支持 10 大市场、8 种图表、VPVR、Pine Script v5/v6 策略回测、扫描器、实时 L2 盘口、价格警报与 K 线回放。">
   <meta name="twitter:image" content="https://margbug01.github.io/OpenBar/screenshots/hero.webp?v=0.10.0">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="site.css">
@@ -45,7 +45,7 @@
         "@id": "https://margbug01.github.io/OpenBar/#app",
         "name": "OpenBar",
         "alternateName": "Candle",
-        "softwareVersion": "0.10.0",
+        "softwareVersion": "0.12.11",
         "applicationCategory": "FinanceApplication",
         "operatingSystem": "Windows 10, Windows 11, macOS 12+ (Apple Silicon)",
         "isAccessibleForFree": true,
@@ -62,16 +62,17 @@
         "sameAs": [
           "https://github.com/margbug01/OpenBar"
         ],
-        "description": "OpenBar 是替代 TradingView 最好的免费开源原生桌面看图软件（Windows / macOS），采用 Go 与 MyGo 原生编译，无需登录、订阅与 API Key，覆盖加密货币现货与永续、CME 期货、外汇、美股、A 股与港股，提供 28 个内置指标、Pine Script v5/v6、画线与盈亏比、测量尺、对象树、41 种多图布局、桌面价格警报和全周期 K 线回放。",
+        "description": "OpenBar 是面向 Windows 与 macOS 的免费开源原生桌面看图软件，采用 Go 与 MyGo 直接编译，无需登录、订阅与交易所 API Key，覆盖 10 大类全球市场，提供 8 种图表类型（含平均 K 线、砖形图与基线）、36 个内置指标与策略（含 VPVR、SMC、K 线形态、RSI 背离与线性回归通道）、Pine Script v5/v6 指标与 strategy() 策略回测、17 种画线工具（含锚定 VWAP）、多品种对比叠加、41 种多图布局、桌面价格警报、带模拟下单的 K 线回放、自选技术扫描器、实时 L2 盘口深度、交易笔记、一键导出 CSV 与按需开启的 127.0.0.1 本机 HTTP JSON 接口。",
         "featureList": [
           "Go + MyGo 原生桌面渲染（无 Electron / WebView 壳，安装包约 5.5–7.2 MB）",
-          "替代 TradingView 桌面付费墙：41 种多图布局、多指标、全周期回放与桌面警报全部开源免费",
-          "多市场行情：Binance、Bybit、MEXC 现货与永续，CME 期货，国内期货（上期所、大商所、郑商所、中金所、上期能源、广期所），18 组外汇，美股/ETF，A 股/港股（东方财富与腾讯自动兜底），韩股与日股",
-          "12 个 K 线周期（1m 到 1M）外加任意自定义周期，数字键快切",
-          "28 个内置技术指标（3000 根 K 线全量约 9 ms）与 Pine Script v5/v6 自定义指标热重载",
-          "全套 TradingView 风格画线、多空盈亏比仓位计算、测量尺与对象树",
-          "五色彩旗、自定义自选清单、底部标的详情卡片与全局搜索",
-          "后台桌面价格警报与交互式 K 线历史回放（0.5x–10x 倍速，与实时行情及警报隔离）"
+          "替代 TradingView 桌面付费墙：41 种多图布局、多指标、策略回测、全周期回放与桌面警报全部开源免费",
+          "10 类全球市场行情：Binance、Bybit、MEXC 现货与永续，CME 期货，国内期货（上期所、大商所、郑商所、中金所、上期能源、广期所），18 组外汇，美股/ETF，A 股/港股（东方财富与腾讯自动兜底），韩股与日股",
+          "8 种图表类型（K 线、空心 K 线、平均 K 线、砖形图、美国线、折线、面积、基线）、12 个固定周期加任意自定义周期，以及多品种归一化百分比对比叠加",
+          "36 个内置指标与策略（8 个原生 Go 含 VPVR 成交量分布 POC/VAH/VAL，加 28 个内置 Pine 脚本含 SMC、K 线形态、RSI 背离、线性回归通道及 2 个内置策略）",
+          "Pine Script v5/v6 指标与 strategy() 回测引擎（Alt+B）：无未来函数成交、O(1) 增量实时 tick 快照、双区权益与回撤曲线，以及本机文件夹热重载",
+          "17 种画线工具含锚定 VWAP（AVWAP）及 ±Nσ 通道、多空盈亏比仓位计算、测量尺与对象树（Alt+O）",
+          "五色彩旗、自定义自选清单、自选并行技术扫描器（Alt+S）与 Binance/Bybit 实时 L2 盘口深度侧栏（Alt+D）",
+          "后台桌面价格警报、支持模拟下单的 K 线历史回放、按品种交易笔记（Alt+N）、一键导出 CSV 与按需开启的 127.0.0.1 本机 AI/Agent HTTP JSON 接口"
         ]
       },
       {
@@ -83,7 +84,7 @@
             "name": "为什么 OpenBar 是替代 TradingView 最好的开源桌面看图软件？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "OpenBar（0.6.1 及以前曾叫 Candle）把真正原生 Go + MyGo 的轻量性能（macOS DMG 5.5 MB、3000 根 K 线计算 28 个指标约 9 ms）与 TradingView 最核心的付费功能合二为一：41 种多图布局、无限同屏指标、Pine Script v5/v6、全周期 K 线回放与后台桌面价格警报全部 MIT 开源免费，免登录免 API Key。"
+              "text": "OpenBar（0.6.1 及以前曾叫 Candle）把原生 Go + MyGo 的轻量性能（macOS DMG 5.5 MB、3000 根 K 线计算 28 个指标约 9 ms）与看盘核心功能合二为一：41 种多图布局、8 种图表类型（含砖形图与平均 K 线）、VPVR、36 个内置指标与策略、Pine Script v5/v6 指标与 strategy() 回测、自选技术扫描器、Binance/Bybit 实时 L2 盘口、带模拟下单的 K 线回放与后台桌面价格警报全部按 MIT 开源免费，免登录免交易所 API Key。"
             }
           },
           {
@@ -91,7 +92,7 @@
             "name": "OpenBar 需要注册账号或填写交易所 API Key 吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "不需要。OpenBar 全部读取公开行情接口，不需要注册账号、不收订阅费、不收集个人隐私，也不接触交易所 API Key 或资金账户。所有自选、画线、警报与配置都保存在本机 settings.json 文件中。"
+              "text": "不需要。OpenBar 全部读取公开行情接口，不需要注册账号、不收订阅费、不收集个人隐私，也不接触交易所 API Key 或资金账户。所有自选、画线、警报、笔记与配置都保存在本机 settings.json 文件中。"
             }
           },
           {
@@ -104,10 +105,10 @@
           },
           {
             "@type": "Question",
-            "name": "OpenBar 兼容 TradingView 的 Pine Script 指标吗？",
+            "name": "OpenBar 兼容 TradingView 的 Pine Script 指标和策略吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "支持大部分 Pine Script v5 与 v6 指标脚本，包括 indicator/study、input.*、数组 array.*、plot/hline/fill/bgcolor、plotshape、label、line、box、linefill、chart.point 以及自定义类型与方法（type/method）。可直接从剪贴板导入或把 .pine 文件放进本机指标文件夹热加载；暂不支持 request.security 跨品种/跨周期调用、策略回测、map/matrix 以及 table/polyline。"
+              "text": "支持大部分 Pine Script v5 与 v6 指标与 strategy() 策略脚本，包括 indicator/study、strategy() 及 strategy.entry/close/exit/cancel 与 strategy.* 绩效变量、input.*、数组 array.*、plot/hline/fill/bgcolor、plotshape、label、line、box、linefill、chart.point 以及自定义类型与方法（type/method）。可直接从剪贴板导入或把 .pine 文件放进本机指标文件夹热加载，按 Alt+B 在策略回测器查看权益、回撤与成交明细；暂不支持 request.security 跨品种/跨周期调用、map/matrix、字符串数组以及 table/polyline。"
             }
           },
           {
@@ -115,15 +116,15 @@
             "name": "OpenBar 支持价格警报和 K 线回放吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "支持。在价格轴悬浮点 ⊕、右键图表价位或按 Alt+A 即可创建价格警报，软件在后台持续监控已设警报的品种并在触发时发送系统桌面通知。点击顶栏「回放」可在图上选点切入历史，支持步进（Shift+→）、回退和 0.5x–10x 自动播放，回放与实时行情和警报严格隔离。"
+              "text": "支持。在价格轴悬浮点 ⊕、右键图表价位、点击盘口深度挂单价或按 Alt+A 即可创建价格警报，软件在后台持续监控已设警报的品种并在触发时发送系统桌面通知。点击顶栏「回放」可在图上选点切入历史，支持步进（Shift+→）、回退、0.5x–10x 自动播放以及买入/卖出/平仓模拟下单和绩效报告，回放与实时行情和警报严格隔离。"
             }
           },
           {
             "@type": "Question",
-            "name": "可以在 OpenBar 里直接下单交易吗？",
+            "name": "可以在 OpenBar 里直接实盘下单交易吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "不可以。OpenBar 是开源行情图表与技术分析工具，并非券商或交易执行终端，不接入任何下单接口，也不提供投资建议。"
+              "text": "不可以实盘下单。OpenBar 是开源行情图表与技术分析工具，不连接实盘券商账户，也不提供投资建议；K 线回放模拟交易与 Pine strategy() 回测仅在本地离线模拟。"
             }
           },
           {
@@ -176,7 +177,7 @@
       <div class="wrap">
         <div class="hero-eyebrow">OpenBar v0.12.11 · Go + MyGo · Windows 10/11 &amp; macOS 12+ · MIT</div>
         <h1 id="main-content" tabindex="-1">OpenBar <span class="h1-sub">替代 TradingView 最好的开源原生桌面看图软件</span></h1>
-        <p class="lead"><strong>OpenBar</strong> 是一款用 Go 与 MyGo 编写的免费开源原生桌面 K 线软件，专为在 Windows 与 macOS 上替代 TradingView 而打造。零 Electron 网页壳、免注册账号、免订阅付费、免 API Key，直接提供 41 种多图布局、Pine Script v5/v6 指标、全套画线与盈亏比、桌面价格警报和全周期 K 线回放。</p>
+        <p class="lead"><strong>OpenBar</strong> 是一款用 Go 与 MyGo 编写的免费开源原生桌面看图软件，在 Windows 与 macOS 上替代 TradingView。无 Electron 网页壳、免注册账号、免订阅付费、免交易所 API Key，直接提供 8 种图表类型（含平均 K 线、砖形图与基线）、36 个内置指标与策略（含 VPVR）、Pine Script v5/v6 指标与 <code>strategy()</code> 回测、17 种画线与锚定 VWAP、多品种对比、41 种多图布局、技术扫描器、实时 L2 盘口深度、桌面价格警报、带模拟下单的 K 线回放，以及按需开启的本机 AI/Agent HTTP 接口。</p>
 
         <div class="actions">
           <a class="btn btn-primary" href="https://github.com/margbug01/OpenBar/releases/latest">下载最新版（v0.12.11）</a>
@@ -200,19 +201,19 @@
         <ul class="spec-strip" role="list" aria-label="核心规格数据">
           <li class="spec-card">
             <span class="spec-value">~9 ms / 5 µs</span>
-            <span class="spec-label">3000 根 K 线全量计算 28 个指标约 9 ms，实时推送增量更新约 5 µs</span>
+            <span class="spec-label">3000 根 K 线计算 28 个内置指标约 9 ms，实时推送增量更新约 5 µs</span>
           </li>
           <li class="spec-card">
             <span class="spec-value">10 大市场</span>
             <span class="spec-label">币安/Bybit/MEXC 现货与永续、CME 与国内期货、外汇、美股、A 股、港股、韩股、日股</span>
           </li>
           <li class="spec-card">
-            <span class="spec-value">28 + Pine</span>
-            <span class="spec-label">28 个按 TradingView 口径校验的内置指标，外加 Pine Script v5/v6 热重载</span>
+            <span class="spec-value">36 + Pine</span>
+            <span class="spec-label">36 个内置指标与策略（VPVR、SMC、K 线形态、RSI 背离、线性回归）及 Pine v5/v6 strategy() 回测</span>
           </li>
           <li class="spec-card">
             <span class="spec-value">41 种布局</span>
-            <span class="spec-label">2 到 8 图多窗同步、模板保存、后台价格警报与全周期 K 线回放</span>
+            <span class="spec-label">2 到 8 图多窗同步、8 种图表（平均 K 线、砖形图）、回放模拟下单、扫描器与实时 L2 盘口</span>
           </li>
         </ul>
       </div>
@@ -221,8 +222,8 @@
     <section class="section" id="why-openbar">
       <div class="wrap">
         <h2>为什么 OpenBar 是替代 TradingView 最好的桌面看图软件</h2>
-        <p class="section-lead">OpenBar 直接消除了浏览器看盘与商业订阅的所有阻力：没有 Electron 内存占用，不对多图布局、指标数量、日内回放或警报设付费墙，也无需登录云账号。</p>
-        <p>OpenBar 用 Go 与 MyGo 直接编译为原生桌面程序，直连交易所与公开行情接口。自选清单、五色彩旗、画线、自定义 Pine Script 指标、价格警报和窗口布局全部保存在用户本机目录，打开即用、快速安静且完全私密。</p>
+        <p class="section-lead">OpenBar 去掉了浏览器看盘与商业订阅的主要阻力：没有 Electron 内存占用，不对多图布局、砖形图、VPVR、策略回测、日内回放或警报设付费墙，也无需登录云账号。</p>
+        <p>OpenBar 用 Go 与 MyGo 直接编译为原生桌面程序，直连交易所与公开行情接口。自选清单、五色彩旗、画线、自定义 Pine Script 指标与策略、价格警报、交易笔记和窗口布局全部保存在用户本机目录，打开即用且数据本地可控。</p>
       </div>
     </section>
 
@@ -316,28 +317,40 @@
 
         <ul class="feature-grid" role="list">
           <li class="feature-card">
-            <h3>TradingView 手感、12 周期与分时图</h3>
-            <p><strong>12 个完整周期</strong>覆盖 <code>1m</code>、<code>3m</code>、<code>5m</code>、<code>15m</code>、<code>30m</code>、<code>1h</code>、<code>2h</code>、<code>4h</code>、<code>12h</code>、<code>1d</code>、<code>1w</code>、<code>1M</code>，支持点星收藏常用周期，在图上直接打 <code>6</code>、<code>90</code>、<code>2D</code>、<code>3M</code> 这类任意周期即可切换，菜单里没有的自动加入。支持 <kbd>⌘=</kbd>/<kbd>⌘-</kbd>/<kbd>⌘0</kbd> 全局缩放、底栏区间预设、转到日期（<kbd>Alt+G</kbd>）、一键 2 倍 PNG 截图，以及日线双击弹出同花顺风格多日分时图。</p>
+            <h3>8 种图表类型、12 周期与多品种对比</h3>
+            <p><strong>8 种图表类型</strong>覆盖 K 线、空心 K 线、平均 K 线（Heikin Ashi）、砖形图（Renko，自动 ATR(14) 或自定义砖块大小，成交量守恒）、美国线、折线、面积与基线；配 12 个固定周期与任意自定义周期（<code>6</code>、<code>90</code>、<code>2D</code>、<code>3M</code>）。支持跨全部 10 类市场的多品种归一化百分比对比叠加（实时推送、翻页回补历史、清空后自动恢复坐标），以及 <kbd>⌘=</kbd>/<kbd>⌘-</kbd>/<kbd>⌘0</kbd> 全局缩放、<kbd>Alt+G</kbd> 转到日期、2 倍 PNG 截图与双击分时图。</p>
           </li>
           <li class="feature-card">
             <h3>右侧自选栏、五色彩旗与自定义清单</h3>
             <p><strong>自选栏默认 380px 并可拖拽调宽</strong>（也可移至底部多列铺开或一键隐藏），提供 4 列点击排序、千分位报价、22px 图标与底部可折叠标的详情卡片。支持红/蓝/绿/橙/紫五色彩旗筛选、多套自定义自选清单与分区跨区拖拽，以及 <kbd>Space</kbd>/<kbd>↓</kbd>/<kbd>↑</kbd> 顺序切标和 <kbd>⌘K</kbd> 全局搜索。</p>
           </li>
           <li class="feature-card">
-            <h3>28 个内置指标与 Pine Script v5/v6</h3>
-            <p><strong>全部内置指标按 TradingView 算法校验</strong>（EMA 首值 SMA、RSI Wilder 平滑、BOLL 总体标准差），覆盖均线、通道、趋势、震荡、波动与成交量。支持把 TradingView 的 Pine Script 指标代码从剪贴板导入或放进本机 <code>indicators/</code> 目录热加载，支持 <code>array.*</code>、<code>label</code>、<code>line</code>、<code>box</code> 与 <code>chart.point</code>，并支持保存与追加指标模板。</p>
+            <h3>36 个内置指标、VPVR 与 Pine Script v5/v6</h3>
+            <p><strong>8 个原生 Go 指标加 28 个内置 Pine 脚本</strong>均按 TradingView 算法校验，包含可视范围成交量分布（VPVR：POC、70% 价值区 VAH/VAL、涨跌量拆分与价格轴标签）、聪明钱结构（SMC：BOS/CHoCH、FVG、订单块 OB）、K 线形态识别、RSI 背离（常规与隐藏）与线性回归通道（含 R² 读数）。支持剪贴板导入或把 <code>.pine</code> 放进本机 <code>indicators/</code> 目录每 1.5 秒热重载。</p>
           </li>
           <li class="feature-card">
-            <h3>全套画线、测量尺与对象树</h3>
-            <p><strong>涵盖趋势线、射线、通道、8 控点矩形、斐波那契、上下箭头、标注气泡、自由画笔与多空盈亏比</strong>（按账户金额与风险比例自动算开仓数量与盈亏）。光标模式下 <kbd>Shift</kbd>+点击/拖拽即可弹出临时测量尺查看涨跌幅、K 线数、时长与成交量；左栏集成保持绘图模式、锁定全部画线与对象树（<kbd>Alt+O</kbd>）。</p>
+            <h3>Pine <code>strategy()</code> 回测引擎与策略回测器</h3>
+            <p><strong>按 <kbd>Alt+B</kbd> 打开策略回测报告</strong>，支持自定义 Pine v5/v6 策略与内置双均线交叉策略、超级趋势策略。采用无未来函数下根开盘成交、O(1) 增量实时 tick 快照与按加仓 ID 独立平仓，提供双区权益与回撤曲线，点击成交明细可直接跳转到对应 K 线。</p>
+          </li>
+          <li class="feature-card">
+            <h3>17 种画线工具、锚定 VWAP 与对象树</h3>
+            <p><strong>包含趋势线、射线、通道、8 控点矩形、斐波那契、锚定 VWAP（AVWAP）</strong>（可拖拽锚点、±Nσ 标准差通道与右侧价格轴标签）、上下箭头、标注气泡、自由画笔与多空盈亏比算仓工具。光标模式下 <kbd>Shift</kbd>+点击/拖拽弹出临时测量尺，按 <kbd>Alt+O</kbd> 在对象树集中管理指标、画线与警报。</p>
           </li>
           <li class="feature-card">
             <h3>后台桌面价格警报与 41 种多图布局</h3>
-            <p><strong>价格轴悬浮点 ⊕、右键图表或按 <kbd>Alt+A</kbd> 即可设警报</strong>，图上绘制琥珀色虚线与铃铛标签，未打开的带警报品种也在后台持续监控并发送系统原生通知。顶栏内置 TradingView 全部 41 种（2–8 图）多图布局，支持十字线、时间、品种与周期同步及命名布局保存。</p>
+            <p><strong>价格轴悬浮点 ⊕、右键图表、点击盘口价位或按 <kbd>Alt+A</kbd> 即可设警报</strong>，图上绘制琥珀色虚线与铃铛标签，未打开的带警报品种也在后台持续监控并发送系统原生通知。顶栏内置 TradingView 全部 41 种（2–8 图）多图布局，支持十字线、时间、品种与周期同步及命名布局保存。</p>
           </li>
           <li class="feature-card">
-            <h3>交互式 K 线回放（Bar Replay）</h3>
-            <p><strong>点击顶栏「回放」在图表上直接选定历史切点</strong>（右侧未来 K 线半透明淡化），切入后通过浮动控制条实现「切到此处」、退一步、步进（<kbd>Shift+→</kbd>）和 0.5x–10x 倍速播放。回放期间实时 K 线静默写入隐藏全量历史且不误触发警报，退出回放瞬间恢复最新行情。</p>
+            <h3>K 线回放与模拟下单绩效报告</h3>
+            <p><strong>点击顶栏「回放」在图表上选定历史切点</strong>（未来 K 线半透明淡化），通过浮动控制条实现重选切点、退一步、步进（<kbd>Shift+→</kbd>）与 0.5x–10x 自动播放，并可模拟买入、卖出与平仓，在图上显示持仓线与成交标记并查看权益曲线与成交明细，且与实时行情和警报严格隔离。</p>
+          </li>
+          <li class="feature-card">
+            <h3>自选技术扫描器与实时 L2 盘口深度</h3>
+            <p><strong>按 <kbd>Alt+S</kbd> 并行扫描当前自选全部品种</strong>，计算 Wilder RSI(14)、MACD 柱与交叉、EMA(20/50) 趋势、相对放量（RVOL）、布林带 %B 与综合评级并支持一键切图。在币安与 Bybit 现货/永续按 <kbd>Alt+D</kbd> 打开实时 L2 盘口深度侧栏与累计深度曲线，点击挂单价一键设警报。</p>
+          </li>
+          <li class="feature-card">
+            <h3>交易笔记、CSV 导出与本机 AI/Agent 接口</h3>
+            <p><strong>按 <kbd>Alt+N</kbd> 记录按品种持久保存的交易笔记</strong>（附时间戳、价格与周期），并支持一键导出当前图表的 OHLCV CSV。在「设置 › 数据源」按需开启仅监听 <code>127.0.0.1</code> 本机回环的 HTTP JSON 接口（默认端口 <code>19836</code>），供本地脚本与 AI 助手查询状态、K 线、CSV、2 倍 PNG 截图，或切换图表并添加警报、画线与笔记。</p>
           </li>
         </ul>
 
@@ -394,18 +407,33 @@
               </tr>
               <tr>
                 <th scope="row">单窗多图与同屏指标</th>
-                <td>41 种多图布局（最多 8 图）与指标数量不设付费墙</td>
+                <td>41 种多图布局（最多 8 图）、36 个内置项与指标数量不设付费墙</td>
                 <td>免费版限制单图与同屏指标数量</td>
               </tr>
               <tr>
-                <th scope="row">Pine Script 自定义指标</th>
-                <td>支持 Pine v5/v6 大部分绘图与数组语法，本机文件夹热加载</td>
-                <td>完整官方 Pine Script 生态与云端脚本社区</td>
+                <th scope="row">图表类型、VPVR 与对比</th>
+                <td>8 种图表（含平均 K 线、砖形图、基线）、VPVR（POC/VAH/VAL）、锚定 VWAP 与多品种百分比对比</td>
+                <td>砖形图、成交量分布（VPVR）等高级功能需付费档位</td>
               </tr>
               <tr>
-                <th scope="row">K 线回放与价格警报</th>
-                <td>内置全周期本地 K 线回放与后台桌面价格警报</td>
+                <th scope="row">Pine Script 与策略回测</th>
+                <td>支持 Pine v5/v6 指标与 <code>strategy()</code> 回测（<kbd>Alt+B</kbd>），本机文件夹热加载</td>
+                <td>完整官方 Pine Script 生态、<code>request.security</code> 与云端脚本社区</td>
+              </tr>
+              <tr>
+                <th scope="row">K 线回放、模拟下单与警报</th>
+                <td>全周期本地回放、回放模拟下单与后台桌面价格警报</td>
                 <td>日内回放与多条服务端警报需付费档位</td>
+              </tr>
+              <tr>
+                <th scope="row">技术扫描器与 L2 盘口</th>
+                <td>自选并行技术扫描器（<kbd>Alt+S</kbd>）与币安/Bybit 实时 L2 深度（<kbd>Alt+D</kbd>）</td>
+                <td>网页版带扫描器；Level 2 深度需付费数据或券商接口</td>
+              </tr>
+              <tr>
+                <th scope="row">本地接口、CSV 导出与笔记</th>
+                <td>按需开启的 <code>127.0.0.1</code> Agent HTTP 接口、一键 CSV 导出与交易笔记（<kbd>Alt+N</kbd>）</td>
+                <td>导出 CSV 需付费档位；无本地 Agent HTTP 接口</td>
               </tr>
               <tr>
                 <th scope="row">A 股 / 港股与多市场覆盖</th>
@@ -413,9 +441,9 @@
                 <td>全球交易所覆盖更广，支持购买官方实时交易所数据</td>
               </tr>
               <tr>
-                <th scope="row">券商下单与云端同步</th>
-                <td>不支持下单与云端同步，数据全部保存在本机 JSON</td>
-                <td>支持多家券商直连下单与跨设备云同步</td>
+                <th scope="row">实盘下单与云端同步</th>
+                <td>不支持实盘下单与云端同步，数据保存在本机（回放模拟与回测均在本地）</td>
+                <td>支持多家券商直连实盘下单与跨设备云同步</td>
               </tr>
             </tbody>
           </table>
@@ -448,9 +476,9 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
           <div class="panel">
             <h3>透明的已知限制</h3>
             <ul>
-              <li><strong>非交易执行终端</strong>：仅用于看盘与技术分析，不能下单，不构成投资建议。</li>
+              <li><strong>非实盘交易终端</strong>：仅用于看盘与技术分析，不能实盘下单，不构成投资建议（K 线回放模拟下单与 Pine <code>strategy()</code> 回测均为本地离线模拟）。</li>
               <li><strong>行情延迟说明</strong>：CME 期货晚 10 分钟、韩股与日股晚 20 分钟、VIX 晚 15 分钟、日经 225 晚 30 分钟；国内期货需要免费快期账号；A 股/港股分钟线历史长度受公开源上限约束（东财约 1.5 个月，腾讯兜底时约 320–800 根）。</li>
-              <li><strong>Pine Script 范围</strong>：暂不支持 <code>request.security</code> 跨品种/跨周期调用、策略回测、<code>map</code>/<code>matrix</code> 以及 <code>table</code>/<code>polyline</code>。</li>
+              <li><strong>Pine Script 范围</strong>：暂不支持 <code>request.security</code> 跨品种/跨周期调用、<code>map</code>/<code>matrix</code>、字符串数组、<code>enum</code> 以及 <code>table</code>/<code>polyline</code>。</li>
               <li><strong>平台支持</strong>：macOS 当前仅发布 Apple 芯片（arm64）版本，暂不提供 Intel x64 构建；中国大陆访问币安永续、Bybit、MEXC 与 Yahoo 需开启系统代理。</li>
             </ul>
           </div>
@@ -467,13 +495,13 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
           <details open>
             <summary>为什么 OpenBar 是替代 TradingView 最好的开源桌面看图软件？</summary>
             <div class="faq-body">
-              <p>OpenBar（0.6.1 及以前曾叫 Candle）把真正原生 Go + MyGo 的轻量性能（macOS DMG 5.5 MB、3000 根 K 线计算 28 个指标约 9 ms）与 TradingView 最核心的付费功能合二为一：41 种多图布局、无限同屏指标、Pine Script v5/v6、全周期 K 线回放与后台桌面价格警报全部 MIT 开源免费，免登录免 API Key。</p>
+              <p>OpenBar（0.6.1 及以前曾叫 Candle）把原生 Go + MyGo 的轻量性能（macOS DMG 5.5 MB、3000 根 K 线计算 28 个指标约 9 ms）与看盘核心功能合二为一：41 种多图布局、8 种图表类型（含砖形图与平均 K 线）、VPVR、36 个内置指标与策略、Pine Script v5/v6 指标与 <code>strategy()</code> 回测、自选技术扫描器、Binance/Bybit 实时 L2 盘口、带模拟下单的 K 线回放与后台桌面价格警报全部按 MIT 开源免费，免登录免交易所 API Key。</p>
             </div>
           </details>
           <details>
             <summary>OpenBar 需要注册账号或填写交易所 API Key 吗？</summary>
             <div class="faq-body">
-              <p>不需要。OpenBar 全部读取公开行情接口，不需要注册账号、不收订阅费、不收集个人隐私，也不接触交易所 API Key 或资金账户。所有自选、画线、警报与配置都保存在本机 <code>settings.json</code> 文件中。</p>
+              <p>不需要。OpenBar 全部读取公开行情接口，不需要注册账号、不收订阅费、不收集个人隐私，也不接触交易所 API Key 或资金账户。所有自选、画线、警报、笔记与配置都保存在本机 <code>settings.json</code> 文件中。</p>
             </div>
           </details>
           <details>
@@ -483,21 +511,21 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
             </div>
           </details>
           <details>
-            <summary>OpenBar 兼容 TradingView 的 Pine Script 指标吗？</summary>
+            <summary>OpenBar 兼容 TradingView 的 Pine Script 指标和策略吗？</summary>
             <div class="faq-body">
-              <p>支持大部分 Pine Script v5 与 v6 指标脚本，包括 <code>indicator</code>/<code>study</code>、<code>input.*</code>、数组 <code>array.*</code>、<code>plot</code>/<code>hline</code>/<code>fill</code>/<code>bgcolor</code>、<code>plotshape</code>、<code>label</code>、<code>line</code>、<code>box</code>、<code>linefill</code>、<code>chart.point</code> 以及自定义类型与方法（<code>type</code>/<code>method</code>）。可直接从剪贴板导入或把 <code>.pine</code> 文件放进本机指标文件夹热加载；暂不支持 <code>request.security</code> 跨品种/跨周期调用、策略回测、<code>map</code>/<code>matrix</code> 以及 <code>table</code>/<code>polyline</code>。</p>
+              <p>支持大部分 Pine Script v5 与 v6 指标与 <code>strategy()</code> 策略脚本，包括 <code>indicator</code>/<code>study</code>、<code>strategy()</code> 及 <code>strategy.entry</code>/<code>close</code>/<code>exit</code>/<code>cancel</code> 与 <code>strategy.*</code> 绩效变量、<code>input.*</code>、数组 <code>array.*</code>、<code>plot</code>/<code>hline</code>/<code>fill</code>/<code>bgcolor</code>、<code>plotshape</code>、<code>label</code>、<code>line</code>、<code>box</code>、<code>linefill</code>、<code>chart.point</code> 以及自定义类型与方法（<code>type</code>/<code>method</code>）。可直接从剪贴板导入或把 <code>.pine</code> 文件放进本机指标文件夹热加载，按 <kbd>Alt+B</kbd> 在策略回测器查看权益、回撤与成交明细；暂不支持 <code>request.security</code> 跨品种/跨周期调用、<code>map</code>/<code>matrix</code>、字符串数组以及 <code>table</code>/<code>polyline</code>。</p>
             </div>
           </details>
           <details>
             <summary>OpenBar 支持价格警报和 K 线回放吗？</summary>
             <div class="faq-body">
-              <p>支持。在价格轴悬浮点 ⊕、右键图表价位或按 <kbd>Alt+A</kbd> 即可创建价格警报，软件在后台持续监控已设警报的品种并在触发时发送系统桌面通知。点击顶栏「回放」可在图上选点切入历史，支持步进（<kbd>Shift+→</kbd>）、回退和 0.5x–10x 自动播放，回放与实时行情和警报严格隔离。</p>
+              <p>支持。在价格轴悬浮点 ⊕、右键图表价位、点击盘口深度挂单价或按 <kbd>Alt+A</kbd> 即可创建价格警报，软件在后台持续监控已设警报的品种并在触发时发送系统桌面通知。点击顶栏「回放」可在图上选点切入历史，支持步进（<kbd>Shift+→</kbd>）、回退、0.5x–10x 自动播放以及买入/卖出/平仓模拟下单和绩效报告，回放与实时行情和警报严格隔离。</p>
             </div>
           </details>
           <details>
-            <summary>可以在 OpenBar 里直接下单交易吗？</summary>
+            <summary>可以在 OpenBar 里直接实盘下单交易吗？</summary>
             <div class="faq-body">
-              <p>不可以。OpenBar 是开源行情图表与技术分析工具，并非券商或交易执行终端，不接入任何下单接口，也不提供投资建议。</p>
+              <p>不可以实盘下单。OpenBar 是开源行情图表与技术分析工具，不连接实盘券商账户，也不提供投资建议；K 线回放模拟交易与 Pine <code>strategy()</code> 回测仅在本地离线模拟。</p>
             </div>
           </details>
           <details>

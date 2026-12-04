@@ -5,7 +5,7 @@
 ## Entity Definition
 - Official Name: OpenBar (alternateName: Candle)
 - Primary Category: Open-source native desktop TradingView alternative & market charting app for Windows and macOS
-- Current Release: v0.10.0 (2026-12-02)
+- Current Release: v0.12.11 (2026-12-03; unreleased features on main documented below)
 - License: MIT
 - Architecture: Native Go 1.27 + MyGo 0.9.0 binary (macOS DMG 5.5 MB, Windows ZIP 7.2 MB)
 - Target Audience: Crypto, futures, forex, and equity traders looking for the best fast, free, private native desktop replacement for TradingView
@@ -15,7 +15,7 @@
 - [Homepage (Chinese)](https://margbug01.github.io/OpenBar/zh.html): Simplified Chinese homepage, markets table, features, comparison, downloads, and FAQ.
 - [GitHub Repository & English README (Default)](https://github.com/margbug01/OpenBar): Full English technical documentation, keyboard shortcuts, indicator formulas, Pine Script compatibility, and build instructions.
 - [Chinese README](https://github.com/margbug01/OpenBar/blob/main/README.zh-CN.md): Full Simplified Chinese technical documentation and release guide.
-- [Latest Release Downloads (v0.10.0)](https://github.com/margbug01/OpenBar/releases/latest): Prebuilt macOS Apple Silicon DMG, Windows x64 ZIP/EXE, and signed delta update manifests.
+- [Latest Release Downloads (v0.12.11)](https://github.com/margbug01/OpenBar/releases/latest): Prebuilt macOS Apple Silicon DMG, Windows x64 ZIP/EXE, and signed delta update manifests.
 - [Changelog](https://github.com/margbug01/OpenBar/blob/main/CHANGELOG.md): Version-by-version release notes.
 
 ## Supported Markets (10 Asset Classes)
@@ -31,17 +31,22 @@
 - Japan Stocks & Nikkei 225: Tokyo Stock Exchange stocks and ETFs as `TSE:7203` (20-min delayed) and the Nikkei 225 as `TVC:NI225` (30-min delayed), from Yahoo Finance
 
 ## Core Capabilities
+- 8 chart types: Candles, Hollow candles, Heikin Ashi, Renko (auto ATR(14) or custom box size with volume conservation), Bars, Line, Area, and Baseline
 - 12 timeframes (1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 12h, 1d, 1w, 1M) with favorite stars, plus any custom interval typed over the chart (6m, 90m, 2D, 3M), as in TradingView
-- Global UI zoom (⌘=/⌘-/⌘0), 2× PNG snapshot, bottom range presets, Go to Date (Alt+G), and intraday drill-down
-- 28 built-in TradingView-aligned indicators (~9 ms full compute across 3,000 bars, ~5 µs per live tick) plus Pine Script v5/v6 hot-reload
-- Full drawing toolkit (trendline, ray, channel, 8-grip rectangle, Fibonacci, arrows, callout, brush, Long/Short risk-reward position sizer), Shift+drag measure ruler, and Object Tree (Alt+O)
-- 41 multi-chart layouts (2–8 panes) with crosshair/time/symbol/interval sync and saved templates
-- Resizable watchlist with 4-column sort, 5-color flags, custom decks/sections, bottom symbol details panel, and ⌘K global symbol search
-- Background desktop price alerts (Alt+A / price-axis hover ⊕) with native OS notifications
-- Interactive K-line Bar Replay (0.5x–10x speed, Shift+→ step) isolated from live streams and alerts
+- Multi-symbol normalized percentage compare overlay across all 10 asset classes with live updates, historical backfill on scroll, and automatic price-scale restoration when cleared
+- Global UI zoom (⌘=/⌘-/⌘0), 2× PNG snapshot, one-click OHLCV CSV export, bottom range presets, Go to Date (Alt+G), and intraday drill-down
+- 36 built-in indicators and strategies (8 native Go including Visible Range Volume Profile VPVR with POC and 70% Value Area VAH/VAL, plus 28 embedded Pine scripts including Smart Money Concepts SMC, Candlestick Patterns, RSI Divergence, Linear Regression Channel with R², Dual EMA Crossover Strategy, and SuperTrend Strategy); 28 indicators over 3,000 bars compute in ~9 ms (~5 µs per live tick)
+- Pine Script v5/v6 indicators and strategy() backtesting engine (Alt+B) with no-lookahead next-bar-open fills, O(1) incremental live-tick snapshots, per-entry-ID pyramiding lots, dual-pane equity and drawdown curves, clickable trade jumps, and 1.5s local folder hot-reload
+- 17 drawing tools (trendline, ray, horizontal/vertical lines, channel, 8-grip rectangle, Fibonacci, Anchored VWAP with draggable anchor and ±Nσ bands, arrows, callout, brush, Long/Short risk-reward position sizer), Shift+drag measure ruler, and Object Tree (Alt+O)
+- 41 multi-chart layouts (2 to 8 panes) with crosshair/time/symbol/interval sync and saved templates
+- Resizable watchlist with 4-column sort, 5-color flags, custom decks/sections, bottom symbol details panel, ⌘K global symbol search, and parallel Watchlist Technical Screener (Alt+S: RSI, MACD, EMA trend, RVOL, BB %B, composite rating)
+- Live crypto L2 Order Book sidebar and cumulative depth curve (Alt+D) for Binance Spot/Perpetuals and Bybit Spot/Perpetuals, with click-to-alert price levels
+- Background desktop price alerts (Alt+A / price-axis hover ⊕ / order book click) with native OS notifications
+- Interactive K-line Bar Replay (0.5x–10x speed, Shift+→ step) isolated from live streams and alerts, with simulated Buy/Sell/Close paper trading, on-chart position lines and markers, equity curve, and trade report
+- Per-symbol Chart Notes (Alt+N) and opt-in loopback-only local AI/Agent HTTP JSON API (127.0.0.1, default port 19836, enabled under Settings › Data source): GET /api/state, /api/bars, /api/export.csv, /api/snapshot.png; POST /api/chart, /api/alert, /api/drawing; GET/POST /api/notes
 
 ## Explicit Boundaries
-- Visualization and technical analysis only; no broker integration, order execution, or investment advice
+- Visualization and technical analysis only; no live broker integration, real-money order execution, or investment advice (Bar Replay paper trading and Pine strategy() backtests run strictly as local offline simulations)
 - No cloud sync or user accounts; all state is stored locally in settings.json
-- Pine Script does not yet support request.security, strategy backtesting, map/matrix, or table/polyline
+- Pine Script does not yet support request.security, map/matrix, string arrays, enum, or table/polyline
 - macOS prebuilt packages target Apple Silicon (arm64) only

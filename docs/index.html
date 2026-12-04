@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>OpenBar — The Best Open-Source Native TradingView Alternative | Windows &amp; macOS</title>
-  <meta name="description" content="OpenBar is the best free, open-source native TradingView alternative for Windows &amp; macOS. Built with Go + MyGo: Pine Script, 41 layouts, alerts &amp; bar replay.">
+  <meta name="description" content="Free, open-source native TradingView alternative for Windows &amp; macOS built in Go + MyGo: 10 markets, 8 chart types, VPVR, Pine Script v5/v6 &amp; strategy() backtesting, screener, L2 order book, and bar replay.">
   <link rel="canonical" href="https://margbug01.github.io/OpenBar/">
   <link rel="alternate" hreflang="en" href="https://margbug01.github.io/OpenBar/">
   <link rel="alternate" hreflang="zh-CN" href="https://margbug01.github.io/OpenBar/zh.html">
@@ -16,14 +16,14 @@
   <meta property="og:site_name" content="OpenBar">
   <meta property="og:url" content="https://margbug01.github.io/OpenBar/">
   <meta property="og:title" content="OpenBar — The Best Open-Source Native TradingView Alternative">
-  <meta property="og:description" content="Free native Go + MyGo desktop charting app replacing TradingView without Electron, logins, or subscriptions: 8 markets, Pine Script v5/v6, 41 layouts, price alerts, and bar replay.">
+  <meta property="og:description" content="Free native Go + MyGo desktop charting app replacing TradingView without Electron, logins, or subscriptions: 10 markets, 8 chart types, VPVR, Pine Script v5/v6 &amp; strategy() backtesting, screener, L2 order book, 41 layouts, price alerts, and bar replay.">
   <meta property="og:image" content="https://margbug01.github.io/OpenBar/screenshots/en/hero.webp">
   <meta property="og:image:width" content="1800">
   <meta property="og:image:height" content="1119">
   <meta property="og:image:alt" content="OpenBar v0.10.0 English light and dark desktop interface showing BTC/USDT candlesticks, indicators, alerts, bar replay, and watchlist">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="OpenBar — The Best Open-Source Native TradingView Alternative">
-  <meta name="twitter:description" content="Native Go + MyGo desktop candlestick charting app for crypto, CME futures, forex, and stocks with Pine Script, desktop alerts, and bar replay.">
+  <meta name="twitter:description" content="Native Go + MyGo desktop charting app for 10 markets with 8 chart types, VPVR, Pine Script v5/v6 strategy() backtesting, screener, live L2 order book, desktop alerts, and bar replay.">
   <meta name="twitter:image" content="https://margbug01.github.io/OpenBar/screenshots/en/hero.webp">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="site.css">
@@ -45,7 +45,7 @@
         "@id": "https://margbug01.github.io/OpenBar/#app",
         "name": "OpenBar",
         "alternateName": "Candle",
-        "softwareVersion": "0.10.0",
+        "softwareVersion": "0.12.11",
         "applicationCategory": "FinanceApplication",
         "operatingSystem": "Windows 10, Windows 11, macOS 12+ (Apple Silicon)",
         "isAccessibleForFree": true,
@@ -62,16 +62,17 @@
         "sameAs": [
           "https://github.com/margbug01/OpenBar"
         ],
-        "description": "OpenBar is the best free, open-source native desktop alternative to TradingView for Windows and macOS, built with Go and MyGo. It requires no account, subscription, or API key and delivers crypto spot & perpetuals, CME futures, forex, US/China/HK/KR equities, 28 built-in indicators, Pine Script v5/v6 support, full drawing tools, 41 multi-chart layouts, desktop price alerts, and all-timeframe bar replay.",
+        "description": "OpenBar is a free, open-source native desktop alternative to TradingView for Windows and macOS, built with Go and MyGo. It requires no account, subscription, or exchange API key and ships 10 markets, 8 chart types (including Heikin Ashi, Renko, and Baseline), 36 built-in indicators and strategies (including VPVR, SMC, Candlestick Patterns, RSI Divergence, and Linear Regression Channel), Pine Script v5/v6 indicators and strategy() backtesting, 17 drawing tools (including Anchored VWAP), multi-symbol normalized compare, 41 multi-chart layouts, desktop price alerts, Bar Replay with paper trading, a watchlist technical screener, live crypto L2 order book depth, per-symbol notes, CSV export, and an opt-in 127.0.0.1 HTTP JSON API.",
         "featureList": [
           "Native Go + MyGo desktop rendering with zero Electron or WebView shell (5.5 MB macOS DMG, 7.2 MB Windows ZIP)",
-          "Free open-source TradingView desktop alternative with no paywalls on multi-chart layouts, indicators, bar replay, or alerts",
+          "Free open-source TradingView desktop alternative with no paywalls on multi-chart layouts, indicators, backtesting, bar replay, or alerts",
           "10 global market categories: Binance, Bybit, MEXC spot & perpetuals, CME futures, China futures (SHFE, DCE, CZCE, CFFEX, INE, GFEX), 18 forex pairs, US stocks/ETFs, China A-shares & Hong Kong equities (Eastmoney + Tencent failover), Korean KOSPI/VIX, and Japanese stocks/Nikkei 225",
-          "12 candlestick timeframes (1m to 1M) with favorite stars and numeric quick switching",
-          "28 TradingView-aligned built-in indicators (~9 ms across 3,000 bars) plus Pine Script v5/v6 hot-reload",
-          "Drawing tools, risk/reward position sizing, transient measure ruler, and Object Tree",
-          "41 multi-chart layouts, custom watchlists, 5-color flags, and symbol details panel",
-          "Background desktop price alerts with native OS notifications and interactive K-line Bar Replay (0.5x–10x speed)"
+          "8 chart types (Candles, Hollow candles, Heikin Ashi, Renko, Bars, Line, Area, Baseline), 12 timeframes (1m to 1M) plus custom intervals, and multi-symbol normalized percentage compare",
+          "36 built-in indicators and strategies (8 native Go including VPVR with POC/VAH/VAL, plus 28 embedded Pine scripts including SMC, Candlestick Patterns, RSI Divergence, Linear Regression Channel, and 2 strategies)",
+          "Pine Script v5/v6 indicators and strategy() backtesting engine (Alt+B) with no-lookahead fills, O(1) live-tick snapshots, dual-pane equity/drawdown curves, and local folder hot-reload",
+          "17 drawing tools including Anchored VWAP (AVWAP) with standard deviation bands, risk/reward position sizing, transient measure ruler, and Object Tree (Alt+O)",
+          "41 multi-chart layouts, custom watchlists, 5-color flags, parallel watchlist technical screener (Alt+S), and live Binance/Bybit L2 order book sidebar (Alt+D)",
+          "Background desktop price alerts, interactive Bar Replay with simulated paper trading, per-symbol chart notes (Alt+N), one-click CSV export, and opt-in 127.0.0.1 local AI/Agent HTTP JSON API"
         ]
       },
       {
@@ -83,7 +84,7 @@
             "name": "Why is OpenBar considered the best open-source TradingView alternative on desktop?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "OpenBar (formerly Candle through v0.6.1) combines true native Go + MyGo performance (5.5 MB macOS DMG, ~9 ms indicator calculation across 3,000 bars) with the exact TradingView features traders pay for most: all 41 multi-chart layouts, unlimited simultaneous indicators, Pine Script v5/v6 support, all-timeframe historical bar replay, and background desktop price alerts—all free under MIT with zero account or API key."
+              "text": "OpenBar (formerly Candle through v0.6.1) pairs native Go + MyGo performance (5.5 MB macOS DMG, ~9 ms calculation across 28 built-in indicators over 3,000 bars) with the TradingView capabilities traders rely on most: all 41 multi-chart layouts, 8 chart types including Renko and Heikin Ashi, VPVR, 36 built-in indicators and strategies, Pine Script v5/v6 indicators and strategy() backtesting, a watchlist technical screener, live Binance/Bybit L2 depth, all-timeframe Bar Replay with paper trading, and background desktop price alerts, all free under MIT with no account or exchange API key."
             }
           },
           {
@@ -91,7 +92,7 @@
             "name": "Does OpenBar require an account, subscription, or exchange API key?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. OpenBar reads public market endpoints only. It requires no registration, charges no subscription fee, sends no telemetry, and never touches exchange API keys or brokerage accounts. Watchlists, drawings, alerts, and preferences stay in a local settings.json file."
+              "text": "No. OpenBar reads public market endpoints only. It requires no registration, charges no subscription fee, sends no telemetry, and never touches exchange API keys or brokerage accounts. Watchlists, drawings, alerts, notes, and preferences stay in a local settings.json file."
             }
           },
           {
@@ -104,10 +105,10 @@
           },
           {
             "@type": "Question",
-            "name": "Does OpenBar run TradingView Pine Script indicators?",
+            "name": "Does OpenBar run TradingView Pine Script indicators and strategies?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. OpenBar supports most Pine Script v5 and v6 indicator scripts, including indicator/study, input.*, arrays (array.*), plot/hline/fill/bgcolor, plotshape, label, line, box, linefill, chart.point, and user-defined types and methods (type/method). Import scripts from the clipboard or drop .pine files into the local indicators folder for automatic hot-reload. Cross-symbol request.security calls, strategy backtesting, map/matrix, and table/polyline are not yet supported."
+              "text": "Yes. OpenBar supports most Pine Script v5 and v6 indicator and strategy() scripts, including indicator/study, strategy() with strategy.entry/close/exit/cancel and strategy.* metrics, input.*, arrays (array.*), plot/hline/fill/bgcolor, plotshape, label, line, box, linefill, chart.point, and user-defined types and methods (type/method). Import scripts from the clipboard or drop .pine files into the local indicators folder for automatic hot-reload, and inspect backtest equity, drawdown, and trade lists in the Strategy Tester (Alt+B). Cross-symbol request.security calls, map/matrix, string arrays, and table/polyline are not yet supported."
             }
           },
           {
@@ -115,7 +116,7 @@
             "name": "Does OpenBar include desktop price alerts and bar replay?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Add price alerts via the price-axis hover button (+), chart right-click menu, or Alt+A; OpenBar monitors alerted symbols in the background and fires native desktop notifications. Click Replay on the top bar to pick a historical cutoff bar, step bar-by-bar with Shift+Right, or play at 0.5x–10x speed while staying cleanly isolated from live streams and alerts."
+              "text": "Yes. Add price alerts via the price-axis hover button (+), chart right-click menu, L2 order book price click, or Alt+A; OpenBar monitors alerted symbols in the background and fires native desktop notifications. Click Replay on the top bar to pick a historical cutoff bar, step bar-by-bar with Shift+Right, play at 0.5x–10x speed, and place simulated paper Buy, Sell, and Close orders with an equity curve and trade report while staying isolated from live streams and alerts."
             }
           },
           {
@@ -123,7 +124,7 @@
             "name": "Can I place trades or connect a broker inside OpenBar?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. OpenBar is a market data visualization and technical analysis desktop tool, not an order execution platform, and it does not provide financial or investment advice."
+              "text": "No live brokerage orders. OpenBar is a market data visualization and technical analysis desktop tool; Bar Replay paper trading and Pine strategy() backtesting run strictly as local offline simulations, and OpenBar does not connect to brokers or provide investment advice."
             }
           },
           {
@@ -176,7 +177,7 @@
       <div class="wrap">
         <div class="hero-eyebrow">OpenBar v0.12.11 · Go + MyGo · Windows 10/11 &amp; macOS 12+ · MIT</div>
         <h1 id="main-content" tabindex="-1">OpenBar <span class="h1-sub">The best open-source native TradingView alternative for desktop charting</span></h1>
-        <p class="lead"><strong>OpenBar</strong> is a free, open-source native desktop candlestick charting app built in Go and MyGo to replace TradingView on Windows and macOS. Get all 41 multi-chart layouts, Pine Script v5/v6 indicators, full drawing &amp; risk/reward tools, background desktop price alerts, and all-timeframe bar replay with zero Electron bloat, zero subscriptions, and zero logins.</p>
+        <p class="lead"><strong>OpenBar</strong> is a free, open-source native desktop charting app built in Go and MyGo to replace TradingView on Windows and macOS. Get 8 chart types (including Heikin Ashi, Renko, and Baseline), 36 built-in indicators and strategies (including VPVR), Pine Script v5/v6 indicators and <code>strategy()</code> backtesting, 17 drawing tools with Anchored VWAP, multi-symbol compare, all 41 multi-chart layouts, a watchlist screener, live Binance/Bybit L2 depth, desktop price alerts, Bar Replay with paper trading, and an opt-in local agent HTTP API with no Electron shell, no subscription, and no login.</p>
 
         <div class="actions">
           <a class="btn btn-primary" href="https://github.com/margbug01/OpenBar/releases/latest">Download latest (v0.12.11)</a>
@@ -200,19 +201,19 @@
         <ul class="spec-strip" role="list" aria-label="Key technical benchmarks">
           <li class="spec-card">
             <span class="spec-value">~9 ms / 5 µs</span>
-            <span class="spec-label">All 28 built-in indicators over 3,000 bars compute in ~9 ms (~5 µs per live tick)</span>
+            <span class="spec-label">28 built-in indicators over 3,000 bars compute in ~9 ms (~5 µs per live tick)</span>
           </li>
           <li class="spec-card">
             <span class="spec-value">10 Markets</span>
             <span class="spec-label">Binance, Bybit, MEXC spot &amp; perps, CME &amp; China futures, forex, US, China A-shares, HK, KR &amp; JP</span>
           </li>
           <li class="spec-card">
-            <span class="spec-value">28 + Pine</span>
-            <span class="spec-label">28 TradingView-verified built-in indicators plus hot-reloading Pine Script v5/v6</span>
+            <span class="spec-value">36 + Pine</span>
+            <span class="spec-label">36 built-in indicators &amp; strategies (VPVR, SMC, Patterns, RSI Div, LinReg) plus Pine v5/v6 strategy() backtesting</span>
           </li>
           <li class="spec-card">
             <span class="spec-value">41 Layouts</span>
-            <span class="spec-label">2 to 8 synced panes, indicator templates, background alerts, and all-timeframe replay</span>
+            <span class="spec-label">2 to 8 synced panes, 8 chart types (Heikin Ashi, Renko), replay paper trading, screener &amp; live L2 depth</span>
           </li>
         </ul>
       </div>
@@ -221,8 +222,8 @@
     <section class="section" id="why-openbar">
       <div class="wrap">
         <h2>Why OpenBar is the best TradingView alternative on desktop</h2>
-        <p class="section-lead">OpenBar removes every friction point of browser-based charting—no Electron memory hog, no paywalls on multi-chart panes or bar replay, and no cloud account required.</p>
-        <p>Compiled natively for Windows and macOS with Go and MyGo, OpenBar connects straight to public exchange and market feeds. Your watchlists, 5-color flags, drawings, custom Pine Script indicators, desktop price alerts, and multi-chart layouts stay fast and completely local on your own machine.</p>
+        <p class="section-lead">OpenBar removes the core friction of browser-based charting: no Electron memory hog, no paywalls on multi-chart panes, Renko, VPVR, strategy backtesting, or bar replay, and no cloud account required.</p>
+        <p>Compiled natively for Windows and macOS with Go and MyGo, OpenBar connects straight to public exchange and market feeds. Your watchlists, 5-color flags, drawings, custom Pine Script indicators and strategies, desktop price alerts, chart notes, and multi-chart layouts stay fast and local on your machine.</p>
       </div>
     </section>
 
@@ -316,28 +317,40 @@
 
         <ul class="feature-grid" role="list">
           <li class="feature-card">
-            <h3>TradingView-style canvas, 12 timeframes &amp; global zoom</h3>
-            <p><strong>Switch across all 12 intervals</strong> (<code>1m</code>, <code>3m</code>, <code>5m</code>, <code>15m</code>, <code>30m</code>, <code>1h</code>, <code>2h</code>, <code>4h</code>, <code>12h</code>, <code>1d</code>, <code>1w</code>, <code>1M</code>), pin favorites with stars, or type any interval over the chart (<code>6</code>, <code>90</code>, <code>2D</code>, <code>3M</code>) to switch, as in TradingView; ones the menu lacks join it. Includes <kbd>⌘=</kbd>/<kbd>⌘-</kbd>/<kbd>⌘0</kbd> global UI zoom, range presets, Go to Date (<kbd>Alt+G</kbd>), 2× PNG snapshots, and double-click daily intraday drill-downs.</p>
+            <h3>8 chart types, 12 timeframes &amp; multi-symbol compare</h3>
+            <p><strong>Switch across 8 chart types</strong> (Candles, Hollow candles, Heikin Ashi, Renko with auto ATR(14) or custom box size and volume conservation, Bars, Line, Area, Baseline) and 12 intervals (<code>1m</code> to <code>1M</code>) plus custom typed intervals (<code>6</code>, <code>90</code>, <code>2D</code>, <code>3M</code>). Overlay any of the 10 markets in normalized percentage compare with live updates, history backfill, and auto-restored scales, plus <kbd>⌘=</kbd>/<kbd>⌘-</kbd>/<kbd>⌘0</kbd> UI zoom, <kbd>Alt+G</kbd> Go to Date, 2× PNG snapshots, and double-click intraday drill-downs.</p>
           </li>
           <li class="feature-card">
             <h3>Custom watchlists, 5-color flags &amp; symbol search</h3>
             <p><strong>Resize the watchlist freely</strong> (380px default, dockable on the right, under the chart, or hidden) with 4-column sorting, thousands commas, 22px asset badges, and a collapsible bottom symbol details panel. Organize multiple custom watchlists and sections, filter by 5 color flags, step with <kbd>Space</kbd>/<kbd>↓</kbd>/<kbd>↑</kbd>, and search globally via <kbd>⌘K</kbd>.</p>
           </li>
           <li class="feature-card">
-            <h3>28 built-in indicators &amp; Pine Script v5/v6</h3>
-            <p><strong>Every built-in formula matches TradingView conventions</strong> (SMA-seeded EMA, Wilder RSI, population standard deviation Bollinger Bands). Import Pine Script v5/v6 indicators from the clipboard or drop <code>.pine</code> files into the local <code>indicators/</code> directory for live reload, supporting <code>array.*</code>, <code>label</code>, <code>line</code>, <code>box</code>, <code>chart.point</code>, and reusable templates.</p>
+            <h3>36 built-in indicators, VPVR &amp; Pine Script v5/v6</h3>
+            <p><strong>8 native Go indicators plus 28 embedded Pine scripts</strong> match TradingView formulas, including Visible Range Volume Profile (VPVR with POC, 70% Value Area VAH/VAL, up/down volume split, and axis labels), Smart Money Concepts (SMC: BOS/CHoCH, FVG, Order Blocks), Candlestick Patterns, RSI Divergence (regular and hidden), and Linear Regression Channel (with R²). Paste Pine v5/v6 scripts or drop <code>.pine</code> files into <code>indicators/</code> for 1.5s hot reload.</p>
           </li>
           <li class="feature-card">
-            <h3>Drawing suite, measure ruler &amp; Object Tree</h3>
-            <p><strong>Draw trendlines, rays, channels, 8-grip rectangles, Fibonacci retracements, arrows, callouts, freehand brush strokes, and Long/Short risk-reward boxes</strong> with live position sizing. Press <kbd>Shift</kbd>+click/drag anytime for a transient measure ruler (price delta, bar count, duration, cumulative volume), plus Stay in Drawing Mode, Lock All, and Object Tree (<kbd>Alt+O</kbd>).</p>
+            <h3>Pine <code>strategy()</code> backtesting &amp; Strategy Tester</h3>
+            <p><strong>Open the Strategy Tester with <kbd>Alt+B</kbd></strong> to run no-lookahead next-bar-open backtests on custom Pine v5/v6 strategies or the built-in Dual EMA Crossover and SuperTrend strategies. Includes O(1) incremental live-tick snapshots, per-entry-ID pyramiding lots, dual-pane equity and drawdown curves, and a clickable trade list that jumps straight to each fill bar.</p>
+          </li>
+          <li class="feature-card">
+            <h3>17 drawing tools, Anchored VWAP &amp; Object Tree</h3>
+            <p><strong>Draw trendlines, rays, channels, 8-grip rectangles, Fibonacci retracements, Anchored VWAP (AVWAP)</strong> with draggable anchor, ±Nσ bands, and price-axis tag, plus arrows, callouts, freehand brush strokes, and Long/Short risk-reward sizing boxes. Hold <kbd>Shift</kbd>+click/drag anytime for a transient measure ruler, and manage all objects in Object Tree (<kbd>Alt+O</kbd>).</p>
           </li>
           <li class="feature-card">
             <h3>Desktop price alerts &amp; 41 multi-chart layouts</h3>
-            <p><strong>Create alerts from the price-axis hover ⊕, chart context menu, or <kbd>Alt+A</kbd></strong>. OpenBar renders dashed alert lines with bell tags, tracks unwatched alerted symbols in the background, and triggers native OS notifications. Pair alerts with all 41 TradingView multi-chart grids (2–8 panes) with crosshair, time, symbol, and interval sync.</p>
+            <p><strong>Create alerts from the price-axis hover ⊕, chart right-click, L2 book click, or <kbd>Alt+A</kbd></strong>. OpenBar draws dashed alert lines with bell tags, tracks unwatched alerted symbols in the background, and triggers native OS notifications. Combine alerts with all 41 TradingView multi-chart grids (2 to 8 panes) with crosshair, time, symbol, and interval sync.</p>
           </li>
           <li class="feature-card">
-            <h3>Interactive K-line Bar Replay</h3>
-            <p><strong>Click Replay on the top bar to preview and slice history at any candle</strong> with washed-out future bars. Step forward (<kbd>Shift+→</kbd>), step back, re-cut, or auto-play at 0.5x–10x speed. Live incoming bars buffer silently into the full history without mutating the replay view or firing false replay alerts.</p>
+            <h3>Bar Replay with simulated paper trading</h3>
+            <p><strong>Click Replay on the top bar to slice history at any candle</strong> with washed-out future bars. Step forward (<kbd>Shift+→</kbd>), step back, re-cut, or auto-play at 0.5x–10x speed while placing simulated Buy, Sell, and Close orders with on-chart position lines, fill markers, an equity curve, and a trade performance report, isolated from live feeds and alerts.</p>
+          </li>
+          <li class="feature-card">
+            <h3>Watchlist technical screener &amp; live L2 order book</h3>
+            <p><strong>Scan your watchlist in parallel with <kbd>Alt+S</kbd></strong> for Wilder RSI(14), MACD histogram and crossover, EMA(20/50) trend, relative volume (RVOL), Bollinger %B, and a composite Buy/Sell rating. Press <kbd>Alt+D</kbd> on Binance or Bybit spot and perpetual pairs to open the live L2 depth sidebar and cumulative depth curve, and click any book level to set an alert.</p>
+          </li>
+          <li class="feature-card">
+            <h3>Chart notes, CSV export &amp; local AI/Agent HTTP API</h3>
+            <p><strong>Save timestamped per-symbol chart notes with <kbd>Alt+N</kbd></strong> and export loaded OHLCV bars to CSV in one click. Enable the opt-in local HTTP JSON API under Settings › Data source (strictly <code>127.0.0.1</code> loopback, default port <code>19836</code>) so local scripts and AI agents can read state, bars, CSV, and 2× PNG snapshots or switch charts and add alerts, drawings, and notes.</p>
           </li>
         </ul>
 
@@ -394,18 +407,33 @@
               </tr>
               <tr>
                 <th scope="row">Multi-chart &amp; indicator caps</th>
-                <td>All 41 layouts (up to 8 charts) and unlimited indicators locally</td>
+                <td>All 41 layouts (up to 8 charts), 36 built-ins, and unlimited indicators locally</td>
                 <td>Free plan caps charts per tab and indicators per chart</td>
               </tr>
               <tr>
-                <th scope="row">Pine Script support</th>
-                <td>Pine v5/v6 indicators with local folder hot-reload</td>
-                <td>Full Pine Script runtime, strategies, and community library</td>
+                <th scope="row">Chart types, VPVR &amp; compare</th>
+                <td>8 chart types (incl. Heikin Ashi, Renko, Baseline), VPVR (POC/VAH/VAL), Anchored VWAP, multi-symbol % compare</td>
+                <td>Renko, Volume Profile (VPVR), and extended compare require paid plans</td>
               </tr>
               <tr>
-                <th scope="row">Bar Replay &amp; Price Alerts</th>
-                <td>Included across all timeframes with local desktop notifications</td>
+                <th scope="row">Pine Script &amp; backtesting</th>
+                <td>Pine v5/v6 indicators and <code>strategy()</code> backtesting (<kbd>Alt+B</kbd>) with local folder hot-reload</td>
+                <td>Full Pine Script runtime, <code>request.security</code>, and community library</td>
+              </tr>
+              <tr>
+                <th scope="row">Bar Replay, Paper Trading &amp; Alerts</th>
+                <td>All-timeframe replay with simulated paper trading and background desktop notifications</td>
                 <td>Intraday replay and multiple server-side alerts require paid plans</td>
+              </tr>
+              <tr>
+                <th scope="row">Screener &amp; L2 Order Book</th>
+                <td>Parallel watchlist technical screener (<kbd>Alt+S</kbd>) and live Binance/Bybit L2 depth (<kbd>Alt+D</kbd>)</td>
+                <td>Web screener included; Level 2 DOM requires paid data or broker feed</td>
+              </tr>
+              <tr>
+                <th scope="row">Local API, CSV export &amp; notes</th>
+                <td>Opt-in <code>127.0.0.1</code> HTTP JSON API for local agents, one-click CSV export, per-symbol notes (<kbd>Alt+N</kbd>)</td>
+                <td>CSV export requires paid plans; no local agent HTTP API</td>
               </tr>
               <tr>
                 <th scope="row">Market feeds</th>
@@ -413,8 +441,8 @@
                 <td>Broader global exchange coverage with optional paid real-time feeds</td>
               </tr>
               <tr>
-                <th scope="row">Broker execution &amp; cloud sync</th>
-                <td>Not supported; chart data and settings remain strictly local</td>
+                <th scope="row">Live broker execution &amp; cloud sync</th>
+                <td>No live broker orders or cloud sync; all state stays local (replay paper trading and backtests are simulated)</td>
                 <td>Supported via integrated brokers and cloud account sync</td>
               </tr>
             </tbody>
@@ -448,9 +476,9 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
           <div class="panel">
             <h3>Known limitations</h3>
             <ul>
-              <li><strong>Analysis only</strong>: OpenBar is not a trading execution platform and does not connect to brokers or provide investment advice.</li>
+              <li><strong>Analysis only</strong>: OpenBar is not a live trading execution terminal and does not connect to brokers or provide investment advice (Bar Replay paper trading and Pine <code>strategy()</code> backtests are local offline simulations).</li>
               <li><strong>Public feed delays</strong>: CME futures are delayed 10 minutes, Korean KOSPI and Tokyo stocks 20 minutes, Cboe VIX 15 minutes, and the Nikkei 225 30 minutes. China futures need a free Shinnytech account. China/HK intraday history depth is bounded by public provider windows.</li>
-              <li><strong>Pine Script scope</strong>: Does not yet support <code>request.security</code>, strategy backtesting, <code>map</code>/<code>matrix</code>, or <code>table</code>/<code>polyline</code>.</li>
+              <li><strong>Pine Script scope</strong>: Does not yet support <code>request.security</code>, <code>map</code>/<code>matrix</code>, string arrays, <code>enum</code>, or <code>table</code>/<code>polyline</code>.</li>
               <li><strong>Platform coverage</strong>: macOS builds target Apple Silicon (arm64) only; Intel Macs are not packaged.</li>
             </ul>
           </div>
@@ -467,13 +495,13 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
           <details open>
             <summary>Why is OpenBar considered the best open-source TradingView alternative on desktop?</summary>
             <div class="faq-body">
-              <p>OpenBar (formerly Candle through v0.6.1) combines true native Go + MyGo performance (5.5 MB macOS DMG, ~9 ms indicator calculation across 3,000 bars) with the exact TradingView features traders pay for most: all 41 multi-chart layouts, unlimited simultaneous indicators, Pine Script v5/v6 support, all-timeframe historical bar replay, and background desktop price alerts—all free under MIT with zero account or API key.</p>
+              <p>OpenBar (formerly Candle through v0.6.1) pairs native Go + MyGo performance (5.5 MB macOS DMG, ~9 ms calculation across 28 built-in indicators over 3,000 bars) with the TradingView capabilities traders rely on most: all 41 multi-chart layouts, 8 chart types including Renko and Heikin Ashi, VPVR, 36 built-in indicators and strategies, Pine Script v5/v6 indicators and <code>strategy()</code> backtesting, a watchlist technical screener, live Binance/Bybit L2 depth, all-timeframe Bar Replay with paper trading, and background desktop price alerts, all free under MIT with no account or exchange API key.</p>
             </div>
           </details>
           <details>
             <summary>Does OpenBar require an account, subscription, or exchange API key?</summary>
             <div class="faq-body">
-              <p>No. OpenBar reads public market endpoints only. It requires no registration, charges no subscription fee, sends no telemetry, and never touches exchange API keys or brokerage accounts. Watchlists, drawings, alerts, and preferences stay in a local <code>settings.json</code> file.</p>
+              <p>No. OpenBar reads public market endpoints only. It requires no registration, charges no subscription fee, sends no telemetry, and never touches exchange API keys or brokerage accounts. Watchlists, drawings, alerts, notes, and preferences stay in a local <code>settings.json</code> file.</p>
             </div>
           </details>
           <details>
@@ -483,21 +511,21 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg</code></pre>
             </div>
           </details>
           <details>
-            <summary>Does OpenBar run TradingView Pine Script indicators?</summary>
+            <summary>Does OpenBar run TradingView Pine Script indicators and strategies?</summary>
             <div class="faq-body">
-              <p>Yes. OpenBar supports most Pine Script v5 and v6 indicator scripts, including <code>indicator</code>/<code>study</code>, <code>input.*</code>, arrays (<code>array.*</code>), <code>plot</code>/<code>hline</code>/<code>fill</code>/<code>bgcolor</code>, <code>plotshape</code>, <code>label</code>, <code>line</code>, <code>box</code>, <code>linefill</code>, <code>chart.point</code>, and user-defined types and methods (<code>type</code>/<code>method</code>). Import scripts from the clipboard or drop <code>.pine</code> files into the local indicators folder for automatic hot-reload. Cross-symbol <code>request.security</code> calls, strategy backtesting, <code>map</code>/<code>matrix</code>, and <code>table</code>/<code>polyline</code> are not yet supported.</p>
+              <p>Yes. OpenBar supports most Pine Script v5 and v6 indicator and <code>strategy()</code> scripts, including <code>indicator</code>/<code>study</code>, <code>strategy()</code> with <code>strategy.entry</code>/<code>close</code>/<code>exit</code>/<code>cancel</code> and <code>strategy.*</code> metrics, <code>input.*</code>, arrays (<code>array.*</code>), <code>plot</code>/<code>hline</code>/<code>fill</code>/<code>bgcolor</code>, <code>plotshape</code>, <code>label</code>, <code>line</code>, <code>box</code>, <code>linefill</code>, <code>chart.point</code>, and user-defined types and methods (<code>type</code>/<code>method</code>). Import scripts from the clipboard or drop <code>.pine</code> files into the local indicators folder for automatic hot-reload, and inspect backtest equity, drawdown, and trade lists in the Strategy Tester (<kbd>Alt+B</kbd>). Cross-symbol <code>request.security</code> calls, <code>map</code>/<code>matrix</code>, string arrays, and <code>table</code>/<code>polyline</code> are not yet supported.</p>
             </div>
           </details>
           <details>
             <summary>Does OpenBar include desktop price alerts and bar replay?</summary>
             <div class="faq-body">
-              <p>Yes. Add price alerts via the price-axis hover button (⊕), chart right-click menu, or <kbd>Alt+A</kbd>; OpenBar monitors alerted symbols in the background and fires native desktop notifications. Click Replay on the top bar to pick a historical cutoff bar, step bar-by-bar with <kbd>Shift+→</kbd>, or play at 0.5x–10x speed while staying cleanly isolated from live streams and alerts.</p>
+              <p>Yes. Add price alerts via the price-axis hover button (⊕), chart right-click menu, L2 order book price click, or <kbd>Alt+A</kbd>; OpenBar monitors alerted symbols in the background and fires native desktop notifications. Click Replay on the top bar to pick a historical cutoff bar, step bar-by-bar with <kbd>Shift+→</kbd>, play at 0.5x–10x speed, and place simulated paper Buy, Sell, and Close orders with an equity curve and trade report while staying isolated from live streams and alerts.</p>
             </div>
           </details>
           <details>
             <summary>Can I place trades or connect a broker inside OpenBar?</summary>
             <div class="faq-body">
-              <p>No. OpenBar is a market data visualization and technical analysis desktop tool, not an order execution platform, and it does not provide financial or investment advice.</p>
+              <p>No live brokerage orders. OpenBar is a market data visualization and technical analysis desktop tool; Bar Replay paper trading and Pine <code>strategy()</code> backtesting run strictly as local offline simulations, and OpenBar does not connect to brokers or provide investment advice.</p>
             </div>
           </details>
           <details>

@@ -19,7 +19,7 @@
 
 </div>
 
-> **OpenBar** (formerly Candle through v0.6.1) is built to be **the best free, open-source native desktop alternative to TradingView** for Windows 10/11 and macOS 12+ (Apple Silicon). Written directly in **Go + MyGo** with zero Electron or WebView overhead, no login wall, no subscription paywall, and no API key requirement, OpenBar gives you TradingView-grade charting ergonomics, 28 built-in indicators, Pine Script v5/v6 support, full drawing & risk/reward tools, all 41 multi-chart layouts, background desktop price alerts, and all-timeframe K-line bar replay inside a single lightweight binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP).
+> **OpenBar** (formerly Candle through v0.6.1) is a free, open-source native desktop alternative to TradingView for Windows 10/11 and macOS 12+ (Apple Silicon). Compiled directly in Go + MyGo with no Electron or WebView shell, no login wall, no subscription, and no exchange API key requirement, OpenBar ships 8 chart types (including Heikin Ashi, Renko, and Baseline), 36 built-in indicators and strategies (including VPVR, SMC, Candlestick Patterns, RSI Divergence, and Linear Regression Channel), Pine Script v5/v6 indicators and `strategy()` backtesting, 17 drawing tools (including Anchored VWAP and risk/reward sizing), multi-symbol percentage compare, all 41 multi-chart layouts, background desktop price alerts, Bar Replay with paper trading, a watchlist technical screener, live crypto L2 order book depth, chart notes, CSV export, and an opt-in loopback HTTP API for local AI agents inside a single lightweight binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP).
 
 ## Contents
 
@@ -42,10 +42,10 @@
 
 Most "TradingView alternatives" either wrap a heavy browser tab in Electron, lock basic features (multi-chart layouts, >2 indicators, intraday bar replay, multiple alerts) behind monthly subscriptions, or drop Pine Script compatibility altogether. **OpenBar** solves all three directly at the native desktop level:
 
-- **Zero paywalls on core charting**: All **41 multi-chart layouts** (2–8 panes), unlimited simultaneous indicators, all **12 timeframes** (`1m` to `1M`) plus any custom one (`6m`, `90m`, `2D`…), full-history **Bar Replay**, and background **Desktop Price Alerts** work out of the box for free under the MIT license.
-- **True native performance**: Compiled in Go + MyGo with no Chromium/WebView runtime. In headless benchmarks across 3,000 bars with all 28 built-in indicators enabled simultaneously, full recomputation takes **~9 ms** and each live tick updates incrementally in **~5 µs**.
-- **Pine Script v5/v6 + TradingView muscle memory**: Pan, wheel zoom, crosshair sync, risk/reward position sizing, 5-color watchlist flags, custom watchlists, global <kbd>⌘K</kbd> search, Shift-drag measure ruler, and Object Tree match TradingView workflows, and you can paste TradingView Pine Script indicators directly from your clipboard.
-- **Tiny, private, local-first**: **5.5 MB** macOS Apple Silicon DMG and **7.2 MB** Windows x64 ZIP, zero accounts, zero API keys, zero telemetry, and Ed25519-signed delta updates (~1.3–1.6 MB per release).
+- **No paywalls on core charting**: All 41 multi-chart layouts (2 to 8 panes), 8 chart types (Candles, Hollow candles, Heikin Ashi, Renko, Bars, Line, Area, Baseline), unlimited simultaneous indicators (36 built-ins including VPVR and strategies), all 12 timeframes (`1m` to `1M`) plus custom intervals (`6m`, `90m`, `2D`…), multi-symbol normalized compare, full-history Bar Replay with paper trading, Pine `strategy()` backtesting, technical screener, live L2 order book, and background desktop price alerts are MIT-licensed and free.
+- **Native desktop speed**: Compiled in Go + MyGo with no Chromium or WebView runtime. In headless benchmarks across 3,000 bars with 28 built-in indicators enabled simultaneously, full recomputation takes ~9 ms and each live tick updates incrementally in ~5 µs.
+- **Pine Script v5/v6 + TradingView controls**: Pan, wheel zoom, crosshair sync, Anchored VWAP, risk/reward position sizing, 5-color watchlist flags, custom watchlists, global <kbd>⌘K</kbd> search, Shift-drag measure ruler, and Object Tree match TradingView controls. You can paste TradingView Pine Script indicators and strategies from the clipboard or run local scripts via the `indicators/` folder.
+- **Small, private, local-first**: 5.5 MB macOS Apple Silicon DMG and 7.2 MB Windows x64 ZIP, no accounts, no exchange API keys, no telemetry, Ed25519-signed delta updates (~1.3 to 1.6 MB per release), and an opt-in `127.0.0.1` loopback HTTP API for local scripts and AI agents.
 
 ---
 
@@ -83,32 +83,36 @@ OpenBar combines **10 global asset classes** in one instant symbol search (<kbd>
 
 ## Core Capabilities
 
-### 1. TradingView-Grade Charting, 12 Timeframes & Intraday Drill-Down
-- **All 12 timeframes plus custom ones**: `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `12h`, `1d`, `1w`, and `1M` in one top-bar menu with starred favorites on top. Type a number or `3h`, `2D`, `2W`, `3M` over the chart to switch to any interval, as in TradingView (minutes 1–1440, hours 1–24, days 1–365, weeks 1–52, months 1–12); one the menu lacks is added to it on Enter and removed with its ×. Digits starting with 0, five or more digits, or more than 1440 (as `6007`) open Symbol Search.
-- **Narrow windows stay tidy**: As the window narrows, the top bar folds by measured width (button words, the stream's word, undo/redo, the unchosen ETH/RTH, the market's long name), always keeping empty room to drag the window by.
-- **Global UI zoom & quick navigation bars**: Scale the entire desktop interface with <kbd>⌘=</kbd>, <kbd>⌘-</kbd>, <kbd>⌘0</kbd>, the View menu, or live preview in Settings. Includes bottom range presets (`1D 5D 1M 3M 6M YTD 1Y All`), Go to Date (<kbd>Alt+G</kbd>), live timezone clock switcher, chart type selector, drawing undo/redo, and one-click **2× PNG snapshots** (copy to clipboard or save).
+### 1. 8 Chart Types, 12 Timeframes, Multi-Symbol Compare & Intraday Drill-Down
+- **8 chart types**: Switch between Candles, Hollow candles, Heikin Ashi, Renko (automatic ATR(14) or custom box size with volume conservation), Bars, Line, Area, and Baseline from the top bar or Settings.
+- **All 12 timeframes plus custom ones**: `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `12h`, `1d`, `1w`, and `1M` in one top-bar menu with starred favorites on top. Type a number or `3h`, `2D`, `2W`, `3M` over the chart to switch to any interval, as in TradingView (minutes 1–1440, hours 1–24, days 1–365, weeks 1–52, months 1–12). An interval the menu lacks joins it on Enter and can be removed with its ×. Digits starting with 0, five or more digits, or numbers over 1440 (such as `6007`) open Symbol Search.
+- **Multi-symbol normalized percentage compare**: Overlay one or more symbols from any of the 10 asset classes on top of the main chart, normalized to percentage return from the first visible bar. Compare series stream live updates, backfill history as you pan left, and restore the previous price scale automatically when cleared.
+- **Narrow windows stay tidy**: As the window narrows, the top bar folds by measured width (button words, the stream label, undo/redo, the unchosen ETH/RTH toggle, the market's long name), always keeping empty room to drag the window.
+- **Global UI zoom, CSV export & quick navigation bars**: Scale the entire desktop interface with <kbd>⌘=</kbd>, <kbd>⌘-</kbd>, <kbd>⌘0</kbd>, the View menu, or live preview in Settings. Bottom controls cover range presets (`1D 5D 1M 3M 6M YTD 1Y All`), Go to Date (<kbd>Alt+G</kbd>), and a timezone clock switcher. Top controls include drawing undo/redo, one-click **2× PNG snapshots** (copy or save), and one-click **OHLCV CSV export**.
 - **Multi-day intraday chart**: Double-click any daily bar column (or single-click if enabled in Settings) to open an intraday overlay with VWAP, previous close, price/percent axes, <kbd>PageUp</kbd>/<kbd>PageDown</kbd> day stepping, and wheel-expanded multi-day stitching (up to 10 days). Visible range high/low prices label directly beside their wicks.
 
-### 2. TradingView-Style Watchlist, 5-Color Flags & Global Symbol Search
+### 2. Watchlist, Technical Screener, Live L2 Order Book & Global Search
 - **Resizable watchlist & symbol details panel**: Defaults to 380px with drag resizing (280–640px), dockable on the right, multi-column below the chart, or hidden. Includes 4-column click sorting (Symbol / Last price / Change / Change %), thousands commas, remove with <kbd>Delete</kbd> after clicking a row or from the right-click menu (nothing covers the numbers on hover), 22px asset badges, CME/CN/HK badges, delayed `D` indicators, and a collapsible bottom symbol details card.
-- **5-color flags & custom watchlists**: Flag rows in red, blue, green, orange, or purple and filter from the header; copy the default list or create multiple custom watchlists with named sections and drag reordering; step through symbols with <kbd>Space</kbd>/<kbd>↓</kbd> and <kbd>Shift+Space</kbd>/<kbd>↑</kbd>.
-- **Global symbol search modal**: Click the top-left symbol title, press <kbd>⌘K</kbd>, or start typing letters directly on the chart even when the watchlist is hidden.
+- **5-color flags, custom watchlists & global search**: Flag rows in red, blue, green, orange, or purple and filter from the header. Copy the default list or create multiple custom watchlists with named sections and drag reordering, step through symbols with <kbd>Space</kbd>/<kbd>↓</kbd> and <kbd>Shift+Space</kbd>/<kbd>↑</kbd>, or press <kbd>⌘K</kbd> (or type letters on the chart) to open global symbol search.
+- **Watchlist technical screener** (<kbd>Alt+S</kbd> or Tools menu): Scans every symbol in the active watchlist in parallel on the chosen timeframe, computing Wilder RSI(14), MACD(12,26,9) histogram and recent crossover, EMA(20/50) trend, relative volume (RVOL), Bollinger(20,2) %B, and a composite Buy/Sell rating, with filtering, column sorting, and one-click chart switching.
+- **Live crypto L2 order book** (<kbd>Alt+D</kbd> or Tools menu): Opens a real-time L2 depth sidebar and cumulative depth curve for Binance Spot, Binance USD-M Perpetuals, Bybit Spot, and Bybit Linear Perpetuals. Shows spread, bid/ask imbalance ratio, and creates a price alert when you click any book price level.
 
-### 3. 28 Built-in Indicators & Pine Script v5/v6 Engine
-- **TradingView-aligned formulas**: Covers moving averages, channels, trend, oscillators, volatility, and volume (SMA-seeded EMA, Wilder RSI, population standard deviation Bollinger Bands). Stack multiple instances of the same indicator and save or append reusable indicator templates.
-- **Hot-reloading Pine Script v5/v6**: Paste scripts via "Import from clipboard", write in the built-in syntax-highlighted editor, or drop `.pine` files into your local `indicators/` folder for automatic 1.5-second hot reload.
+### 3. 36 Built-in Indicators & Strategies, Pine Script v5/v6 & Strategy Backtesting
+- **36 built-ins aligned to TradingView formulas**: 8 native Go indicators (MA, EMA, BOLL, MACD, RSI, KDJ, VOL, and Visible Range Volume Profile **VPVR** with POC, 70% Value Area VAH/VAL, up/down volume split, and price-axis tags) plus 28 embedded Pine scripts covering moving averages, channels, trend, oscillators, volatility, volume, patterns (**Smart Money Concepts SMC**, **Candlestick Patterns**, **RSI Divergence**, **Linear Regression Channel** with R²), and 2 built-in strategies. Stack multiple instances and save or append reusable templates.
+- **Hot-reloading Pine Script v5/v6 & `strategy()` backtesting**: Paste indicators or strategies via "Import from clipboard", write in the syntax-highlighted editor, or drop `.pine` files into your local `indicators/` folder for 1.5-second hot reload. Open the **Strategy Tester** (<kbd>Alt+B</kbd>) for no-lookahead next-bar-open backtests, O(1) incremental live-tick snapshots, per-entry-ID pyramiding lots, dual-pane equity and drawdown curves, clickable trade rows that jump straight to the bar, and built-in Dual EMA Crossover and SuperTrend strategies.
 
-### 4. Full Drawing Suite, Risk/Reward Sizer, Measure Ruler & Object Tree
-- **Persisted drawing tools**: Trendline, ray, horizontal/vertical lines, parallel channel, 8-grip rectangle, customizable Fibonacci retracement, price range, text, Arrow Up, Arrow Down, Callout bubble, freehand Brush, and **Long/Short risk-reward position tools** (computing quantity and target/stop PnL from account equity and risk percent). Anchored by timestamp across intervals, with hover endpoint dragging, magnet mode, favorites toolbar, and Save as Default. Hold Command on macOS or Ctrl on Windows to temporarily invert the magnet while placing a point or dragging a handle.
+### 4. 17 Drawing Tools, Anchored VWAP, Measure Ruler & Object Tree
+- **Persisted drawing tools**: Trendline, ray, horizontal/vertical lines, horizontal ray, parallel channel, 8-grip rectangle, customizable Fibonacci retracement, **Anchored VWAP (AVWAP)** (draggable anchor, ±Nσ standard deviation bands, and right price-axis label), price range, text, Arrow Up, Arrow Down, Callout bubble, freehand Brush, and **Long/Short risk-reward position tools** (computing quantity and target/stop PnL from account equity and risk percent). Anchored by timestamp across intervals, with hover endpoint dragging, magnet mode, favorites toolbar, and Save as Default. Hold Command on macOS or Ctrl on Windows to temporarily invert the magnet while placing a point or dragging a handle.
 - **Measure ruler & Object Tree**: Click the left-rail ruler or hold <kbd>Shift</kbd>+click/drag in cursor mode to measure price delta, bar count, duration, and cumulative volume transiently. Left rail adds Stay in Drawing Mode, Lock All Drawings, and **Object Tree** (<kbd>Alt+O</kbd> or context menu) to manage indicators, drawings, and alerts in one dialog.
 
 ### 5. Background Desktop Price Alerts & 41 Multi-Chart Layouts
-- **Desktop price alerts**: Add alerts via price-axis hover `⊕`, chart right-click, or <kbd>Alt+A</kbd>. Draws amber dashed lines and bell price tags on the chart, monitors alerted symbols in the background even when switched away, and fires native OS desktop notifications.
+- **Desktop price alerts**: Add alerts via price-axis hover `⊕`, chart right-click, L2 order book price click, or <kbd>Alt+A</kbd>. Draws amber dashed lines and bell price tags on the chart, monitors alerted symbols in the background even when switched away, and fires native OS desktop notifications.
 - **41 multi-chart layouts**: All 41 TradingView grid templates (2 to 8 panes) with draggable splitters, single-pane maximize, crosshair/time/symbol/interval sync, shared feeds for duplicate panes, and named saved layouts.
 
-### 6. Interactive K-line Bar Replay
-- Click **Replay** on the top bar to preview a cutoff bar with washed-out future candles, then click to slice history. The floating Replay Control Bar supports re-cutting, stepping back, stepping forward (<kbd>Shift+→</kbd>), `0.5x`–`10x` playback, and exiting.
-- During replay, the top-bar status shows amber **Replay** and hides the countdown while live incoming candles buffer silently into the full history without mutating the replay chart or triggering false alerts.
+### 6. Bar Replay with Paper Trading, Chart Notes & Local AI/Agent HTTP API
+- **Interactive Bar Replay & paper trading**: Click **Replay** on the top bar to preview a cutoff bar with washed-out future candles, then click to slice history. The floating Replay Control Bar supports re-cutting, stepping back, stepping forward (<kbd>Shift+→</kbd>), `0.5x`–`10x` playback, and simulated Buy, Sell, and Close orders with on-chart entry/position lines, fill markers, an equity curve, and a trade performance report. Live incoming candles buffer silently into the full history without mutating the replay view or triggering false alerts.
+- **Per-symbol chart notes** (<kbd>Alt+N</kbd> or Tools menu): Save timestamped trade notes per symbol stamped with the active price and interval.
+- **Opt-in local AI/Agent HTTP JSON API**: Disabled by default. Enable it in **Settings › Data source** to listen strictly on `127.0.0.1` loopback (default port `19836`; rejects cross-origin `Origin` headers and non-loopback `Host` headers). Local scripts and AI agents can query `GET /api/state`, `GET /api/bars`, `GET /api/export.csv`, `GET /api/snapshot.png`, or drive the chart via `POST /api/chart`, `POST /api/alert`, `POST /api/drawing`, and `GET`/`POST /api/notes`.
 
 ---
 
@@ -118,11 +122,14 @@ OpenBar combines **10 global asset classes** in one instant symbol search (<kbd>
 |---|---|---|
 | **Runtime & package size** | Native Go + MyGo binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP) | Electron / Chromium wrapper with larger footprint |
 | **Account & pricing** | MIT open-source, free, no login, no API key, no ads | Account required; paid plans unlock core charting limits |
-| **Multi-chart & indicators** | All 41 layouts (up to 8 panes) and unlimited indicators locally | Free plan caps charts per tab and indicators per chart |
-| **Pine Script support** | Pine v5/v6 indicators with local folder hot-reload | Full official Pine runtime, strategies, and community library |
-| **Bar Replay & Price Alerts** | Included across all timeframes with local desktop notifications | Intraday replay and multiple server alerts require paid tiers |
-| **Market coverage** | 8 public market feeds including Eastmoney + Tencent China/HK failover | Broader global exchanges and paid real-time exchange licenses |
-| **Broker trading & cloud sync** | Not supported; all state remains strictly local | Integrated brokers and cross-device cloud sync |
+| **Multi-chart & indicators** | All 41 layouts (up to 8 panes), 36 built-ins, and unlimited indicators locally | Free plan caps charts per tab and indicators per chart |
+| **Chart types, VPVR & compare** | 8 chart types (incl. Heikin Ashi, Renko, Baseline), VPVR (POC/VAH/VAL), Anchored VWAP, multi-symbol % compare | Renko, Volume Profile (VPVR), and extended compare features require paid plans |
+| **Pine Script & backtesting** | Pine v5/v6 indicators and `strategy()` backtesting (`Alt+B`) with local folder hot-reload | Full official Pine runtime, `request.security`, and community library |
+| **Bar Replay, Paper Trading & Alerts** | All-timeframe replay with simulated paper trading and background desktop notifications | Intraday replay and multiple server alerts require paid tiers |
+| **Screener & L2 Order Book** | Parallel watchlist technical screener (`Alt+S`) and live Binance/Bybit L2 depth (`Alt+D`) | Web screener included; Level 2 DOM requires paid data or broker feed |
+| **Local API, CSV export & notes** | Opt-in `127.0.0.1` HTTP JSON API for local agents, one-click CSV export, per-symbol chart notes (`Alt+N`) | CSV export requires paid plans; no local agent HTTP API |
+| **Market coverage** | 10 public market feeds including China futures, Japan stocks, and Eastmoney + Tencent China/HK failover | Broader global exchanges and paid real-time exchange licenses |
+| **Live broker trading & cloud sync** | No live broker orders or cloud sync; all state stays local (replay paper trading and backtests are simulated) | Integrated live brokers and cross-device cloud sync |
 
 ---
 
@@ -180,7 +187,9 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg
 | **Watchlist layout** | Drag left edge / Top-bar watchlist button | Resize width / Dock right, bottom multi-column, or hide; click left ribbon to flag & filter |
 | **Drawings** | Top-bar Draw button / Double-click drawing / <kbd>Esc</kbd> | Toggle left rail / Open style dialog / Exit tool & deselect; <kbd>⌘Z</kbd>/<kbd>⇧⌘Z</kbd>, <kbd>⌘C</kbd>/<kbd>⌘V</kbd>, <kbd>Delete</kbd> |
 | **Measure & tree** | <kbd>Shift</kbd>+click or drag / <kbd>Alt+O</kbd> | Transient measure ruler / Open Object Tree (indicators, drawings, alerts) |
-| **Alerts & replay** | <kbd>Alt+A</kbd> / Price-axis hover `⊕` / Top-bar Replay | Create & manage price alerts / Pick bar to start Replay (<kbd>Shift+→</kbd> steps forward) |
+| **Alerts & replay** | <kbd>Alt+A</kbd> / Price-axis hover `⊕` / Top-bar Replay | Create & manage price alerts / Pick bar to start Replay with paper trading (<kbd>Shift+→</kbd> steps forward) |
+| **Strategy & screener** | <kbd>Alt+B</kbd> / <kbd>Alt+S</kbd> | Open Strategy Tester (equity curve, drawdown, trade list) / Open Watchlist Technical Screener |
+| **Order book & notes** | <kbd>Alt+D</kbd> / <kbd>Alt+N</kbd> | Toggle live L2 Order Book sidebar (Binance & Bybit; click level to alert) / Open per-symbol Chart Notes |
 | **Layouts & sessions** | Top-bar Layout / `ETH` `RTH` / <kbd>⌘,</kbd> | Switch 1–8 pane layouts & sync / Toggle CME session / Open Settings |
 
 ---
@@ -188,7 +197,9 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg
 ## Built-in Indicators & Pine Script
 
 <details>
-<summary>Expand all 28 built-in indicator formulas and default parameters</summary>
+<summary>Expand all 36 built-in indicators and strategies (formulas and default parameters)</summary>
+
+8 indicators are implemented natively in Go:
 
 | Indicator | Defaults | Formula |
 |---|---|---|
@@ -199,14 +210,17 @@ go run github.com/egoist/mygo/cmd/mygo@v0.6.4 build -skip-dmg
 | RSI | 14 | Wilder smoothing (RMA, α = 1/n, SMA seed) on gains and losses |
 | KDJ | 9, 3, 3 | RSV over 9-bar high/low; K and D smoothed from 0 (TradingView community convention); J = 3K − 2D |
 | VOL | 20 | Volume bars with 20-bar moving average |
+| VPVR | 24 rows, 70% VA, 30% width | Visible range volume profile across price buckets with up/down split, POC, and VAH/VAL value area |
 
-The remaining 21 built-in indicators are written in Pine Script (`work/indicators`) with TradingView default parameters:
+The remaining 28 built-ins (26 indicators and 2 strategies) are written in Pine Script (`work/indicators`) with TradingView default parameters:
 - **Moving averages**: WMA (9), HMA (9), VWMA (20)
-- **Channels**: Keltner Channels KC (20, 2, ATR 10), Donchian Channels DC (20)
+- **Channels**: Keltner Channels KC (20, 2, ATR 10), Donchian Channels DC (20), Linear Regression Channel LinReg (100, 2σ, with R² readout)
 - **Trend**: Ichimoku Cloud (9, 26, 52, 26), Parabolic SAR (0.02, 0.02, 0.2), SuperTrend (10, 3), DMI (14, 14), Aroon (14), Pivots HL (10, 10)
-- **Oscillators**: StochRSI (3, 3, 14, 14), CCI (20), Williams %R (14), ROC (9), TRIX (18), BIAS (6, 12, 24)
+- **Oscillators**: StochRSI (3, 3, 14, 14), CCI (20), Williams %R (14), ROC (9), TRIX (18), BIAS (6, 12, 24), RSI Divergence (14, 5/5 pivots, regular and optional hidden)
 - **Volatility**: ATR (14, RMA)
 - **Volume**: Session VWAP (optional std-dev bands), OBV, MFI (14), CMF (20)
+- **Patterns**: Smart Money Concepts SMC (swing 5, BOS/CHoCH, FVG, Order Blocks), Candlestick Patterns (Engulfing, Hammer/Shooting Star, Morning/Evening Star, Doji)
+- **Strategies**: Dual EMA Crossover Strategy (9/21), SuperTrend Strategy (10, 3)
 
 </details>
 
@@ -214,14 +228,14 @@ The remaining 21 built-in indicators are written in Pine Script (`work/indicator
 
 Place `.pine` files in `%APPDATA%\OpenBar\indicators` (Windows) or `~/Library/Application Support/OpenBar/indicators` (macOS). OpenBar watches the directory every 1.5s, writes parse/runtime diagnostics into `_status.json`, and ships an agent-friendly `README.md` inside the folder.
 
-- **Supported**: `indicator`/`study`, `input.*`, `var`, `:=`, `if`/`for`/`while`/`switch`, user functions, user-defined types (`type`) and methods (`method`), `x[n]`, `ta.*`, `math.*`, `color.*`, `plot`, `hline`, `fill`, `bgcolor`, `plotshape`, `plotchar`, `plotarrow`, `array.*`, `label`, `line`, `box` (`new`, `delete`, `copy`, `get_*`, `set_*`, styles, extend, arrows, `max_*_count`), `linefill`, and `chart.point`.
-- **Not yet supported**: `request.security`, strategy backtesting, `map`/`matrix`, string arrays, `enum`; `table` and `polyline` are skipped with a notice.
+- **Supported**: `indicator`/`study`, `strategy()` (`strategy.entry`, `strategy.close`, `strategy.close_all`, `strategy.exit`, `strategy.cancel`, `strategy.cancel_all`, sizing/commission/slippage/pyramiding with per-entry-ID lots, `strategy.*` metrics), `input.*`, `var`, `:=`, `if`/`for`/`while`/`switch`, user functions, user-defined types (`type`) and methods (`method`), `x[n]`, `ta.*`, `math.*`, `color.*`, `plot`, `hline`, `fill`, `bgcolor`, `plotshape`, `plotchar`, `plotarrow`, `array.*`, `label`, `line`, `box` (`new`, `delete`, `copy`, `get_*`, `set_*`, styles, extend, arrows, `max_*_count`), `linefill`, and `chart.point`.
+- **Not yet supported**: `request.security`, `map`/`matrix`, string arrays, `enum`; `table` and `polyline` are skipped with a notice.
 
 ---
 
 ## Known Limitations
 
-- **Analysis only**: Not a brokerage or order-execution terminal; no investment advice.
+- **Analysis only**: Not a live brokerage or real-money order-execution terminal (Bar Replay paper trading and Pine strategy backtesting run strictly as local simulations); no investment advice.
 - **Feed delays & caps**: CME futures are 10-min delayed, Korean KOSPI and Tokyo stocks 20-min delayed, Cboe VIX 15-min and the Nikkei 225 30-min delayed. Yahoo's Tokyo minutes start a few minutes after the 9:00 open. Forex comes from Yahoo without volume and covers up to 730 daily bars. China/HK intraday history depth is bounded by Eastmoney (~1.5 months) or Tencent failover windows (320–800 bars / 5 HK trading days).
 - **Platform coverage**: Prebuilt macOS releases target Apple Silicon (arm64) only; Intel Macs are not packaged.
 
