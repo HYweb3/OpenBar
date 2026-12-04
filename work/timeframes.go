@@ -12,13 +12,30 @@ import (
 	"candle/lang"
 )
 
-// intervalBar is the chart's bar size on the top bar, one button the same
-// in every width, opening the menu of them all, the user's own among them:
-// the starred first, as 常用, then by minutes, hours and days.
+// intervalBar is the chart's bar size on the top bar, opening the menu of
+// them all, the user's own among them: the starred first, as 常用, then by
+// minutes, hours and days. Pinned (IntervalsOnBar), the starred are buttons
+// on the bar, the chart's too when it is not among them, and the menu a
+// chevron after them, till the bar folds them away.
 func (a *application) intervalBar(c *ui.Context, t *ui.Theme, k palette) {
 	iv, _ := intervalOf(a.interval)
-	b := ui.ButtonBase(c.Key("iv-menu")).Height(28).Shrink(0).Padding(0, 6, 0, 10).Margin(0, 6).Radius(4).Cursor(ui.CursorPointer).
+	pinned := a.set.IntervalsOnBar && a.bar.fold < foldStarred
+	if pinned {
+		ui.Row(c).Shrink(0).Gap(2).Padding(0, 0, 0, 8).AlignItems(ui.Center).Children(func() {
+			for _, o := range a.allIntervals() {
+				if o.key == a.interval || slices.Contains(a.set.FavIntervals, o.key) {
+					a.intervalChip(c, t, k, o, "iv-bar-")
+				}
+			}
+		})
+	}
+	b := ui.ButtonBase(c.Key("iv-menu")).Height(28).Shrink(0).Radius(4).Cursor(ui.CursorPointer).
 		Label(lang.T("切换周期")).Tooltip(lang.T("切换周期，也可以在图表上直接打数字，如 5、240"))
+	if pinned {
+		b.Width(22).Center().Margin(0, 6, 0, 2)
+	} else {
+		b.Padding(0, 6, 0, 10).Margin(0, 6)
+	}
 	switch {
 	case a.ivMenu:
 		b.Background(k.chosen)
@@ -30,7 +47,9 @@ func (a *application) intervalBar(c *ui.Context, t *ui.Theme, k palette) {
 	w, _ := c.MeasureText(0, ui.Span{Text: iv.name(), Size: 13, Weight: 500})
 	b.Children(func() {
 		ui.Row(c).FillHeight().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, iv.name()).FontSize(13).FontWeight(500).TextColor(k.accent).SingleLine().Width(float32(math.Ceil(float64(w))) + 1)
+			if !pinned {
+				ui.Text(c, iv.name()).FontSize(13).FontWeight(500).TextColor(k.accent).SingleLine().Width(float32(math.Ceil(float64(w))) + 1)
+			}
 			ui.Icon(c, chevronIcon).Size(10, 10).Shrink(0).Rotate(90).TextColor(t.TextMuted)
 		})
 	})
@@ -46,10 +65,11 @@ func (a *application) intervalBar(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Grid(c).Columns(4).GapX(2).GapY(2).FillWidth().Padding(0, 0, 4, 0).Children(func() {
 				for _, iv := range a.allIntervals() {
 					if slices.Contains(a.set.FavIntervals, iv.key) {
-						a.intervalChip(c, t, k, iv)
+						a.intervalChip(c, t, k, iv, "iv-chip-")
 					}
 				}
 			})
+			a.pinIntervalsRow(c, t, k)
 			group := ""
 			for _, iv := range a.allIntervals() {
 				if iv.group != group {
@@ -62,11 +82,34 @@ func (a *application) intervalBar(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-// intervalChip is a starred bar size among 常用, atop the menu: a click
-// shows it.
-func (a *application) intervalChip(c *ui.Context, t *ui.Theme, k palette, iv interval) {
+// pinIntervalsRow, under 常用, pins them to the top bar or takes them off.
+func (a *application) pinIntervalsRow(c *ui.Context, t *ui.Theme, k palette) {
+	on := a.set.IntervalsOnBar
+	row := ui.Row(c.Key("iv-pin")).FillWidth().Height(30).Padding(0, 10).Gap(8).AlignItems(ui.Center).Radius(4).
+		Cursor(ui.CursorPointer).Label(lang.T("常用周期固定在顶栏"))
+	if row.Hovered() {
+		row.Background(k.hover)
+	}
+	row.Children(func() {
+		ui.Text(c, lang.T("常用周期固定在顶栏")).FontSize(13).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
+		ui.Box(c).Size(14, 14).Shrink(0).Children(func() {
+			if on {
+				ui.Icon(c, checkIcon).Size(14, 14).TextColor(k.accent)
+			}
+		})
+	})
+	if row.Clicked() {
+		a.set.IntervalsOnBar = !on
+		a.bar.need = [len(a.bar.need)]float32{} // the widths were of the bar with them, or without
+		a.save()
+	}
+}
+
+// intervalChip is a bar size as a button, among 常用 atop the menu or, with
+// key "iv-bar-", on the top bar: a click shows it.
+func (a *application) intervalChip(c *ui.Context, t *ui.Theme, k palette, iv interval, key string) {
 	chosen := iv.key == a.interval
-	b := ui.ButtonBase(c.Key("iv-chip-" + iv.key)).Height(28).Center().Radius(4).Cursor(ui.CursorPointer).Label(iv.name())
+	b := ui.ButtonBase(c.Key(key + iv.key)).Height(28).PaddingX(6).Center().Radius(4).Cursor(ui.CursorPointer).Label(iv.name())
 	col := t.Text
 	switch {
 	case chosen:
@@ -75,7 +118,10 @@ func (a *application) intervalChip(c *ui.Context, t *ui.Theme, k palette, iv int
 	case b.Hovered():
 		b.Background(k.hover)
 	}
-	b.Children(func() { ui.Text(c, iv.name()).FontSize(13).TextColor(col).SingleLine() })
+	w, _ := c.MeasureText(0, ui.Span{Text: iv.name(), Size: 13}) // as intervalBar's, not to wrap
+	b.Children(func() {
+		ui.Text(c, iv.name()).FontSize(13).TextColor(col).SingleLine().Width(float32(math.Ceil(float64(w))) + 1)
+	})
 	if b.Clicked() {
 		a.ivMenu = false
 		if !chosen {

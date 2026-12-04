@@ -120,24 +120,26 @@ func (a *application) render(c *ui.Context) {
 // The top bar's folds, each taking more off it so that it fits with
 // dragRoom left empty: the words of 指标, 警报 and 回放, then the stream's
 // state but its dot, the drawings' undo and redo, and a future's ETH and
-// RTH but the one chosen; last the market's name after its code, which
-// the chart's legend shows too.
+// RTH but the one chosen; then the market's name after its code, which
+// the chart's legend shows too; last the starred bar sizes, when pinned to
+// it: what the user asked to have there goes after the rest.
 const (
 	foldWords = 1 + iota
 	foldMore
 	foldName
+	foldStarred
 )
 
 // barFit is how far the top bar folds, from the widths its buttons took in
 // the frames before: need[f] is what they took folded f, 0 till seen.
 type barFit struct {
 	fold, shown int
-	need        [foldName + 1]float32
+	need        [foldStarred + 1]float32
 }
 
 // fit folds the bar as far as it needs to in room, and no further.
 func (b *barFit) fit(room float32) {
-	for b.fold < foldName && b.need[b.fold] > 0 && b.need[b.fold]+dragRoom > room {
+	for b.fold < foldStarred && b.need[b.fold] > 0 && b.need[b.fold]+dragRoom > room {
 		b.fold++
 	}
 	for b.fold > 0 && b.need[b.fold-1]+dragRoom <= room {

@@ -48,3 +48,35 @@ func inkBoxOn(img *image.RGBA, r ui.Rect, bg color.RGBA) [2]int {
 	}
 	return [2]int{max(right-left+1, 0), max(bottom-top+1, 0)}
 }
+
+// Pinned from the bar sizes' menu, the starred ones are buttons on the top
+// bar, a click from showing, as TradingView's favorites; a window too
+// narrow for them folds them back into the menu.
+func TestStarredIntervalsPinnedToTheBar(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	if _, ok := tt.Find("4小时"); ok {
+		t.Fatal("4小时 is on the top bar before the starred are pinned")
+	}
+	click(t, tt, "切换周期")
+	click(t, tt, "常用周期固定在顶栏")
+	click(t, tt, "切换周期") // closes the menu
+	if !a.set.IntervalsOnBar || a.ivMenu {
+		t.Fatalf("pinned %v, menu open %v", a.set.IntervalsOnBar, a.ivMenu)
+	}
+	shot(t, tt, "intervals-pinned")
+	click(t, tt, "15分")
+	if a.interval != "15m" || a.ivMenu {
+		t.Fatalf("after a click on 15分: %s, menu open %v", a.interval, a.ivMenu)
+	}
+	tt.SetSize(900, 820)
+	for range 6 {
+		tt.Frame()
+	}
+	if _, ok := tt.Find("4小时"); ok {
+		t.Error("4小时 is still on the top bar of a window 900 wide")
+	}
+	if a.bar.fold < foldStarred {
+		t.Errorf("900 wide, the top bar folds to %d", a.bar.fold)
+	}
+}

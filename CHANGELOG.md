@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- 可视范围成交量分布（VPVR）：按当前可见 K 线的价格区间统计量能，标出 POC、70% 价值区（VAH/VAL）、涨跌量拆分与价格轴标签
+- 可视范围成交量分布（VPVR）：按当前可见 K 线的价格区间统计量能，标出 POC、70% 价值区（VAH/VAL）、涨跌量拆分与价格轴标签（#9）
 - 3 种新图表类型：平均 K 线（Heikin Ashi）、砖形图（Renko，支持自动 ATR(14) 与自定义砖块大小，成交量守恒）、基线图（Baseline），加上原有 5 种共 8 种图表类型
 - 锚定 VWAP（AVWAP）画线工具：支持可拖拽锚点、±Nσ 标准差通道与右侧价格轴标签
 - 多品种归一化百分比对比叠加：支持全部 10 类市场、实时推送、历史翻页回补，以及清空对比后自动恢复原价格坐标
@@ -14,6 +14,12 @@
 - 加密货币实时 L2 盘口深度侧栏与深度曲线（`Alt+D`）：支持 Binance 现货/永续与 Bybit 现货/永续，显示买卖盘差与失衡比例，点击挂单价一键设警报
 - 4 个新增内置 Pine v6 指标：聪明钱结构（SMC：BOS/CHoCH、FVG、订单块 OB）、K 线形态识别（吞没、锤子、流星、启明星、黄昏星、十字星）、RSI 背离（常规与可选隐藏背离）与线性回归通道（含 R² 读数）
 - 本地 AI/Agent HTTP JSON 接口、一键导出 CSV 与按品种保存的交易笔记（`Alt+N`）：接口默认关闭，在「设置 › 数据源」按需开启，仅监听 `127.0.0.1` 本机回环（默认端口 `19836`），支持查询状态与 K 线、导出 CSV、2 倍 PNG 截图、切换图表，以及添加警报、画线与笔记
+- 自定义 Pine 指标支持 `request.security` 取本品种更大周期的数据：1 小时图上取日线、周线、月线，`lookahead`、`gaps`、`[a, b]` 多值都认，表达式里能用 `ta.*` 和输入。LuxAlgo 的 Smart Money Concepts 原版脚本现在能直接导入，结构、订单块、FVG、日周月高低点、溢价折价区都画得出来（#8）
+- 自定义 Pine 指标：`size.small`、`line.style_dashed` 这类常量和 TradingView 一样是文字，可以放进 `input.string` 的选项、`string` 字段和自己定义的常量（`TINY = size.tiny`）；`GREEN = #089981` 这样的常量能当输入的默认值（#8）
+- 自定义 Pine 指标：数组多了 `binary_search`、`binary_search_leftmost`、`binary_search_rightmost`，另有 `timeframe.in_seconds`
+- 周期菜单里可以打开「常用周期固定在顶栏」：打了星的周期像 TradingView 一样排在顶栏上，点一下就切；窗口窄时先把指标、警报、回放收成图标，再放不下才收回菜单（#10）
+- 修：Pine 指标先用 `box.new(na, na, na, na)`、`label.new(na, na)` 建好、之后再定位的写法画不出东西；`input(true)`、`input(#089981)` 被当成数字输入，图例里印出一串数字（#8）
+- 修：多图布局同步十字线时，另一张图上的横线和价格比指针所在的图差半个设备像素（#11，感谢 @helloktity）
 
 ## 0.12.11
 

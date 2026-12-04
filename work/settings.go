@@ -71,6 +71,9 @@ type settings struct {
 	// user's own, typed over the chart, which the menu has too.
 	FavIntervals    []string
 	CustomIntervals []string `json:",omitempty"`
+	// IntervalsOnBar shows the starred bar sizes as buttons on the top bar,
+	// as TradingView's favorites, while the window has room for them.
+	IntervalsOnBar bool `json:",omitempty"`
 	// Alerts are the price alerts, of every market: see alerts.go.
 	Alerts []priceAlert `json:",omitempty"`
 	// Notes are the per-symbol trade journal notes: see notes.go.

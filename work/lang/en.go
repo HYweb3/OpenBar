@@ -1395,7 +1395,7 @@ var en = map[string]string{
 	"未启用":                         "Disabled",
 	"可用接口":                        "Endpoints",
 
-	// request.security on longer bars.
+	// request.security on longer bars, and pinning the starred bar sizes.
 	"OpenBar 还不支持 %s":              "OpenBar does not support %s yet",
 	"request.security 要有品种、周期和表达式": "request.security takes a symbol, an interval and an expression",
 	"OpenBar 拿不到别的品种的数据（request.security 只支持 syminfo.tickerid）": "OpenBar cannot get other markets' data (request.security takes syminfo.tickerid only)",
@@ -1403,4 +1403,5 @@ var en = map[string]string{
 	"request.security 的表达式要是数或 [a, b] 这样的几个数":                   "request.security's expression must be a number, or numbers as [a, b]",
 	"request.security 里的 %s 是按图表的 K 线算的，OpenBar 还不能把它搬到别的周期上算":  "%s in request.security is worked out on the chart's bars: OpenBar cannot work it out on another interval yet",
 	"timeframe.in_seconds 的周期要是文字，如 \"D\"":                      "timeframe.in_seconds takes an interval as text, as \"D\"",
+	"常用周期固定在顶栏": "Pin favorites to the top bar",
 }
