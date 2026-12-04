@@ -121,7 +121,9 @@ func dialTq(ctx context.Context, client *http.Client, user, pass string) (*tqCon
 		return nil, errors.New("tqsdk: the name service gave no market data address")
 	}
 	h := http.Header{"Authorization": {"Bearer " + token.Access}, "Accept": {"application/json"}}
-	ws, _, err := websocket.Dial(ctx, ns.MdURL, &websocket.DialOptions{HTTPClient: client, HTTPHeader: h})
+	ws, _, err := websocket.Dial(ctx, ns.MdURL, &websocket.DialOptions{
+		HTTPClient: client, HTTPHeader: h, CompressionMode: websocket.CompressionContextTakeover,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("tqsdk: %w", err)
 	}

@@ -58,6 +58,27 @@ func fakePerp(t *testing.T, asked *[]string) (Perp, func()) {
 	return Perp{HTTP: srv.Client(), Base: srv.URL, WS: ws}, srv.Close
 }
 
+func TestPerpWatchLargeFrame(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		frame := `{"stream":"btcusdt@miniTicker","data":{"e":"24hrMiniTicker","E":1,"s":"BTCUSDT","c":"2","o":"1","q":"5"}}` + strings.Repeat(" ", 33<<10)
+		c.Write(r.Context(), websocket.MessageText, []byte(frame))
+	}))
+	defer srv.Close()
+	p := Perp{HTTP: srv.Client(), WS: "ws" + strings.TrimPrefix(srv.URL, "http")}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var got Ticker
+	err := p.Watch(ctx, []string{"BTCUSDT.P"}, func(x Ticker) { got = x; cancel() })
+	if got.Symbol != "BTCUSDT.P" || got.Last != 2 {
+		t.Fatalf("watch: %+v, %v", got, err)
+	}
+}
+
 // OpenBar's names for perpetuals end in .P; Binance's do not.
 func TestPerp(t *testing.T) {
 	var asked []string

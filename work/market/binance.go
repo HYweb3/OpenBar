@@ -267,6 +267,7 @@ func subscribe(ctx context.Context, client *http.Client, u string, subs []any, p
 	if err != nil {
 		return err
 	}
+	c.SetReadLimit(4 << 20)
 	defer c.CloseNow()
 	for _, s := range subs {
 		if err := wsjson.Write(ctx, c, s); err != nil {
