@@ -120,8 +120,18 @@ func dialTq(ctx context.Context, client *http.Client, user, pass string) (*tqCon
 	if ns.MdURL == "" {
 		return nil, errors.New("tqsdk: the name service gave no market data address")
 	}
-	h := http.Header{"Authorization": {"Bearer " + token.Access}, "Accept": {"application/json"}}
-	ws, _, err := websocket.Dial(ctx, ns.MdURL, &websocket.DialOptions{HTTPClient: client, HTTPHeader: h})
+	// Shinnytech's free-api refuses the upgrade without permessage-deflate
+	// (HTTP 400); tqsdk-python always offers it. User-Agent matches theirs.
+	h := http.Header{
+		"Authorization": {"Bearer " + token.Access},
+		"Accept":        {"application/json"},
+		"User-Agent":    {"tqsdk-python 3.10.1"},
+	}
+	ws, _, err := websocket.Dial(ctx, ns.MdURL, &websocket.DialOptions{
+		HTTPClient:      client,
+		HTTPHeader:      h,
+		CompressionMode: websocket.CompressionNoContextTakeover,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("tqsdk: %w", err)
 	}
