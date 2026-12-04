@@ -79,11 +79,16 @@ func (a *application) openDataSettings() {
 func (a *application) closeSettings(keep bool) {
 	a.editing, a.dialog = false, false
 	if keep {
-		port := parsePortInput(a.apiPortInput)
-		if port == defaultLocalAPIPort && a.beforeAPIPort == 0 {
-			a.set.LocalAPIPort = 0
+		if port, ok := validatePortInput(a.apiPortInput); ok {
+			if port == defaultLocalAPIPort && a.beforeAPIPort == 0 {
+				a.set.LocalAPIPort = 0
+			} else {
+				a.set.LocalAPIPort = port
+			}
 		} else {
-			a.set.LocalAPIPort = port
+			a.set.LocalAPIPort = a.beforeAPIPort
+			a.apiPortInput = strconv.Itoa(localAPIPort(a.beforeAPIPort))
+			a.notify(lang.T("API 端口无效（需为 1024–65535），已保留原端口"), "")
 		}
 		if a.set.Chart.Scale != a.before.Scale {
 			a.clearCompareAutoPct()
@@ -457,10 +462,15 @@ func (a *application) dataPage(c *ui.Context, t *ui.Theme, k palette) {
 	ui.Row(c).FillWidth().MinHeight(36).AlignItems(ui.Center).Children(func() {
 		ui.Checkbox(c.Key("check-local-api"), &a.set.LocalAPI, lang.T("启用本地 HTTP API（仅限 127.0.0.1）"))
 	})
+	_, portOK := validatePortInput(a.apiPortInput)
 	row(c, "API 端口", func() {
 		ui.TextInput(c.Key("local-api-port"), &a.apiPortInput).Width(120).Height(28).FontSize(13).FontFeatures("tnum").
 			Background(k.field).Placeholder("19836").Label(lang.T("API 端口"))
-		ui.Text(c, lang.T("默认 19836，点「确认」后生效")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+		if !portOK {
+			ui.Text(c, lang.T("端口需为 1024–65535 的整数，留空默认 19836")).FontSize(12).TextColor(k.down).Grow(1).MinWidth(0)
+		} else {
+			ui.Text(c, lang.T("默认 19836，点「确认」后生效")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+		}
 	})
 	row(c, "状态", func() {
 		dotCol, statusText := k.muted, lang.T("未启用")

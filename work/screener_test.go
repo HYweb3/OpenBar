@@ -282,6 +282,31 @@ func TestEvaluateScreenerRow(t *testing.T) {
 			t.Fatalf("unexpected short-bars evaluation: %+v", short)
 		}
 	})
+
+	t.Run("early forming bar falls back to last completed candle RVOL unless already spiking", func(t *testing.T) {
+		const ivMs = int64(3_600_000)
+		closes := make([]float64, 30)
+		vols := make([]float64, 30)
+		for i := range closes {
+			closes[i] = 100 + float64(i)*0.5
+			vols[i] = 100
+		}
+		vols[28] = 220 // just-completed bar had 2.2x RVOL
+		vols[29] = 4   // new hourly bar opened 2 minutes ago
+		bars := makeScreenerBars(closes, vols)
+		earlyNow := bars[29].T + 2*60_000 // 2m into 60m bar (<15%)
+		r := evaluateScreenerRowAt("BTCUSDT", bars, ivMs, earlyNow)
+		if math.Abs(r.RVOL-2.2) > 1e-6 {
+			t.Fatalf("early forming bar expected completed RVOL=2.2, got %.4f", r.RVOL)
+		}
+		// If the new bar already spiked above previous bar, report live RVOL directly.
+		bars[29].V = 300
+		rSpike := evaluateScreenerRowAt("BTCUSDT", bars, ivMs, earlyNow)
+		wantSpike := 300.0 / ((19*100.0 + 220.0) / 20.0)
+		if math.Abs(rSpike.RVOL-wantSpike) > 1e-6 {
+			t.Fatalf("live early spike expected RVOL=%.4f, got %.4f", wantSpike, rSpike.RVOL)
+		}
+	})
 }
 
 func TestScreenerParallelAndStaleGen(t *testing.T) {

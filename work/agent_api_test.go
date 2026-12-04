@@ -672,4 +672,18 @@ func TestNotesCSVAndSettingsUI(t *testing.T) {
 	ttEn.Frame()
 	ttEn.Frame()
 	shot(t, ttEn, "settings-data-light-en")
+
+	// Invalid API port shows inline validation error in English and preserves previous port on OK.
+	aEn.apiPortInput = "80"
+	noChinese("Settings › Data source (invalid port)")
+	if !ttEn.HasText("Port must be 1024–65535 (blank uses 19836)") {
+		t.Fatalf("missing inline port validation error in %v", ttEn.Texts())
+	}
+	click(t, ttEn, "OK")
+	if aEn.set.LocalAPIPort != enPort {
+		t.Fatalf("invalid port overwrote LocalAPIPort: got %d want %d", aEn.set.LocalAPIPort, enPort)
+	}
+	if len(aEn.notices) == 0 || !strings.Contains(aEn.notices[len(aEn.notices)-1].text, "Invalid API port") {
+		t.Fatalf("expected invalid-port toast notice, got %+v", aEn.notices)
+	}
 }

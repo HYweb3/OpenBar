@@ -688,12 +688,16 @@ func (a *application) handleAPINotes(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// parsePortInput parses a user-typed TCP port string, falling back to
-// defaultLocalAPIPort when empty or out of range.
-func parsePortInput(s string) int {
-	n, err := strconv.Atoi(strings.TrimSpace(s))
-	if err != nil || n < 1 || n > 65535 {
-		return defaultLocalAPIPort
+// validatePortInput validates a user-typed TCP port string: empty selects
+// defaultLocalAPIPort; otherwise requires an integer in [1024, 65535].
+func validatePortInput(s string) (int, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return defaultLocalAPIPort, true
 	}
-	return n
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1024 || n > 65535 {
+		return 0, false
+	}
+	return n, true
 }

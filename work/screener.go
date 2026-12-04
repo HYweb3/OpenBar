@@ -91,8 +91,17 @@ var screenerCols = []screenerCol{
 }
 
 // evaluateScreenerRow computes technical indicators and composite Buy/Sell
-// rating for sym from OHLCV bars. Pure and safe for short or empty slices.
+// rating for sym from completed/historical OHLCV bars.
 func evaluateScreenerRow(sym string, bars []market.Bar) screenerRow {
+	return evaluateScreenerRowAt(sym, bars, 0, 0)
+}
+
+// evaluateScreenerRowAt computes technical indicators and composite rating for
+// sym at wall-clock time nowMs on bars of length ivMs. When the newest bar is
+// still early in its forming period (<15% elapsed) and has not yet surpassed
+// the previous completed bar's volume, RVOL uses the just-completed candle so
+// top-of-hour scans do not collapse to 0.0x across every symbol.
+func evaluateScreenerRowAt(sym string, bars []market.Bar, ivMs, nowMs int64) screenerRow {
 	row := screenerRow{
 		Symbol:    sym,
 		Last:      math.NaN(),
@@ -163,14 +172,20 @@ func evaluateScreenerRow(sym string, bars []market.Bar) screenerRow {
 		}
 	}
 
-	// Relative volume: last bar volume divided by mean of previous 20 bars.
-	if n >= 21 {
+	// Relative volume: target bar volume divided by mean of its prior 20 bars.
+	rvolIdx := n - 1
+	if ivMs > 0 && nowMs > 0 && n >= 22 {
+		if elapsed := nowMs - last.T; elapsed >= 0 && elapsed < ivMs*15/100 && last.V < bars[n-2].V {
+			rvolIdx = n - 2
+		}
+	}
+	if rvolIdx >= 20 {
 		sumV := 0.0
-		for i := n - 21; i < n-1; i++ {
+		for i := rvolIdx - 20; i < rvolIdx; i++ {
 			sumV += bars[i].V
 		}
 		if avgV := sumV / 20; avgV > 0 {
-			row.RVOL = last.V / avgV
+			row.RVOL = bars[rvolIdx].V / avgV
 		}
 	}
 
@@ -275,9 +290,13 @@ func (a *application) runScreener() {
 	var jobs []scanJob
 	fetchFn := a.scr.fetchFn
 
+	ivObj, _ := intervalOf(iv)
+	ivMs := ivObj.ms
+	nowMs := time.Now().UnixMilli() + a.clock
+
 	for i, sym := range syms {
 		if cached := a.loadedCellBars(sym, iv); len(cached) > 0 {
-			rows[i] = evaluateScreenerRow(sym, cached)
+			rows[i] = evaluateScreenerRowAt(sym, cached, ivMs, nowMs)
 			continue
 		}
 		rows[i] = screenerRow{
@@ -345,7 +364,7 @@ func (a *application) runScreener() {
 						Err:       shorten(errText(err), 80),
 					}
 				} else {
-					row = evaluateScreenerRow(job.sym, bars)
+					row = evaluateScreenerRowAt(job.sym, bars, ivMs, time.Now().UnixMilli()+a.clock)
 				}
 				idx := job.idx
 				a.post(func() {

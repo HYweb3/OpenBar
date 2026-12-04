@@ -1388,6 +1388,8 @@ var en = map[string]string{
 	"启用本地 HTTP API（仅限 127.0.0.1）": "Enable local HTTP API (127.0.0.1 only)",
 	"API 端口":                      "API port",
 	"默认 19836，点「确认」后生效":           "Default 19836; click OK to apply",
+	"端口需为 1024–65535 的整数，留空默认 19836": "Port must be 1024–65535 (blank uses 19836)",
+	"API 端口无效（需为 1024–65535），已保留原端口": "Invalid API port (must be 1024–65535); kept previous port",
 	"状态":                          "Status",
 	"运行中：http://%s":               "Running: http://%s",
 	"启动失败：%s":                     "Failed to start: %s",
