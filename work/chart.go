@@ -205,7 +205,7 @@ func (v *view) zoom(f, x, w float32, n int) {
 	v.spacing = min(max(v.spacing*f, minSpacing), maxSpacing)
 	v.offset = at + (w-v.spacing/2-x)/v.spacing - float32(n-1)
 	if f < 1 && rightMargin >= 0 {
-		v.offset = min(v.offset, rightMargin/v.spacing-0.5)
+		v.offset = min(v.offset, max(rightMargin, w*0.18)/v.spacing-0.5)
 	}
 }
 
