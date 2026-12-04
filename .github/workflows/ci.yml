@@ -32,9 +32,15 @@ jobs:
         working-directory: work
         run: go vet ./...
 
-      - name: Unit & UI Tests (offline)
+      - name: Unit & UI Tests (offline, macOS & Windows)
+        if: runner.os != 'Linux'
         working-directory: work
         run: go test -count=1 ./...
+
+      - name: Core Package Tests (Linux)
+        if: runner.os == 'Linux'
+        working-directory: work
+        run: go test -count=1 ./pine ./lang ./market ./signalbot ./cmd/pinecheck
 
       - name: Race Detector (core packages)
         if: runner.os != 'Windows'

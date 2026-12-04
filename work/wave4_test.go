@@ -850,3 +850,24 @@ func TestWave4English(t *testing.T) {
 	tt.Advance(1100 * time.Millisecond)
 	look("replay playing")
 }
+
+// Clicking a bar behind an indicator legend row while picking a replay start
+// still cuts the chart at that bar instead of being swallowed by the legend.
+func TestReplayPickingPassesThroughLegend(t *testing.T) {
+	a := wave4App()
+	tt := newTester(a, false)
+	r, ok := tt.Find("MA 5")
+	if !ok {
+		t.Fatal("missing MA 5 legend row")
+	}
+	click(t, tt, "回放")
+	if !a.replay.picking {
+		t.Fatal("not picking after clicking 回放")
+	}
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Frame()
+	if !a.replay.active || a.replay.picking {
+		t.Fatalf("click over legend row did not start replay: active=%v picking=%v", a.replay.active, a.replay.picking)
+	}
+}

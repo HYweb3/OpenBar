@@ -95,6 +95,9 @@ func (a *application) indicatorsButton(c *ui.Context, t *ui.Theme, k palette) {
 func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 	title, values := a.legendSpans(k, i)
 	legend := a.fitLegend(ui.Column(c.Key("legend")).Absolute().Top(8).Left(10).Gap(2).PassThrough())
+	if a.replay.picking {
+		legend.IgnoreInput(true)
+	}
 	if b := legend.Bounds(); b.W > 0 { // in the chart, for the marks of the highs and lows to keep clear of
 		a.legendBox = ui.Rect{X: b.X - a.bounds.X, Y: b.Y - a.bounds.Y, W: b.W, H: b.H}
 	}
@@ -130,7 +133,11 @@ func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 	for _, pn := range panes {
 		ind := &a.indicators[pn.idx]
 		kind, _ := kindOf(ind.Kind)
-		a.fitLegend(ui.Column(c.Key(fmt.Sprintf("legend-%d", ind.ID))).Absolute().Top(pn.y + 4).Left(10).PassThrough()).Children(func() {
+		paneLegend := a.fitLegend(ui.Column(c.Key(fmt.Sprintf("legend-%d", ind.ID))).Absolute().Top(pn.y + 4).Left(10).PassThrough())
+		if a.replay.picking {
+			paneLegend.IgnoreInput(true)
+		}
+		paneLegend.Children(func() {
 			a.legendRow(c, t, k, ind, kind, i)
 		})
 	}
@@ -344,7 +351,7 @@ func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 	_, wh := c.Size()
 	ui.DialogBase(c.Key("indicators-dialog"), &a.indList, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(520).Height(min(560, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
+		panel.Width(520).Height(min(640, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("添加指标"))
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
 			dialogHeader(c, t, k, "指标", "关闭指标列表", func() { a.indList = false })
