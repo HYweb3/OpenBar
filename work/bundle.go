@@ -102,7 +102,7 @@ func parseBundle(data []byte) (configBundle, settings, error) {
 		return b, settings{}, errors.New(lang.T("配置文件里没有设置"))
 	}
 	for name := range b.Scripts {
-		if name != filepath.Base(name) || strings.HasPrefix(name, ".") || !strings.EqualFold(filepath.Ext(name), ".pine") {
+		if name != filepath.Base(name) || strings.ContainsAny(name, "/\\") || strings.HasPrefix(name, ".") || !strings.EqualFold(filepath.Ext(name), ".pine") {
 			return b, settings{}, errors.New(lang.F("配置文件里的脚本名不对：%s", name))
 		}
 	}
@@ -137,7 +137,7 @@ func (a *application) takeBundle(b configBundle, s settings) error {
 	for _, cs := range a.set.Charts {
 		a.cells = append(a.cells, newCell(cs, a.set.Chart))
 	}
-	a.active, a.maxed, a.sel, a.creating = a.set.Active, -1, 0, nil
+	a.active, a.maxed, a.sel, a.creating, a.paper = a.set.Active, -1, 0, nil, paperForm{}
 	a.cell = a.activeCell()
 	a.nextID, a.alertID, a.noteID = maxDrawingID(a.set.Drawings), maxAlertID(a.set.Alerts), maxNoteID(a.set.Notes)
 	if dir != "" {

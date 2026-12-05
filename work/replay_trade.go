@@ -379,7 +379,7 @@ func (a *application) paperReportDialog(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	st := sim.stats(price)
 	_, wh := c.Size()
-	ui.DialogBase(c.Key("replay-report"), &sim.ReportOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("replay-report"), &sim.ReportOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(680).Height(min(640, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T(title))
