@@ -367,3 +367,75 @@ func TestWatchDetail(t *testing.T) {
 		t.Fatal("not opened again")
 	}
 }
+
+// The watchlist's header picks its columns of numbers, from its menu or a
+// right click, and its edges drag them wider; both are kept, turnover then
+// sorting as the others do, until the menu puts them back.
+func TestWatchColumnsPickedAndDragged(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.set.Chart.WatchW = 520
+	tt := newTester(a, true)
+	shown := func(tt *ui.Tester, name string) bool {
+		_, ok := tt.Find("按" + name + "排序")
+		return ok
+	}
+	for name, want := range map[string]bool{"最新价": true, "涨跌": true, "涨跌%": true, "成交额": false} {
+		if shown(tt, name) != want {
+			t.Fatalf("column %s shown = %v at first, want %v", name, !want, want)
+		}
+	}
+	pick := func(tt *ui.Tester, item string) {
+		t.Helper()
+		click(t, tt, "自选列表的列")
+		if err := tt.ChooseMenuItem(item); err != nil {
+			t.Fatalf("%v in %v", err, tt.Menu())
+		}
+		tt.Frame()
+		tt.Frame()
+	}
+	pick(tt, "成交额")
+	if !shown(tt, "成交额") || !tt.HasText(formatVolume(2e9)) {
+		t.Fatalf("turnover not shown: %v", tt.Texts())
+	}
+	pick(tt, "涨跌")
+	if shown(tt, "涨跌") {
+		t.Fatal("the move in price still shows, switched off")
+	}
+	if err := tt.RightClick("按最新价排序"); err != nil {
+		t.Fatal(err)
+	}
+	if menu := tt.Menu(); !slices.Contains(menu, "成交额") || !slices.Contains(menu, "恢复默认的列和列宽") {
+		t.Fatalf("a right click on the header gave %v", menu)
+	}
+	tt.CloseMenu()
+
+	grip := findBounds(t, tt, "拖动调整「最新价」列宽")
+	x, y := grip.X+grip.W/2, grip.Y+grip.H/2
+	tt.Press(x, y)
+	for i := 1; i <= 3; i++ {
+		tt.Move(x-10*float32(i), y)
+		tt.Frame()
+	}
+	tt.Release(x-30, y)
+	tt.Frame()
+	tt.Frame()
+	if w := findBounds(t, tt, "按最新价排序").W; math.Abs(float64(w-(priceColW+30))) > 0.5 {
+		t.Fatalf("last price column %v wide after dragging its edge 30 left, want %v", w, priceColW+30)
+	}
+
+	b := testAppFrom(loadSettings(a.file))
+	tb := newTester(b, true)
+	if !shown(tb, "成交额") || shown(tb, "涨跌") || math.Abs(float64(findBounds(t, tb, "按最新价排序").W-(priceColW+30))) > 0.5 {
+		t.Fatalf("columns not kept: %+v", b.set.WatchCols)
+	}
+	shot(t, tb, "watch-columns")
+	click(t, tb, "按成交额排序")
+	if rows := b.watchRows(); b.set.WatchSort.Col != "vol" || rows[1].sym != "BTCUSDT" {
+		t.Fatalf("sorted by %q, first %q; want vol, BTCUSDT with the most turnover", b.set.WatchSort.Col, rows[1].sym)
+	}
+	pick(tb, "恢复默认的列和列宽")
+	if b.set.WatchCols != nil || !shown(tb, "涨跌") || shown(tb, "成交额") {
+		t.Fatalf("reset left %+v", b.set.WatchCols)
+	}
+}

@@ -830,8 +830,9 @@ func (a *application) watchlist(c *ui.Context, t *ui.Theme, k palette) {
 		if a.searchQuery() != "" && !a.symSearch {
 			a.results(c, t, k)
 		} else {
-			a.columnsHeader(c, t, k, "自选", "涨跌%", w >= amountMinW, true)
-			a.watchlistRows(c, t, k, 1, w >= amountMinW)
+			nums := a.watchCols(w)
+			a.columnsHeader(c, t, k, "自选", nums, true)
+			a.watchlistRows(c, t, k, 1, nums)
 			a.watchDetail(c, t, k)
 		}
 		a.watchSplitter(c, k, w)
@@ -914,7 +915,7 @@ func (a *application) watchBandView(c *ui.Context, t *ui.Theme, k palette) {
 				cols = max(int(left/watchCellW), 1)
 			}
 			cellW := (left - 8 - 16*float32(cols-1)) / float32(cols) // the grid's padding and gaps
-			ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() { a.watchlistRows(c, t, k, cols, cellW >= amountMinW) })
+			ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() { a.watchlistRows(c, t, k, cols, a.watchCols(cellW)) })
 		})
 	})
 }
@@ -971,16 +972,21 @@ func (a *application) watchButton(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-// columnsHeader names the columns of quoteRow's: the market, its last
-// price, with amount its move in price, and its move in percent. Sortable,
-// a click on one sorts the watchlist's sections by it, high to low, then
-// low to high, then as dragged, as TradingView's do.
-func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title, pct string, amount, sortable bool) {
-	padRight := float32(12)
+// columnsHeader names the columns of quoteRow's: the market, then nums.
+// Sortable, it is the watchlist's: a click on a name sorts its sections by
+// it, high to low, then low to high, then as dragged, as TradingView's do;
+// the edges between drag the columns wider, and its menu, at its right end
+// or a right click, picks the columns shown.
+func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title string, nums []shownCol, sortable bool) {
+	padRight, gap := float32(12), float32(6)
 	if sortable {
-		padRight = watchRemovePad
+		padRight, gap = watchRemovePad, 0 // colGrip in each gap
 	}
-	ui.Row(c).FillWidth().Height(28).Shrink(0).Padding(0, padRight, 0, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+	head := ui.Row(c.Key("columns-"+title)).FillWidth().Height(28).Shrink(0).Padding(0, padRight, 0, 12).Gap(gap).AlignItems(ui.Center)
+	if sortable {
+		head.ContextMenu(a.watchColsMenu)
+	}
+	head.Children(func() {
 		col := func(key, label string, w float32) {
 			label = lang.T(label)
 			b := ui.Row(c.Key("sort-" + key)).FillHeight().Gap(3).AlignItems(ui.Center)
@@ -1017,13 +1023,24 @@ func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title
 			}
 		}
 		col("sym", title, 0)
-		col("last", "最新价", priceColW)
-		if amount {
-			col("chg", "涨跌", amountColW)
+		for _, n := range nums {
+			if sortable {
+				a.colGrip(c, k, n)
+			}
+			col(n.key, n.label, n.w)
 		}
-		col("pct", pct, pctColW)
 		if !sortable && a.symSearch { // over the rows' button that watches
 			ui.Box(c).Width(26).Shrink(0)
+		}
+		if sortable {
+			b := ui.ButtonBase(c.Key("watch-columns")).Absolute().Right(2).Top(5).Size(18, 18).Center().Radius(4).Cursor(ui.CursorPointer).
+				Label(lang.T("自选列表的列")).Tooltip(lang.T("选择显示的列"))
+			ink := t.TextMuted
+			if b.Hovered() {
+				b.Background(k.hover)
+				ink = t.Text
+			}
+			b.Children(func() { ui.Icon(c, columnsIcon).Size(13, 13).TextColor(ink) }).Menu(a.watchColsMenu)
 		}
 	})
 }
@@ -1124,8 +1141,8 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 	if a.symSearch {
 		kind = rowPicker
 	}
-	amount := a.watchWidth() >= amountMinW || a.symSearch
-	a.columnsHeader(c, t, k, "搜索结果", "24h", amount, false)
+	nums := searchCols(a.watchWidth() >= amountMinW || a.symSearch)
+	a.columnsHeader(c, t, k, "搜索结果", nums, false)
 	var picked, expand, toggled string
 	back := false
 	ui.Scroll(c.Key("results")).Grow(1).FillWidth().MinHeight(0).Children(func() {
@@ -1144,7 +1161,7 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 				if h.Last > 0 {
 					qt, hasQ = h, true
 				}
-				switch open, act := a.quoteRow(c, t, k, h.Symbol, qt, hasQ, kind, amount); {
+				switch open, act := a.quoteRow(c, t, k, h.Symbol, qt, hasQ, kind, nums); {
 				case act:
 					toggled = h.Symbol
 				case open:
@@ -1240,7 +1257,7 @@ var checkIcon = svg("<path d='m3.5 8.5 3 3 6-7'/>")
 // watchlist, the row has a flag and a remove button. In the symbol search,
 // it has a watch toggle. act reports a click on either watchlist button.
 // Listed names and crypto exchanges sit below the symbol.
-func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string, q market.Ticker, hasQ bool, kind rowKind, amount bool) (open, act bool) {
+func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string, q market.Ticker, hasQ bool, kind rowKind, nums []shownCol) (open, act bool) {
 	base, _ := a.names(sym)
 	tag, label := exchangeTag(sym), base+a.after(sym)
 	if tag != "" {
@@ -1290,7 +1307,10 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 				}
 			})
 		})
-		price, move, pct, col := "—", "", "", t.TextMuted
+		price, move, pct, vol, col := "—", "", "", "", t.TextMuted
+		if hasQ && q.QuoteVolume > 0 {
+			vol = formatVolume(q.QuoteVolume)
+		}
 		if hasQ {
 			price = a.commaPrice(sym, q.Last)
 			// The watchlist's moves count from when the day began, the search's over 24 hours.
@@ -1302,11 +1322,21 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 				move, pct, col = a.signedPrice(sym, q.Last-q.Last/(1+chg)), fmt.Sprintf("%+.2f%%", chg*100), k.move(chg)
 			}
 		}
-		ui.Text(c, price).FontSize(14).FontWeight(500).FontFeatures("tnum").TextColor(k.text).Width(priceColW).Shrink(0).TextAlign(ui.End).SingleLine()
-		if amount {
-			ui.Text(c, move).FontSize(13).FontFeatures("tnum").TextColor(col).Width(amountColW).Shrink(0).TextAlign(ui.End).SingleLine()
+		for _, n := range nums {
+			cell := func(s string, size float32, ink ui.Color) ui.Element {
+				return ui.Text(c, s).FontSize(size).FontFeatures("tnum").TextColor(ink).Width(n.w).Shrink(0).TextAlign(ui.End).SingleLine()
+			}
+			switch n.key {
+			case "last":
+				cell(price, 14, k.text).FontWeight(500)
+			case "chg":
+				cell(move, 13, col)
+			case "pct":
+				cell(pct, 13, col)
+			case "vol":
+				cell(vol, 13, t.TextMuted)
+			}
 		}
-		ui.Text(c, pct).FontSize(13).FontFeatures("tnum").TextColor(col).Width(pctColW).Shrink(0).TextAlign(ui.End).SingleLine()
 		switch {
 		case kind == rowPicker:
 			act = a.watchToggle(c, t, k, sym)

@@ -258,6 +258,8 @@ func (a *application) sortWatch(syms []string) {
 			return q.Last, true
 		case "chg":
 			return q.Last - q.Last/(1+chg), moved
+		case "vol":
+			return q.QuoteVolume, q.QuoteVolume > 0
 		}
 		return chg, moved
 	}
@@ -571,7 +573,7 @@ var chevronIcon = svg("<path d='m6 3.5 4.5 4.5-4.5 4.5'/>")
 // watchlistRows shows the watchlist in its sections, the markets of each
 // in cols columns, a heading across them; in one column a market is
 // dragged to another place in its section.
-func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols int, amount bool) {
+func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols int, nums []shownCol) {
 	rows := a.watchRows()
 	if len(rows) == 0 {
 		empty := "在上面搜索币、期货或美股，点一下就会加进来"
@@ -610,7 +612,7 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 			return
 		}
 		q, ok := a.quotes[r.sym]
-		switch opened, removed := a.quoteRow(c, t, k, r.sym, q, ok, rowWatched, amount); {
+		switch opened, removed := a.quoteRow(c, t, k, r.sym, q, ok, rowWatched, nums); {
 		case removed:
 			remove = r.sym
 		case opened && r.sym != a.symbol:

@@ -58,6 +58,9 @@ type settings struct {
 	NotesAll     bool    `json:",omitempty"`
 	AlertsEvery  bool    `json:",omitempty"`
 	ReplaySpeed  float64 `json:",omitempty"`
+	// WatchCols are the watchlist's columns of numbers as set from its
+	// header, nil as they start: see watchcols.go.
+	WatchCols []watchColPref `json:",omitempty"`
 	// FavTools are the drawing tools on the bar of favorites, which floats
 	// over the chart, its top left FavX and FavY of the way across and down
 	// it; FavBar shows it.
