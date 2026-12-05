@@ -921,6 +921,7 @@ func (a *application) watchDetail(c *ui.Context, t *ui.Theme, k palette) {
 					FontFeatures("tnum").TextColor(k.move(chg)).SingleLine().Shrink(0).Margin(0, 0, 4, 4)
 			}
 		})
+		a.extDetail(c, t, k)
 		text, col := a.streamState(t, k)
 		ui.Row(c).Padding(4, 14, 0, 14).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(3.5).Background(col)

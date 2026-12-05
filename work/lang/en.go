@@ -72,9 +72,13 @@ var en = map[string]string{
 	"%d分":                 "%dm",
 
 	// The top bar, the chart and its menu.
-	"全时段：CME 电子盘整个交易时段，纽约时间 18:00 到第二天 17:00":             "ETH: CME's whole electronic session, 18:00 to 17:00 the next day, New York time",
-	"常规时段：纽约时间 9:30–16:15（你这里 %s），和 TradingView 的 RTH 一样": "RTH: 9:30–16:15 New York time (%s here), as TradingView's RTH",
-	"日线和周线不分时段，两种都一样":                                     "Days and weeks have no sessions: both are the same",
+	"全时段：CME 电子盘整个交易时段，纽约时间 18:00 到第二天 17:00":                                    "ETH: CME's whole electronic session, 18:00 to 17:00 the next day, New York time",
+	"常规时段：纽约时间 9:30–16:15（你这里 %s），和 TradingView 的 RTH 一样":                        "RTH: 9:30–16:15 New York time (%s here), as TradingView's RTH",
+	"延长时段：加上纽约时间 4:00–9:30 的盘前和 16:00–20:00 的盘后，盘前盘后底色不同（雅虎没有 20:00 到 4:00 的夜盘）": "ETH: with the pre-market, 4:00–9:30, and the after-hours, 16:00–20:00 New York time, each shaded (Yahoo has no overnight session from 20:00 to 4:00)",
+	"常规时段：纽约时间 9:30–16:00（你这里 %s）":                                               "RTH: 9:30–16:00 New York time (%s here)",
+	"盘前": "Pre-market",
+	"盘后": "After-hours",
+	"日线和周线不分时段，两种都一样": "Days and weeks have no sessions: both are the same",
 	"连接中":    "Connecting",
 	"加载失败":   "Failed",
 	"晚 %d 分": "%d min late",

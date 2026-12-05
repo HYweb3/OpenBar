@@ -90,6 +90,7 @@ func (a *application) render(c *ui.Context) {
 		// The moves of the watchlist's markets and the headline's, the list
 		// shown or not.
 		a.askDayOpens(append(a.watchedSymbols(), a.symbol))
+		a.askExtended(a.symbol)
 		a.symbolSearch(c, t, k)
 		a.intervalQuick(c, t, k)
 		a.alertsDialog(c, t, k)
@@ -192,7 +193,7 @@ func (a *application) toolbarLeft(c *ui.Context, t *ui.Theme, k palette) {
 	a.chartTypeButton(c, t, k)
 	a.compareButton(c, t, k)
 	divider(c, k)
-	if strings.HasPrefix(a.symbol, "CME:") { // ETH or RTH
+	if strings.HasPrefix(a.symbol, "CME:") || market.IsUSStock(a.symbol) { // ETH or RTH
 		a.sessionButtons(c, t, k)
 		divider(c, k)
 	}
@@ -297,15 +298,29 @@ func (a *application) headline(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-// sessionButtons choose a future's trading hours, as TradingView's ETH and
-// RTH do: the whole electronic session, or 9:30 to 16:15 New York time.
-// Days and weeks are the same either way.
+// sessionButtons choose a future's or a US stock's trading hours, as
+// TradingView's ETH and RTH do: a future's whole electronic session or
+// 9:30 to 16:15 New York time; a stock's 4:00 to 20:00 with the pre-market
+// and the after-hours, or 9:30 to 16:00. Days and weeks are the same either
+// way.
 func (a *application) sessionButtons(c *ui.Context, t *ui.Theme, k palette) {
 	daily := a.intervalMs() >= 86_400_000
 	ny, _ := time.LoadLocation("America/New_York")
 	open := time.Now().In(ny)
 	open = time.Date(open.Year(), open.Month(), open.Day(), 9, 30, 0, 0, ny)
-	local := open.In(time.Local).Format("15:04") + "–" + open.Add(6*time.Hour+45*time.Minute).In(time.Local).Format("15:04")
+	local := func(d time.Duration) string {
+		return open.In(time.Local).Format("15:04") + "–" + open.Add(d).In(time.Local).Format("15:04")
+	}
+	rth := &a.set.FuturesRTH
+	ethTip := lang.T("全时段：CME 电子盘整个交易时段，纽约时间 18:00 到第二天 17:00")
+	rthTip := lang.F("常规时段：纽约时间 9:30–16:15（你这里 %s），和 TradingView 的 RTH 一样", local(6*time.Hour+45*time.Minute))
+	stock := market.IsUSStock(a.symbol)
+	stockRTH := !a.set.StocksETH
+	if stock {
+		rth = &stockRTH
+		ethTip = lang.T("延长时段：加上纽约时间 4:00–9:30 的盘前和 16:00–20:00 的盘后，盘前盘后底色不同（雅虎没有 20:00 到 4:00 的夜盘）")
+		rthTip = lang.F("常规时段：纽约时间 9:30–16:00（你这里 %s）", local(6*time.Hour+30*time.Minute))
+	}
 	// Folded, the one chosen only, a click switching to the other.
 	folded := a.bar.fold >= foldMore
 	ui.Row(c).Shrink(0).Gap(2).Padding(0, 10).AlignItems(ui.Center).Children(func() {
@@ -313,10 +328,10 @@ func (a *application) sessionButtons(c *ui.Context, t *ui.Theme, k palette) {
 			label, tip string
 			rth        bool
 		}{
-			{"ETH", lang.T("全时段：CME 电子盘整个交易时段，纽约时间 18:00 到第二天 17:00"), false},
-			{"RTH", lang.F("常规时段：纽约时间 9:30–16:15（你这里 %s），和 TradingView 的 RTH 一样", local), true},
+			{"ETH", ethTip, false},
+			{"RTH", rthTip, true},
 		} {
-			chosen := a.set.FuturesRTH == o.rth
+			chosen := *rth == o.rth
 			if folded && !chosen {
 				continue
 			}
@@ -341,9 +356,13 @@ func (a *application) sessionButtons(c *ui.Context, t *ui.Theme, k palette) {
 				ui.Text(c, o.label).FontSize(12).FontWeight(600).TextColor(col).SingleLine().Width(28).TextAlign(ui.Center)
 			})
 			if b.Clicked() && (!chosen || folded) && !daily {
-				a.set.FuturesRTH = !a.set.FuturesRTH
+				if stock {
+					a.set.StocksETH = !a.set.StocksETH
+				} else {
+					a.set.FuturesRTH = !a.set.FuturesRTH
+				}
 				a.save()
-				a.reopenFutures()
+				a.reopenSessions()
 			}
 		}
 	})

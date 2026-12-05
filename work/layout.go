@@ -492,11 +492,11 @@ func (a *application) syncCharts(sym, iv bool) {
 	}
 }
 
-// reopenFutures loads the futures on the charts again, for the trading
+// reopenSessions loads the futures and the US stocks on the charts again, for the trading
 // hours as they are set now.
-func (a *application) reopenFutures() {
+func (a *application) reopenSessions() {
 	for _, c := range a.cells[:a.shownCells()] {
-		if strings.HasPrefix(c.symbol, "CME:") {
+		if strings.HasPrefix(c.symbol, "CME:") || market.IsUSStock(c.symbol) {
 			a.on(c, func() { a.open(c.symbol, c.interval) })
 		}
 	}

@@ -187,6 +187,9 @@ func (a *application) feedKey(sym, iv string) string {
 	if strings.HasPrefix(sym, "CME:") && a.set.FuturesRTH {
 		key += " rth"
 	}
+	if market.IsUSStock(sym) && a.set.StocksETH {
+		key += " eth"
+	}
 	return key
 }
 

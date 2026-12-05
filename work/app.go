@@ -117,6 +117,7 @@ type application struct {
 	found      foundCache
 	priced     map[string]time.Time // when the results' prices were asked for
 	dayOpens   map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
+	ext        map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
 
 	searchIdx         int
 	searchReveal      bool
@@ -246,7 +247,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	a := &application{
 		bin: bin, yahoo: market.Yahoo{HTTP: bin.HTTP}, east: market.Eastmoney{HTTP: bin.HTTP},
 		tq: tq, post: post, file: file, set: set,
-		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, priced: map[string]time.Time{}, dayOpens: map[string]dayOpen{},
+		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, priced: map[string]time.Time{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
 		usFetch:       func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
 		spawn:         func(f func()) { go f() },
@@ -1006,7 +1007,7 @@ func (a *application) feedOf(sym string) market.Feed {
 func (a *application) barFeed(sym string) market.Feed {
 	if market.IsYahoo(sym) {
 		y := a.yahoo
-		y.RTH = a.set.FuturesRTH
+		y.RTH, y.ETH = a.set.FuturesRTH, a.set.StocksETH
 		return y
 	}
 	return a.feedOf(sym)

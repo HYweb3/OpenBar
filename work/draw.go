@@ -633,6 +633,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	bg := st.Background.or(k.bg)
 	volUp, volDown := readable(k.up, ui.Hex(barUp), bg, ui.Hex(barUp)), readable(k.down, ui.Hex(barDown), bg, ui.Hex(barDown))
 	p.Clip(plot, 0, func() {
+		a.shadeSessions(p, plot, bars, from, to, func(i int) float32 { return mid(xAt(i)) }, v.spacing)
 		for i := from; i <= to && st.Volume && maxVol > 0; {
 			xc := mid(plot.X + v.x(i, plot.W, n))
 			vol, j := bars[i].V, i
@@ -689,6 +690,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	for _, v := range alerts {
 		alertTag(p, plot.X+plot.W, mid(y(v)), span(priceText(v), size+0.5, alertInk, 0), k)
 	}
+	a.drawExtended(p, plot, axisX, y, mid, px, size, priceText)
 	if showValue {
 		p.Fill(ui.Rect{X: plot.X + plot.W, Y: ly - 10, W: axisW, H: lh}, lastCol, 2)
 		label(p, axisX, ly, span(priceText(last.C), size+0.5, onColor(lastCol), 600), alignStart)

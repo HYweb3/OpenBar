@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -193,13 +194,16 @@ func (f *fakeYahoo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	start := max(p1, f.first.Unix())
 	stock := !strings.HasSuffix(r.URL.Path, "%3DF") && !strings.HasSuffix(r.URL.Path, "=F")
+	open, closes := 570, 16*60 // a stock trades 9:30 to 16:00, with includePrePost 4:00 to 20:00
+	if q.Get("includePrePost") == "true" {
+		open, closes = 4*60, 20*60
+	}
 	for t := start / size * size; t < p2 && t <= time.Now().Unix(); t += size {
 		ny := time.Unix(t, 0).In(newYork)
 		if size < 86400 && ny.Hour() == 17 {
 			continue
 		}
-		// A stock trades 9:30 to 16:00 on weekdays.
-		if stock && size < 86400 && (ny.Weekday() == time.Saturday || ny.Weekday() == time.Sunday || ny.Hour()*60+ny.Minute() < 570 || ny.Hour() >= 16) {
+		if stock && size < 86400 && (ny.Weekday() == time.Saturday || ny.Weekday() == time.Sunday || ny.Hour()*60+ny.Minute() < open || ny.Hour()*60 >= closes) {
 			continue
 		}
 		ts = append(ts, t)
@@ -489,4 +493,122 @@ func TestYahooRTH(t *testing.T) {
 			cancel()
 		}
 	})
+}
+
+// With ETH a stock's hours run 4:00 to 20:00, made of half hours from 4:00
+// (Yahoo's own hours then open at 9:00, 9:30, 10:30); without it, 9:30 to
+// 16:00 as before; a future's bars are the same either way.
+func TestYahooETH(t *testing.T) {
+	f := &fakeYahoo{first: time.Now().Add(-400 * day)}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	ctx := context.Background()
+	y := Yahoo{HTTP: srv.Client(), Base: srv.URL, ETH: true}
+	hours, err := y.Klines(ctx, "US:AAPL", "1h", 0, 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := map[Session]int{}
+	for _, b := range hours {
+		at := time.UnixMilli(b.T).In(newYork)
+		if at.Minute() != 0 || at.Hour() < 4 || at.Hour() >= 20 || b.V != 2 && b.T != hours[len(hours)-1].T {
+			t.Fatalf("an hour at %s of %v half hours", at.Format("Mon 15:04"), b.V)
+		}
+		sessions[USSession(b.T)]++
+	}
+	if sessions[SessionPre] == 0 || sessions[SessionPost] == 0 || sessions[SessionRegular] == 0 {
+		t.Fatalf("sessions %v", sessions)
+	}
+	for _, q := range f.asked {
+		if !strings.HasPrefix(q, "30m ") {
+			t.Fatalf("asked %q, not half hours", q)
+		}
+	}
+	rth, _ := Yahoo{HTTP: srv.Client(), Base: srv.URL}.Klines(ctx, "US:AAPL", "15m", 0, 200)
+	for _, b := range rth {
+		if USSession(b.T) != SessionRegular {
+			t.Fatalf("a regular-hours quarter at %s", time.UnixMilli(b.T).In(newYork).Format("Mon 15:04"))
+		}
+	}
+	eth, _ := y.Klines(ctx, "CME:NQ", "15m", 0, 50)
+	plain, _ := Yahoo{HTTP: srv.Client(), Base: srv.URL}.Klines(ctx, "CME:NQ", "15m", 0, 50)
+	if !slices.Equal(eth, plain) {
+		t.Fatal("ETH changed a future's bars")
+	}
+}
+
+// Yahoo's answer for NVDA's 5-minute bars of 2026-12-04 with includePrePost,
+// as it came: tradingPeriods is {pre, regular, post}, the bars run 4:00 to
+// 19:55 New York time with the closing quote at 19:59:59.
+func TestParseChartPrePost(t *testing.T) {
+	body, err := os.ReadFile("testdata/yahoo_nvda_5m_prepost.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := parseChart(body, "5m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r chartResponse
+	json.Unmarshal(body, &r)
+	if p := tradingPeriods(r.Chart.Result[0].Meta.Sessions); len(p) != 3 || p[0].session != SessionPre || p[2].session != SessionPost || p[1].start != p[0].end {
+		t.Fatalf("periods %+v", p)
+	}
+	count := map[Session]int{}
+	for _, b := range c.Bars {
+		count[USSession(b.T)]++
+	}
+	if len(c.Bars) != 192 || count[SessionPre] != 66 || count[SessionRegular] != 78 || count[SessionPost] != 48 {
+		t.Fatalf("%d bars, by session %v", len(c.Bars), count)
+	}
+	if last := c.Bars[len(c.Bars)-1]; time.UnixMilli(last.T).In(newYork).Format("15:04") != "19:55" || last.C != 133.63 {
+		t.Fatalf("last bar %+v", last)
+	}
+	// The regular hours' answer lists its sessions a day to a list.
+	if p := tradingPeriods(json.RawMessage(`[[{"start":10,"end":20}],[{"start":30,"end":40}]]`)); len(p) != 2 || p[1] != (tradingPeriod{30, 40, SessionRegular}) {
+		t.Fatalf("periods %+v", p)
+	}
+}
+
+// The after-hours price is the newest minute's, moving from the regular
+// close; during the regular hours there is none.
+func TestParseExtended(t *testing.T) {
+	body, err := os.ReadFile("testdata/yahoo_nvda_5m_prepost.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, ok, err := parseExtended(body)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if q.Session != SessionPost || q.Price != 133.63 || q.Base != 138.81 || time.UnixMilli(q.At).In(newYork).Format("15:04") != "19:59" {
+		t.Fatalf("%+v", q)
+	}
+	if math.Abs(q.Change()-(133.63/138.81-1)) > 1e-12 {
+		t.Fatal(q.Change())
+	}
+	// Cut at 15:00: the regular session's.
+	var r map[string]any
+	json.Unmarshal(body, &r)
+	res := r["chart"].(map[string]any)["result"].([]any)[0].(map[string]any)
+	cut := 0
+	for i, ts := range res["timestamp"].([]any) {
+		if time.Unix(int64(ts.(float64)), 0).In(newYork).Hour() < 15 {
+			cut = i + 1
+		}
+	}
+	res["timestamp"] = res["timestamp"].([]any)[:cut]
+	quote := res["indicators"].(map[string]any)["quote"].([]any)[0].(map[string]any)
+	quote["close"] = quote["close"].([]any)[:cut]
+	regular, _ := json.Marshal(r)
+	if q, ok, err := parseExtended(regular); ok || err != nil {
+		t.Fatalf("during the regular hours: %+v %v", q, err)
+	}
+	// Before 9:30: the pre-market's, from the day before's close.
+	res["timestamp"] = res["timestamp"].([]any)[:10]
+	quote["close"] = quote["close"].([]any)[:10]
+	pre, _ := json.Marshal(r)
+	if q, ok, _ := parseExtended(pre); !ok || q.Session != SessionPre {
+		t.Fatalf("pre-market: %+v", q)
+	}
 }

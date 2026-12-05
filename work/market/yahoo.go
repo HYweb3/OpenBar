@@ -34,6 +34,11 @@ type Yahoo struct {
 	// they cover the whole electronic session (ETH). Days and weeks are the
 	// same either way.
 	RTH bool
+	// ETH adds a US stock's pre-market (4:00 to 9:30 New York time) and
+	// after-hours (16:00 to 20:00) to its intraday bars, as TradingView's
+	// ETH does. Yahoo has nothing from 20:00 to 4:00, and gives the bars
+	// outside the regular hours no volume.
+	ETH bool
 }
 
 const yahooBase = "https://query1.finance.yahoo.com"
@@ -154,10 +159,11 @@ var yahooIntervals = map[string]yahooInterval{
 // when the session holding a time began, and of them only those keep
 // takes (nil: all).
 type barPlan struct {
-	src   yahooInterval
-	group int
-	start func(int64) int64
-	keep  func(int64) bool
+	src     yahooInterval
+	group   int
+	start   func(int64) int64
+	keep    func(int64) bool
+	prepost bool // a US stock's hours before and after the regular ones too
 }
 
 // size is the plan's bars' length, in ms.
@@ -188,6 +194,38 @@ func rthStart(t int64) int64 {
 	n := time.UnixMilli(t).In(newYork)
 	return time.Date(n.Year(), n.Month(), n.Day(), 9, 30, 0, 0, newYork).UnixMilli()
 }
+
+// ethStart is when a US stock's extended session holding t began: its
+// pre-market, at 4:00 New York time that day.
+func ethStart(t int64) int64 {
+	n := time.UnixMilli(t).In(newYork)
+	return time.Date(n.Year(), n.Month(), n.Day(), 4, 0, 0, 0, newYork).UnixMilli()
+}
+
+// A Session is the part of a US stock's trading day a bar is in.
+type Session int8
+
+const (
+	SessionRegular Session = iota
+	SessionPre             // 4:00 to 9:30 New York time
+	SessionPost            // 16:00 to 20:00
+)
+
+// USSession is the session of a US stock's bar opening at t, Unix ms, by
+// New York's clock. (On a half day the after-hours begin at 13:00, which
+// this counts as regular.)
+func USSession(t int64) Session {
+	switch d := sinceMidnight(t); {
+	case d < (9*60+30)*60_000:
+		return SessionPre
+	case d >= 16*3_600_000:
+		return SessionPost
+	}
+	return SessionRegular
+}
+
+// IsUSStock is whether id is a stock or an ETF listed in New York.
+func IsUSStock(id string) bool { return strings.HasPrefix(id, "US:") }
 
 // plan is how y makes in's bars of interval: as Yahoo has them, or grouped
 // from the session's start (3 minutes of 1, 2, 4 and 12 hours of hours),
@@ -232,6 +270,19 @@ func (y Yahoo) plan(in Instrument, interval string) (barPlan, bool) {
 				break
 			}
 		}
+	}
+	if y.ETH && IsUSStock(in.ID) && p.src.ms < 86_400_000 {
+		// Yahoo's hours with the pre-market are uneven (9:00, 9:30, 10:30):
+		// hours are made of half hours, counted from 4:00.
+		size := p.size()
+		for _, name := range []string{"30m", "15m", "5m", "1m"} {
+			if s := yahooIntervals[name]; size%s.ms == 0 {
+				p.src, p.group = s, int(size/s.ms)
+				break
+			}
+		}
+		p.start, p.prepost = ethStart, true
+		return p, true
 	}
 	if !y.RTH || !in.Future || p.src.ms >= 86_400_000 {
 		return p, true
@@ -338,7 +389,7 @@ func (y Yahoo) Klines(ctx context.Context, symbol, interval string, end int64, l
 		if atFloor {
 			from = floor
 		}
-		got, err := y.chart(ctx, in, yi, from.Unix(), to.Unix())
+		got, err := y.chart(ctx, in, yi, from.Unix(), to.Unix(), p.prepost)
 		if err != nil {
 			return nil, err
 		}
@@ -391,12 +442,16 @@ func groupBars(bars []Bar, n int, ms int64, sessionStart func(int64) int64, from
 	return out
 }
 
-// chart asks for in's bars of yi opening in [from, to), Unix seconds.
+// chart asks for in's bars of yi opening in [from, to), Unix seconds, those
+// before and after the regular hours too with prepost.
 //
 // Yahoo gives the bar holding period1 no volume, whatever it traded, so it
 // is asked from a second earlier: that bar opens before from and is left out.
-func (y Yahoo) chart(ctx context.Context, in Instrument, yi yahooInterval, from, to int64) ([]Bar, error) {
+func (y Yahoo) chart(ctx context.Context, in Instrument, yi yahooInterval, from, to int64, prepost bool) ([]Bar, error) {
 	q := url.Values{"interval": {yi.name}, "period1": {strconv.FormatInt(from-1, 10)}, "period2": {strconv.FormatInt(to, 10)}}
+	if prepost {
+		q.Set("includePrePost", "true")
+	}
 	u := y.base() + "/v8/finance/chart/" + url.PathEscape(in.Ticker) + "?" + q.Encode()
 	body, err := get(ctx, y.HTTP, u)
 	var ue *url.Error
@@ -449,7 +504,7 @@ func (y Yahoo) Stream(ctx context.Context, symbol, interval string, fn func(bar 
 		if last > 0 {
 			from = last - size // the bar before too, in case the newest is the first of a new one
 		}
-		got, err := y.chart(ctx, in, yi, from/1000, now.Add(time.Minute).Unix())
+		got, err := y.chart(ctx, in, yi, from/1000, now.Add(time.Minute).Unix(), p.prepost)
 		if err != nil {
 			return fmt.Errorf("yahoo stream: %w", err)
 		}
@@ -566,7 +621,7 @@ func (y Yahoo) Quotes(ctx context.Context, ids []string) ([]Ticker, error) {
 // of the last hour before its day began, as its day bar does.
 func (y Yahoo) pairQuote(ctx context.Context, in Instrument) (Ticker, bool, error) {
 	now := time.Now().Unix()
-	bars, err := y.chart(ctx, in, yahooIntervals["1h"], now-5*86_400, now+3600)
+	bars, err := y.chart(ctx, in, yahooIntervals["1h"], now-5*86_400, now+3600, false)
 	if err != nil || len(bars) == 0 {
 		return Ticker{}, false, err
 	}
@@ -738,9 +793,10 @@ type chartResponse struct {
 	Chart struct {
 		Result []struct {
 			Meta struct {
-				Timezone    string `json:"exchangeTimezoneName"`
-				Granularity string `json:"dataGranularity"`
-				// Intraday only: one list of {start, end} per day.
+				Timezone    string  `json:"exchangeTimezoneName"`
+				Granularity string  `json:"dataGranularity"`
+				Regular     float64 `json:"regularMarketPrice"`
+				// Intraday only: see tradingPeriods.
 				Sessions json.RawMessage `json:"tradingPeriods"`
 			} `json:"meta"`
 			Timestamp []int64 `json:"timestamp"`
@@ -822,7 +878,10 @@ func parseChart(body []byte, interval string) (Chart, error) {
 		return Chart{}, fmt.Errorf("unexpected chart shape: %.200s", body)
 	}
 	q := res.Indicators.Quote[0]
-	sessions := regularSessions(res.Meta.Sessions)
+	var sessions [][2]int64
+	for _, p := range tradingPeriods(res.Meta.Sessions) {
+		sessions = append(sessions, [2]int64{p.start, p.end})
+	}
 	size := granularity(interval)
 	c := Chart{Timezone: res.Meta.Timezone, Splits: len(res.Events.Splits), Bars: make([]Bar, 0, len(res.Timestamp))}
 	j := 0
@@ -878,24 +937,99 @@ func clock(t int64) int {
 	return n.Hour()*3600 + n.Minute()*60 + n.Second()
 }
 
-// regularSessions flattens tradingPeriods into [start, end) pairs, oldest first,
-// or returns nil when the chart has none (daily and longer).
-func regularSessions(raw json.RawMessage) [][2]int64 {
-	var days [][]struct {
+// A tradingPeriod is a session of a day of Yahoo's chart, [start, end) in
+// Unix seconds.
+type tradingPeriod struct {
+	start, end int64
+	session    Session
+}
+
+// tradingPeriods reads the chart's tradingPeriods, oldest first: one list of
+// {start, end} a day, regular; or, with includePrePost, {"pre": [[...]],
+// "regular": [[...]], "post": [[...]]}, each of those lists alike. None
+// for days and longer.
+func tradingPeriods(raw json.RawMessage) []tradingPeriod {
+	type period struct {
 		Start int64 `json:"start"`
 		End   int64 `json:"end"`
 	}
-	if json.Unmarshal(raw, &days) != nil {
+	var out []tradingPeriod
+	var days [][]period
+	parts := map[string][][]period{}
+	if json.Unmarshal(raw, &days) == nil {
+		parts = map[string][][]period{"regular": days}
+	} else if json.Unmarshal(raw, &parts) != nil {
 		return nil
 	}
-	var s [][2]int64
-	for _, d := range days {
-		for _, p := range d {
-			s = append(s, [2]int64{p.Start, p.End})
+	for name, s := range map[string]Session{"pre": SessionPre, "regular": SessionRegular, "post": SessionPost} {
+		for _, d := range parts[name] {
+			for _, p := range d {
+				out = append(out, tradingPeriod{p.Start, p.End, s})
+			}
 		}
 	}
-	slices.SortFunc(s, func(a, b [2]int64) int { return cmp.Compare(a[0], b[0]) })
-	return s
+	slices.SortFunc(out, func(a, b tradingPeriod) int { return cmp.Compare(a.start, b.start) })
+	return out
+}
+
+// An ExtQuote is a US stock's price outside its regular hours: the last
+// trade of its pre-market or after-hours, and the regular close it moves
+// from (the day before's in the pre-market, the day's after it).
+type ExtQuote struct {
+	Session     Session
+	Price, Base float64
+	At          int64 // the minute it traded in, Unix ms
+}
+
+// Change is the move from the regular close, as a fraction.
+func (q ExtQuote) Change() float64 { return q.Price/q.Base - 1 }
+
+// Extended is a US stock's pre-market or after-hours price, from its
+// minutes of the day with those hours; ok is false while the regular
+// session runs. Yahoo's chart heading has no preMarketPrice or
+// postMarketPrice, and its quote endpoint wants a sign-in, so the price is
+// the newest minute's.
+func (y Yahoo) Extended(ctx context.Context, id string) (q ExtQuote, ok bool, err error) {
+	in, known := InstrumentOf(id)
+	if !known || !IsUSStock(id) {
+		return ExtQuote{}, false, nil
+	}
+	v := url.Values{"interval": {"1m"}, "range": {"1d"}, "includePrePost": {"true"}}
+	body, err := get(ctx, y.HTTP, y.base()+"/v8/finance/chart/"+url.PathEscape(in.Ticker)+"?"+v.Encode())
+	if err != nil {
+		return ExtQuote{}, false, fmt.Errorf("yahoo %s: %w", in.Code, err)
+	}
+	return parseExtended(body)
+}
+
+func parseExtended(body []byte) (ExtQuote, bool, error) {
+	var r chartResponse
+	if err := json.Unmarshal(body, &r); err != nil {
+		return ExtQuote{}, false, err
+	}
+	if e := r.Chart.Error; e != nil {
+		return ExtQuote{}, false, fmt.Errorf("%s: %s", e.Code, e.Description)
+	}
+	if len(r.Chart.Result) != 1 || len(r.Chart.Result[0].Indicators.Quote) != 1 {
+		return ExtQuote{}, false, nil
+	}
+	res := r.Chart.Result[0]
+	closes := res.Indicators.Quote[0].Close
+	for i := len(res.Timestamp) - 1; i >= 0; i-- {
+		c := at(closes, i)
+		if c == nil {
+			continue
+		}
+		ts := res.Timestamp[i]
+		for _, p := range tradingPeriods(res.Meta.Sessions) {
+			// The closing quote can come at the period's very end.
+			if ts >= p.start && ts <= p.end && p.session != SessionRegular && res.Meta.Regular > 0 {
+				return ExtQuote{Session: p.session, Price: *c, Base: res.Meta.Regular, At: ts / 60 * 60_000}, true, nil
+			}
+		}
+		return ExtQuote{}, false, nil
+	}
+	return ExtQuote{}, false, nil
 }
 
 func at(s []*float64, i int) *float64 {

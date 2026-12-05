@@ -29,6 +29,9 @@ type settings struct {
 	// FuturesRTH shows futures' intraday bars in the regular trading hours
 	// only (RTH), not the whole electronic session (ETH).
 	FuturesRTH bool `json:",omitempty"`
+	// StocksETH shows US stocks' intraday bars with the pre-market and the
+	// after-hours (ETH), not the regular hours only (RTH).
+	StocksETH bool `json:",omitempty"`
 	// TqUser and TqPass are the 快期 account China's futures come with,
 	// kept as they are typed, as the rest of the file.
 	TqUser, TqPass string `json:",omitempty"`
