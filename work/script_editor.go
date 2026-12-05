@@ -113,7 +113,7 @@ func (a *application) editorDialog(c *ui.Context, t *ui.Theme, k palette) {
 	if kind := customs[ed.key]; kind != nil {
 		title = lang.F("编辑指标 · %s", filepath.Base(kind.custom))
 	}
-	ui.DialogBase(c.Key("script-editor"), &open, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("script-editor"), &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(min(980, ww-60)).Height(min(760, wh-40)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(title)

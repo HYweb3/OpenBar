@@ -543,7 +543,7 @@ func (a *application) alertsDialog(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	_, wh := c.Size()
 	f := &a.af
-	ui.DialogBase(c.Key("alerts-dialog"), &a.alertsOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("alerts-dialog"), &a.alertsOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(600).Height(min(620, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("价格警报"))

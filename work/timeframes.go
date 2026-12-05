@@ -273,7 +273,7 @@ func (a *application) intervalQuick(c *ui.Context, t *ui.Theme, k palette) {
 	first := !q.shown
 	q.shown = true
 	iv, ok := parseInterval(text)
-	ui.DialogBase(c.Key("iv-quick"), &q.open, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("iv-quick"), &q.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.2))
 		panel.Width(260).Radius(10).Background(k.bg).Border(1, k.line).Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("切换周期"))
 		ui.Column(c).FillWidth().Padding(14, 16, 16, 16).Gap(10).Children(func() {

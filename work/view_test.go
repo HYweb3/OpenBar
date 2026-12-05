@@ -340,3 +340,50 @@ func TestChartMenuLeavesToolsToTheTopBar(t *testing.T) {
 		click(t, tt, s.close)
 	}
 }
+
+// A dialog's header drags it about, within the window, the chart behind
+// it staying put; it opens centered again.
+func TestDialogHeaderDragsTheDialog(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	open := func() ui.Rect {
+		a.openNotes()
+		tt.Frame()
+		tt.Frame()
+		return findBounds(t, tt, "交易笔记")
+	}
+	within := func(v, want float32) bool { return math.Abs(float64(v-want)) < 0.5 }
+	drag := func(dx, dy float32) ui.Rect {
+		r := findBounds(t, tt, "交易笔记")
+		x, y := r.X+r.W/2, r.Y+28 // the header, beside its title
+		tt.Press(x, y)
+		tt.Move(x+dx/2, y+dy/2)
+		tt.Move(x+dx, y+dy)
+		tt.Release(x+dx, y+dy)
+		tt.Frame()
+		tt.Frame()
+		return findBounds(t, tt, "交易笔记")
+	}
+	start := open()
+	offset := a.view.offset
+	if moved := drag(-150, 60); !within(moved.X-start.X, -150) || !within(moved.Y-start.Y, 60) {
+		t.Fatalf("dialog at %v after dragging (-150, 60) from %v", moved, start)
+	}
+	if a.view.offset != offset || !a.notesOpen {
+		t.Fatalf("dragging the dialog panned the chart or closed it: offset %v→%v open %v", offset, a.view.offset, a.notesOpen)
+	}
+	click(t, tt, "关闭笔记") // its buttons go with it
+	if a.notesOpen {
+		t.Fatal("the moved dialog's close button did not close it")
+	}
+
+	if again := open(); again != start {
+		t.Fatalf("reopened at %v, want centered at %v", again, start)
+	}
+	if r := drag(-2000, -2000); r.X != 0 || r.Y != 0 || r.W == 0 {
+		t.Fatalf("dragged past the top left to %v, want held at the window's corner", r)
+	}
+	if r := drag(4000, 4000); !within(r.X+r.W, 1320) || !within(r.Y+r.H, 820) {
+		t.Fatalf("dragged past the bottom right to %v, want held in the 1320×820 window", r)
+	}
+}

@@ -110,7 +110,7 @@ func (a *application) drawingDialog(c *ui.Context, t *ui.Theme, k palette) {
 	tabs := drawTabs(d.Kind)
 	a.drawTab = min(max(a.drawTab, 0), len(tabs)-1)
 	_, wh := c.Size()
-	ui.DialogBase(c.Key("drawing-dialog"), &a.drawDialog, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("drawing-dialog"), &a.drawDialog, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(540).Height(min(640, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.F("%s 设置", lang.T(tool.label)))

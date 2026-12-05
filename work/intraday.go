@@ -280,7 +280,7 @@ func (a *application) intradayDialog(c *ui.Context, t *ui.Theme, k palette) {
 	ww, wh := c.Size()
 	loc := a.set.Chart.loc()
 	title := d.title(loc)
-	ui.DialogBase(c.Key("intraday"), &open, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("intraday"), &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(min(880, ww-60)).Height(min(580, wh-40)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(title)

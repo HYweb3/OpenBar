@@ -186,7 +186,7 @@ func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 	a.symShown = true
 	compare := a.symSearchCompare
 	_, wh := c.Size()
-	ui.DialogBase(c.Key("symbol-search"), &a.symSearch, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("symbol-search"), &a.symSearch, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		panelLabel := lang.T("搜索品种")
 		if compare {

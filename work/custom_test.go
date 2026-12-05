@@ -809,3 +809,54 @@ plot(close, "SignalLine")
 		t.Fatalf("expected one-shot alerts to deactivate after firing: %+v", a.set.Alerts)
 	}
 }
+
+// Inputs sharing an inline that do not fit one line wrap, each name kept
+// beside its control, inside the dialog and clear of one another.
+func TestCustomIndicatorInlineInputsFit(t *testing.T) {
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	const src = `//@version=6
+indicator("Wide Test", overlay = true)
+fast = input.int(12, "Fast Length", group = "MACD", inline = "m")
+slow = input.int(26, "Slow Length", group = "MACD", inline = "m")
+sig = input.int(9, "Signal Smoothing", group = "MACD", inline = "m")
+col = input.color(color.teal, "Line Color", group = "MACD", inline = "m")
+plot(ta.ema(close, fast) - ta.ema(close, slow))
+`
+	before := readClipboard
+	readClipboard = func() string { return src }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	ind := findInd(a, "pine:Wide Test")
+	if ind == nil {
+		t.Fatal("Wide Test was not imported")
+	}
+	a.openIndicator(ind.ID)
+	tt.Frame()
+	tt.Frame()
+	panel := findBounds(t, tt, "Wide Test 设置")
+	var boxes []ui.Rect
+	for _, s := range []string{"Wide Test Fast Length", "Slow Length", "Wide Test Slow Length", "Signal Smoothing",
+		"Wide Test Signal Smoothing", "Line Color", "Wide Test Line Color"} {
+		r := findBounds(t, tt, s)
+		if r.X < panel.X || r.X+r.W > panel.X+panel.W {
+			t.Errorf("%q at %v is clipped by the dialog %v", s, r, panel)
+		}
+		for i, o := range boxes {
+			if r.X < o.X+o.W && o.X < r.X+r.W && r.Y < o.Y+o.H && o.Y < r.Y+r.H {
+				t.Errorf("%q at %v overlaps item %d at %v", s, r, i, o)
+			}
+		}
+		boxes = append(boxes, r)
+	}
+	for _, pair := range [][2]string{{"Slow Length", "Wide Test Slow Length"}, {"Line Color", "Wide Test Line Color"}} {
+		name, ctl := findBounds(t, tt, pair[0]), findBounds(t, tt, pair[1])
+		if name.Y > ctl.Y+ctl.H || ctl.Y > name.Y+name.H || name.X > ctl.X {
+			t.Errorf("%q %v is not beside its control %v", pair[0], name, ctl)
+		}
+	}
+	shot(t, tt, "indicator-inline-wrap")
+}

@@ -309,10 +309,51 @@ func legendButton(c *ui.Context, t *ui.Theme, k palette, key, label string, icon
 	return b.Children(func() { ui.Icon(c, icon).Size(15, 15).TextColor(t.TextMuted) })
 }
 
+// movingPanel is the panel of the dialogBase being built, which its
+// dialogHeader drags; nil outside one.
+var movingPanel *ui.Element
+
+// dialogBase is ui.DialogBase whose panel its dialogHeader drags about,
+// kept within the window. The panel keeps where it was dragged while open
+// and comes back centered when opened again.
+func dialogBase(c *ui.Context, open *bool, fn func(backdrop, panel ui.Element)) ui.Element {
+	return ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
+		prev := movingPanel
+		movingPanel = &panel
+		fn(backdrop, panel)
+		movingPanel = prev
+		off := ui.Local(panel, "drag", func() ui.Point { return ui.Point{} })
+		if r := panel.LayoutBounds(); r.W > 0 {
+			ww, wh := c.Size()
+			off.X = clampTo(off.X, -r.X, ww-r.X-r.W)
+			off.Y = clampTo(off.Y, -r.Y, wh-r.Y-r.H)
+		}
+		panel.Translate(off.X, off.Y)
+	})
+}
+
+// clampTo is v held between lo and hi; 0, where a dialog rests centered,
+// when they cross, as for a dialog wider than the window.
+func clampTo(v, lo, hi float32) float32 {
+	if lo > hi {
+		return 0
+	}
+	return max(lo, min(v, hi))
+}
+
 // dialogHeader is a dialog's title and its close button, named closeLabel,
-// both in Chinese and said in the language shown.
+// both in Chinese and said in the language shown. Dragging it moves the
+// dialogBase it is in.
 func dialogHeader(c *ui.Context, t *ui.Theme, k palette, title, closeLabel string, close func()) {
-	ui.Row(c).FillWidth().Height(56).Shrink(0).Padding(0, 14, 0, 24).AlignItems(ui.Center).Children(func() {
+	h := ui.Row(c).FillWidth().Height(56).Shrink(0).Padding(0, 14, 0, 24).AlignItems(ui.Center)
+	if p := movingPanel; p != nil {
+		h.Cursor(ui.CursorMove)
+		if dx, dy, ok := h.Dragged(); ok {
+			off := ui.Local(*p, "drag", func() ui.Point { return ui.Point{} })
+			off.X, off.Y = off.X+dx, off.Y+dy
+		}
+	}
+	h.Children(func() {
 		ui.Text(c, lang.T(title)).FontSize(18).FontWeight(600).Grow(1)
 		x := ui.ButtonBase(c.Key(closeLabel)).Size(30, 30).Center().Radius(6).Cursor(ui.CursorPointer).Label(lang.T(closeLabel))
 		if x.Hovered() {
@@ -350,7 +391,7 @@ func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 		return
 	}
 	_, wh := c.Size()
-	ui.DialogBase(c.Key("indicators-dialog"), &a.indList, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("indicators-dialog"), &a.indList, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(520).Height(min(640, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("添加指标"))
@@ -513,11 +554,11 @@ func (a *application) indicatorDialog(c *ui.Context, t *ui.Theme, k palette) {
 	kind, _ := kindOf(ind.Kind)
 	id := strconv.FormatInt(ind.ID, 10)
 	_, wh := c.Size()
-	ui.DialogBase(c.Key("indicator-dialog"), &a.indDialog, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("indicator-dialog"), &a.indDialog, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		const headerH, footerH = 56, 64
 		height := min(640, wh-48)
-		panel.Width(480).MaxHeight(height).Radius(10).Background(k.bg).Border(1, k.line).
+		panel.Width(540).MaxHeight(height).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.F("%s 设置", kind.short))
 		ui.Column(c).FillWidth().Children(func() {
 			dialogHeader(c, t, k, kind.short+" · "+lang.T(kind.name), "关闭指标设置", func() { a.closeIndicator(false) })
@@ -722,16 +763,30 @@ func (a *application) paramRow(c *ui.Context, kind *indKind, ind *indicator, id 
 	if first.kind == paramBool { // its box carries its name
 		name = ""
 	}
-	row(c, name, func() {
-		for n, j := range line {
-			if pd := kind.params[j]; n > 0 && pd.name != "" && pd.kind != paramBool {
-				ui.Text(c, lang.T(pd.name)).FontSize(13).Shrink(0)
+	if len(line) == 1 {
+		row(c, name, func() {
+			a.paramControl(c, kind, ind, id, line[0], true)
+			if first.tip != "" {
+				ui.Text(c, lang.T(first.tip)).FontSize(12).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0)
 			}
-			a.paramControl(c, kind, ind, id, j, len(line) == 1)
-		}
-		if pd := first; len(line) == 1 && pd.tip != "" {
-			ui.Text(c, lang.T(pd.tip)).FontSize(12).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0)
-		}
+		})
+		return
+	}
+	// A line too long for the dialog wraps, each name with its control.
+	ui.Row(c).FillWidth().MinHeight(40).Gap(12).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Width(150).Height(40).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, lang.T(name)).FontSize(13)
+		})
+		ui.Row(c).Grow(1).MinWidth(0).Wrap().GapX(12).GapY(6).Padding(6, 0).AlignItems(ui.Center).Children(func() {
+			for n, j := range line {
+				ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					if pd := kind.params[j]; n > 0 && pd.name != "" && pd.kind != paramBool {
+						ui.Text(c, lang.T(pd.name)).FontSize(13).Shrink(0).SingleLine()
+					}
+					a.paramControl(c, kind, ind, id, j, false)
+				})
+			}
+		})
 	})
 }
 

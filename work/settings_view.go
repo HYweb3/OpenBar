@@ -155,7 +155,7 @@ func (a *application) settingsDialog(c *ui.Context, t *ui.Theme, k palette) {
 		return
 	}
 	_, wh := c.Size()
-	ui.DialogBase(c.Key("settings"), &a.dialog, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("settings"), &a.dialog, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(720).Height(min(680, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("图表设置"))

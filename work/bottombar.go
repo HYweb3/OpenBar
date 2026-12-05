@@ -241,7 +241,7 @@ func (a *application) gotoDialog(c *ui.Context, t *ui.Theme, k palette) {
 	if !a.gotoOpen {
 		return
 	}
-	ui.DialogBase(c.Key("goto-dialog"), &a.gotoOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("goto-dialog"), &a.gotoOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(340).Radius(10).Background(k.bg).Border(1, k.line).Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("转到日期"))
 		ui.Column(c).FillWidth().Children(func() {

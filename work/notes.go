@@ -164,7 +164,7 @@ func (a *application) notesDialog(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	_, wh := c.Size()
 	cl := a.activeCell()
-	ui.DialogBase(c.Key("notes-dialog"), &a.notesOpen, func(backdrop, panel ui.Element) {
+	dialogBase(c.Key("notes-dialog"), &a.notesOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(640).Height(min(640, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("交易笔记"))
