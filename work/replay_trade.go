@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 	"strconv"
 
@@ -13,300 +12,20 @@ import (
 	"candle/market"
 )
 
-const (
-	replayDefaultCapital = 10000.0
-	replayFeeRate        = 0.0004 // 0.04% per side
-)
-
-// replayPosition is the paper account's open position during Bar Replay.
-// Side is +1 for long, -1 for short, and 0 when flat.
-type replayPosition struct {
-	Side      int
-	Qty       float64
-	Entry     float64
-	EntryFee  float64
-	EntryTime int64
-	EntryIdx  int
-}
-
-// replayTrade is a completed round-trip paper trade recorded during Bar Replay.
-type replayTrade struct {
-	ID        int
-	Side      int
-	Qty       float64
-	Entry     float64
-	Exit      float64
-	Fee       float64
-	PnL       float64
-	ReturnPct float64
-	EntryTime int64
-	ExitTime  int64
-	EntryIdx  int
-	ExitIdx   int
-}
-
-// replayStats is the point-in-time performance summary of a replayAccount.
-type replayStats struct {
-	Initial      float64
-	Equity       float64
-	Cash         float64
-	RealizedPnL  float64
-	Unrealized   float64
-	NetPnL       float64
-	NetPct       float64
-	TotalTrades  int
-	Wins         int
-	Losses       int
-	WinRate      float64
-	ProfitFactor float64
-	MaxDrawdown  float64
-	EquityCurve  []float64
-}
-
-// replayAccount holds the interactive paper trading state for a chart's Bar Replay.
-type replayAccount struct {
-	Initial    float64
-	Cash       float64
-	Pos        replayPosition
-	Trades     []replayTrade
-	PeakEquity float64
-	MaxDDPct   float64
-	Curve      []float64
-	ReportOpen bool
-}
-
-func (a *replayAccount) ensureInit() {
-	if a.Initial <= 0 {
-		a.Initial = replayDefaultCapital
-		a.Cash = replayDefaultCapital
-		a.PeakEquity = replayDefaultCapital
-		a.MaxDDPct = 0
-		a.Curve = []float64{replayDefaultCapital}
-		return
-	}
-	if len(a.Curve) == 0 {
-		a.Curve = []float64{a.Initial}
-	}
-	if a.PeakEquity <= 0 {
-		a.PeakEquity = max(a.Cash, a.Initial)
-	}
-}
-
-func (a *replayAccount) reset() {
-	a.Initial = replayDefaultCapital
-	a.Cash = replayDefaultCapital
-	a.Pos = replayPosition{}
-	a.Trades = nil
-	a.PeakEquity = replayDefaultCapital
-	a.MaxDDPct = 0
-	a.Curve = []float64{replayDefaultCapital}
-}
-
-func validReplayPrice(price float64) bool {
-	return price > 0 && !math.IsNaN(price) && !math.IsInf(price, 0)
-}
-
-// lockedCut returns the earliest bar index replay may step back to without
-// invalidating recorded paper trades or an open position, or -1 if unlocked.
-func (a *replayAccount) lockedCut() int {
-	lock := -1
-	if a.Pos.Side != 0 {
-		lock = max(lock, a.Pos.EntryIdx)
-	}
-	for _, tr := range a.Trades {
-		lock = max(lock, tr.ExitIdx)
-	}
-	return lock
-}
-
-// marketOrder executes a market buy (+1) or sell (-1) at bar.C:
-//   - flat: opens a 1x position sized to Cash (no-op when Cash <= 0)
-//   - opposite side: closes the open position cleanly without flipping
-//   - same side: scales in by Cash*0.5, capped at 2x Cash notional
-func (a *replayAccount) marketOrder(side int, bar market.Bar, idx int) {
-	if (side != 1 && side != -1) || !validReplayPrice(bar.C) {
-		return
-	}
-	a.ensureInit()
-	switch a.Pos.Side {
-	case 0:
-		if a.Cash <= 0 {
-			return
-		}
-		notional := a.Cash
-		qty := notional / bar.C
-		entryFee := notional * replayFeeRate
-		a.Pos = replayPosition{
-			Side:      side,
-			Qty:       qty,
-			Entry:     bar.C,
-			EntryFee:  entryFee,
-			EntryTime: bar.T,
-			EntryIdx:  idx,
-		}
-		a.onMark(bar.C)
-	case -side:
-		a.flatten(bar, idx)
-	case side:
-		if a.Cash <= 0 {
-			return
-		}
-		curNotional := a.Pos.Qty * bar.C
-		maxNotional := a.Cash * 2.0
-		remaining := maxNotional - curNotional
-		if remaining <= 1e-6 {
-			return
-		}
-		addNotional := min(a.Cash*0.5, remaining)
-		addQty := addNotional / bar.C
-		addFee := addNotional * replayFeeRate
-		totalQty := a.Pos.Qty + addQty
-		a.Pos.Entry = (a.Pos.Entry*a.Pos.Qty + bar.C*addQty) / totalQty
-		a.Pos.Qty = totalQty
-		a.Pos.EntryFee += addFee
-		a.onMark(bar.C)
-	}
-}
-
-// flatten closes the open position at bar.C and records the trade.
-func (a *replayAccount) flatten(bar market.Bar, idx int) bool {
-	if a.Pos.Side == 0 || !validReplayPrice(bar.C) {
-		return false
-	}
-	a.ensureInit()
-	exitFee := a.Pos.Qty * bar.C * replayFeeRate
-	gross := (bar.C - a.Pos.Entry) * float64(a.Pos.Side) * a.Pos.Qty
-	totalFee := a.Pos.EntryFee + exitFee
-	net := gross - totalFee
-	retPct := 0.0
-	if a.Pos.Entry > 0 {
-		retPct = (bar.C - a.Pos.Entry) / a.Pos.Entry * float64(a.Pos.Side) * 100
-	}
-	a.Cash += net
-	a.Trades = append(a.Trades, replayTrade{
-		ID:        len(a.Trades) + 1,
-		Side:      a.Pos.Side,
-		Qty:       a.Pos.Qty,
-		Entry:     a.Pos.Entry,
-		Exit:      bar.C,
-		Fee:       totalFee,
-		PnL:       net,
-		ReturnPct: retPct,
-		EntryTime: a.Pos.EntryTime,
-		ExitTime:  bar.T,
-		EntryIdx:  a.Pos.EntryIdx,
-		ExitIdx:   idx,
-	})
-	a.Pos = replayPosition{}
-	a.Curve = append(a.Curve, a.Cash)
-	a.recordEquity(a.Cash)
-	return true
-}
-
-func (a *replayAccount) recordEquity(eq float64) {
-	if eq > a.PeakEquity {
-		a.PeakEquity = eq
-	}
-	if a.PeakEquity > 0 {
-		if dd := (a.PeakEquity - eq) / a.PeakEquity * 100; dd > a.MaxDDPct {
-			a.MaxDDPct = dd
-		}
-	}
-}
-
-// onMark updates peak equity and maximum drawdown at the current mark price.
-func (a *replayAccount) onMark(price float64) {
-	a.ensureInit()
-	if !validReplayPrice(price) {
-		return
-	}
-	a.recordEquity(a.Cash + a.unrealized(price))
-}
-
-// unrealized returns the open position's mark-to-market PnL after entry fee.
-func (a *replayAccount) unrealized(price float64) float64 {
-	if a.Pos.Side == 0 || !validReplayPrice(price) {
-		return 0
-	}
-	return (price-a.Pos.Entry)*float64(a.Pos.Side)*a.Pos.Qty - a.Pos.EntryFee
-}
-
-// stats computes live performance metrics at price.
-func (a *replayAccount) stats(price float64) replayStats {
-	a.ensureInit()
-	unr := a.unrealized(price)
-	realized := a.Cash - a.Initial
-	equity := a.Cash + unr
-	netPnL := equity - a.Initial
-	netPct := 0.0
-	if a.Initial > 0 {
-		netPct = netPnL / a.Initial * 100
-	}
-	var wins, losses int
-	var sumWins, sumLosses float64
-	for _, tr := range a.Trades {
-		if tr.PnL > 0 {
-			wins++
-			sumWins += tr.PnL
-		} else if tr.PnL < 0 {
-			losses++
-			sumLosses += -tr.PnL
-		}
-	}
-	total := len(a.Trades)
-	winRate := 0.0
-	if total > 0 {
-		winRate = float64(wins) / float64(total) * 100
-	}
-	pf := 0.0
-	switch {
-	case sumWins <= 0:
-		pf = 0
-	case sumLosses <= 0:
-		pf = sumWins
-	default:
-		pf = sumWins / sumLosses
-	}
-	maxDD := a.MaxDDPct
-	if peak := max(a.PeakEquity, equity); peak > 0 {
-		if curDD := (peak - equity) / peak * 100; curDD > maxDD {
-			maxDD = curDD
-		}
-	}
-	curve := slices.Clone(a.Curve)
-	if a.Pos.Side != 0 && validReplayPrice(price) {
-		curve = append(curve, equity)
-	}
-	return replayStats{
-		Initial:      a.Initial,
-		Equity:       equity,
-		Cash:         a.Cash,
-		RealizedPnL:  realized,
-		Unrealized:   unr,
-		NetPnL:       netPnL,
-		NetPct:       netPct,
-		TotalTrades:  total,
-		Wins:         wins,
-		Losses:       losses,
-		WinRate:      winRate,
-		ProfitFactor: pf,
-		MaxDrawdown:  maxDD,
-		EquityCurve:  curve,
-	}
-}
-
+// replayOrder fills an order of side at the replay's price now: the newest
+// bar's close, a part of a bar's while stepping by smaller ones.
 func (a *application) replayOrder(side int) {
 	if !a.replay.active || len(a.bars) == 0 {
 		return
 	}
-	a.replay.sim.marketOrder(side, a.bars[len(a.bars)-1], a.replay.cut)
+	a.replay.sim.market(side, a.orderSize(), a.bars[len(a.bars)-1].C, a.replayAt())
 }
 
 func (a *application) replayFlatten() {
 	if !a.replay.active || len(a.bars) == 0 {
 		return
 	}
-	a.replay.sim.flatten(a.bars[len(a.bars)-1], a.replay.cut)
+	a.replay.sim.close(a.bars[len(a.bars)-1].C, a.replayAt(), exitManual)
 }
 
 func formatUSD(v float64) string {
@@ -494,25 +213,64 @@ func replayTriangle(p *ui.Painter, x, y float32, up bool, fill, halo ui.Color) {
 	p.FillPath(&tri, fill)
 }
 
-// drawReplayTrades renders paper trade markers, entry-to-exit connectors, and
-// the active open position's entry line and live PnL pill tag on the chart.
-func (a *application) drawReplayTrades(p *ui.Painter, plot ui.Rect, bars []market.Bar, v view, from, to int, y func(float64) float32, k palette, size, px float32, mid func(float32) float32) {
-	sim := &a.replay.sim
+// paperShown is the paper account whose trades the chart shows, and the
+// newest time it shows: the replay's, or live the account trading the
+// chart's market.
+func (a *application) paperShown() (*paperAccount, int64) {
+	if a.replay.active {
+		return &a.replay.sim, a.replayAt()
+	}
+	if acct := &a.set.Paper.Acct; a.set.Paper.On && acct.Symbol == a.symbol {
+		return acct, math.MaxInt64
+	}
+	return nil, 0
+}
+
+// drawPaper draws the paper account's trades on the chart: their marks and
+// what joins them, the open position's line and its gain, and the lines of
+// its stop-loss, take-profit, liquidation and orders waiting.
+func (a *application) drawPaper(p *ui.Painter, plot ui.Rect, bars []market.Bar, v view, from, to int, y func(float64) float32, k palette, size, px float32, mid func(float32) float32) {
+	sim, maxT := a.paperShown()
 	n := len(bars)
-	if n == 0 || (len(sim.Trades) == 0 && sim.Pos.Side == 0) {
+	if sim == nil || n == 0 {
 		return
 	}
 	bg := a.set.Chart.Background.or(k.bg)
 	xAt := func(i int) float32 { return mid(plot.X + v.x(i, plot.W, n)) }
-	maxT := bars[n-1].T
-	if len(a.bars) > 0 {
-		maxT = max(maxT, a.bars[len(a.bars)-1].T)
+	level := func(price float64, col ui.Color, text string) {
+		yy := mid(y(price))
+		if yy < plot.Y || yy > plot.Y+plot.H {
+			return
+		}
+		dash(p, plot.X, yy, plot.X+plot.W, yy, max(px, 1), col, "dotted")
+		tag := span(text+" "+a.commaPrice(a.symbol, price), max(size, 11), onColor(col), 600)
+		w, _ := p.MeasureText(0, tag)
+		p.Fill(ui.Rect{X: plot.X + 8, Y: yy - 9, W: w + 12, H: 18}, col, 4)
+		label(p, plot.X+14, yy, tag, alignStart)
+	}
+	for _, o := range sim.Orders {
+		col := k.up
+		if o.Side < 0 {
+			col = k.down
+		}
+		level(o.Price, col, orderText(o.Kind, o.Side))
+	}
+	if sim.Pos.Side != 0 {
+		if sim.Pos.SL > 0 {
+			level(sim.Pos.SL, k.down, lang.T("止损"))
+		}
+		if sim.Pos.TP > 0 {
+			level(sim.Pos.TP, k.up, lang.T("止盈"))
+		}
+		if liq := sim.liquidation(); liq > 0 {
+			level(liq, k.amber, lang.T("强平"))
+		}
 	}
 
 	// 1. Closed trades: dotted connector and entry/exit execution triangles.
 	for _, tr := range sim.Trades {
-		ei, eOk := replayBarIndex(bars, tr.EntryTime, tr.EntryIdx, maxT)
-		xi, xOk := replayBarIndex(bars, tr.ExitTime, tr.ExitIdx, maxT)
+		ei, eOk := replayBarIndex(bars, tr.EntryTime, -1, maxT)
+		xi, xOk := replayBarIndex(bars, tr.ExitTime, -1, maxT)
 		if eOk && xOk && ei <= to && xi >= from {
 			ex, ey := xAt(ei), mid(y(tr.Entry))
 			xx, xy := xAt(xi), mid(y(tr.Exit))
@@ -557,7 +315,7 @@ func (a *application) drawReplayTrades(p *ui.Painter, plot ui.Rect, bars []marke
 		posCol = k.down
 		sideLabel = lang.T("空")
 	}
-	if ei, ok := replayBarIndex(bars, pos.EntryTime, pos.EntryIdx, maxT); ok && ei >= from && ei <= to {
+	if ei, ok := replayBarIndex(bars, pos.Time, -1, maxT); ok && ei >= from && ei <= to {
 		ex := xAt(ei)
 		if pos.Side > 0 {
 			tip := min(y(bars[ei].L)+4, plot.Y+plot.H-11)
@@ -604,13 +362,17 @@ func (a *application) drawReplayTrades(p *ui.Painter, plot ui.Rect, bars []marke
 	label(p, rx+leftW+7, ry+pillH/2, rightSp, alignStart)
 }
 
-// replayReportDialog renders the Performance Report modal with KPI cards,
-// native equity curve, and scrollable trade log.
-func (a *application) replayReportDialog(c *ui.Context, t *ui.Theme, k palette) {
-	if !a.replay.sim.ReportOpen {
+// paperReportDialog is the paper account's report: its numbers, its equity
+// curve and its trades; the replay's while replaying, else the live one's.
+func (a *application) paperReportDialog(c *ui.Context, t *ui.Theme, k palette) {
+	sim, title, empty := &a.replay.sim, "回放交易统计", "回放时点「买入」或「卖出」即可记录模拟成交"
+	live := !a.replay.active
+	if live {
+		sim, title, empty = &a.set.Paper.Acct, "模拟交易统计", "点「买入」或「卖出」即可记录模拟成交"
+	}
+	if !sim.ReportOpen {
 		return
 	}
-	sim := &a.replay.sim
 	price := 0.0
 	if len(a.bars) > 0 {
 		price = a.bars[len(a.bars)-1].C
@@ -620,14 +382,14 @@ func (a *application) replayReportDialog(c *ui.Context, t *ui.Theme, k palette) 
 	ui.DialogBase(c.Key("replay-report"), &sim.ReportOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(680).Height(min(640, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
-			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("回放交易统计"))
+			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T(title))
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "回放交易统计", "关闭回放统计", func() { sim.ReportOpen = false })
+			dialogHeader(c, t, k, title, "关闭交易统计", func() { sim.ReportOpen = false })
 			ui.Scroll(c.Key("replay-report-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Children(func() {
 					base, _ := a.names(a.symbol)
 					iv, _ := intervalOf(a.interval)
-					sub := fmt.Sprintf("%s · %s · %s", base+a.after(a.symbol), iv.name(), lang.F("初始资金 %s · 手续费 %s", formatWholeUSD(st.Initial), "0.04%"))
+					sub := fmt.Sprintf("%s · %s · %s", base+a.after(a.symbol), iv.name(), lang.F("初始资金 %s · 杠杆 %s · 手续费 %s", formatWholeUSD(st.Initial), leverageText(sim.Leverage), "0.04%"))
 					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).Padding(0, 24, 10, 24).SingleLine()
 					ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
 
@@ -694,7 +456,7 @@ func (a *application) replayReportDialog(c *ui.Context, t *ui.Theme, k palette) 
 					})
 					ui.Row(c).FillWidth().Shrink(0).Height(28).Padding(0, 24).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
 						ui.Text(c, "#").FontSize(11.5).TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
-						ui.Text(c, lang.T("方向")).FontSize(11.5).TextColor(t.TextMuted).Width(56).Shrink(0).SingleLine()
+						ui.Text(c, lang.T("方向")).FontSize(11.5).TextColor(t.TextMuted).Width(96).Shrink(0).SingleLine()
 						ui.Text(c, lang.T("开仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 						ui.Text(c, lang.T("平仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 						ui.Text(c, lang.T("收益率")).FontSize(11.5).TextColor(t.TextMuted).Width(84).Shrink(0).TextAlign(ui.End).SingleLine()
@@ -703,7 +465,7 @@ func (a *application) replayReportDialog(c *ui.Context, t *ui.Theme, k palette) 
 					ui.Column(c).FillWidth().Children(func() {
 						if len(sim.Trades) == 0 {
 							ui.Column(c).FillWidth().Padding(28, 24).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-								ui.Text(c, lang.T("回放时点「买入」或「卖出」即可记录模拟成交")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+								ui.Text(c, lang.T(empty)).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
 							})
 							return
 						}
@@ -717,10 +479,13 @@ func (a *application) replayReportDialog(c *ui.Context, t *ui.Theme, k palette) 
 								ui.Row(c.Key(fmt.Sprintf("replay-trade-%d", tr.ID))).FillWidth().Height(32).Shrink(0).Padding(0, 24).Gap(8).
 									AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).Children(func() {
 									ui.Text(c, strconv.Itoa(tr.ID)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
-									ui.Row(c).Width(56).Shrink(0).AlignItems(ui.Center).Children(func() {
+									ui.Row(c).Width(96).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
 										ui.Box(c).Padding(2, 7).Radius(4).Background(sideTint.Alpha(0.16)).Children(func() {
 											ui.Text(c, sideText).FontSize(11.5).FontWeight(600).TextColor(sideInk).SingleLine()
 										})
+										if why := exitText(tr.Why); why != "" {
+											ui.Text(c, why).FontSize(11).TextColor(t.TextMuted).SingleLine()
+										}
 									})
 									ui.Text(c, a.commaPrice(a.symbol, tr.Entry)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
 									ui.Text(c, a.commaPrice(a.symbol, tr.Exit)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
@@ -736,6 +501,9 @@ func (a *application) replayReportDialog(c *ui.Context, t *ui.Theme, k palette) 
 			ui.Row(c).FillWidth().Height(56).Shrink(0).Padding(0, 24).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
 				if ui.Button(c.Key("replay-reset-sim"), lang.T("重置模拟账户")).Clicked() {
 					sim.reset()
+					if live {
+						a.save()
+					}
 				}
 				ui.Box(c).Grow(1)
 				if ui.PrimaryButton(c.Key("replay-report-close"), lang.T("关闭")).Clicked() {
@@ -748,7 +516,7 @@ func (a *application) replayReportDialog(c *ui.Context, t *ui.Theme, k palette) 
 
 // drawReplayEquityCurve paints the paper account's equity polyline, translucent
 // gradient fill, and dashed initial-capital reference line inside r.
-func drawReplayEquityCurve(p *ui.Painter, r ui.Rect, st replayStats, k palette) {
+func drawReplayEquityCurve(p *ui.Painter, r ui.Rect, st paperStats, k palette) {
 	if r.W <= 24 || r.H <= 24 {
 		return
 	}

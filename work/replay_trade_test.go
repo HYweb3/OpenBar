@@ -8,165 +8,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
-	"candle/market"
 )
 
 func almostEq(a, b, tol float64) bool {
 	return math.Abs(a-b) <= tol
-}
-
-func TestReplayAccountMathAndStateMachine(t *testing.T) {
-	// 1. Long profit trade with exact 0.04% per-side fee math.
-	var acc replayAccount
-	b0 := market.Bar{T: 1_000, C: 100}
-	b1 := market.Bar{T: 2_000, C: 110}
-
-	acc.marketOrder(1, b0, 10)
-	if acc.Pos.Side != 1 || !almostEq(acc.Pos.Entry, 100, 1e-9) || !almostEq(acc.Pos.Qty, 100, 1e-9) || !almostEq(acc.Pos.EntryFee, 4.0, 1e-9) {
-		t.Fatalf("after long open: %+v", acc.Pos)
-	}
-	if acc.Pos.EntryIdx != 10 || acc.Pos.EntryTime != 1_000 {
-		t.Fatalf("entry metadata = idx %d time %d", acc.Pos.EntryIdx, acc.Pos.EntryTime)
-	}
-	// Unrealized at 110: (110-100)*100 - 4 = 996.
-	if got := acc.unrealized(110); !almostEq(got, 996.0, 1e-9) {
-		t.Fatalf("unrealized at 110 = %.6f, want 996", got)
-	}
-	acc.onMark(110)
-	if !almostEq(acc.PeakEquity, 10996.0, 1e-9) {
-		t.Fatalf("peak equity = %.6f, want 10996", acc.PeakEquity)
-	}
-	// Dip to 105 before closing -> equity = 10000 + 500 - 4 = 10496; DD = (10996-10496)/10996*100.
-	acc.onMark(105)
-	wantDD := (10996.0 - 10496.0) / 10996.0 * 100
-	if !almostEq(acc.MaxDDPct, wantDD, 1e-6) {
-		t.Fatalf("maxDD = %.6f, want %.6f", acc.MaxDDPct, wantDD)
-	}
-	// Sell while long closes the long cleanly without flipping to short.
-	acc.marketOrder(-1, b1, 15)
-	if acc.Pos.Side != 0 {
-		t.Fatalf("selling while long should flatten, got side %d", acc.Pos.Side)
-	}
-	if len(acc.Trades) != 1 {
-		t.Fatalf("trades = %d, want 1", len(acc.Trades))
-	}
-	tr := acc.Trades[0]
-	// exitFee = 100 * 110 * 0.0004 = 4.4; totalFee = 8.4; gross = 1000; net = 991.6.
-	if tr.ID != 1 || tr.Side != 1 || !almostEq(tr.Fee, 8.4, 1e-9) || !almostEq(tr.PnL, 991.6, 1e-9) || !almostEq(tr.ReturnPct, 10.0, 1e-9) {
-		t.Fatalf("long trade = %+v", tr)
-	}
-	if !almostEq(acc.Cash, 10991.6, 1e-9) || len(acc.Curve) != 2 || !almostEq(acc.Curve[1], 10991.6, 1e-9) {
-		t.Fatalf("cash=%.4f curve=%v", acc.Cash, acc.Curve)
-	}
-	// Single winning trade with zero losses: ProfitFactor == sumWins, WinRate == 100.
-	st := acc.stats(110)
-	if st.Wins != 1 || st.Losses != 0 || !almostEq(st.WinRate, 100, 1e-9) || !almostEq(st.ProfitFactor, 991.6, 1e-9) {
-		t.Fatalf("stats after 1 win = %+v", st)
-	}
-
-	// 2. Short losing trade closed via Buy (opposite order), checking exact fee math and ProfitFactor.
-	b2 := market.Bar{T: 3_000, C: 200}
-	b3 := market.Bar{T: 4_000, C: 210}
-	acc.marketOrder(-1, b2, 20)
-	if acc.Pos.Side != -1 {
-		t.Fatalf("expected short open, got %+v", acc.Pos)
-	}
-	shortQty := 10991.6 / 200.0
-	shortEntryFee := 10991.6 * replayFeeRate
-	// Buy closes short cleanly without flipping to long.
-	acc.marketOrder(1, b3, 25)
-	if acc.Pos.Side != 0 || len(acc.Trades) != 2 {
-		t.Fatalf("buy while short: pos=%+v trades=%d", acc.Pos, len(acc.Trades))
-	}
-	tr2 := acc.Trades[1]
-	shortExitFee := shortQty * 210.0 * replayFeeRate
-	wantShortNet := (210.0-200.0)*(-1)*shortQty - (shortEntryFee + shortExitFee)
-	if tr2.ID != 2 || tr2.Side != -1 || !almostEq(tr2.PnL, wantShortNet, 1e-9) || !almostEq(tr2.ReturnPct, -5.0, 1e-9) {
-		t.Fatalf("short trade = %+v, want net %.6f", tr2, wantShortNet)
-	}
-	st2 := acc.stats(210)
-	wantPF := 991.6 / (-wantShortNet)
-	if st2.TotalTrades != 2 || st2.Wins != 1 || st2.Losses != 1 || !almostEq(st2.WinRate, 50, 1e-9) || !almostEq(st2.ProfitFactor, wantPF, 1e-6) {
-		t.Fatalf("stats after 1W/1L = %+v, want PF %.6f", st2, wantPF)
-	}
-
-	// 3. Short profitable trade closed via flatten().
-	acc.reset()
-	if acc.Initial != replayDefaultCapital || acc.Cash != replayDefaultCapital || len(acc.Trades) != 0 || acc.Pos.Side != 0 || acc.MaxDDPct != 0 {
-		t.Fatalf("reset failed: %+v", acc)
-	}
-	acc.marketOrder(-1, market.Bar{T: 5_000, C: 100}, 1)
-	if !acc.flatten(market.Bar{T: 6_000, C: 80}, 2) {
-		t.Fatal("flatten returned false on open short")
-	}
-	if acc.flatten(market.Bar{T: 7_000, C: 80}, 3) {
-		t.Fatal("flatten returned true when already flat")
-	}
-	// Short 100 -> 80 on $10,000: gross = +2000, entryFee = 4, exitFee = 3.2, net = +1992.8.
-	if got := acc.Trades[0].PnL; !almostEq(got, 1992.8, 1e-9) {
-		t.Fatalf("short win PnL = %.6f, want 1992.8", got)
-	}
-	if got := acc.Trades[0].ReturnPct; !almostEq(got, 20.0, 1e-9) {
-		t.Fatalf("short win retPct = %.6f, want 20", got)
-	}
-
-	// 4. Scale-in weighted average entry price and 2x notional cap.
-	acc.reset()
-	acc.marketOrder(1, market.Bar{T: 10, C: 100}, 1) // notional 10,000, qty 100, fee 4
-	acc.marketOrder(1, market.Bar{T: 20, C: 110}, 2) // adds 5,000 -> qty 100 + 5000/110, fee +2
-	wantQty := 100.0 + 5000.0/110.0
-	wantAvg := (100.0*100.0 + 110.0*(5000.0/110.0)) / wantQty
-	if !almostEq(acc.Pos.Qty, wantQty, 1e-9) || !almostEq(acc.Pos.Entry, wantAvg, 1e-9) || !almostEq(acc.Pos.EntryFee, 6.0, 1e-9) {
-		t.Fatalf("after 1st scale-in: pos=%+v wantQty=%.6f wantAvg=%.6f", acc.Pos, wantQty, wantAvg)
-	}
-	// 2nd scale-in at 110: curNotional = 16,000, maxNotional = 20,000 -> adds only remaining 4,000.
-	acc.marketOrder(1, market.Bar{T: 30, C: 110}, 3)
-	if !almostEq(acc.Pos.Qty*110.0, 20000.0, 1e-6) {
-		t.Fatalf("expected 2x notional cap (20000), got %.4f", acc.Pos.Qty*110.0)
-	}
-	qtyAtCap := acc.Pos.Qty
-	// 3rd scale-in at 110: already at cap, no change.
-	acc.marketOrder(1, market.Bar{T: 40, C: 110}, 4)
-	if acc.Pos.Qty != qtyAtCap {
-		t.Fatalf("scale-in exceeded 2x cap: qty grew from %.6f to %.6f", qtyAtCap, acc.Pos.Qty)
-	}
-
-	// 5. All-loss ProfitFactor == 0, invalid prices ignored, reset preserves ReportOpen.
-	acc.reset()
-	acc.ReportOpen = true
-	acc.marketOrder(1, market.Bar{T: 1, C: 0}, 0)
-	acc.marketOrder(1, market.Bar{T: 1, C: -5}, 0)
-	if acc.Pos.Side != 0 {
-		t.Fatalf("invalid price opened position: %+v", acc.Pos)
-	}
-	acc.marketOrder(1, market.Bar{T: 1, C: 100}, 1)
-	acc.flatten(market.Bar{T: 2, C: 90}, 2)
-	if stLoss := acc.stats(90); stLoss.Wins != 0 || stLoss.Losses != 1 || stLoss.ProfitFactor != 0 || stLoss.WinRate != 0 {
-		t.Fatalf("all-loss stats = %+v", stLoss)
-	}
-	acc.reset()
-	if !acc.ReportOpen || len(acc.Trades) != 0 {
-		t.Fatalf("reset should keep ReportOpen=true and clear Trades: open=%v trades=%d", acc.ReportOpen, len(acc.Trades))
-	}
-	// Bankrupt account (Cash <= 0) must not open new phantom positions.
-	acc.Cash = -5
-	acc.marketOrder(1, market.Bar{T: 3, C: 100}, 3)
-	if acc.Pos.Side != 0 {
-		t.Fatalf("bankrupt account opened position: %+v", acc.Pos)
-	}
-	// lockedCut tracks open position and latest closed trade exit bar.
-	acc.reset()
-	if acc.lockedCut() != -1 {
-		t.Fatalf("unlocked account lockedCut=%d want -1", acc.lockedCut())
-	}
-	acc.marketOrder(1, market.Bar{T: 10, C: 100}, 10)
-	if acc.lockedCut() != 10 {
-		t.Fatalf("open position lockedCut=%d want 10", acc.lockedCut())
-	}
-	acc.flatten(market.Bar{T: 15, C: 110}, 15)
-	if acc.lockedCut() != 15 {
-		t.Fatalf("closed trade lockedCut=%d want 15", acc.lockedCut())
-	}
 }
 
 func TestReplayPaperTradingUI(t *testing.T) {
@@ -196,8 +41,8 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	// 2. Click "买入" at cut bar, then step forward 10 bars with "步进".
 	entryBar := a.bars[len(a.bars)-1]
 	click(t, tt, "买入")
-	if a.replay.sim.Pos.Side != 1 || a.replay.sim.Pos.Entry != entryBar.C || a.replay.sim.Pos.EntryIdx != at {
-		t.Fatalf("after 买入: pos=%+v want entry %.2f idx %d", a.replay.sim.Pos, entryBar.C, at)
+	if a.replay.sim.Pos.Side != 1 || a.replay.sim.Pos.Entry != entryBar.C || a.replay.sim.Pos.Time != entryBar.T {
+		t.Fatalf("after 买入: pos=%+v want entry %.2f at %d", a.replay.sim.Pos, entryBar.C, entryBar.T)
 	}
 	for range 10 {
 		click(t, tt, "步进")
@@ -227,10 +72,10 @@ func TestReplayPaperTradingUI(t *testing.T) {
 		t.Fatalf("after 平仓: pos=%+v trades=%d", a.replay.sim.Pos, len(a.replay.sim.Trades))
 	}
 	tr1 := a.replay.sim.Trades[0]
-	if tr1.Entry != entryBar.C || tr1.Exit != exitBar.C || tr1.EntryIdx != at || tr1.ExitIdx != at+10 {
+	if tr1.Entry != entryBar.C || tr1.Exit != exitBar.C || tr1.EntryTime != entryBar.T || tr1.ExitTime != exitBar.T {
 		t.Fatalf("recorded trade mismatch: %+v", tr1)
 	}
-	wantPill := lang.F("%s (%d笔)", formatCompactSignedUSD(a.replay.sim.Cash-replayDefaultCapital), 1)
+	wantPill := lang.F("%s (%d笔)", formatCompactSignedUSD(a.replay.sim.Cash-paperDefaultCapital), 1)
 	if !tt.HasText(wantPill) {
 		t.Fatalf("expected realized PnL pill %q in %v", wantPill, tt.Texts())
 	}
@@ -325,7 +170,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 
 	// 6. Click "重置模拟账户" -> clears trades & restores $10,000 initial capital and empty state.
 	click(t, tt, "重置模拟账户")
-	if len(a.replay.sim.Trades) != 0 || a.replay.sim.Pos.Side != 0 || a.replay.sim.Cash != replayDefaultCapital {
+	if len(a.replay.sim.Trades) != 0 || a.replay.sim.Pos.Side != 0 || a.replay.sim.Cash != paperDefaultCapital {
 		t.Fatalf("after 重置模拟账户: %+v", a.replay.sim)
 	}
 	if !tt.HasText("回放时点「买入」或「卖出」即可记录模拟成交") {

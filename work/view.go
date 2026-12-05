@@ -102,7 +102,7 @@ func (a *application) render(c *ui.Context) {
 		a.treeDialog(c, t, k)
 		a.editorDialog(c, t, k)
 		a.intradayDialog(c, t, k)
-		a.replayReportDialog(c, t, k)
+		a.paperReportDialog(c, t, k)
 		a.strategyDialog(c, t, k)
 		a.screenerDialog(c, t, k)
 		a.notesDialog(c, t, k)
@@ -540,6 +540,7 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		a.drawingBar(c, t, k)
 		a.plusButton(c, k, hx, hy, over)
 		a.replayBar(c, t, k)
+		a.paperBar(c, t, k)
 	}
 	if a.older {
 		ui.Text(c, lang.T("正在加载更早的 K 线…")).Absolute().Left(14).Bottom(timeH + 10).FontSize(12).TextColor(t.TextMuted).PassThrough()

@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
-	"candle/market"
 )
 
 func findBounds(t *testing.T, tt *ui.Tester, label string) ui.Rect {
@@ -37,8 +36,9 @@ func TestTradingDialogsScrollAtSmallHeight(t *testing.T) {
 				a.addIndicator(kind)
 				a.stratOpen = true
 			} else {
-				a.replay.sim.marketOrder(1, market.Bar{T: 1000, C: 12345}, 0)
-				a.replay.sim.marketOrder(-1, market.Bar{T: 2000, C: 13000}, 1)
+				a.cutAt(300)
+				a.replay.sim.market(1, 1, 12345, 1000)
+				a.replay.sim.market(-1, 1, 13000, 2000)
 				a.replay.sim.ReportOpen = true
 				panelLabel, tradeLabel, footerLabel = "回放交易统计", a.commaPrice(a.symbol, 12345), "重置模拟账户"
 			}

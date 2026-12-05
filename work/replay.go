@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"time"
 
@@ -39,9 +40,9 @@ type replayState struct {
 	playing bool         // stepping on by itself, at speed
 	full    []market.Bar // every bar: the live ones go on here
 	cut     int          // the newest bar shown, in full
-	next    time.Time     // when playing steps next
-	menu    bool          // the menu of speeds is open
-	sim     replayAccount // interactive paper trading account during replay
+	next    time.Time    // when playing steps next
+	menu    bool         // the menu of speeds is open
+	sim     paperAccount // paper trading in the replay, at the prices it shows
 }
 
 // replayRate is the replay's bars a second, as last picked.
@@ -99,12 +100,12 @@ func (a *application) cutAt(i int) {
 		return
 	}
 	if starting {
-		r.sim.reset()
+		r.sim = newPaperAccount(a.set.Paper.Acct.Initial, a.set.Paper.Acct.Leverage)
 	}
 	r.cut = min(max(i, 0), len(r.full)-2)
 	r.active, r.picking, r.playing = true, false, false
 	a.bars = slices.Clone(r.full[:r.cut+1])
-	r.sim.onMark(a.bars[len(a.bars)-1].C)
+	r.sim.mark(a.bars[len(a.bars)-1].C)
 	a.view.offset, a.scale = a.home(), prices{}
 	for _, pv := range a.paneViews {
 		pv.scale = prices{}
@@ -112,28 +113,43 @@ func (a *application) cutAt(i int) {
 	a.creating = nil
 }
 
+// replayAt is the time of the replay's price now: the newest bar's open.
+func (a *application) replayAt() int64 {
+	r := &a.replay
+	if !r.active || r.cut >= len(r.full) {
+		return 0
+	}
+	return r.full[r.cut].T
+}
+
+// firstCut is the furthest back the replay may step: to the bar holding the
+// paper account's newest trade or order, which would not have happened yet
+// before it.
+func (r *replayState) firstCut() int {
+	lock := r.sim.lockedAt()
+	if lock == 0 {
+		return 0
+	}
+	return max(sort.Search(len(r.full), func(i int) bool { return r.full[i].T > lock })-1, 0)
+}
+
 // replayStep shows by bars more, or fewer for a negative by; false where
-// there are none.
+// there are none. The paper account trades through each bar stepped to.
 func (a *application) replayStep(by int) bool {
 	r := &a.replay
-	cut := min(max(r.cut+by, 0), len(r.full)-1)
-	if by < 0 {
-		if lock := r.sim.lockedCut(); lock >= 0 && cut < lock {
-			cut = lock
-		}
-	}
+	cut := min(max(r.cut+by, r.firstCut()), len(r.full)-1)
 	if !r.active || cut == r.cut {
 		return false
 	}
 	if cut > r.cut {
+		for _, b := range r.full[r.cut+1 : cut+1] {
+			r.sim.onBar(b)
+		}
 		a.bars = append(a.bars, r.full[r.cut+1:cut+1]...)
 	} else {
 		a.bars = a.bars[:cut+1]
 	}
 	r.cut = cut
-	if len(a.bars) > 0 {
-		r.sim.onMark(a.bars[len(a.bars)-1].C)
-	}
 	return true
 }
 
@@ -287,10 +303,7 @@ func (a *application) replayBar(c *ui.Context, t *ui.Theme, k palette) {
 			tight := a.plotW > 0 && a.plotW < 540
 			a.replayTextButton(c, t, k, "replay-cut", "切到此处", "重新选一根K线开始回放", scissorIcon, compact, a.startPicking)
 			replayDivider(c, k, compact)
-			backOff := r.cut <= 0
-			if lock := r.sim.lockedCut(); lock >= 0 && r.cut <= lock {
-				backOff = true
-			}
+			backOff := r.cut <= r.firstCut()
 			if a.replayIconButton(c, t, k, "replay-back", "退一步", "退一步", backIcon, backOff, tight) {
 				r.playing = false
 				a.replayStep(-1)

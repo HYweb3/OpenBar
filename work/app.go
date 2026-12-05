@@ -118,6 +118,7 @@ type application struct {
 	priced     map[string]time.Time // when the results' prices were asked for
 	dayOpens   map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
 	ext        map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
+	paper      paperForm            // the live paper trading bar's order being made
 
 	searchIdx         int
 	searchReveal      bool
@@ -471,7 +472,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 					a.addBars([]market.Bar{bar})
 					liveBars = a.live()
 				})
-				a.checkAlerts(sym, bar.C)
+				a.onPrice(sym, bar.C)
 				if len(liveBars) > 0 {
 					a.checkIndicatorAlerts(sym, iv, liveBars, closed)
 				}
@@ -676,7 +677,7 @@ func (a *application) follow(ctx context.Context, feed market.Feed, list []strin
 			a.post(func() {
 				maps.Copy(a.quotes, batch)
 				for _, t := range batch {
-					a.checkAlerts(t.Symbol, t.Last)
+					a.onPrice(t.Symbol, t.Last)
 				}
 			})
 		}

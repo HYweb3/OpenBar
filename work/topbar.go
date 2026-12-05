@@ -135,7 +135,7 @@ func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 		Label(lang.T("工具")).Tooltip(lang.T("工具：盘口深度、技术扫描器、策略回测、交易笔记"))
 	col := t.Text
 	switch {
-	case a.toolsMenu || a.set.OrderBook || a.scr.Open || a.stratOpen || a.notesOpen:
+	case a.toolsMenu || a.set.OrderBook || a.scr.Open || a.stratOpen || a.notesOpen || a.set.Paper.On:
 		b.Background(k.chosen)
 		col = k.accent
 	case b.Hovered():
@@ -160,6 +160,7 @@ func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 			{key: "tool-screener", label: "技术扫描器", shortcut: "Alt+S", icon: screenerIcon, active: a.scr.Open, do: a.openScreener},
 			{key: "tool-strategy", label: "策略回测", shortcut: "Alt+B", icon: strategyIcon, active: a.stratOpen, do: func() { a.openStrategyTester(0) }},
 			{key: "tool-notes", label: "交易笔记", shortcut: "Alt+N", icon: notesIcon, active: a.notesOpen, count: a.notesCount(a.symbol), do: a.openNotes},
+			{key: "tool-paper", label: "模拟交易", icon: paperIcon, active: a.set.Paper.On, do: a.togglePaper},
 			{key: "tool-csv", label: "导出 CSV 数据…", icon: csvIcon, sepBefore: true, do: func() { a.later = append(a.later, func() { a.post(a.exportCSV) }) }},
 			{key: "tool-api", label: "本地 AI / API", icon: apiIcon, dot: a.api != nil, do: a.openDataSettings},
 		}

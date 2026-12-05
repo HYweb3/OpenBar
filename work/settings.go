@@ -110,6 +110,8 @@ type settings struct {
 	// bundle.go.
 	SyncDir string    `json:",omitempty"`
 	SyncAt  time.Time `json:",omitzero"`
+	// Paper is the live paper trading's: see paper_live.go.
+	Paper paperSettings
 }
 
 // chartSettings are a chart's: its market, its bars, its indicators and its comparisons.
@@ -147,6 +149,7 @@ func defaultSettings() settings {
 		FavX:         1,
 		FavY:         0.01,
 		FavIntervals: slices.Clone(defaultFavIntervals),
+		Paper:        paperSettings{Acct: newPaperAccount(paperDefaultCapital, 1)},
 	}
 }
 
@@ -235,6 +238,7 @@ func parseSettings(data []byte) settings {
 	if s.LocalAPIPort != 0 && (s.LocalAPIPort < 1 || s.LocalAPIPort > 65535) {
 		s.LocalAPIPort = defaultLocalAPIPort
 	}
+	s.Paper.Acct.fix()
 	fixKept(&s)
 	return s
 }
