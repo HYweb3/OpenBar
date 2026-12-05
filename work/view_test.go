@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -288,4 +289,54 @@ func TestShots(t *testing.T) {
 	a.view.spacing = 2.5
 	tt := newTester(a, true)
 	shot(t, tt, "dark-zoomed-out")
+}
+
+// The chart's menu keeps to the chart; the tools live in the top bar's
+// 工具 and keep their shortcuts.
+func TestChartMenuLeavesToolsToTheTopBar(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	tt.RightClickAt(chartLeft(a)+300, 300)
+	menu := tt.Menu()
+	for _, gone := range []string{"盘口深度", "技术扫描器…", "策略回测报告…", "交易笔记…"} {
+		if slices.Contains(menu, gone) {
+			t.Errorf("chart menu still has %q: %v", gone, menu)
+		}
+	}
+	for _, kept := range []string{"重置图表", "对比品种…", "撤销画线", "对象树…", "导出 CSV 数据…", "设置…"} {
+		if !slices.Contains(menu, kept) {
+			t.Errorf("chart menu lost %q: %v", kept, menu)
+		}
+	}
+	tt.CloseMenu()
+
+	click(t, tt, "工具")
+	for _, want := range []string{"盘口深度", "技术扫描器", "策略回测", "交易笔记", "Alt+D", "Alt+S", "Alt+B", "Alt+N"} {
+		if !tt.HasText(want) {
+			t.Errorf("Tools popover missing %q: %v", want, tt.Texts())
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	press(tt, ui.Alt, ui.KeyD)
+	if !a.set.OrderBook {
+		t.Error("Alt+D did not open the order book")
+	}
+	for _, s := range []struct {
+		key   ui.Key
+		open  func() bool
+		close string
+	}{
+		{ui.KeyS, func() bool { return a.scr.Open }, "关闭扫描器"},
+		{ui.KeyB, func() bool { return a.stratOpen }, "关闭策略回测"},
+		{ui.KeyN, func() bool { return a.notesOpen }, "关闭笔记"},
+	} {
+		press(tt, ui.Alt, s.key)
+		if !s.open() {
+			t.Errorf("Alt+%v did not open its tool", s.key)
+			continue
+		}
+		click(t, tt, s.close)
+	}
 }

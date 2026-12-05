@@ -4,7 +4,6 @@ import (
 	"context"
 	"math"
 	"path/filepath"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -614,13 +613,7 @@ func TestScreenerUI(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	// 5. Verify chart context menu exposes "技术扫描器…" and Alt+S reopens Screener.
-	tt.RightClickAt(chartLeft(a)+300, 300)
-	if !slices.Contains(tt.Menu(), "技术扫描器…") {
-		t.Fatalf("chart context menu missing 技术扫描器…: %v", tt.Menu())
-	}
-	tt.CloseMenu()
-
+	// 5. Alt+S reopens Screener.
 	press(tt, ui.Alt, ui.KeyS)
 	if !a.scr.Open || !a.modalOpen() {
 		t.Fatal("Alt+S did not reopen Screener")

@@ -531,13 +531,10 @@ func TestNotesCSVAndSettingsUI(t *testing.T) {
 	}
 	click(t, tt, "关闭笔记")
 
-	// 5. Verify chart context menu has "交易笔记…" and "导出 CSV 数据…".
+	// 5. Verify chart context menu has "导出 CSV 数据…".
 	tt.RightClickAt(a.bounds.X+200, 300)
-	menu := tt.Menu()
-	for _, want := range []string{"交易笔记…", "导出 CSV 数据…"} {
-		if !slices.Contains(menu, want) {
-			t.Errorf("chart context menu missing %q: %v", want, menu)
-		}
+	if menu := tt.Menu(); !slices.Contains(menu, "导出 CSV 数据…") {
+		t.Errorf("chart context menu missing 导出 CSV 数据…: %v", menu)
 	}
 	tt.CloseMenu()
 

@@ -692,18 +692,6 @@ func (a *application) chartMenu(m *ui.Menu, price float64) {
 	if m.Item(lang.T("对象树…")).ID("tree").Chosen() {
 		a.openTree()
 	}
-	if m.Item(lang.T("盘口深度")).ID("orderbook").Shortcut(ui.Alt, ui.KeyD).Checked(a.set.OrderBook).Chosen() {
-		a.toggleOrderBook()
-	}
-	if m.Item(lang.T("技术扫描器…")).ID("screener").Shortcut(ui.Alt, ui.KeyS).Chosen() {
-		a.openScreener()
-	}
-	if m.Item(lang.T("策略回测报告…")).ID("strategy-tester").Shortcut(ui.Alt, ui.KeyB).Chosen() {
-		a.openStrategyTester(0)
-	}
-	if m.Item(lang.T("交易笔记…")).ID("notes").Shortcut(ui.Alt, ui.KeyN).Chosen() {
-		a.openNotes()
-	}
 	if m.Item(lang.T("导出 CSV 数据…")).ID("export-csv").Chosen() {
 		a.post(a.exportCSV)
 	}

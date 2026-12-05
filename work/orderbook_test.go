@@ -5,7 +5,6 @@ import (
 	"errors"
 	"image/color"
 	"math"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -268,13 +267,6 @@ func TestOrderBookUI(t *testing.T) {
 	}
 	click(t, tt, "关闭警报")
 
-	// 5. Verify chart context menu exposes "盘口深度".
-	tt.RightClickAt(a.bounds.X+200, 300)
-	if !slices.Contains(tt.Menu(), "盘口深度") {
-		t.Fatalf("chart context menu missing 盘口深度: %v", tt.Menu())
-	}
-	tt.CloseMenu()
-
 	// 6. Switch to unsupported symbol "US:NVDA" -> graceful unsupported notice displays.
 	a.open("US:NVDA", "1h")
 	a.bars, a.loading, a.stream = fakeBars(200, 3_600_000), false, live
@@ -342,9 +334,6 @@ func TestOrderBookUI(t *testing.T) {
 		if han(item) {
 			t.Errorf("English chart context menu showed Chinese: %q", item)
 		}
-	}
-	if !slices.Contains(ttEn.Menu(), "Order book") {
-		t.Errorf("English chart context menu missing Order book: %v", ttEn.Menu())
 	}
 	ttEn.CloseMenu()
 

@@ -3,7 +3,6 @@ package main
 import (
 	"image/color"
 	"math"
-	"slices"
 	"testing"
 	"time"
 
@@ -199,16 +198,11 @@ func TestStrategyTesterUI(t *testing.T) {
 		t.Fatalf("chart did not jump to trade #1 entry bar %d: centerBar=%.1f", firstTrade.EntryBar, centerBar)
 	}
 
-	// 5. Verify chart context menu exposes "策略回测报告…", and multi-strategy tab switching works.
+	// 5. Verify multi-strategy tab switching works.
 	stKind, _ := kindOf("strat_supertrend")
 	a.addIndicator(stKind)
 	tt.Frame()
 	tt.Frame()
-	tt.RightClickAt(chartLeft(a)+300, 300)
-	if !slices.Contains(tt.Menu(), "策略回测报告…") {
-		t.Fatalf("chart context menu missing 策略回测报告…: %v", tt.Menu())
-	}
-	tt.CloseMenu()
 	press(tt, ui.Alt, ui.KeyB)
 	if !a.stratOpen {
 		t.Fatal("Alt+B failed with multiple strategies")
