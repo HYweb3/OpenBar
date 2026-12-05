@@ -63,6 +63,28 @@ func main() {
 		}
 		return path, os.WriteFile(path, data, 0o644)
 	}
+	jsonFiles := []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}}
+	a.syncer.saveFile = func(name string, data []byte) (string, error) {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: lang.T("导出配置"), DefaultPath: name, Filters: jsonFiles})
+		if err != nil || path == "" {
+			return "", err
+		}
+		return path, os.WriteFile(path, data, 0o644)
+	}
+	a.syncer.openFile = func() ([]byte, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("导入配置"), Filters: jsonFiles})
+		if err != nil || len(paths) == 0 {
+			return nil, err
+		}
+		return os.ReadFile(paths[0])
+	}
+	a.syncer.pickDir = func() (string, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("选择同步文件夹"), Directory: true, CreateDirectories: true})
+		if err != nil || len(paths) == 0 {
+			return "", err
+		}
+		return paths[0], nil
+	}
 	// English for those who read no Chinese; Traditional Chinese readers
 	// get OpenBar's Simplified, and MyGo's own controls in Traditional.
 	mygo.App.SetLanguages("en", "zh-Hans", "zh-Hant")

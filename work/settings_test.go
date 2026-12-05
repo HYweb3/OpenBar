@@ -6,8 +6,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -421,4 +424,224 @@ func TestZoom(t *testing.T) {
 	click(t, tt, "确认")
 	zoomed("确认", 1.5)
 	saved("确认", 1.5)
+}
+
+// setupApp is a test app set up as a user would be, with a script of its
+// own on its chart, saving to a folder of its own.
+func setupApp(t *testing.T) *application {
+	t.Helper()
+	a, dir := customApp(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	write(t, filepath.Join(dir, "Mine.pine"), "//@version=6\nindicator(\"Mine\")\nplot(close)\n")
+	files, _ := readScripts(dir, nil)
+	a.takeScripts(files, true)
+	a.addIndicator(kindOfMust(t, "pine:Mine"))
+	a.set.Watch = []string{"BTCUSDT", "ETHUSDT"}
+	a.set.WatchDecks = []watchDeck{{Name: "波段", Groups: []watchGroup{{Name: "主力", Symbols: []string{"ETHUSDT"}}}}}
+	a.set.Workspaces = []workspace{{Name: "早盘", Charts: []chartSettings{{Symbol: "ETHUSDT", Interval: "4h"}}}}
+	a.set.Templates = []indTemplate{{Name: "均线", Indicators: []indicator{{ID: 1, Kind: indKinds[0].key}}}}
+	a.set.Drawings = map[string][]drawing{"BTCUSDT": {{ID: 7, Kind: "trend", Pts: []point{{T: 1, P: 1}, {T: 2, P: 2}}}}}
+	a.set.Alerts = []priceAlert{{ID: 3, Symbol: "BTCUSDT", Price: 90000, Cond: "cross"}}
+	a.set.Notes = map[string][]chartNote{"BTCUSDT": {{ID: 4, Text: "等回踩", CreatedAt: 1}}}
+	a.set.TqUser, a.set.TqPass, a.set.LocalAPI = "a-user", "a-secret", true
+	return a
+}
+
+// syncPageOf opens the settings on their 同步 page.
+func syncPageOf(t *testing.T, a *application) *ui.Tester {
+	t.Helper()
+	tt := newTester(a, true)
+	a.openSettings()
+	tt.Frame()
+	click(t, tt, "同步")
+	return tt
+}
+
+// The setup exported from one machine is the other's once imported: its
+// watchlists, workspaces, templates, drawings, alerts, notes and scripts,
+// the chart showing the script; the other keeps its own 快期 login, and a
+// backup of what it had.
+func TestConfigBundleExportImport(t *testing.T) {
+	a := setupApp(t)
+	var data []byte
+	a.syncer.saveFile = func(name string, d []byte) (string, error) {
+		data = d
+		return "/exports/" + name, nil
+	}
+	click(t, syncPageOf(t, a), "导出配置…")
+	if data == nil {
+		t.Fatal("导出配置… saved nothing")
+	}
+	if strings.Contains(string(data), "a-secret") || strings.Contains(string(data), "a-user") {
+		t.Fatal("the bundle carries the 快期 login")
+	}
+
+	b := testApp()
+	b.indDir, b.file = t.TempDir(), filepath.Join(t.TempDir(), "settings.json")
+	b.set.TqUser, b.set.TqPass = "b-user", "b-secret"
+	b.syncer.openFile = func() ([]byte, error) { return data, nil }
+	click(t, syncPageOf(t, b), "导入配置…")
+	if b.dialog {
+		t.Fatal("the settings dialog stayed open over the setup it no longer shows")
+	}
+	if !slices.Equal(b.set.Watch, a.set.Watch) || len(b.set.WatchDecks) != 1 || b.set.WatchDecks[0].Groups[0].Symbols[0] != "ETHUSDT" ||
+		len(b.set.Workspaces) != 1 || len(b.set.Templates) != 1 || len(b.set.Drawings["BTCUSDT"]) != 1 ||
+		len(b.set.Alerts) != 1 || b.set.Notes["BTCUSDT"][0].Text != "等回踩" {
+		t.Fatalf("imported %+v", b.set)
+	}
+	if b.set.TqUser != "b-user" || b.set.TqPass != "b-secret" || b.set.LocalAPI {
+		t.Fatal("the import took the other machine's login or local API")
+	}
+	if _, err := os.Stat(filepath.Join(b.indDir, "Mine.pine")); err != nil {
+		t.Fatal("the script did not come along:", err)
+	}
+	if k, ok := kindOf("pine:Mine"); !ok || k.broken != "" || findInd(b, "pine:Mine") == nil {
+		t.Fatalf("the chart does not show the script: %+v", k)
+	}
+	if got := loadSettings(b.file); !slices.Equal(got.Watch, a.set.Watch) {
+		t.Fatalf("the import was not saved: %v", got.Watch)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(b.file), "OpenBar-backup.json")); err != nil {
+		t.Fatal("no backup of the setup replaced:", err)
+	}
+}
+
+// What is not a bundle this version takes leaves the setup as it was.
+func TestConfigBundleRefused(t *testing.T) {
+	a := setupApp(t)
+	good, _, err := a.bundle(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b configBundle
+	json.Unmarshal(good, &b)
+	remade := func(change func(*configBundle)) []byte {
+		c := b
+		change(&c)
+		data, _ := json.Marshal(c)
+		return data
+	}
+	for name, data := range map[string][]byte{
+		"not JSON":    []byte("{oops"),
+		"another app": remade(func(c *configBundle) { c.App = "Other" }),
+		"newer":       remade(func(c *configBundle) { c.Version = bundleVersion + 1 }),
+		"no settings": remade(func(c *configBundle) { c.Settings = nil }),
+		"escaping":    remade(func(c *configBundle) { c.Scripts = map[string]string{"../evil.pine": "x"} }),
+		"not pine":    remade(func(c *configBundle) { c.Scripts = map[string]string{"run.sh": "x"} }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := testApp()
+			c.indDir = t.TempDir()
+			c.set.Watch = []string{"DOGEUSDT"}
+			c.syncer.openFile = func() ([]byte, error) { return data, nil }
+			tt := syncPageOf(t, c)
+			click(t, tt, "导入配置…")
+			if !slices.Equal(c.set.Watch, []string{"DOGEUSDT"}) {
+				t.Fatalf("a refused bundle changed the watchlist to %v", c.set.Watch)
+			}
+			if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.HasPrefix(s, "配置没导入：") }) {
+				t.Fatalf("no word of why: %v", tt.Texts())
+			}
+			if ents, _ := os.ReadDir(filepath.Dir(c.indDir)); len(ents) != 1 {
+				t.Fatalf("a refused bundle wrote files: %v", ents)
+			}
+		})
+	}
+}
+
+// Two machines choosing one sync folder share their setup: the second
+// picks whose to keep, then each takes what the other changes, while the
+// user is free, and neither writes the folder for what it has already.
+func TestSyncFolder(t *testing.T) {
+	before := syncDelay
+	syncDelay = 0
+	t.Cleanup(func() { syncDelay = before })
+	dir := t.TempDir()
+	bundle := filepath.Join(dir, bundleFile)
+	a := setupApp(t)
+	a.spawn = func(f func()) { f() }
+	a.syncer.pickDir = func() (string, error) { return dir, nil }
+	ta := syncPageOf(t, a)
+	click(t, ta, "选择同步文件夹")
+	if _, err := os.Stat(bundle); err != nil || a.set.SyncDir != dir || !ta.HasText("上次同步") {
+		t.Fatalf("choosing the folder wrote no bundle: %v, dir %q", err, a.set.SyncDir)
+	}
+
+	b := testApp()
+	b.indDir, b.file = t.TempDir(), filepath.Join(t.TempDir(), "settings.json")
+	b.spawn = func(f func()) { f() }
+	b.syncer.pickDir = func() (string, error) { return dir, nil }
+	tb := syncPageOf(t, b)
+	click(t, tb, "选择同步文件夹")
+	if b.set.SyncDir != "" || !tb.HasText("用文件夹里的") {
+		t.Fatal("a folder holding a setup did not ask whose to keep")
+	}
+	shot(t, tb, "sync-offer")
+	click(t, tb, "用文件夹里的")
+	if b.set.SyncDir != dir || !slices.Equal(b.set.Watch, a.set.Watch) || loadSettings(b.file).SyncDir != dir {
+		t.Fatalf("took %v through %q", b.set.Watch, b.set.SyncDir)
+	}
+
+	a.set.Watch = append(a.set.Watch, "SOLUSDT")
+	a.save()
+	b.pullSync()
+	if !slices.Contains(b.set.Watch, "SOLUSDT") {
+		t.Fatalf("the other machine's change did not come: %v", b.set.Watch)
+	}
+	held, _ := os.ReadFile(bundle)
+	b.save()
+	a.pullSync()
+	a.save()
+	if now, _ := os.ReadFile(bundle); string(now) != string(held) {
+		t.Fatal("a machine wrote the folder again for the setup it already had")
+	}
+
+	a.set.Watch = append(a.set.Watch, "XRPUSDT")
+	a.save()
+	b.notesOpen = true
+	b.pullSync()
+	if slices.Contains(b.set.Watch, "XRPUSDT") {
+		t.Fatal("the setup changed under an open dialog")
+	}
+	b.notesOpen = false
+	b.pullSync()
+	if !slices.Contains(b.set.Watch, "XRPUSDT") {
+		t.Fatal("the change waiting for the dialog did not come once it closed")
+	}
+
+	a.set.Watch = append(a.set.Watch, "ADAUSDT") // from a machine whose clock is an hour behind
+	late, _, _ := a.bundle(b.set.SyncAt.Add(-time.Hour))
+	write(t, bundle, string(late))
+	b.pullSync()
+	if !slices.Contains(b.set.Watch, "ADAUSDT") {
+		t.Fatal("a bundle stamped before the last sync, by a clock behind, was not taken")
+	}
+
+	os.Remove(bundle)
+	b.pullSync()
+	if _, err := os.Stat(bundle); err != nil {
+		t.Fatal("a bundle gone from the folder was not written again")
+	}
+}
+
+// A sync folder that is not there, or that cannot be written, says so.
+func TestSyncFolderUnusable(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "a-file")
+	write(t, file, "x")
+	cases := map[string]string{filepath.Join(t.TempDir(), "missing"): "找不到文件夹", file: "找不到文件夹"}
+	if runtime.GOOS != "windows" && os.Getuid() != 0 {
+		locked := t.TempDir()
+		os.Chmod(locked, 0o500)
+		t.Cleanup(func() { os.Chmod(locked, 0o700) })
+		cases[locked] = "这个文件夹写不进去"
+	}
+	for dir, want := range cases {
+		a := testApp()
+		a.syncer.pickDir = func() (string, error) { return dir, nil }
+		tt := syncPageOf(t, a)
+		click(t, tt, "选择同步文件夹")
+		if a.set.SyncDir != "" || !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.HasPrefix(s, want) }) {
+			t.Fatalf("%s: synced %q, said %v", dir, a.set.SyncDir, tt.Texts())
+		}
+	}
 }

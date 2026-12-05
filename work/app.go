@@ -237,6 +237,7 @@ type application struct {
 	copyImage     func(png []byte) error
 	saveImage     func(name string, png []byte) (string, error)
 	saveCSV       func(name string, data []byte) (string, error)
+	syncer        syncer
 }
 
 func newApplication(set settings, file string, bin market.Binance, post func(func())) *application {
@@ -300,6 +301,7 @@ func (a *application) start() {
 	a.spawn(a.syncClock)
 	a.watchUpdates()
 	a.watchScripts()
+	a.watchSync()
 	if a.set.LocalAPI {
 		a.syncLocalAPI()
 	}
@@ -319,16 +321,7 @@ func (a *application) shutdown() {
 // dialog is open the chart is saved as it was: what the dialog shows is
 // 确认's to keep.
 func (a *application) save() {
-	a.set.Charts = make([]chartSettings, len(a.cells))
-	for i, c := range a.cells {
-		a.set.Charts[i] = c.saved()
-	}
-	a.set.Active = a.active
-	s := a.set
-	if a.editing {
-		s.Chart = a.before
-	}
-	if err := saveSettings(a.file, s); err != nil {
+	if err := saveSettings(a.file, a.current()); err != nil {
 		a.saveErr = err.Error()
 		if !a.saveRetry {
 			a.saveRetry = true
@@ -345,6 +338,21 @@ func (a *application) save() {
 		return
 	}
 	a.saveErr = ""
+	a.pushSoon()
+}
+
+// current are the settings to keep, the charts' as they are.
+func (a *application) current() settings {
+	a.set.Charts = make([]chartSettings, len(a.cells))
+	for i, c := range a.cells {
+		a.set.Charts[i] = c.saved()
+	}
+	a.set.Active = a.active
+	s := a.set
+	if a.editing {
+		s.Chart = a.before
+	}
+	return s
 }
 
 // open shows sym in bars of iv, keeping the zoom; the bars come from the
