@@ -1480,6 +1480,13 @@ var en = map[string]string{
 	"同步文件夹写不进去：%s":     "Can't write to the sync folder: %s",
 	"同步文件夹读不出来：%s":     "Can't read the sync folder: %s",
 
+	// The replay stepping by smaller bars: replay_steps.go.
+	"逐根":   "Bar",
+	"步进周期": "Step size",
+	"每步走多长：可以比图表周期小，一根 K 线在回放里一点点长出来": "How far each step goes: smaller than the chart's bars, a bar forms bit by bit in the replay",
+	"逐根（图表周期）":                "Bar (the chart's)",
+	"取不到这段时间的%s K 线，仍按图表周期回放": "No %s bars for this time: the replay steps by the chart's bars",
+
 	// Paper trading, live and in the replay: paper_live.go.
 	"市价":          "Market",
 	"限价":          "Limit",

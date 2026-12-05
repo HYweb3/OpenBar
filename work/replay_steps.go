@@ -1,0 +1,246 @@
+package main
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/market"
+)
+
+// The replay can step by bars smaller than the chart's, as TradingView's
+// replay does: on an hour chart, by 5 minutes, the hour forming as they
+// come, its open the first's, its high and low theirs so far, its close
+// the newest's. The paper account trades at those prices and through those
+// bars, so an order can fill inside an hour.
+
+// replaySteps are the bar sizes the replay may step by, those shorter than
+// the chart's.
+var replaySteps = []string{"1m", "5m", "15m", "1h", "4h", "1d"}
+
+// replayStepPages is how many pages of a thousand smaller bars the replay
+// asks for from its cut on.
+const replayStepPages = 5
+
+// subbed is whether the replay steps by bars smaller than the chart's.
+func (r *replayState) subbed() bool { return len(r.sub) > 0 }
+
+// stepOptions are the bar sizes the chart's replay may step by.
+func (a *application) stepOptions() []string {
+	var out []string
+	for _, key := range replaySteps {
+		if iv, ok := intervalOf(key); ok && iv.ms < a.intervalMs() {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// bucket is the chart's bar holding sub-bar i: the newest opening at or
+// before it.
+func (r *replayState) bucket(i int) int {
+	t := r.sub[i].T
+	return max(sort.Search(len(r.full), func(j int) bool { return r.full[j].T > t })-1, 0)
+}
+
+// developing is the chart's bar b as made by its sub-bars up to i.
+func (r *replayState) developing(b, i int) market.Bar {
+	j := sort.Search(len(r.sub), func(j int) bool { return r.sub[j].T >= r.full[b].T })
+	out := market.Bar{T: r.full[b].T, O: r.sub[j].O, H: r.sub[j].H, L: r.sub[j].L}
+	for _, s := range r.sub[j : i+1] {
+		out.H, out.L, out.V = max(out.H, s.H), min(out.L, s.L), out.V+s.V
+	}
+	out.C = r.sub[i].C
+	return out
+}
+
+// showSub shows the chart's bars up to the one sub-bar subCut is in, that
+// one as far as it has formed.
+func (a *application) showSub() {
+	r := &a.replay
+	b := r.bucket(r.subCut)
+	dev := r.developing(b, r.subCut)
+	if len(a.bars) == b+1 && r.cut == b {
+		a.bars[b] = dev
+	} else {
+		a.bars = append(slices.Clone(r.full[:b]), dev)
+	}
+	r.cut = b
+}
+
+// firstSub is the furthest back the replay may step by sub-bars: to the one
+// the paper account last acted at.
+func (r *replayState) firstSub() int {
+	lock := r.sim.lockedAt()
+	return max(sort.Search(len(r.sub), func(i int) bool { return r.sub[i].T > lock })-1, 0)
+}
+
+// atEnd is whether the replay has nothing more to step to; atStart nothing
+// before.
+func (r *replayState) atEnd() bool {
+	if r.subbed() {
+		return r.subCut >= len(r.sub)-1
+	}
+	return r.cut >= len(r.full)-1
+}
+
+func (r *replayState) atStart() bool {
+	if r.subbed() {
+		return r.subCut <= r.firstSub()
+	}
+	return r.cut <= r.firstCut()
+}
+
+// setReplayStep has the replay step by bars of key, "" for the chart's.
+func (a *application) setReplayStep(key string) {
+	r := &a.replay
+	r.stepMenu, r.playing = false, false
+	if key == r.step && (key == "" || r.subbed() || r.stepping) {
+		return
+	}
+	a.leaveSubSteps()
+	r.step = key
+	if key != "" {
+		a.loadSubSteps()
+	}
+}
+
+// leaveSubSteps steps by the chart's bars again, the one forming shown
+// whole, the paper account trading through the rest of it first.
+func (a *application) leaveSubSteps() {
+	r := &a.replay
+	r.stepGen++
+	r.stepping = false
+	if !r.subbed() {
+		return
+	}
+	b := r.bucket(r.subCut)
+	for i := r.subCut + 1; i < len(r.sub) && r.bucket(i) == b; i++ {
+		r.sim.onBar(r.sub[i])
+	}
+	r.sub, r.subCut, r.cut = nil, 0, b
+	a.bars = slices.Clone(r.full[:b+1])
+}
+
+// loadSubSteps asks for the replay's step's bars from its cut's bar on, a
+// few thousand of them, and steps by them once they come.
+func (a *application) loadSubSteps() {
+	r := &a.replay
+	iv, ok := intervalOf(r.step)
+	if !ok || !r.active {
+		return
+	}
+	r.stepGen++
+	r.stepping = true
+	gen, cell, sym, key := r.stepGen, a.cell, a.symbol, r.step
+	from := r.full[r.cut].T
+	until := r.full[len(r.full)-1].T + a.intervalMs()
+	feed := a.barFeed(sym)
+	a.spawn(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		sub := stepBars(ctx, feed, sym, key, iv.ms, from, until)
+		a.post(func() {
+			a.on(cell, func() {
+				if r := &a.replay; r.active && r.stepGen == gen {
+					a.startSubSteps(sub, from)
+				}
+			})
+		})
+	})
+}
+
+// stepBars are sym's bars of key opening in [from, until), paged forward
+// from from, as many as replayStepPages pages hold.
+func stepBars(ctx context.Context, feed market.Feed, sym, key string, ms, from, until int64) []market.Bar {
+	var out []market.Bar
+	start := from
+	for range replayStepPages {
+		if start >= until {
+			break
+		}
+		got, err := feed.Klines(ctx, sym, key, start+1000*ms-1, 1000)
+		got = slices.DeleteFunc(got, func(b market.Bar) bool { return b.T < start || b.T >= until })
+		if err != nil || len(got) == 0 {
+			break
+		}
+		out = append(out, got...)
+		start = got[len(got)-1].T + ms
+	}
+	return out
+}
+
+// startSubSteps steps the replay by sub, the bars asked for from the cut's
+// bar, which opened at from, on: where it is now, that bar shown whole as
+// its sub-bars make it. With none for that bar, the replay keeps to the
+// chart's bars and says so.
+func (a *application) startSubSteps(sub []market.Bar, from int64) {
+	r := &a.replay
+	r.stepping = false
+	c := r.cut
+	if r.full[c].T != from || len(sub) == 0 || c+1 < len(r.full) && sub[0].T >= r.full[c+1].T {
+		iv, _ := intervalOf(r.step)
+		a.notify(lang.F("取不到这段时间的%s K 线，仍按图表周期回放", iv.name()), "")
+		r.step = ""
+		return
+	}
+	r.sub = sub
+	r.subCut = len(sub) - 1
+	if c+1 < len(r.full) {
+		next := r.full[c+1].T
+		r.subCut = sort.Search(len(sub), func(i int) bool { return sub[i].T >= next }) - 1
+	}
+	a.showSub()
+}
+
+// stepButton shows the bar size the replay steps by, and a menu of those
+// it may: the chart's, and those shorter.
+func (a *application) stepButton(c *ui.Context, t *ui.Theme, k palette, tight bool) {
+	r := &a.replay
+	opts := a.stepOptions()
+	if len(opts) == 0 {
+		return
+	}
+	text := lang.T("逐根")
+	if iv, ok := intervalOf(r.step); ok {
+		text = iv.name()
+	}
+	if r.stepping {
+		text = "…"
+	}
+	padX := float32(8)
+	if tight {
+		padX = 5
+	}
+	b := ui.ButtonBase(c.Key("replay-step-size")).Height(30).PaddingX(padX).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
+		Label(lang.T("步进周期")).Tooltip(lang.T("每步走多长：可以比图表周期小，一根 K 线在回放里一点点长出来"))
+	switch {
+	case r.stepMenu:
+		b.Background(k.chosen)
+	case b.Hovered():
+		b.Background(k.hover)
+	}
+	b.Children(func() {
+		fixedText(c, ui.Span{Text: text, Size: 13, Weight: 600, Color: t.Text})
+	})
+	if b.Clicked() {
+		r.stepMenu = !r.stepMenu
+	}
+	ui.Popover(c, b, &r.stepMenu, func() {
+		ui.Column(c).Width(150).Padding(4).Gap(2).Children(func() {
+			if paperChoice(c, t, k, "replay-step-chart", lang.T("逐根（图表周期）"), r.step == "", false) {
+				a.afterBuild(func() { a.setReplayStep("") })
+			}
+			for _, key := range opts {
+				iv, _ := intervalOf(key)
+				if paperChoice(c, t, k, "replay-step-"+key, iv.name(), r.step == key, false) {
+					a.afterBuild(func() { a.setReplayStep(key) })
+				}
+			}
+		})
+	})
+}

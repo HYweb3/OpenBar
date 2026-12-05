@@ -43,6 +43,16 @@ type replayState struct {
 	next    time.Time    // when playing steps next
 	menu    bool         // the menu of speeds is open
 	sim     paperAccount // paper trading in the replay, at the prices it shows
+	// step is the bar size it steps by, "" for the chart's; sub are those
+	// bars from the cut's on, once they came, subCut the newest shown.
+	// stepping while they are asked for; stepGen tells the answer for the
+	// asking now from an older one.
+	step     string
+	sub      []market.Bar
+	subCut   int
+	stepping bool
+	stepGen  int
+	stepMenu bool
 }
 
 // replayRate is the replay's bars a second, as last picked.
@@ -85,6 +95,9 @@ func (a *application) cancelPicking() {
 	if r.active {
 		a.bars = slices.Clone(r.full[:r.cut+1])
 		a.view.offset += float32(len(r.full) - 1 - r.cut)
+		if r.subbed() {
+			a.showSub()
+		}
 	}
 }
 
@@ -102,6 +115,8 @@ func (a *application) cutAt(i int) {
 	if starting {
 		r.sim = newPaperAccount(a.set.Paper.Acct.Initial, a.set.Paper.Acct.Leverage)
 	}
+	r.sub, r.subCut, r.stepping = nil, 0, false
+	r.stepGen++
 	r.cut = min(max(i, 0), len(r.full)-2)
 	r.active, r.picking, r.playing = true, false, false
 	a.bars = slices.Clone(r.full[:r.cut+1])
@@ -111,13 +126,20 @@ func (a *application) cutAt(i int) {
 		pv.scale = prices{}
 	}
 	a.creating = nil
+	if r.step != "" { // the smaller bars from the new cut on
+		a.loadSubSteps()
+	}
 }
 
-// replayAt is the time of the replay's price now: the newest bar's open.
+// replayAt is the time of the replay's price now: the newest bar's open,
+// or the newest smaller one's.
 func (a *application) replayAt() int64 {
 	r := &a.replay
-	if !r.active || r.cut >= len(r.full) {
+	switch {
+	case !r.active || r.cut >= len(r.full):
 		return 0
+	case r.subbed():
+		return r.sub[r.subCut].T
 	}
 	return r.full[r.cut].T
 }
@@ -137,8 +159,23 @@ func (r *replayState) firstCut() int {
 // there are none. The paper account trades through each bar stepped to.
 func (a *application) replayStep(by int) bool {
 	r := &a.replay
+	if !r.active || r.stepping {
+		return false
+	}
+	if r.subbed() {
+		i := min(max(r.subCut+by, r.firstSub()), len(r.sub)-1)
+		if i == r.subCut {
+			return false
+		}
+		for _, b := range r.sub[min(r.subCut+1, i+1) : i+1] {
+			r.sim.onBar(b)
+		}
+		r.subCut = i
+		a.showSub()
+		return true
+	}
 	cut := min(max(r.cut+by, r.firstCut()), len(r.full)-1)
-	if !r.active || cut == r.cut {
+	if cut == r.cut {
 		return false
 	}
 	if cut > r.cut {
@@ -171,7 +208,7 @@ func (a *application) togglePlay(now time.Time) {
 		r.playing = false
 		return
 	}
-	if r.cut >= len(r.full)-1 {
+	if r.atEnd() {
 		return
 	}
 	r.playing = true
@@ -187,7 +224,7 @@ func (a *application) playReplay(c *ui.Context) {
 	}
 	now := c.Now()
 	if !now.Before(r.next) {
-		if !a.replayStep(1) || r.cut >= len(r.full)-1 {
+		if !a.replayStep(1) || r.atEnd() {
 			r.playing = false
 			a.notify(lang.T("已回放到最新 K 线"), "")
 			return
@@ -303,7 +340,7 @@ func (a *application) replayBar(c *ui.Context, t *ui.Theme, k palette) {
 			tight := a.plotW > 0 && a.plotW < 540
 			a.replayTextButton(c, t, k, "replay-cut", "切到此处", "重新选一根K线开始回放", scissorIcon, compact, a.startPicking)
 			replayDivider(c, k, compact)
-			backOff := r.cut <= r.firstCut()
+			backOff := r.atStart() || r.stepping
 			if a.replayIconButton(c, t, k, "replay-back", "退一步", "退一步", backIcon, backOff, tight) {
 				r.playing = false
 				a.replayStep(-1)
@@ -312,15 +349,16 @@ func (a *application) replayBar(c *ui.Context, t *ui.Theme, k palette) {
 			if r.playing {
 				playLabel, icon = "暂停", pauseIcon
 			}
-			if a.replayIconButton(c, t, k, "replay-play", playLabel, playLabel, icon, !r.playing && r.cut >= len(r.full)-1, tight) {
+			if a.replayIconButton(c, t, k, "replay-play", playLabel, playLabel, icon, !r.playing && (r.atEnd() || r.stepping), tight) {
 				a.togglePlay(c.Now())
 			}
-			if a.replayIconButton(c, t, k, "replay-step", "步进", "步进（Shift+→）", stepIcon, r.cut >= len(r.full)-1, tight) {
+			if a.replayIconButton(c, t, k, "replay-step", "步进", "步进（Shift+→）", stepIcon, r.atEnd() || r.stepping, tight) {
 				r.playing = false
 				a.replayStep(1)
 			}
 			replayDivider(c, k, compact)
 			a.speedButton(c, t, k, tight)
+			a.stepButton(c, t, k, tight)
 			if !tight {
 				progress := fmt.Sprintf("%d/%d", r.cut+1, len(r.full))
 				progMargin := float32(8)
