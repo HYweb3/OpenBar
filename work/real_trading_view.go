@@ -763,12 +763,41 @@ func (a *application) drawRealTrading(p *ui.Painter, plot ui.Rect, y func(float6
 		// Stop loss is red, take profit is green, as asked; the label only
 		// carries the price, so the colour tells the two apart.
 		col = realStopColor(level.Tone, col, k.down, k.up)
+		stopTag := level.Tone == "sl" || level.Tone == "tp"
 		if yy >= plot.Y && yy <= plot.Y+plot.H {
 			dash(p, plot.X, yy, plot.X+plot.W, yy, 1, col, "dotted")
+			if stopTag {
+				// Paint the price tag here, in the same frame and with the very
+				// same price->pixel mapping as the line. A UI overlay would use
+				// last frame's position and drift off while zooming or panning.
+				drawRealStopTag(p, plot, yy, level.Price, col, k)
+			}
 		}
-		level.Y = max(float32(48), min(yy-a.bounds.Y-11, a.plotH-230))
+		if stopTag {
+			// The invisible click target in the overlay uses this Y too: keep
+			// it on the line, never clamped away from it.
+			level.Y = yy - a.bounds.Y - 11
+		} else {
+			level.Y = max(float32(48), min(yy-a.bounds.Y-11, a.plotH-230))
+		}
 	}
 	s.Levels = levels
+}
+
+// drawRealStopTag paints a stop/target price pill centred on its line, right
+// against the price axis. It runs inside drawChart, in the very same frame and
+// with the very same price->pixel map as the dashed line, so zooming, panning
+// or any other chart operation can never pull the price off the line.
+func drawRealStopTag(p *ui.Painter, plot ui.Rect, yy float32, price float64, col ui.Color, k palette) {
+	sp := span(strconv.FormatFloat(price, 'f', -1, 64), 11.5, col, 600)
+	tw, _ := p.MeasureText(0, sp)
+	const padX, tagH = float32(7), float32(22)
+	w := tw + 2*padX
+	x := plot.X + plot.W - axisW - 8 - w
+	// One-pixel accent frame, like the old UI pill's border.
+	p.Fill(ui.Rect{X: x - 1, Y: yy - tagH/2 - 1, W: w + 2, H: tagH + 2}, k.accent.Alpha(0.7), 5)
+	p.Fill(ui.Rect{X: x, Y: yy - tagH/2, W: w, H: tagH}, k.field, 4)
+	label(p, x+padX, yy, sp, alignStart)
 }
 
 func (a *application) realTradingOverlay(c *ui.Context, t *ui.Theme, k palette) {
@@ -782,33 +811,35 @@ func (a *application) realTradingOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			continue
 		}
 		y := level.Y
-		for _, previous := range used {
-			if math.Abs(float64(y-previous)) < 25 {
-				y = previous + 26
+		stopTag := level.Tone == "sl" || level.Tone == "tp"
+		if !stopTag {
+			// Ordinary pills step aside from one another. Stop/target prices
+			// are painted onto their lines: nudging the hit area would take
+			// it off the visible price tag.
+			for _, previous := range used {
+				if math.Abs(float64(y-previous)) < 25 {
+					y = previous + 26
+				}
 			}
+			used = append(used, y)
 		}
-		used = append(used, y)
-		ui.Row(c.Key("real-level-"+level.Key)).Absolute().Right(axisW+8).Top(y).Gap(2).AlignItems(ui.Center).Background(k.field).Border(1, k.accent.Alpha(0.7)).Radius(4).Children(func() {
+		children := func() {
 			if level.Kind == "position" {
 				a.realPositionTag(c, t, k, level)
+			} else if stopTag {
+				// The visible pill comes from drawRealStopTag. Keep an invisible
+				// hit area so clicking the price still opens the stop editor.
+				if ui.ButtonBase(c.Key("real-level-label-"+level.Key)).Size(64, 22).Shrink(0).Center().
+					Background(ui.Transparent).Border(0, ui.Transparent).Disabled(s.Writing).Clicked() {
+					if level.Kind == "preset" {
+						s.EntryStopsMenu = true
+					} else {
+						a.editRealStops(level.Position)
+					}
+				}
 			} else {
 				price := strconv.FormatFloat(level.Price, 'f', -1, 64)
-				// Stop/target lines show only their price, coloured red/green;
-				// the word "真实止损 / 真实止盈" no longer repeats on the chart.
-				if level.Tone == "sl" || level.Tone == "tp" {
-					ink := realStopColor(level.Tone, t.Text, k.down, k.up)
-					b := ui.ButtonBase(c.Key("real-level-label-" + level.Key)).Height(22).PaddingX(7).Shrink(0).Center().Radius(4).
-						Background(k.field).Label(price).Disabled(s.Writing)
-					if b.Children(func() {
-						fixedText(c, ui.Span{Text: price, Size: 11.5, Weight: 600, Color: ink, Features: "tnum"})
-					}).Clicked() {
-						if level.Kind == "preset" {
-							s.EntryStopsMenu = true
-						} else {
-							a.editRealStops(level.Position)
-						}
-					}
-				} else if ui.Button(c.Key("real-level-label-"+level.Key), level.Label+" · "+price).FontSize(11).Disabled(s.Writing).Clicked() {
+				if ui.Button(c.Key("real-level-label-"+level.Key), level.Label+" · "+price).FontSize(11).Disabled(s.Writing).Clicked() {
 					if level.Kind == "preset" {
 						s.EntryStopsMenu = true
 					} else {
@@ -819,7 +850,14 @@ func (a *application) realTradingOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			if level.Kind == "position" && ui.Button(c.Key("real-level-close-"+level.Key), lang.T("平仓")).FontSize(11).Disabled(!a.realCanWrite()).Clicked() {
 				a.reviewRealPosition("close", level.Position)
 			}
-		})
+		}
+		if stopTag {
+			ui.Row(c.Key("real-level-"+level.Key)).Absolute().Right(axisW+8).Top(y).Gap(2).AlignItems(ui.Center).
+				Background(ui.Transparent).Border(0, ui.Transparent).Children(children)
+		} else {
+			ui.Row(c.Key("real-level-"+level.Key)).Absolute().Right(axisW+8).Top(y).Gap(2).AlignItems(ui.Center).
+				Background(k.field).Border(1, k.accent.Alpha(0.7)).Radius(4).Children(children)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -544,5 +545,73 @@ func TestRealStopLineColorsAndLabels(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("position label lost: %+v", s.Levels)
+	}
+}
+
+// Stop/target prices are painted in the draw pass, with the very same
+// price->pixel map as their dashed lines. Zooming, panning or switching
+// charts must keep each tag glued to its line: no lagging overlay frame and
+// no "step aside" nudge pushing the price away from the line.
+func TestRealStopTagsStickToLines(t *testing.T) {
+	a := testApp()
+	a.set.DrawTools = false
+	a.trading.Profiles = []trading.Config{{
+		Name: "test", Exchange: trading.Binance, Market: trading.Spot,
+		APIKey: "key", Secret: "secret", Default: true,
+	}}
+	s := &a.realTrade
+	s.On = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Revision = 1
+	s.Updated = time.Now()
+	if id, err := a.realIdentity(); err == nil {
+		s.identity, s.MappingErr = id, ""
+	} else {
+		t.Fatalf("no default account: %v", err)
+	}
+	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.001", EntryPrice: "80000", MarkPrice: "80500", UnrealizedPnL: "0.5"}}
+	s.Orders = []trading.Order{{Symbol: "BTCUSDT", Algo: true, StopLoss: "79000", TakeProfit: "82000"}}
+
+	tt := newTester(a, true)
+	tt.SetSize(1320, 820)
+	for _, stage := range []struct {
+		name   string
+		lo, hi float64
+		manual bool
+	}{
+		{name: "auto"},
+		{name: "zoomed", lo: 78000, hi: 83000, manual: true},
+		{name: "panned", lo: 75500, hi: 80500, manual: true},
+		{name: "edge", lo: 79000, hi: 87000, manual: true}, // SL sits on the top edge: the old clamp used to push its tag away
+	} {
+		if stage.manual {
+			a.scale.manual, a.scale.lo, a.scale.hi = true, stage.lo, stage.hi
+		} else {
+			a.scale.manual = false
+		}
+		tt.Frame()
+		tt.Frame()
+		for _, lv := range s.Levels {
+			if lv.Tone != "sl" && lv.Tone != "tp" {
+				continue
+			}
+			lineY := a.bounds.Y + a.shown.y(lv.Price, a.axis)
+			if math.IsNaN(float64(lineY)) || math.IsInf(float64(lineY), 0) {
+				continue // off-screen price: no line, no tag
+			}
+			if want := lineY - a.bounds.Y - 11; math.Abs(float64(lv.Y-want)) > 0.5 {
+				t.Fatalf("%s: %s tag at Y=%.2f, want %.2f glued to line %.2f", stage.name, lv.Tone, lv.Y, want, lineY)
+			}
+		}
+		stops := 0
+		for _, lv := range s.Levels {
+			if lv.Tone == "sl" || lv.Tone == "tp" {
+				stops++
+			}
+		}
+		if stops != 2 {
+			t.Fatalf("%s: got %d stop levels, want 2: %+v", stage.name, stops, s.Levels)
+		}
 	}
 }
