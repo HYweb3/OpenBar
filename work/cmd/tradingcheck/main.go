@@ -106,6 +106,8 @@ func main() {
 		call(lang.T("当前订单（含保护单）"), func(ctx context.Context) (any, error) { return client.Orders(ctx, native, false) })
 		call(lang.T("历史订单"), func(ctx context.Context) (any, error) { return client.Orders(ctx, native, true) })
 		call(lang.T("持仓与未实现盈亏"), func(ctx context.Context) (any, error) { return client.Positions(ctx, native) })
+		call(lang.T("账户杠杆设置"), func(ctx context.Context) (any, error) { return client.AccountLeverages(ctx, native) })
+		call(lang.T("账户仓位模式"), func(ctx context.Context) (any, error) { return client.PositionMode(ctx) })
 		for _, name := range []string{lang.T("市价下单"), lang.T("限价下单与撤单"), lang.T("平仓"), lang.T("设置止盈止损"), lang.T("修改止盈止损")} {
 			a.Checks = append(a.Checks, check{Name: name, Status: "NOT_RUN", Error: "Read-only run; live mutations require a separately bounded test plan. Demo execution requires demo credentials."})
 		}

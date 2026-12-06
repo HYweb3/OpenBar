@@ -19,6 +19,8 @@ type tradingAPI interface {
 	Balances(context.Context) ([]trading.Balance, error)
 	Orders(context.Context, string, bool) ([]trading.Order, error)
 	Positions(context.Context, string) ([]trading.Position, error)
+	AccountLeverages(context.Context, string) ([]trading.LeverageSetting, error)
+	PositionMode(context.Context) (string, error)
 	Place(context.Context, trading.OrderRequest) (trading.Order, error)
 	Cancel(context.Context, trading.Order) error
 	Close(context.Context, trading.Position) (trading.Order, error)

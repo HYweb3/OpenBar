@@ -42,6 +42,7 @@ type Order struct {
 	PositionSide                                                                  string
 	StopLoss, TakeProfit                                                          string
 	Time                                                                          string // exchange timestamp (raw ms, or RFC3339), used for the trade history
+	AvgPrice                                                                      string // actual average fill price (avgPrice / avgPx / priceAvg), used for realized PnL
 	ReduceOnly                                                                    bool
 	Algo                                                                          bool
 }

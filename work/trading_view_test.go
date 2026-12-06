@@ -21,6 +21,8 @@ type fakeTradingAPI struct {
 	balances                          []trading.Balance
 	orders                            []trading.Order
 	positions                         []trading.Position
+	leverages                         []trading.LeverageSetting
+	positionMode                      string
 	places, cancels, closes, protects int
 	request                           trading.OrderRequest
 	placeResult                       *trading.Order
@@ -35,6 +37,12 @@ func (f *fakeTradingAPI) Orders(context.Context, string, bool) ([]trading.Order,
 }
 func (f *fakeTradingAPI) Positions(context.Context, string) ([]trading.Position, error) {
 	return f.positions, f.err
+}
+func (f *fakeTradingAPI) AccountLeverages(context.Context, string) ([]trading.LeverageSetting, error) {
+	return f.leverages, f.err
+}
+func (f *fakeTradingAPI) PositionMode(context.Context) (string, error) {
+	return f.positionMode, f.err
 }
 func (f *fakeTradingAPI) Place(_ context.Context, r trading.OrderRequest) (trading.Order, error) {
 	f.places++

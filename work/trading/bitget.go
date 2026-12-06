@@ -41,7 +41,7 @@ func (c *Client) bitgetBalances(ctx context.Context) ([]Balance, error) {
 	return out, nil
 }
 func bitgetOrder(r map[string]any, algo bool) Order {
-	o := Order{ID: str(r, "orderId"), ClientID: str(r, "clientOid"), Symbol: strings.ToUpper(str(r, "symbol")), Side: str(r, "side"), Type: str(r, "orderType"), Amount: str(r, "size"), Price: str(r, "price"), Filled: str(r, "baseVolume"), Status: str(r, "status"), Time: firstText(r, "createTime", "uTime", "cTime"), Algo: algo}
+	o := Order{ID: str(r, "orderId"), ClientID: str(r, "clientOid"), Symbol: strings.ToUpper(str(r, "symbol")), Side: str(r, "side"), Type: str(r, "orderType"), Amount: str(r, "size"), Price: str(r, "price"), AvgPrice: str(r, "priceAvg"), Filled: str(r, "baseVolume"), Status: str(r, "status"), Time: firstText(r, "createTime", "uTime", "cTime"), Algo: algo}
 	o.PositionSide = normalizedPositionSide(str(r, "posSide"))
 	o.ReduceOnly = strings.EqualFold(str(r, "reduceOnly"), "yes") || strings.EqualFold(str(r, "reduceOnly"), "true") || str(r, "tradeSide") == "close"
 	o.StopLoss, o.TakeProfit = positiveText(str(r, "presetStopLossPrice")), positiveText(str(r, "presetStopSurplusPrice"))
@@ -241,13 +241,15 @@ func (c *Client) bitgetPlace(ctx context.Context, r OrderRequest) (Order, error)
 			}
 		}
 	}
+	// Bitget preset TP/SL takes only the trigger prices. The optional
+	// execute-price fields must be >0 when present (error 40808:
+	// exeTakeProfitPrice gt 0), so leaving them out is what makes the
+	// triggered order execute at market — as Bitget's own examples do.
 	if r.stopLoss != "" {
 		b["presetStopLossPrice"] = r.stopLoss
-		b["presetStopLossExecutePrice"] = "0"
 	}
 	if r.takeProfit != "" {
 		b["presetStopSurplusPrice"] = r.takeProfit
-		b["presetStopSurplusExecutePrice"] = "0"
 	}
 	v, e := c.request(ctx, "POST", path, nil, b, r.ClientID)
 	if e != nil {

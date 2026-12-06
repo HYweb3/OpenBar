@@ -35,7 +35,7 @@ func (c *Client) okxBalances(ctx context.Context) ([]Balance, error) {
 	return out, nil
 }
 func okxOrder(r map[string]any, algo bool) Order {
-	o := Order{ID: str(r, "ordId"), ClientID: str(r, "clOrdId"), Symbol: str(r, "instId"), Side: str(r, "side"), Type: str(r, "ordType"), Amount: str(r, "sz"), Price: str(r, "px"), Filled: str(r, "accFillSz"), Status: str(r, "state"), Time: firstText(r, "cTime", "uTime"), Algo: algo}
+	o := Order{ID: str(r, "ordId"), ClientID: str(r, "clOrdId"), Symbol: str(r, "instId"), Side: str(r, "side"), Type: str(r, "ordType"), Amount: str(r, "sz"), Price: str(r, "px"), AvgPrice: str(r, "avgPx"), Filled: str(r, "accFillSz"), Status: str(r, "state"), Time: firstText(r, "cTime", "uTime"), Algo: algo}
 	o.PositionSide = normalizedPositionSide(str(r, "posSide"))
 	o.ReduceOnly = str(r, "reduceOnly") == "true"
 	o.StopLoss, o.TakeProfit = positiveText(str(r, "slTriggerPx")), positiveText(str(r, "tpTriggerPx"))

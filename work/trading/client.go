@@ -259,6 +259,18 @@ func OrderTimeText(raw string) string {
 	}
 	return raw
 }
+
+// OrderTimeValue returns the epoch milliseconds used to sort fills chronologically.
+// Unparseable or missing timestamps sort last, in their original order.
+func OrderTimeValue(raw string) int64 {
+	if ms, err := strconv.ParseInt(raw, 10, 64); err == nil && ms > 0 {
+		return ms
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.UnixMilli()
+	}
+	return 0
+}
 func obj(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func rows(v any) []map[string]any {
 	a, _ := v.([]any)

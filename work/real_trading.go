@@ -55,15 +55,17 @@ type realTradingState struct {
 	On, ReportOpen, Writing, Querying                                                  bool
 	Config                                                                             trading.Config
 	Symbol, Chart, Kind, Amount, Price, SL, TP, PositionSide, MarginMode, QuantityUnit string
-	Kinds, Stops, OrdersMenu                                                           bool
+	PositionMode                                                                       string // net / hedge, read from the exchange
+	Kinds, Stops, OrdersMenu, EntryStopsMenu                                           bool
 	SizeMode, SizePctText                                                              string // SizeMode: "fixed" or "percent"
 	SizeMenu, LeverageMenu                                                             bool
 	SizePct                                                                            float64
 	Balances                                                                           []trading.Balance
 	Positions                                                                          []trading.Position
+	AccountLeverages                                                                   []trading.LeverageSetting
 	Orders, History                                                                    []trading.Order
 	BalanceErr, PositionErr, OrderErr, HistoryErr, Message, MappingErr                 string
-	Updated, HistoryAt                                                                 time.Time
+	Updated, HistoryAt, LeverageAt                                                     time.Time
 	Pending                                                                            *realAction
 	Editing                                                                            *trading.Position
 	identity                                                                           realIdentity
@@ -219,6 +221,9 @@ func (a *application) bindRealIdentity(id realIdentity) {
 	s.Chart = id.Chart
 	s.Balances = nil
 	s.Positions = nil
+	s.AccountLeverages = nil
+	s.LeverageAt = time.Time{}
+	s.PositionMode = ""
 	s.Orders = nil
 	s.History = nil
 	s.Updated = time.Time{}
@@ -317,6 +322,18 @@ func (a *application) refreshRealTrading(history bool) {
 		balances, be := client.Balances(ctx)
 		positions, pe := client.Positions(ctx, id.Symbol)
 		orders, oe := client.Orders(ctx, id.Symbol, false)
+		var leverages []trading.LeverageSetting
+		var le error
+		// Leverage settings change only when the user edits them at the
+		// exchange. Refresh them on an explicit refresh or once a minute so
+		// the 2s account poll does not waste rate limit.
+		loadLeverage := id.Config.Market == trading.Perpetual && (history || s.LeverageAt.IsZero() || time.Since(s.LeverageAt) > time.Minute)
+		var positionMode string
+		var me error
+		if loadLeverage {
+			leverages, le = client.AccountLeverages(ctx, id.Symbol)
+			positionMode, me = client.PositionMode(ctx)
+		}
 		var hist []trading.Order
 		var he error
 		if needHistory {
@@ -338,6 +355,15 @@ func (a *application) refreshRealTrading(history bool) {
 				s.Positions = positions
 				s.Levels = nil
 				s.Revision++
+			}
+			// Account leverage is a read-only convenience. A permission or
+			// connectivity failure must not block trading or the account clock.
+			if loadLeverage && le == nil {
+				s.AccountLeverages = leverages
+				s.LeverageAt = time.Now()
+			}
+			if loadLeverage && me == nil {
+				s.PositionMode = positionMode
 			}
 			if oe == nil {
 				s.Orders = orders
@@ -374,6 +400,26 @@ func (a *application) realCanWrite() bool {
 	return err == nil && id == s.identity
 }
 
+// realEntryPositionSide returns the positionSide the exchange accepts for a
+// trade direction. One-way accounts use net; hedge accounts use long/short,
+// with a reduce-only close on the opposing side of the holding.
+func (a *application) realEntryPositionSide(side string, reduceOnly bool) string {
+	s := &a.realTrade
+	if s.PositionMode != "hedge" {
+		return "net"
+	}
+	if reduceOnly {
+		if side == "buy" {
+			return "short"
+		}
+		return "long"
+	}
+	if side == "buy" {
+		return "long"
+	}
+	return "short"
+}
+
 func (a *application) reviewRealEntry(side string) {
 	s := &a.realTrade
 	if !a.realCanWrite() {
@@ -397,7 +443,7 @@ func (a *application) reviewRealEntry(side string) {
 		r.Price = price
 	}
 	if s.Config.Market == trading.Perpetual {
-		r.PositionSide = s.PositionSide
+		r.PositionSide = a.realEntryPositionSide(side, false)
 		r.MarginMode = s.MarginMode
 	} else if r.Type == "market" && side == "buy" {
 		r.QuantityUnit = s.QuantityUnit

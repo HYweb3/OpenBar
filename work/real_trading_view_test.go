@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -41,6 +42,12 @@ func TestRealTradingBarLayout(t *testing.T) {
 		}
 	}
 	fits(1320)
+	// The bar is compact: only the control lane plus one merged status/message
+	// line, so its total height stays well below the old three-line layout.
+	bar, _ := tt.Find("真实交易工具栏")
+	if bar.H > 72 {
+		t.Fatalf("bar height = %.0f, want a compact two-line bar (<= 72)", bar.H)
+	}
 	if !tt.HasText("真实交易统计") {
 		t.Fatalf("no PnL/统计 pill in %v", tt.Texts())
 	}
@@ -231,6 +238,8 @@ func TestRealOrderAmountPercentRounding(t *testing.T) {
 		s.Config = trading.Config{Exchange: ex, Market: trading.Perpetual}
 		s.Symbol = symbol
 		s.Balances = []trading.Balance{{Asset: "USDT", Free: strconv.FormatFloat(free, 'f', 2, 64)}}
+		// Pin leverage to 1x so this test isolates lot-size / face-value rounding.
+		s.AccountLeverages = []trading.LeverageSetting{{Symbol: symbol, Value: 1}}
 		s.SizeMode, s.SizePct = "percent", 1
 		got, note := a.realOrderAmount("buy", price)
 		if got != want {
@@ -259,9 +268,281 @@ func TestRealOrderAmountPercentBelowMinimum(t *testing.T) {
 	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
 	s.Symbol = "BTCUSDT"
 	s.Balances = []trading.Balance{{Asset: "USDT", Free: "100"}}
+	// Pin leverage to 1x: 10 USDT notional is below the 50 USDT minimum.
+	s.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", Value: 1}}
 	s.SizeMode, s.SizePct = "percent", 0.1 // 10 USDT notional < 50 min
 	amt, note := a.realOrderAmount("buy", "1000")
 	if amt != "" || note == "" {
 		t.Fatalf("expected refusal, got amount=%q note=%q", amt, note)
+	}
+}
+
+// Without a position the exchange's account leverage setting drives the
+// percentage size; an actual position still takes precedence. Another
+// symbol's leverage is never borrowed.
+func TestRealLeverageFromAccountSetting(t *testing.T) {
+	a := testApp()
+	s := &a.realTrade
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Symbol = "BTCUSDT"
+	s.MarginMode, s.PositionSide = "cross", "long"
+	s.Balances = []trading.Balance{{Asset: "USDT", Free: "900"}}
+	s.AccountLeverages = []trading.LeverageSetting{
+		{Symbol: "BTCUSDT", MarginMode: "isolated", PositionSide: "long", Value: 5},
+		{Symbol: "BTCUSDT", MarginMode: "cross", PositionSide: "long", Value: 10},
+		{Symbol: "ETHUSDT", MarginMode: "cross", PositionSide: "net", Value: 3},
+	}
+	if got := a.realLeverage(); got != 10 {
+		t.Fatalf("account leverage = %v want 10", got)
+	}
+	if src := a.realLeverageSource(); src != "来自交易所账户设置" {
+		t.Fatalf("source = %q", src)
+	}
+	s.SizeMode, s.SizePct = "percent", 0.1
+	amt, note := a.realOrderAmount("buy", "1000")
+	if got := realValue(amt); got < 0.89 || got > 0.91 {
+		t.Fatalf("percent amount = %v want ~0.9 (note %q)", got, note)
+	}
+
+	// An open position is authoritative even if the account setting differs.
+	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Leverage: "3", PositionSide: "long"}}
+	if got := a.realLeverage(); got != 3 {
+		t.Fatalf("position leverage = %v want 3", got)
+	}
+	if src := a.realLeverageSource(); src != "来自当前持仓" {
+		t.Fatalf("source = %q", src)
+	}
+
+	// No setting for this symbol falls back to the default 10x, never another
+	// symbol's multiple and never a silent 1x collapse.
+	s.Positions = nil
+	s.AccountLeverages = []trading.LeverageSetting{{Symbol: "ETHUSDT", MarginMode: "cross", Value: 3}}
+	if got := a.realLeverage(); got != defaultRealLeverage {
+		t.Fatalf("unrelated leverage = %v want %v", got, defaultRealLeverage)
+	}
+	if src := a.realLeverageSource(); src != "默认值" {
+		t.Fatalf("fallback source = %q", src)
+	}
+	s.AccountLeverages = nil
+	amt, _ = a.realOrderAmount("buy", "1000")
+	if got := realValue(amt); got < 0.89 || got > 0.91 {
+		t.Fatalf("default percent amount = %v want ~0.9 (10x)", got)
+	}
+
+	// Spot has no leverage, so the fallback does not apply there.
+	s.Config.Market = trading.Spot
+	if got := a.realLeverage(); got != 0 {
+		t.Fatalf("spot leverage = %v want 0", got)
+	}
+}
+
+// The quick stops control sits after 买入 / 卖出 and draws preset lines even
+// before the entry order exists.
+func TestRealQuickStopsAndChartPresets(t *testing.T) {
+	a := testApp()
+	a.set.DrawTools = false
+	s := &a.realTrade
+	s.On = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Kind, s.MarginMode, s.PositionMode = "market", "cross", "hedge"
+	s.Updated = time.Now()
+	s.Balances = []trading.Balance{{Asset: "USDT", Free: "900"}}
+	s.SL, s.TP = "78000", "82000"
+
+	tt := newTester(a, true)
+	tt.SetSize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("止盈止损已设") {
+		t.Fatalf("no quick stops control in %v", tt.Texts())
+	}
+	click(t, tt, "设置下单止盈止损或修改持仓保护")
+	if !tt.HasText("下单止盈止损") || !tt.HasText("清除预设") {
+		t.Fatalf("quick stops menu did not open: %v", tt.Texts())
+	}
+	found := map[string]bool{}
+	for _, lv := range realPresetLevels(s) {
+		found[lv.Label] = true
+	}
+	if !found["预设止损"] || !found["预设止盈"] {
+		t.Fatalf("preset chart lines = %v", found)
+	}
+	// Once a position exists the real protection orders own the lines.
+	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.001", EntryPrice: "80000"}}
+	if got := realPresetLevels(s); len(got) != 0 {
+		t.Fatalf("presets with a position = %+v", got)
+	}
+}
+
+func TestRealReportHasPerformanceStats(t *testing.T) {
+	a := testApp()
+	s := &a.realTrade
+	s.On = true
+	s.ReportOpen = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "102.00", Free: "100.00"}}
+	s.History = []trading.Order{
+		{ID: "1", Symbol: "BTCUSDT", Side: "buy", PositionSide: "long", Filled: "1", AvgPrice: "100", Status: "filled", Time: "1700000000000"},
+		{ID: "2", Symbol: "BTCUSDT", Side: "sell", PositionSide: "long", Filled: "1", AvgPrice: "102", Status: "filled", Time: "1700000001000", ReduceOnly: true},
+	}
+
+	tt := newTester(a, true)
+	tt.SetSize(1320, 900)
+	tt.Frame()
+	tt.Frame()
+	for _, want := range []string{"真实交易统计", "账户权益", "已实现盈亏", "胜率", "盈亏比", "最大回撤", "成交笔数", "资金曲线", "收益", "+2.00 USDT", "100.0%"} {
+		if !tt.HasText(want) {
+			t.Errorf("report modal missing %q in %v", want, tt.Texts())
+		}
+	}
+}
+
+func TestRealEntryPositionSide(t *testing.T) {
+	a := testApp()
+	s := &a.realTrade
+	s.PositionMode = "hedge"
+	for _, tc := range []struct {
+		side   string
+		reduce bool
+		want   string
+	}{
+		{"buy", false, "long"}, {"sell", false, "short"},
+		{"sell", true, "long"}, {"buy", true, "short"},
+	} {
+		if got := a.realEntryPositionSide(tc.side, tc.reduce); got != tc.want {
+			t.Fatalf("hedge %s reduce=%v = %q want %q", tc.side, tc.reduce, got, tc.want)
+		}
+	}
+	s.PositionMode = "net"
+	if got := a.realEntryPositionSide("buy", false); got != "net" {
+		t.Fatalf("one-way = %q", got)
+	}
+}
+
+// The live trading bar can be dragged by its grip and remembers where it
+// was dropped, like the favourites bar.
+func TestRealTradingBarDraggable(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.set.DrawTools = false
+	s := &a.realTrade
+	s.On = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Kind, s.Amount = "market", "0.001"
+	s.Updated = time.Now()
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
+
+	tt := newTester(a, true)
+	tt.SetSize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	g, ok := tt.Find("拖动真实交易工具栏")
+	if !ok {
+		t.Fatal("no drag grip on the live bar")
+	}
+	x0, y0 := center(g)
+	tt.Move(x0, y0)
+	tt.Frame()
+	tt.Press(x0, y0)
+	tt.Frame()
+	for k := float32(1); k <= 8; k++ {
+		tt.Move(x0-20*k, y0-15*k)
+		tt.Frame()
+	}
+	tt.Release(x0-160, y0-120)
+	tt.Frame()
+	tt.Frame()
+	if a.set.RealBarX >= 0.5 || a.set.RealBarY >= 1 {
+		t.Fatalf("drag did not move the bar: %v, %v", a.set.RealBarX, a.set.RealBarY)
+	}
+	if got := loadSettings(a.file); got.RealBarX != a.set.RealBarX || got.RealBarY != a.set.RealBarY {
+		t.Fatalf("position not saved: %v, %v", got.RealBarX, got.RealBarY)
+	}
+}
+
+// The bar is a single line now: the old status line moved to the right of
+// the controls, so its height stays within one lane.
+func TestRealTradingBarSingleLine(t *testing.T) {
+	a := testApp()
+	a.set.DrawTools = false
+	s := &a.realTrade
+	s.On = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Kind, s.Amount = "market", "0.001"
+	s.Updated = time.Now()
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
+
+	tt := newTester(a, true)
+	tt.SetSize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	bar, ok := tt.Find("真实交易工具栏")
+	if !ok {
+		t.Fatal("no live bar")
+	}
+	if bar.H > 46 {
+		t.Fatalf("bar height = %.0f, want a single line (<= 46)", bar.H)
+	}
+	if !tt.HasText("15:") && !tt.HasText("刷新") {
+		t.Fatalf("status/refresh missing from the bar: %v", tt.Texts())
+	}
+}
+
+// Stop lines are red and take-profit lines green, and their chart labels
+// carry only the price — no 真实止损 / 真实止盈 words.
+func TestRealStopLineColorsAndLabels(t *testing.T) {
+	k := paletteFor(true)
+	if got := realStopColor("sl", k.accent, k.down, k.up); got != k.down {
+		t.Fatalf("stop-loss colour = %v, want red", got)
+	}
+	if got := realStopColor("tp", k.accent, k.down, k.up); got != k.up {
+		t.Fatalf("take-profit colour = %v, want green", got)
+	}
+
+	a := testApp()
+	a.set.DrawTools = false
+	a.trading.Profiles = []trading.Config{{
+		Name: "test", Exchange: trading.Binance, Market: trading.Spot,
+		APIKey: "key", Secret: "secret", Default: true,
+	}}
+	s := &a.realTrade
+	s.On = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Revision = 1
+	s.Updated = time.Now()
+	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.001", EntryPrice: "80000", MarkPrice: "80500", UnrealizedPnL: "0.5"}}
+	s.Orders = []trading.Order{{Symbol: "BTCUSDT", Algo: true, StopLoss: "79000", TakeProfit: "82000"}}
+	if id, err := a.realIdentity(); err == nil {
+		s.identity, s.MappingErr = id, ""
+	} else {
+		t.Fatalf("no default account: %v", err)
+	}
+
+	tt := newTester(a, true)
+	tt.SetSize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	tones := map[string]string{}
+	for _, lv := range s.Levels {
+		tones[lv.Tone] = lv.Label
+	}
+	for _, tone := range []string{"sl", "tp"} {
+		if label, ok := tones[tone]; !ok || label != "" {
+			t.Fatalf("tone %q label = %q, want empty (price only); levels %+v", tone, label, s.Levels)
+		}
+	}
+	found := false
+	for _, lv := range s.Levels {
+		if lv.Kind == "position" && lv.Label != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("position label lost: %+v", s.Levels)
 	}
 }

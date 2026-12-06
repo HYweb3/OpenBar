@@ -39,7 +39,7 @@ func (c *Client) utaBalances(ctx context.Context) ([]Balance, error) {
 }
 
 func utaOrder(r map[string]any, strategy string) (Order, error) {
-	o := Order{ID: str(r, "orderId"), ClientID: str(r, "clientOid"), Symbol: strings.ToUpper(str(r, "symbol")), Side: strings.ToLower(str(r, "side")), Type: str(r, "orderType"), Amount: str(r, "qty"), Price: str(r, "price"), Filled: str(r, "cumExecQty"), Status: str(r, "orderStatus"), Algo: strategy != ""}
+	o := Order{ID: str(r, "orderId"), ClientID: str(r, "clientOid"), Symbol: strings.ToUpper(str(r, "symbol")), Side: strings.ToLower(str(r, "side")), Type: str(r, "orderType"), Amount: str(r, "qty"), Price: str(r, "price"), AvgPrice: firstText(r, "avgPrice", "priceAvg"), Filled: str(r, "cumExecQty"), Status: str(r, "orderStatus"), Algo: strategy != ""}
 	o.PositionSide = normalizedPositionSide(str(r, "posSide"))
 	o.ReduceOnly = str(r, "reduceOnly") == "yes"
 	o.StopLoss, o.TakeProfit = positiveText(str(r, "stopLoss")), positiveText(str(r, "takeProfit"))

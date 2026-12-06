@@ -47,7 +47,7 @@ func (c *Client) binanceBalances(ctx context.Context) ([]Balance, error) {
 }
 
 func binanceOrder(r map[string]any, algo bool) Order {
-	o := Order{ID: str(r, "orderId"), ClientID: str(r, "clientOrderId"), Symbol: str(r, "symbol"), Side: strings.ToLower(str(r, "side")), Type: strings.ToLower(str(r, "type")), Amount: str(r, "origQty"), Price: str(r, "price"), Filled: str(r, "executedQty"), Status: strings.ToLower(str(r, "status")), Time: firstText(r, "time", "updateTime", "createTime"), Algo: algo}
+	o := Order{ID: str(r, "orderId"), ClientID: str(r, "clientOrderId"), Symbol: str(r, "symbol"), Side: strings.ToLower(str(r, "side")), Type: strings.ToLower(str(r, "type")), Amount: str(r, "origQty"), Price: str(r, "price"), AvgPrice: str(r, "avgPrice"), Filled: str(r, "executedQty"), Status: strings.ToLower(str(r, "status")), Time: firstText(r, "time", "updateTime", "createTime"), Algo: algo}
 	o.PositionSide = normalizedPositionSide(str(r, "positionSide"))
 	o.ReduceOnly = str(r, "reduceOnly") == "true" || str(r, "closePosition") == "true"
 	if algo {
@@ -148,6 +148,52 @@ func (c *Client) binancePositions(ctx context.Context, symbol string) ([]Positio
 	return out, nil
 }
 
+// binanceDualSide reads whether the account uses hedge (long/short) mode.
+// Binance rejects BOTH with "position side does not match user's setting" on
+// a hedge account, and rejects LONG/SHORT on a one-way account.
+func (c *Client) binanceDualSide(ctx context.Context) (bool, error) {
+	v, e := c.request(ctx, "GET", "/fapi/v1/positionSide/dual", nil, nil, "")
+	if e != nil {
+		return false, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false, errors.New("Invalid Binance position mode response")
+	}
+	return str(m, "dualSidePosition") == "true", nil
+}
+
+// binanceOrderSide resolves the positionSide Binance expects for this order.
+// A hedge account needs long/short derived from the trade direction: an entry
+// follows buy/sell, a reduce-only close is the opposite side of the holding.
+func (c *Client) binanceOrderSide(ctx context.Context, r OrderRequest) string {
+	ps := strings.ToLower(r.PositionSide)
+	dual, e := c.binanceDualSide(ctx)
+	if e != nil {
+		// Keep the prior behaviour if the account-mode query is unavailable.
+		if ps == "" || ps == "net" {
+			return "both"
+		}
+		return ps
+	}
+	if !dual {
+		return "both"
+	}
+	if ps == "long" || ps == "short" {
+		return ps
+	}
+	if r.ReduceOnly {
+		if r.Side == "buy" {
+			return "short"
+		}
+		return "long"
+	}
+	if r.Side == "buy" {
+		return "long"
+	}
+	return "short"
+}
+
 func (c *Client) binancePlace(ctx context.Context, r OrderRequest) (Order, error) {
 	if c.cfg.Market == Perpetual && r.MarginMode != "" {
 		v, e := c.request(ctx, "GET", "/fapi/v1/symbolConfig", values("symbol", r.Symbol), nil, "")
@@ -190,10 +236,7 @@ func (c *Client) binancePlace(ctx context.Context, r OrderRequest) (Order, error
 		q.Set("timeInForce", "GTC")
 	}
 	if c.cfg.Market == Perpetual {
-		ps := r.PositionSide
-		if ps == "" || ps == "net" {
-			ps = "both"
-		}
+		ps := c.binanceOrderSide(ctx, r)
 		q.Set("positionSide", strings.ToUpper(ps))
 		if r.ReduceOnly {
 			if ps == "both" {

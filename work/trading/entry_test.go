@@ -54,8 +54,19 @@ func TestEntryProtectionIsAttachedOrExplicitlyPending(t *testing.T) {
 						if req.URL.Path != "/api/v3/trade/place-order" || body["stopLoss"] != "90" || body["takeProfit"] != "110" || body["slOrderType"] != "market" || body["slTriggerBy"] != "mark" {
 							t.Fatal(body)
 						}
-					} else if req.URL.Path != "/api/v2/mix/order/place-order" || body["presetStopLossPrice"] != "90" || body["presetStopSurplusPrice"] != "110" || body["presetStopLossExecutePrice"] != "0" {
-						t.Fatal(body)
+					} else {
+						// Bitget preset TP/SL sends only trigger prices. Execute-price
+						// fields must be omitted: a "0" is rejected with 40808
+						// (exeTakeProfitPrice gt 0). Absence means market execution.
+						if req.URL.Path != "/api/v2/mix/order/place-order" || body["presetStopLossPrice"] != "90" || body["presetStopSurplusPrice"] != "110" {
+							t.Fatal(body)
+						}
+						if _, ok := body["presetStopLossExecutePrice"]; ok {
+							t.Fatalf("unexpected presetStopLossExecutePrice: %v", body)
+						}
+						if _, ok := body["presetStopSurplusExecutePrice"]; ok {
+							t.Fatalf("unexpected presetStopSurplusExecutePrice: %v", body)
+						}
 					}
 					return wireResponse(envelope(Bitget, `{"orderId":"123","clientOid":"entry1"}`)), nil
 				})
