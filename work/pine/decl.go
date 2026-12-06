@@ -826,7 +826,7 @@ func init() {
 	builtinVars["ta.vwap"] = func(c *compiler) cx { return c.vwap(barX("hlc3"), cx{k: kMissing}, cx{k: kMissing}) }
 	builtinVars["ta.nvi"] = func(c *compiler) cx { return c.volumeIndex(-1) }
 	builtinVars["ta.pvi"] = func(c *compiler) cx { return c.volumeIndex(1) }
-	for _, ns := range []string{"position", "xloc", "yloc", "extend", "text", "font", "label", "line", "box", "table", "shape", "order", "alert", "barmerge", "currency", "scale", "adjustment", "backadjustment", "settlement_as_close", "splits", "dividends", "earnings", "session", "strategy"} {
+	for _, ns := range []string{"xloc", "yloc", "extend", "text", "font", "label", "line", "box", "shape", "order", "alert", "barmerge", "currency", "scale", "adjustment", "backadjustment", "settlement_as_close", "splits", "dividends", "earnings", "session", "strategy"} {
 		skipped[ns] = true
 	}
 }

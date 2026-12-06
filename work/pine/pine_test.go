@@ -104,8 +104,11 @@ plot(close)
 alertcondition(close > open, "up")
 barcolor(close > open ? color.green : na)
 `, closes(1, 2, 3))
-	if len(s.Warnings) == 0 || !strings.Contains(s.Warnings[0].Msg, "table") {
-		t.Fatalf("warnings %v", s.Warnings)
+	if len(s.Warnings) != 0 || !s.HasTables {
+		t.Fatalf("warnings %v, tables %v", s.Warnings, s.HasTables)
+	}
+	if tb := m.Tables(); len(tb) != 1 || tb[0].Position != PosTopRight || tb[0].Cols != 2 || tb[0].Rows != 2 {
+		t.Fatalf("tables %+v", tb)
 	}
 	checkPlot(t, m, 0, 1, 2, 3)
 }

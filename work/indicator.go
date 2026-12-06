@@ -487,6 +487,9 @@ func (s *series) update(k *indKind, params []float64, src string, bars []market.
 		if k.script != nil {
 			s.vm = k.script.Run(s.vm, bars, params, from, env)
 			s.out = s.vm.Plots
+			if s.vm.Err != nil { // stopped part way: nothing of it shows, as on TradingView
+				s.out = nil
+			}
 		}
 		s.remember(k, params, src, bars, gen, from)
 		s.script, s.env = k.script, envKey

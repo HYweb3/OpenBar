@@ -780,20 +780,7 @@ func init() {
 			if !given(a[0]) || a[0].k != kStr {
 				return cx{}, errAt(x.t, "str.format 的第一个参数要是文字")
 			}
-			return cx{k: kStr, s: func(m *Machine) string {
-				s := a[0].s(m)
-				for j, v := range a[1:] {
-					t := ""
-					switch v.k {
-					case kStr:
-						t = v.s(m)
-					case kFloat:
-						t = numText(v.f(m))
-					}
-					s = strings.ReplaceAll(s, "{"+strconv.Itoa(j)+"}", t)
-				}
-				return s
-			}}, nil
+			return cx{k: kStr, s: func(m *Machine) string { return formatText(m, a[0].s(m), a[1:]) }}, nil
 		}},
 
 		"str.length": {params: []string{"string"}, pure: true, compile: func(c *compiler, a []cx, x *callX) (cx, error) {

@@ -7,7 +7,8 @@ import (
 	"sort"
 )
 
-// The objects a script draws (labels, lines, boxes, line fills and polylines) and the
+// The objects a script draws (labels, lines, boxes, line fills, polylines
+// and tables, table.go) and the
 // chart points that place them. A variable holding one holds its id, na
 // once deleted. The ids of all of them come from one count, so an id tells
 // what it is: l.delete() on a variable whose kind OpenBar did not follow,
@@ -211,6 +212,7 @@ type objects struct {
 	boxes     kept[Box]
 	fills     kept[lineFillRef]
 	polylines kept[polylineRef]
+	tables    kept[Table]
 	points    kept[point]
 	udts      kept[inst]
 }
@@ -222,7 +224,7 @@ func (o objects) clone() objects {
 		udts.byID[id] = v
 	}
 	return objects{next: o.next, labels: o.labels.clone(), lines: o.lines.clone(), boxes: o.boxes.clone(), fills: o.fills.clone(),
-		polylines: o.polylines.clone(), points: o.points.clone(), udts: udts}
+		polylines: o.polylines.clone(), tables: cloneTables(o.tables), points: o.points.clone(), udts: udts}
 }
 
 func (m *Machine) newID() int {
@@ -249,6 +251,8 @@ func (m *Machine) kindOf(id float64) string {
 		}
 	case has(m.obj.polylines, i):
 		return objPolyline
+	case has(m.obj.tables, i):
+		return objTable
 	case has(m.obj.points, i):
 		return objPoint
 	}
@@ -621,13 +625,14 @@ type objMethod struct {
 
 var objMethods = map[string]map[string]objMethod{}
 
-var drawingKinds = []string{objLabel, objLine, objBox, objLineFill, objPolyline}
+var drawingKinds = []string{objLabel, objLine, objBox, objLineFill, objPolyline, objTable}
 
 // objIgnored are the functions that change nothing OpenBar draws.
 var objIgnored = map[string]bool{
 	"label.set_tooltip": true, "label.set_textalign": true, "label.set_text_font_family": true, "label.set_text_formatting": true,
 	"line.set_tooltip": true, "box.set_tooltip": true,
 	"box.set_text_wrap": true, "box.set_text_font_family": true, "box.set_text_formatting": true,
+	"table.cell_set_tooltip": true, "table.cell_set_text_font_family": true, "table.cell_set_text_formatting": true,
 }
 
 // objCall compiles kind.name with the arguments raw, or the method name of
@@ -669,6 +674,8 @@ func (c *compiler) objCall(kind, name string, recv *cx, raw []argv, t token) (cx
 				c.s.HasPolylines = true
 			case objLineFill:
 				c.s.HasLineFills = true
+			case objTable:
+				c.s.HasTables = true
 			}
 		}
 		params, pts := meth.params, false
@@ -1126,6 +1133,7 @@ func init() {
 		objLine:     func(m *Machine) []int { return m.obj.lines.order },
 		objBox:      func(m *Machine) []int { return m.obj.boxes.order },
 		objPolyline: func(m *Machine) []int { return m.obj.polylines.order },
+		objTable:    func(m *Machine) []int { return m.obj.tables.order },
 		objLineFill: func(m *Machine) []int {
 			return slices.DeleteFunc(slices.Clone(m.obj.fills.order), func(id int) bool {
 				_, ok := m.obj.liveFill(id)
@@ -1226,6 +1234,11 @@ var enums = map[string]enum{
 	"text.align_top": {"top", AlignTop}, "text.align_bottom": {"bottom", AlignBottom},
 	"yloc.price": {"pr", LocAbsolute}, "yloc.abovebar": {"ab", LocAboveBar}, "yloc.belowbar": {"bl", LocBelowBar},
 	"xloc.bar_index": {"bi", xlocIndex}, "xloc.bar_time": {"bt", xlocTime},
+	"position.top_left": {"top_left", PosTopLeft}, "position.top_center": {"top_center", PosTopCenter},
+	"position.top_right": {"top_right", PosTopRight}, "position.middle_left": {"middle_left", PosMiddleLeft},
+	"position.middle_center": {"middle_center", PosMiddleCenter}, "position.middle_right": {"middle_right", PosMiddleRight},
+	"position.bottom_left": {"bottom_left", PosBottomLeft}, "position.bottom_center": {"bottom_center", PosBottomCenter},
+	"position.bottom_right": {"bottom_right", PosBottomRight},
 }
 
 type enum struct {
@@ -1245,7 +1258,7 @@ var enumCodes = func() map[string]float64 {
 // enumParams are the parameters that take one of enumCodes.
 var enumParams = map[string]bool{"style": true, "size": true, "shape": true, "location": true, "extend": true,
 	"xloc": true, "yloc": true, "textalign": true, "text_size": true, "text_halign": true, "text_valign": true,
-	"border_style": true, "line_style": true}
+	"border_style": true, "line_style": true, "position": true}
 
 // enumNum is v, text from enumCodes, as its number; other values as they are.
 // Other text is as if not given, its parameter's default, or na when it

@@ -69,6 +69,8 @@ type result struct {
 	isStrategy bool
 	plots      int
 	shapes     int
+	tables     int
+	logs       []pine.LogEntry
 	warnings   []string
 	compileErr error
 	runErr     error
@@ -105,6 +107,7 @@ func checkSnippet(src string, bars []market.Bar) result {
 	m := s.Run(nil, bars, nil, 0, env)
 	res.runDur = time.Since(t1)
 	res.runErr = m.Err
+	res.logs, res.tables = m.Logs, len(m.Tables())
 	return res
 }
 
@@ -123,12 +126,23 @@ func (r result) format() string {
 		fmt.Fprintf(&b, "Status: RUNTIME ERROR (%s compile, %s run on %d bars)\n",
 			r.compileDur.Round(time.Microsecond), r.runDur.Round(time.Microsecond), r.bars)
 		fmt.Fprintf(&b, "Script: %q (v%d %s)\n", r.title, r.version, kind)
-		fmt.Fprintf(&b, "Error: %s\n", r.runErr.Error())
+		if e, ok := r.runErr.(*pine.RunError); ok {
+			fmt.Fprintf(&b, "Error (bar %d): %s\n", e.Bar, e.Msg)
+		} else {
+			fmt.Fprintf(&b, "Error: %s\n", r.runErr.Error())
+		}
 	} else {
 		fmt.Fprintf(&b, "Status: OK (%s compile, %s run on %d bars)\n",
 			r.compileDur.Round(time.Microsecond), r.runDur.Round(time.Microsecond), r.bars)
-		fmt.Fprintf(&b, "Script: %q (v%d %s, %d plots, %d shapes)\n",
-			r.title, r.version, kind, r.plots, r.shapes)
+		fmt.Fprintf(&b, "Script: %q (v%d %s, %d plots, %d shapes, %d tables)\n",
+			r.title, r.version, kind, r.plots, r.shapes, r.tables)
+	}
+	if len(r.logs) > 0 {
+		const shown = 20
+		fmt.Fprintf(&b, "Logs (%d, newest %d):\n", len(r.logs), min(shown, len(r.logs)))
+		for _, l := range r.logs[max(0, len(r.logs)-shown):] {
+			fmt.Fprintf(&b, "- [%s] bar %d: %s\n", l.Level, l.Bar, l.Msg)
+		}
 	}
 	if len(r.warnings) > 0 {
 		fmt.Fprintf(&b, "Warnings (%d):\n", len(r.warnings))
