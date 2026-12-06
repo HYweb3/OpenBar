@@ -54,6 +54,7 @@ func testAppFrom(set settings) *application {
 	a := newApplication(set, "", market.Binance{HTTP: offlineHTTP}, func(f func()) { f() })
 	a.yahoo.HTTP = offlineHTTP
 	a.east.HTTP = offlineHTTP
+	a.webhookHTTP = offlineHTTP
 	a.usFetch = func(context.Context) ([]byte, error) { return nil, errors.New("offline test") }
 	a.spawn = func(func()) {}
 	a.set.DrawTools = true // the tests draw from the column, which starts folded away

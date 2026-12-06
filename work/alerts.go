@@ -2,8 +2,13 @@ package main
 
 import (
 	"cmp"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,7 +24,11 @@ import (
 // A priceAlert watches a market's price cross Price, or an indicator's
 // plot or alertcondition fire on its chart. Once, it stops watching when it
 // fires; otherwise it fires again on the next crossing a minute or more
-// later (or on the next bar for an indicator condition).
+// later (or on the next bar for an indicator condition). Note is its
+// message, TradingView's {{placeholders}} filled in as it fires; it tells
+// on the chart and the desktop unless NoToast or NoDesktop, and POSTs the
+// message to Webhook when set. It stops watching at ExpiresAt, Unix ms,
+// when set.
 type priceAlert struct {
 	ID          int64   `json:"id"`
 	Symbol      string  `json:"symbol"`
@@ -32,10 +41,19 @@ type priceAlert struct {
 	IndItem     int     `json:"indItem,omitempty"`
 	IndLabel    string  `json:"indLabel,omitempty"`
 	Note        string  `json:"note,omitempty"`
+	NoToast     bool    `json:"noToast,omitempty"`
+	NoDesktop   bool    `json:"noDesktop,omitempty"`
+	Webhook     string  `json:"webhook,omitempty"`
+	WebhookErr  string  `json:"webhookErr,omitempty"` // why the last POST failed
+	ExpiresAt   int64   `json:"expiresAt,omitempty"`
 	Once        bool    `json:"once"`
 	Active      bool    `json:"active"`
 	TriggeredAt int64   `json:"triggeredAt,omitempty"` // Unix ms, the last time it fired
 	LastBarT    int64   `json:"lastBarT,omitempty"`
+}
+
+func (al priceAlert) expired(now time.Time) bool {
+	return al.ExpiresAt > 0 && now.UnixMilli() >= al.ExpiresAt
 }
 
 func encodeIndParams(ps []float64) string {
@@ -119,7 +137,7 @@ func (a *application) checkAlerts(sym string, price float64) {
 		return
 	}
 	now := time.Now()
-	fired := false
+	fired := a.expireAlerts(now)
 	for i := range a.set.Alerts {
 		al := &a.set.Alerts[i]
 		if !al.Active || al.IndKind != "" || al.Symbol != sym || !al.crossed(prev, price) {
@@ -133,15 +151,136 @@ func (a *application) checkAlerts(sym string, price float64) {
 			al.Active = false
 		}
 		fired = true
-		text := lang.F("警报触发：%s", a.alertText(*al))
-		a.notify(text, "")
+		a.fireAlert(*al, price, 0, "", now)
+	}
+	if fired {
+		a.save()
+	}
+}
+
+// expireAlerts stops the alerts whose time is up, reporting whether any.
+func (a *application) expireAlerts(now time.Time) bool {
+	changed := false
+	for i := range a.set.Alerts {
+		if al := &a.set.Alerts[i]; al.Active && al.expired(now) {
+			al.Active, changed = false, true
+		}
+	}
+	return changed
+}
+
+// fireAlert tells that al fired at close on the bar opening at barT (0:
+// none known), scriptMsg the script's message for al lacking its own: on
+// the chart, on the desktop and to its webhook, as al says.
+func (a *application) fireAlert(al priceAlert, close float64, barT int64, scriptMsg string, now time.Time) {
+	text := lang.F("警报触发：%s", a.alertText(al))
+	msg := a.alertMessage(al, cmp.Or(al.Note, scriptMsg), close, barT, now)
+	if !al.NoToast {
+		toast := text
+		if msg != "" {
+			toast += " · " + strings.Join(strings.Fields(msg), " ")
+		}
+		a.notify(toast, "")
+	}
+	if !al.NoDesktop {
 		body := text
-		if al.Note != "" {
-			body += "\n" + al.Note
+		if msg != "" {
+			body += "\n" + msg
 		}
 		a.notifyDesktop(lang.T("OpenBar 价格警报"), body)
 	}
-	if fired {
+	if al.Webhook != "" {
+		id, hook, body, client := al.ID, al.Webhook, cmp.Or(msg, text), a.webhookHTTP
+		a.spawn(func() {
+			err := postWebhook(client, hook, body)
+			a.post(func() { a.webhookSent(id, err) })
+		})
+	}
+}
+
+// alertPlaceholders are what a message may hold, TradingView's, for the
+// alerts dialog to list.
+const alertPlaceholders = "{{ticker}} {{exchange}} {{close}} {{price}} {{interval}} {{time}} {{timenow}} {{condition}}"
+
+// alertMessage is msg with its placeholders filled in for al firing at
+// close on the bar opening at barT: {{price}} is the level al watches, the
+// close for a script's condition; {{time}} the bar's time, now's when not
+// known; times in UTC.
+func (a *application) alertMessage(al priceAlert, msg string, close float64, barT int64, now time.Time) string {
+	if !strings.Contains(msg, "{{") {
+		return msg
+	}
+	interval := cmp.Or(al.Interval, a.interval)
+	if iv, ok := intervalOf(interval); ok {
+		interval = tvPeriod(iv.ms)
+	}
+	at := now
+	if barT > 0 {
+		at = time.UnixMilli(barT)
+	}
+	price := strconv.FormatFloat(al.Price, 'f', -1, 64)
+	switch {
+	case al.Cond == "cond" || al.Cond == "call":
+		price = a.priceText(al.Symbol, close)
+	case al.IndKind == "":
+		price = a.priceText(al.Symbol, al.Price)
+	}
+	return strings.NewReplacer(
+		"{{ticker}}", a.tickerName(al.Symbol),
+		"{{exchange}}", exchangeName(al.Symbol),
+		"{{close}}", a.priceText(al.Symbol, close),
+		"{{price}}", price,
+		"{{interval}}", interval,
+		"{{time}}", at.UTC().Format(time.RFC3339),
+		"{{timenow}}", now.UTC().Format(time.RFC3339),
+		"{{condition}}", a.alertText(al),
+	).Replace(msg)
+}
+
+// exchangeName is where sym trades: Binance, Bybit, Cboe.
+func exchangeName(sym string) string {
+	if ex, ok := market.ExchangeOf(sym); ok {
+		return ex.Name
+	}
+	in, _ := market.InstrumentOf(sym)
+	return in.Venue
+}
+
+// postWebhook POSTs msg to hook, as JSON when it is a JSON object or
+// array, as TradingView does, else as plain text.
+func postWebhook(c *http.Client, hook, msg string) error {
+	ct := "text/plain; charset=utf-8"
+	if t := strings.TrimSpace(msg); (strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[")) && json.Valid([]byte(t)) {
+		ct = "application/json; charset=utf-8"
+	}
+	resp, err := c.Post(hook, ct, strings.NewReader(msg))
+	if err != nil {
+		if ue := (*url.Error)(nil); errors.As(err, &ue) {
+			return ue.Err // without the URL, which may hold a token
+		}
+		return err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return errors.New("HTTP " + resp.Status)
+	}
+	return nil
+}
+
+// webhookSent keeps how alert id's POST went, and says when it failed.
+func (a *application) webhookSent(id int64, err error) {
+	i := slices.IndexFunc(a.set.Alerts, func(al priceAlert) bool { return al.ID == id })
+	if i < 0 {
+		return
+	}
+	why := ""
+	if err != nil {
+		why = err.Error()
+		a.notify(lang.F("警报的 Webhook 没发出去：%s", why), "")
+	}
+	if a.set.Alerts[i].WebhookErr != why {
+		a.set.Alerts[i].WebhookErr = why
 		a.save()
 	}
 }
@@ -161,13 +300,21 @@ func (a *application) alertText(al priceAlert) string {
 	return fmt.Sprintf("%s %s %s", a.alertName(al.Symbol), lang.T(labelOf(alertConds, al.Cond)), a.commaPrice(al.Symbol, al.Price))
 }
 
-// alertName is a market as an alert names it: BTCUSDT, ETHUSDT.P, NQ.
-func (a *application) alertName(sym string) string {
+// tickerName is a market as TradingView's {{ticker}} names it: BTCUSDT,
+// ETHUSDT.P, NQ.
+func (a *application) tickerName(sym string) string {
 	base, quote := a.names(sym)
 	name := base + quote
 	if market.IsPerp(sym) {
 		name += ".P"
 	}
+	return name
+}
+
+// alertName is a market as an alert names it: its ticker, and the
+// exchange but for Binance.
+func (a *application) alertName(sym string) string {
+	name := a.tickerName(sym)
 	if tag := exchangeTag(sym); tag != "" {
 		name += " " + tag
 	}
@@ -210,7 +357,6 @@ func (a *application) changeAlerts(fn func(as []priceAlert) []priceAlert) {
 func (a *application) addAlert(al priceAlert) {
 	a.alertID++
 	al.ID, al.Active, al.TriggeredAt = a.alertID, true, 0
-	al.Note = strings.TrimSpace(al.Note)
 	if al.IndKind != "" && al.Symbol == a.symbol && (al.Interval == "" || al.Interval == a.interval) && len(a.bars) > 0 {
 		a.seedOneIndicatorAlert(&al, a.bars)
 	}
@@ -302,7 +448,7 @@ func (a *application) checkIndicatorAlerts(sym, iv string, bars []market.Bar, cl
 	last := len(bars) - 1
 	barT := bars[last].T
 	now := time.Now()
-	saved := false
+	saved := a.expireAlerts(now)
 	for i := range a.set.Alerts {
 		al := &a.set.Alerts[i]
 		if !al.Active || al.IndKind == "" || al.Symbol != sym || (al.Interval != "" && al.Interval != iv) {
@@ -356,14 +502,7 @@ func (a *application) checkIndicatorAlerts(sym, iv string, bars []market.Bar, cl
 			al.Active = false
 		}
 		saved = true
-		text := lang.F("警报触发：%s", a.alertText(*al))
-		note := cmp.Or(al.Note, extraMsg)
-		a.notify(text, note)
-		body := text
-		if note != "" {
-			body += "\n" + note
-		}
-		a.notifyDesktop(lang.T("OpenBar 价格警报"), body)
+		a.fireAlert(*al, bars[last].C, barT, extraMsg, now)
 	}
 	if saved {
 		a.save()
@@ -426,12 +565,47 @@ func (a *application) alertsButton(c *ui.Context, t *ui.Theme, k palette) {
 	}
 }
 
-// alertForm is the alerts dialog's form for a new one, as typed.
+// alertForm is the alerts dialog's form for a new one, or for alert
+// editID's, as typed. Its channels stay from one alert to the next.
 type alertForm struct {
 	symbol, target, cond, price, note string
 	repeat                            bool // fires every time, not once
+	noToast, noDesktop, hook          bool
+	webhook                           string
+	expiry                            string // a key of alertExpiries, or "keep" the alert's own
+	editID                            int64
 	err                               string
 	focus                             bool
+}
+
+var alertExpiries = []option{{"", "永不过期"}, {"1d", "24 小时后"}, {"7d", "7 天后"}, {"30d", "30 天后"}}
+
+var alertExpiryDays = map[string]int{"1d": 1, "7d": 7, "30d": 30}
+
+// fill puts what f says of every alert into al: its message, how often it
+// fires, how it tells and when it expires; or says what is wrong.
+func (f *alertForm) fill(al *priceAlert, now time.Time) bool {
+	al.Note, al.Once = strings.TrimSpace(f.note), !f.repeat
+	al.NoToast, al.NoDesktop = f.noToast, f.noDesktop
+	hook := ""
+	if f.hook {
+		hook = strings.TrimSpace(f.webhook)
+		u, err := url.Parse(hook)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			f.err = lang.T("Webhook 地址要是 http:// 或 https:// 开头的网址")
+			return false
+		}
+	}
+	if hook != al.Webhook {
+		al.Webhook, al.WebhookErr = hook, ""
+	}
+	if f.expiry != "keep" {
+		al.ExpiresAt = 0
+		if d := alertExpiryDays[f.expiry]; d > 0 {
+			al.ExpiresAt = now.AddDate(0, 0, d).UnixMilli()
+		}
+	}
+	return true
 }
 
 // openAlerts opens the alerts, the form for one on the chart's market at
@@ -445,7 +619,39 @@ func (a *application) openAlerts(price float64) {
 		text = a.priceText(a.symbol, a.roundPrice(a.symbol, price))
 	}
 	a.alertsOpen = true
-	a.af = alertForm{symbol: a.symbol, target: "price", cond: cmp.Or(a.af.cond, "cross"), repeat: a.af.repeat, price: text, focus: true}
+	f := a.af
+	a.af = alertForm{symbol: a.symbol, target: "price", cond: cmp.Or(f.cond, "cross"), repeat: f.repeat, price: text, focus: true,
+		noToast: f.noToast, noDesktop: f.noDesktop, hook: f.hook, webhook: f.webhook}
+}
+
+// editAlert opens the alerts with al in the form, to change.
+func (a *application) editAlert(al priceAlert) {
+	f := a.af
+	a.af = alertForm{symbol: al.Symbol, target: "price", cond: cmp.Or(al.Cond, "cross"), repeat: !al.Once, note: al.Note,
+		noToast: al.NoToast, noDesktop: al.NoDesktop, hook: al.Webhook != "", webhook: cmp.Or(al.Webhook, f.webhook),
+		editID: al.ID, focus: true}
+	if al.ExpiresAt > 0 {
+		a.af.expiry = "keep"
+	}
+	switch {
+	case al.IndKind == "":
+		a.af.price = a.priceText(al.Symbol, al.Price)
+	case al.Cond != "cond" && al.Cond != "call":
+		a.af.price = strconv.FormatFloat(al.Price, 'f', -1, 64)
+		if k, ok := kindOf(al.IndKind); ok {
+			a.af.price = a.valueText(k, al.Price)
+		}
+	}
+	a.alertsOpen = true
+}
+
+// editedAlert is the alert the form changes, if it still is.
+func (a *application) editedAlert() (priceAlert, bool) {
+	i := slices.IndexFunc(a.set.Alerts, func(al priceAlert) bool { return al.ID == a.af.editID })
+	if a.af.editID == 0 || i < 0 {
+		return priceAlert{}, false
+	}
+	return a.set.Alerts[i], true
 }
 
 func (a *application) openIndicatorAlert(indID int64) {
@@ -545,7 +751,7 @@ func (a *application) alertsDialog(c *ui.Context, t *ui.Theme, k palette) {
 	f := &a.af
 	dialogBase(c.Key("alerts-dialog"), &a.alertsOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(600).Height(min(620, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
+		panel.Width(660).Height(min(720, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("价格警报"))
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
 			dialogHeader(c, t, k, "价格警报", "关闭警报", func() { a.alertsOpen = false })
@@ -574,11 +780,20 @@ func formLabel(c *ui.Context, t *ui.Theme, text string) {
 }
 
 func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *alertForm) {
+	editing, editingOK := a.editedAlert()
+	if f.editID != 0 && !editingOK {
+		f.editID = 0
+	}
 	targets := a.alertTargets(f.symbol)
 	if f.target == "" || !slices.ContainsFunc(targets, func(o option) bool { return o.key == f.target }) {
 		f.target = "price"
 	}
 	isCond := strings.HasPrefix(f.target, "cond:") || strings.HasPrefix(f.target, "call:")
+	threshold := f.target != "price"
+	if editingOK {
+		isCond = editing.Cond == "cond" || editing.Cond == "call"
+		threshold = editing.IndKind != ""
+	}
 	ui.Column(c).FillWidth().Shrink(0).Padding(4, 20, 16, 20).Gap(10).Children(func() {
 		ui.Row(c).FillWidth().Height(32).Gap(10).AlignItems(ui.Center).Children(func() {
 			formLabel(c, t, "品种")
@@ -586,7 +801,11 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 			base, _ := a.names(f.symbol)
 			ui.RichText(c, ui.Span{Text: base, Size: 14, Weight: 600}, ui.Span{Text: a.after(f.symbol), Size: 12, Color: t.TextMuted}).SingleLine().MinWidth(0).Shrink(1)
 			ui.Box(c).Grow(1)
-			if len(targets) > 1 {
+			if editingOK {
+				formLabel(c, t, "监控")
+				what := cmp.Or(editing.IndLabel, lang.T("最新价"))
+				ui.Text(c, what).FontSize(13).TextColor(t.Text).SingleLine().MinWidth(0).Shrink(1).Width(210)
+			} else if len(targets) > 1 {
 				formLabel(c, t, "监控")
 				a.dropdown(c, "alert-target", targets, f.target, func(v string) { a.pickAlertTarget(v) }).Width(210).MinWidth(160).Label(lang.T("监控对象"))
 			} else if q, ok := a.quotes[f.symbol]; ok {
@@ -610,10 +829,9 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 			f.repeat = mode == 1
 		})
 		ui.Row(c).FillWidth().Height(32).Gap(10).AlignItems(ui.Center).Children(func() {
-			var submitted bool
 			if !isCond {
 				lbl := "价格"
-				if f.target != "price" {
+				if threshold {
 					lbl = "阈值"
 				}
 				formLabel(c, t, lbl)
@@ -622,17 +840,40 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 					in.Focus()
 					f.focus = false
 				}
-				submitted = in.Submitted()
-				ui.Box(c).Width(8)
+				if in.Submitted() {
+					a.later = append(a.later, func() { a.submitAlert() })
+				}
 			}
-			formLabel(c, t, "备注")
-			note := ui.TextInput(c.Key("alert-note"), &f.note).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Label(lang.T("备注"))
-			if isCond && f.focus {
-				note.Focus()
-				f.focus = false
+			ui.Box(c).Grow(1)
+			formLabel(c, t, "过期")
+			expiries := alertExpiries
+			if f.expiry == "keep" && editingOK {
+				expiries = append(slices.Clone(alertExpiries), option{"keep", lang.F("到 %s 为止", a.alertTime(editing.ExpiresAt))})
 			}
-			if submitted || note.Submitted() {
-				a.later = append(a.later, func() { a.submitAlert() })
+			a.dropdown(c, "alert-expiry", expiries, f.expiry, func(v string) { f.expiry = v }).Width(180).Label(lang.T("过期时间"))
+		})
+		ui.Row(c).FillWidth().Gap(10).Children(func() {
+			formLabel(c, t, "消息")
+			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+				msg := ui.TextArea(c.Key("alert-note"), &f.note).FillWidth().Height(56).FontSize(13).Background(k.field).
+					Placeholder(lang.T("留空则用默认的警报文字")).Label(lang.T("消息"))
+				if isCond && f.focus {
+					msg.Focus()
+					f.focus = false
+				}
+				ui.Text(c, lang.F("可用占位符：%s", alertPlaceholders)).FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+			})
+		})
+		ui.Row(c).FillWidth().Height(32).Gap(12).AlignItems(ui.Center).Children(func() {
+			formLabel(c, t, "通知")
+			toast, desktop := !f.noToast, !f.noDesktop
+			ui.Checkbox(c.Key("alert-toast"), &toast, lang.T("弹出提示")).Shrink(0)
+			ui.Checkbox(c.Key("alert-desktop"), &desktop, lang.T("桌面通知")).Shrink(0)
+			f.noToast, f.noDesktop = !toast, !desktop
+			ui.Checkbox(c.Key("alert-hook"), &f.hook, "Webhook").Shrink(0)
+			if f.hook {
+				ui.TextInput(c.Key("alert-webhook"), &f.webhook).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).
+					Placeholder("https://").Label(lang.T("Webhook 地址"))
 			}
 		})
 		ui.Row(c).FillWidth().Height(32).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -640,7 +881,14 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 				ui.Text(c, f.err).FontSize(12).TextColor(k.down).SingleLine().MinWidth(0).Shrink(1)
 			}
 			ui.Box(c).Grow(1)
-			if ui.PrimaryButton(c.Key("alert-create"), lang.T("创建警报")).Label(lang.T("创建警报")).Clicked() {
+			if editingOK {
+				if ui.Button(c.Key("alert-edit-cancel"), lang.T("取消编辑")).Clicked() {
+					a.later = append(a.later, func() { a.openAlerts(0) })
+				}
+				if ui.PrimaryButton(c.Key("alert-save"), lang.T("保存警报")).Label(lang.T("保存警报")).Clicked() {
+					a.later = append(a.later, func() { a.submitAlert() })
+				}
+			} else if ui.PrimaryButton(c.Key("alert-create"), lang.T("创建警报")).Label(lang.T("创建警报")).Clicked() {
 				a.later = append(a.later, func() { a.submitAlert() })
 			}
 		})
@@ -650,6 +898,10 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 // submitAlert keeps the alert the form says, or says what is wrong with it.
 func (a *application) submitAlert() {
 	f := &a.af
+	if f.editID != 0 {
+		a.saveEditedAlert()
+		return
+	}
 	if f.target != "" && f.target != "price" {
 		targets := a.alertTargets(f.symbol)
 		lbl := labelOf(targets, f.target)
@@ -665,7 +917,7 @@ func (a *application) submitAlert() {
 		al := priceAlert{
 			Symbol: f.symbol, Interval: a.interval,
 			IndKind: ind.Kind, IndParams: encodeIndParams(ind.Params), IndSource: ind.Source,
-			IndItem: itemIdx, IndLabel: lbl, Note: f.note, Once: !f.repeat,
+			IndItem: itemIdx, IndLabel: lbl,
 		}
 		switch kindTag {
 		case "cond", "call":
@@ -678,6 +930,9 @@ func (a *application) submitAlert() {
 			}
 			al.Cond, al.Price = f.cond, p
 		}
+		if !f.fill(&al, time.Now()) {
+			return
+		}
 		f.err = ""
 		a.addAlert(al)
 		f.note = ""
@@ -688,9 +943,54 @@ func (a *application) submitAlert() {
 		f.err = lang.T("价格要是大于 0 的数字")
 		return
 	}
+	al := priceAlert{Symbol: f.symbol, Price: p, Cond: f.cond}
+	if !f.fill(&al, time.Now()) {
+		return
+	}
 	f.err = ""
-	a.addAlert(priceAlert{Symbol: f.symbol, Price: p, Cond: f.cond, Note: f.note, Once: !f.repeat})
+	a.addAlert(al)
 	f.note = ""
+}
+
+// saveEditedAlert keeps the form's changes to the alert it edits, which
+// watches again, or says what is wrong with them.
+func (a *application) saveEditedAlert() {
+	f := &a.af
+	al, ok := a.editedAlert()
+	if !ok {
+		f.editID = 0
+		return
+	}
+	if al.Cond != "cond" && al.Cond != "call" {
+		p, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(f.price), ",", ""), 64)
+		switch {
+		case al.IndKind == "" && (err != nil || p <= 0 || math.IsInf(p, 0)):
+			f.err = lang.T("价格要是大于 0 的数字")
+			return
+		case err != nil || math.IsNaN(p) || math.IsInf(p, 0):
+			f.err = lang.T("请输入有效的数值")
+			return
+		}
+		al.Price, al.Cond = p, f.cond
+	}
+	now := time.Now()
+	if !f.fill(&al, now) {
+		return
+	}
+	if al.expired(now) {
+		al.ExpiresAt = 0 // saved past its time: open-ended, as resuming does
+	}
+	al.Active = true
+	a.changeAlerts(func(as []priceAlert) []priceAlert {
+		for i := range as {
+			if as[i].ID == al.ID {
+				as[i] = al
+			}
+		}
+		return as
+	})
+	a.notify(lang.F("已更新警报：%s", a.alertText(al)), "")
+	a.openAlerts(0)
 }
 
 // alertList is the alerts kept, the chart's market's or every market's,
@@ -771,19 +1071,37 @@ func (a *application) alertRow(c *ui.Context, t *ui.Theme, k palette, al priceAl
 					sub = iv.name() + " · " + sub
 				}
 			}
-			if al.Note != "" {
-				sub += " · " + al.Note
+			spans := []ui.Span{{Text: sub, Size: 11, Color: t.TextMuted}}
+			if al.WebhookErr != "" {
+				spans = append(spans, ui.Span{Text: " · " + lang.F("Webhook 失败：%s", al.WebhookErr), Size: 11, Color: k.down})
 			}
-			ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+			rest := ""
+			if al.ExpiresAt > 0 {
+				rest += " · " + lang.F("到 %s 为止", a.alertTime(al.ExpiresAt))
+			}
+			if al.Webhook != "" && al.WebhookErr == "" {
+				rest += " · Webhook"
+			}
+			if al.Note != "" {
+				rest += " · " + strings.Join(strings.Fields(al.Note), " ")
+			}
+			spans = append(spans, ui.Span{Text: rest, Size: 11, Color: t.TextMuted})
+			ui.RichText(c, spans...).SingleLine().MinWidth(0)
 		})
 		text, col := lang.T("监控中"), k.accent
+		expired := al.expired(time.Now())
 		switch {
-		case !al.Active && al.TriggeredAt > 0:
+		case !al.Active && al.TriggeredAt > 0 && (al.Once || !expired):
 			text, col = lang.F("已触发 %s", a.alertTime(al.TriggeredAt)), k.amber
+		case expired:
+			text, col = lang.T("已过期"), t.TextMuted
 		case !al.Active:
 			text, col = lang.T("已暂停"), t.TextMuted
 		}
 		pill(c, text, col, 20)
+		if ui.Button(c.Key("alert-edit-"+id), lang.T("编辑")).Label(lang.T("编辑这个警报")).Clicked() {
+			a.later = append(a.later, func() { a.editAlert(al) })
+		}
 		pause := map[bool]string{true: "暂停", false: "恢复"}[al.Active]
 		if ui.Button(c.Key("alert-toggle-"+id), lang.T(pause)).Label(lang.F("%s这个警报", lang.T(pause))).Clicked() {
 			a.later = append(a.later, func() {
@@ -791,6 +1109,9 @@ func (a *application) alertRow(c *ui.Context, t *ui.Theme, k palette, al priceAl
 					for i := range as {
 						if as[i].ID == al.ID {
 							as[i].Active = !as[i].Active
+							if as[i].Active && as[i].expired(time.Now()) {
+								as[i].ExpiresAt = 0 // resumed past its time: open-ended
+							}
 						}
 					}
 					return as
