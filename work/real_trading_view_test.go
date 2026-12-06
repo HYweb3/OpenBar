@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -183,5 +184,84 @@ func TestRealReportHistoryHasTimeColumn(t *testing.T) {
 	}
 	if !strings.Contains(joined, "2024-12-06") && !strings.Contains(joined, "2026-") {
 		t.Fatalf("history time missing in %v", texts)
+	}
+}
+
+// The exchange rule book must match the verified contract specs. In particular
+// the OKX face values that were previously wrong (BNB/AVAX/DOGE/TRX).
+func TestRealOrderSpecBook(t *testing.T) {
+	cases := []struct {
+		ex        trading.Exchange
+		symbol    string
+		step      float64
+		face      float64
+		contracts bool
+	}{
+		{trading.Binance, "BTCUSDT", 0.001, 1, false},
+		{trading.Binance, "XRPUSDT", 0.1, 1, false},
+		{trading.OKX, "BTC-USDT-SWAP", 0.01, 0.01, true},
+		{trading.OKX, "ETH-USDT-SWAP", 0.01, 0.1, true},
+		{trading.OKX, "XRP-USDT-SWAP", 0.01, 100, true},
+		{trading.OKX, "BNB-USDT-SWAP", 1, 0.01, true},
+		{trading.OKX, "AVAX-USDT-SWAP", 0.1, 1, true},
+		{trading.OKX, "DOGE-USDT-SWAP", 0.01, 1000, true},
+		{trading.OKX, "TRX-USDT-SWAP", 0.01, 1000, true},
+		{trading.Bitget, "BTCUSDT", 0.0001, 1, false},
+		{trading.Bitget, "ETHUSDT", 0.01, 1, false},
+		{trading.Bitget, "XRPUSDT", 1, 1, false},
+	}
+	for _, c := range cases {
+		sp, ok := realOrderSpec(c.ex, c.symbol)
+		if !ok {
+			t.Fatalf("no spec for %s %s", c.ex, c.symbol)
+		}
+		if sp.Step != c.step || sp.Face != c.face || sp.Contracts != c.contracts {
+			t.Errorf("%s %s = %+v, want step=%v face=%v contracts=%v", c.ex, c.symbol, sp, c.step, c.face, c.contracts)
+		}
+	}
+}
+
+// Percent sizing must land on the exchange's lot size, never on an arbitrary
+// 6-decimal value, and must not exceed the funded notional (round down).
+func TestRealOrderAmountPercentRounding(t *testing.T) {
+	check := func(ex trading.Exchange, symbol, price, want string, free float64) {
+		t.Helper()
+		a := testApp()
+		s := &a.realTrade
+		s.Config = trading.Config{Exchange: ex, Market: trading.Perpetual}
+		s.Symbol = symbol
+		s.Balances = []trading.Balance{{Asset: "USDT", Free: strconv.FormatFloat(free, 'f', 2, 64)}}
+		s.SizeMode, s.SizePct = "percent", 1
+		got, note := a.realOrderAmount("buy", price)
+		if got != want {
+			t.Errorf("%s %s percent = %q want %q (note %q)", ex, symbol, got, want, note)
+		}
+	}
+	// Binance XRP: step 0.1 -> 900/2 = 450, but use odd price so rounding matters.
+	check(trading.Binance, "XRPUSDT", "2.0001", "449.9", 900)
+	// Binance BTC: step 0.001.
+	check(trading.Binance, "BTCUSDT", "1000.05", "0.899", 900)
+	// Bitget BTC: step 0.0001.
+	check(trading.Bitget, "BTCUSDT", "1000.05", "0.8999", 900)
+	// OKX BTC: face 0.01, 900/1000/0.01 = 90 contracts, step 0.01.
+	check(trading.OKX, "BTC-USDT-SWAP", "1000", "90.00", 900)
+	// OKX XRP: face 100 -> 900/2/100 = 4.5 contracts (formatted at step 0.01).
+	check(trading.OKX, "XRP-USDT-SWAP", "2", "4.50", 900)
+	// OKX BNB: face 0.01, step 1 -> 900/600/0.01 = 150 contracts.
+	check(trading.OKX, "BNB-USDT-SWAP", "600", "150", 900)
+}
+
+// A tiny percentage that funds less than the minimum notional must be refused
+// rather than sent to the exchange and rejected there.
+func TestRealOrderAmountPercentBelowMinimum(t *testing.T) {
+	a := testApp()
+	s := &a.realTrade
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Symbol = "BTCUSDT"
+	s.Balances = []trading.Balance{{Asset: "USDT", Free: "100"}}
+	s.SizeMode, s.SizePct = "percent", 0.1 // 10 USDT notional < 50 min
+	amt, note := a.realOrderAmount("buy", "1000")
+	if amt != "" || note == "" {
+		t.Fatalf("expected refusal, got amount=%q note=%q", amt, note)
 	}
 }

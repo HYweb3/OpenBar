@@ -52,25 +52,6 @@ func (a *application) realLeverageText() string {
 	return "—"
 }
 
-// realContractValue is the base amount held by one OKX perpetual contract.
-// These are the common linear-swap face values; the exchange is authoritative.
-func realContractValue(symbol string) (float64, bool) {
-	base := strings.ToUpper(strings.TrimSuffix(strings.TrimSuffix(symbol, "-USDT-SWAP"), "USDT"))
-	switch base {
-	case "BTC", "WBTC":
-		return 0.01, true
-	case "ETH":
-		return 0.1, true
-	case "BNB", "AVAX", "APT", "ARB", "OP", "SUI", "INJ", "LINK", "UNI", "ATOM":
-		return 0.1, true
-	case "SOL", "LTC", "NEAR", "DOT", "FIL", "AAVE", "TON", "TRX":
-		return 1, true
-	case "XRP", "ADA", "DOGE", "SHIB", "PEPE":
-		return 100, true
-	}
-	return 0, false
-}
-
 // realOrderAmount turns the selected size mode into the quantity sent to the
 // exchange. Fixed uses the typed amount; percent sizes from available quote,
 // leverage and the current price, mirroring the paper account's size control.
@@ -116,18 +97,40 @@ func (a *application) realOrderAmount(side, price string) (string, string) {
 	if px <= 0 {
 		return "", lang.T("无法取得价格，无法按百分比下单")
 	}
-	base := free * pct * lev / px
-	unit := lang.T("基础币")
-	if s.Config.Exchange == trading.OKX && s.Config.Market == trading.Perpetual {
-		cv, ok := realContractValue(s.Symbol)
+	// Perpetual size must respect the exchange's lot size and minimums; the
+	// spec book keeps fixed and percent modes consistent with what the
+	// exchange will actually accept.
+	if s.Config.Market == trading.Perpetual {
+		sp, ok := realOrderSpec(s.Config.Exchange, s.Symbol)
 		if !ok {
-			return "", lang.T("此合约的每张面值未知，请切换到固定数量手动输入")
+			return "", lang.T("此品种的下单规格未知，请切换到固定数量手动输入")
 		}
-		base /= cv
-		unit = lang.T("张")
+		base := free * pct * lev / px
+		unit := lang.T("基础币")
+		minNotional := sp.MinNotional
+		if sp.Contracts {
+			base /= sp.Face
+			unit = lang.T("张")
+			minNotional = sp.MinQty * sp.Face * px
+		}
+		qty := realFloorToStep(base, sp.Step)
+		amount := realFormatQty(qty, sp.Step)
+		if qty <= 0 || qty+1e-9 < sp.MinQty {
+			return "", lang.F("按百分比估算的数量 %s %s 低于交易所最小下单数量 %s %s，请提高百分比或改用固定数量", amount, unit, realFormatQty(sp.MinQty, sp.Step), unit)
+		}
+		notional := qty
+		if sp.Contracts {
+			notional *= sp.Face
+		}
+		notional *= px
+		if notional+1e-9 < minNotional {
+			return "", lang.F("按百分比估算的名义金额 %s USDT 低于交易所最低 %s USDT，请提高百分比或改用固定数量", a.realMoney(notional), a.realMoney(minNotional))
+		}
+		return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s（约 %s）", lang.T("按"), a.realMoney(free), sizeText(pct), leverageText(lev), amount, unit, a.realMoney(notional))
 	}
+	base := free * pct * lev / px
 	amount := strconv.FormatFloat(base, 'f', 6, 64)
-	return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s", lang.T("按"), a.realMoney(free), sizeText(pct), leverageText(lev), amount, unit)
+	return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s", lang.T("按"), a.realMoney(free), sizeText(pct), leverageText(lev), amount, lang.T("基础币"))
 }
 
 func (a *application) realVisibleHere() bool {
