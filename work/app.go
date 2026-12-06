@@ -75,6 +75,7 @@ type application struct {
 	toolsMenu   bool                     // the tools popover menu is open
 	pal         palette                  // the colors the last frame drew with, for a snapshot
 	ivq         ivQuick                  // the box a digit typed opens, to switch the bar size
+	ivNew       ivNew                    // the bar size being made at the foot of the menu of them
 	naming      naming                   // a list's or a section's name being typed
 	reveal      string                   // the market the watchlist scrolls to, stepped to by the keys
 	// The symbol search over the charts: open, shown last frame, and whether

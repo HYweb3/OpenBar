@@ -313,3 +313,58 @@ func TestTencentNewSizes(t *testing.T) {
 		t.Errorf("this month: %+v", b)
 	}
 }
+
+// Days, weeks and months more than one are made of each feed's own: the
+// exchanges' from 1 January 1970 in UTC, two days to one from an even day;
+// an A share's 5 days of a week's sessions, opening on its Monday.
+func TestLongBarsOfYourOwn(t *testing.T) {
+	ctx := context.Background()
+	kline := `[[1795672800000,"1","2","0.5","1.5","10",1795676400000,"15"]]`
+	for iv, base := range map[string][3]string{"2d": {"1d", "D", "1d"}, "15d": {"1d", "D", "1d"}, "2w": {"1w", "W", "1W"}, "3M": {"1M", "M", "1M"}} {
+		var asked []string
+		c := answers(&asked, "/klines", kline, "/kline", `{"retCode":0,"retMsg":"OK","result":{"list":[]}}`)
+		for i, f := range []Feed{Binance{HTTP: c}, Bybit{HTTP: c, Category: "spot"}, Mexc{HTTP: c}} {
+			asked = nil
+			sym := []string{"BTCUSDT", "BYBIT:BTCUSDT", "MEXC:BTCUSDT"}[i]
+			if _, err := f.Klines(ctx, sym, iv, 0, 10); err != nil || !strings.Contains(asked[0], "interval="+base[i]+"&") {
+				t.Errorf("%s %s: asked %v, %v", sym, iv, asked, err)
+			}
+		}
+	}
+
+	d0 := int64(20782) * 86_400_000
+	var rows []string
+	for i := range int64(4) {
+		rows = append(rows, fmt.Sprintf(`[%d,"%d","9","0.5","%d","1",%d,"1"]`, d0+i*86_400_000, i+1, i+1, d0+(i+1)*86_400_000-1))
+	}
+	var asked []string
+	bars, err := Binance{HTTP: answers(&asked, "/klines", "["+strings.Join(rows, ",")+"]")}.Klines(ctx, "BTCUSDT", "2d", 0, 10)
+	if want := []Bar{{T: d0, O: 1, H: 9, L: 0.5, C: 2, V: 2}, {T: d0 + 2*86_400_000, O: 3, H: 9, L: 0.5, C: 4, V: 2}}; err != nil || !slices.Equal(bars, want) {
+		t.Fatalf("2d of 1d: %+v, %v", bars, err)
+	}
+
+	tc := httptest.NewServer(&fakeTencent{})
+	defer tc.Close()
+	e := Eastmoney{HTTP: tc.Client(), His: hangUp(t).URL, Push: hangUp(t).URL, Tencent: tc.URL}
+	days, err := e.Klines(ctx, "SSE:600795", "1d", 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	week := map[string]float64{}
+	monday := func(ms int64) string {
+		d := time.UnixMilli(ms).In(shanghai)
+		return d.AddDate(0, 0, -(int(d.Weekday())+6)%7).Format("01-02")
+	}
+	for _, d := range days {
+		week[monday(d.T)] += d.V
+	}
+	five, err := e.Klines(ctx, "SSE:600795", "5d", 0, 10)
+	if err != nil || len(five) != 10 {
+		t.Fatalf("5d: %d bars, %v", len(five), err)
+	}
+	for _, b := range five {
+		if d := time.UnixMilli(b.T).In(shanghai); d.Weekday() != time.Monday || b.V != week[monday(b.T)] {
+			t.Errorf("5d bar on %s: volume %v, the week's %v", d.Format("Mon 01-02"), b.V, week[monday(b.T)])
+		}
+	}
+}
