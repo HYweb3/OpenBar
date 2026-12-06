@@ -162,7 +162,7 @@ func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 			{key: "tool-notes", label: "交易笔记", shortcut: "Alt+N", icon: notesIcon, active: a.notesOpen, count: a.notesCount(a.symbol), do: a.openNotes},
 			{key: "tool-real-trading", label: "真实交易", icon: paperIcon, active: a.realTrade.On, do: a.toggleRealTrading},
 			{key: "tool-paper", label: "模拟交易", icon: paperIcon, active: a.set.Paper.On, do: a.togglePaper},
-			{key: "tool-exchange-trading", label: "交易所交易", icon: paperIcon, active: a.trading.Open, do: a.openTrading},
+			{key: "tool-exchange-trading", label: "交易所 API", icon: paperIcon, active: a.trading.Open, do: a.openTrading},
 			{key: "tool-csv", label: "导出 CSV 数据…", icon: csvIcon, sepBefore: true, do: func() { a.later = append(a.later, func() { a.post(a.exportCSV) }) }},
 			{key: "tool-api", label: "本地 AI / API", icon: apiIcon, dot: a.api != nil, do: a.openDataSettings},
 		}

@@ -78,7 +78,7 @@ func TestExchangeTradingOpensFromToolsAndMasksCredentials(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
 	click(t, tt, "工具")
-	click(t, tt, "交易所交易")
+	click(t, tt, "交易所 API")
 	if !a.trading.Open || !a.modalOpen() {
 		t.Fatal("exchange modal did not own keyboard focus")
 	}
@@ -350,7 +350,7 @@ func TestExchangeTradingSmallWindowAndEnglish(t *testing.T) {
 	tt.SetSize(960, 560)
 	tt.Frame()
 	tt.Frame()
-	panel := findBounds(t, tt, "Exchange trading")
+	panel := findBounds(t, tt, "Exchange API")
 	footer := findBounds(t, tt, "Enable trading for this session")
 	if panel.H > 512 || !containsBounds(panel, footer) {
 		t.Fatalf("footer escaped capped modal: panel=%v footer=%v", panel, footer)

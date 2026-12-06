@@ -498,30 +498,39 @@ func (a *application) tradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 	ww, wh := c.Size()
 	dialogBase(c.Key("exchange-trading-dialog"), &s.Open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(min(900, ww-32)).Height(min(720, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).Label(lang.T("交易所交易"))
+		panel.Width(min(900, ww-32)).Height(min(720, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).Label(lang.T("交易所 API"))
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "交易所交易", "关闭交易面板", a.closeTrading)
-			ui.Row(c).FillWidth().Padding(0, 20, 10, 20).Gap(8).Children(func() {
-				for _, exchange := range []trading.Exchange{trading.Binance, trading.OKX, trading.Bitget} {
-					if ui.Button(c.Key("trade-exchange-"+string(exchange)), string(exchange)).Disabled(s.Busy).Clicked() {
-						a.chooseTradingProfile(exchange, s.Config.Market, s.Config.Demo)
+			dialogHeader(c, t, k, "交易所 API", "关闭交易面板", a.closeTrading)
+			ui.Column(c).FillWidth().Shrink(0).Padding(0, 20, 12, 20).Gap(10).Children(func() {
+				// Exchange picker as a segmented control with a clear current
+				// selection, followed by the active account and environment.
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, lang.T("交易所")).FontSize(12).TextColor(t.TextMuted).Width(80).Shrink(0).SingleLine()
+					ui.Row(c).Gap(6).Children(func() {
+						for _, exchange := range []trading.Exchange{trading.Binance, trading.OKX, trading.Bitget} {
+							ex := exchange
+							if tradeSegment(c, t, k, "trade-exchange-"+string(exchange), string(exchange), s.Config.Exchange == ex, s.Busy) {
+								a.chooseTradingProfile(ex, s.Config.Market, s.Config.Demo)
+							}
+						}
+					})
+					ui.Text(c, tradingProfileLabel(s.Config)).FontWeight(600).Grow(1).MinWidth(0).SingleLine()
+					if s.Config.Demo {
+						ui.Text(c, lang.T("模拟盘")).FontSize(12).TextColor(k.amber).Background(k.field).Padding(4, 8).Radius(4)
+					} else {
+						ui.Text(c, lang.T("实盘")).FontSize(12).TextColor(k.down).Background(k.field).Padding(4, 8).Radius(4)
 					}
-				}
-				ui.Text(c, tradingProfileLabel(s.Config)).FontWeight(600).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, string(s.Config.Market)).FontSize(12)
-				label := "实盘"
-				if s.Config.Demo {
-					label = "模拟盘"
-				}
-				ui.Text(c, lang.T(label)).TextColor(k.accent)
-			})
-			ui.Row(c).FillWidth().Padding(0, 20, 10, 20).Gap(8).Children(func() {
-				for _, tab := range []struct{ id, label string }{{"config", "账户配置"}, {"balances", "余额"}, {"orders", "订单"}, {"positions", "持仓"}, {"place", "下单"}} {
-					if ui.Button(c.Key("trade-tab-"+tab.id), lang.T(tab.label)).Clicked() {
-						s.Tab = tab.id
-						s.Pending = nil
+				})
+				// Page tabs, again with the selected page highlighted.
+				ui.Row(c).FillWidth().Gap(6).Children(func() {
+					for _, tab := range []struct{ id, label string }{{"config", "账户配置"}, {"balances", "余额"}, {"orders", "订单"}, {"positions", "持仓"}, {"place", "下单"}} {
+						id := tab.id
+						if tradeSegment(c, t, k, "trade-tab-"+id, tab.label, s.Tab == id, s.Busy && id != s.Tab) {
+							s.Tab = id
+							s.Pending = nil
+						}
 					}
-				}
+				})
 			})
 			ui.Scroll(c.Key("trade-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(0, 20, 16, 20).Gap(10).Children(func() {
@@ -556,6 +565,44 @@ func (a *application) tradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 	a.syncTradingIdentity()
 }
 
+// tradeSegment is one option of a segmented control: the chosen item is
+// highlighted, the rest stay quiet. It keeps the same label so tests and
+// screen readers see the option text regardless of selection state.
+func tradeSegment(c *ui.Context, t *ui.Theme, k palette, key, label string, chosen, off bool) bool {
+	b := ui.ButtonBase(c.Key(key)).Height(30).PaddingX(13).Shrink(0).Center().Radius(6).Label(lang.T(label))
+	ink := t.Text
+	switch {
+	case off:
+		b.Disabled(true)
+		ink = t.TextMuted.Alpha(0.5)
+	case chosen:
+		b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
+		ink = k.accent
+	case b.Hovered():
+		b.Background(k.hover).Border(1, k.line)
+	default:
+		b.Background(k.field).Border(1, k.line)
+	}
+	if !off {
+		b.Cursor(ui.CursorPointer)
+	}
+	return b.Children(func() {
+		fixedText(c, ui.Span{Text: lang.T(label), Size: 12.5, Weight: 600, Color: ink})
+	}).Clicked() && !off
+}
+
+// tradeSection titles a group of related settings, so the account form reads
+// as a few clear steps instead of a flat list of inputs.
+func tradeSection(c *ui.Context, t *ui.Theme, k palette, title, hint string, body func()) {
+	ui.Column(c).FillWidth().Padding(12, 14).Gap(9).Background(k.hover).Border(1, k.line).Radius(8).Children(func() {
+		ui.Text(c, lang.T(title)).FontSize(12).FontWeight(700).TextColor(k.accent)
+		if hint != "" {
+			ui.Text(c, lang.T(hint)).FontSize(11.5).TextColor(t.TextMuted)
+		}
+		body()
+	})
+}
+
 func tradeInput(c *ui.Context, k palette, key, label string, value *string, password, readOnly bool) {
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, lang.T(label)).Width(140).Shrink(0).FontSize(12)
@@ -568,64 +615,83 @@ func tradeInput(c *ui.Context, k palette, key, label string, value *string, pass
 
 func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
 	s := &a.trading
-	ui.Text(c, lang.T("已保存的交易账户")).FontSize(12).FontWeight(600)
-	chosen, hasDefault := trading.DefaultConfig(s.Profiles)
-	for _, profile := range s.Profiles {
-		label := tradingProfileLabel(profile)
-		if hasDefault && trading.ProfileID(profile) == trading.ProfileID(chosen) {
-			label += " · " + lang.T("默认账户")
-		}
-		if ui.Button(c.Key("trade-profile-"+trading.ProfileID(profile)), label).Disabled(s.Busy).Clicked() {
-			a.selectTradingProfile(profile)
-		}
-	}
-	ui.Row(c).Gap(8).Children(func() {
-		if ui.Button(c.Key("trade-new-profile"), lang.T("新增 API 账户")).Disabled(s.Busy).Clicked() {
-			a.newTradingProfile()
-		}
-		if ui.Button(c.Key("trade-default-profile"), lang.T("设为默认交易账户")).Disabled(s.Busy).Clicked() {
-			a.setDefaultTradingProfile()
-		}
-	})
-	if len(s.Profiles) > 1 && !hasDefault {
-		ui.Text(c, lang.T("已配置多个账户，请选择一个默认账户用于图表真实交易")).FontSize(12).TextColor(k.accent)
-	}
-	tradeInput(c, k, "trade-profile-name", "账户名称", &s.Config.Name, false, s.Busy)
-	if s.Config.Exchange == trading.Bitget {
-		ui.Row(c).Gap(8).Children(func() {
-			for _, account := range []struct{ mode, label string }{{"classic", "经典账户（v2）"}, {"unified", "UTA 统一账户（v3）"}} {
-				if ui.Button(c.Key("trade-account-mode-"+account.mode), lang.T(account.label)).Disabled(s.Busy).Clicked() {
-					a.chooseTradingAccountMode(account.mode)
+	ui.Column(c).FillWidth().Gap(18).Children(func() {
+		// 1. Pick or create an account.
+		tradeSection(c, t, k, "已保存的交易账户", "选择一个账户进行编辑；图表真实交易使用默认账户。", func() {
+			chosen, hasDefault := trading.DefaultConfig(s.Profiles)
+			if len(s.Profiles) == 0 {
+				ui.Text(c, lang.T("还没有账户，点下面的「新增 API 账户」开始。")).FontSize(12).TextColor(t.TextMuted)
+			}
+			for _, profile := range s.Profiles {
+				p := profile
+				label := tradingProfileLabel(p)
+				isDefault := hasDefault && trading.ProfileID(p) == trading.ProfileID(chosen)
+				if isDefault {
+					label += " · " + lang.T("默认账户")
+				}
+				if tradeSegment(c, t, k, "trade-profile-"+trading.ProfileID(p), label,
+					trading.ProfileID(p) == trading.ProfileID(s.Config), s.Busy) {
+					a.selectTradingProfile(p)
 				}
 			}
-			ui.Text(c, tradingAccountMode(s.Config)).FontSize(12)
-		})
-		ui.Text(c, lang.T("选择与 Bitget API Key 所属账户一致的账户类型，两类账户的密钥分别保存。")).FontSize(12).TextColor(t.TextMuted)
-	}
-	ui.Row(c).Gap(8).Children(func() {
-		for _, m := range []struct {
-			market trading.Market
-			label  string
-		}{{trading.Spot, "现货"}, {trading.Perpetual, "USDT 永续"}} {
-			if ui.Button(c.Key("trade-market-"+string(m.market)), lang.T(m.label)).Disabled(s.Busy).Clicked() {
-				a.chooseTradingProfile(s.Config.Exchange, m.market, s.Config.Demo)
+			ui.Row(c).Gap(8).Children(func() {
+				if ui.Button(c.Key("trade-new-profile"), lang.T("新增 API 账户")).Disabled(s.Busy).Clicked() {
+					a.newTradingProfile()
+				}
+				if ui.Button(c.Key("trade-default-profile"), lang.T("设为默认交易账户")).Disabled(s.Busy).Clicked() {
+					a.setDefaultTradingProfile()
+				}
+			})
+			if len(s.Profiles) > 1 && !hasDefault {
+				ui.Text(c, lang.T("已配置多个账户，请选择一个默认账户用于图表真实交易")).FontSize(12).TextColor(k.accent)
 			}
-		}
-		ui.Text(c, string(s.Config.Market)).FontSize(12)
+		})
+
+		// 2. Account parameters: name, market, environment and Bitget mode.
+		tradeSection(c, t, k, "账户参数", "市场与环境须与交易所实际账户一致。", func() {
+			tradeInput(c, k, "trade-profile-name", "账户名称", &s.Config.Name, false, s.Busy)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, lang.T("市场")).FontSize(12).TextColor(t.TextMuted).Width(80).Shrink(0).SingleLine()
+				for _, m := range []struct {
+					market trading.Market
+					label  string
+				}{{trading.Spot, "现货"}, {trading.Perpetual, "USDT 永续"}} {
+					mk := m.market
+					if tradeSegment(c, t, k, "trade-market-"+string(mk), m.label, s.Config.Market == mk, s.Busy) {
+						a.chooseTradingProfile(s.Config.Exchange, mk, s.Config.Demo)
+					}
+				}
+			})
+			if s.Config.Exchange == trading.Bitget {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, lang.T("账户类型")).FontSize(12).TextColor(t.TextMuted).Width(80).Shrink(0).SingleLine()
+					for _, account := range []struct{ mode, label string }{{"classic", "经典账户（v2）"}, {"unified", "UTA 统一账户（v3）"}} {
+						mode := account.mode
+						if tradeSegment(c, t, k, "trade-account-mode-"+mode, account.label, tradingAccountMode(s.Config) == mode, s.Busy) {
+							a.chooseTradingAccountMode(mode)
+						}
+					}
+				})
+				ui.Text(c, lang.T("选择与 Bitget API Key 所属账户一致的账户类型，两类账户的密钥分别保存。")).FontSize(12).TextColor(t.TextMuted)
+			}
+			demo := s.Config.Demo
+			if ui.Checkbox(c.Key("trade-demo"), &demo, lang.T("使用模拟盘 API Key")).Disabled(s.Busy).Changed() {
+				a.chooseTradingProfile(s.Config.Exchange, s.Config.Market, demo)
+			}
+		})
+
+		// 3. Credentials and saving.
+		tradeSection(c, t, k, "API 密钥", "密钥仅保存在本机独立账户文件，不随图表配置导出或同步。", func() {
+			tradeInput(c, k, "trade-api-key", "API Key", &s.Config.APIKey, true, s.Busy)
+			tradeInput(c, k, "trade-secret", "API Secret", &s.Config.Secret, true, s.Busy)
+			if s.Config.Exchange != trading.Binance {
+				tradeInput(c, k, "trade-passphrase", "API Passphrase", &s.Config.Passphrase, true, s.Busy)
+			}
+			if ui.PrimaryButton(c.Key("trade-save"), lang.T("保存账户配置")).Disabled(s.Busy).Clicked() {
+				a.saveTradingProfile()
+			}
+		})
 	})
-	demo := s.Config.Demo
-	if ui.Checkbox(c.Key("trade-demo"), &demo, lang.T("使用模拟盘 API Key")).Disabled(s.Busy).Changed() {
-		a.chooseTradingProfile(s.Config.Exchange, s.Config.Market, demo)
-	}
-	tradeInput(c, k, "trade-api-key", "API Key", &s.Config.APIKey, true, s.Busy)
-	tradeInput(c, k, "trade-secret", "API Secret", &s.Config.Secret, true, s.Busy)
-	if s.Config.Exchange != trading.Binance {
-		tradeInput(c, k, "trade-passphrase", "API Passphrase", &s.Config.Passphrase, true, s.Busy)
-	}
-	ui.Text(c, lang.T("密钥仅保存在本机独立账户文件，不随图表配置导出或同步。")).FontSize(12).TextColor(t.TextMuted)
-	if ui.Button(c.Key("trade-save"), lang.T("保存账户配置")).Disabled(s.Busy).Clicked() {
-		a.saveTradingProfile()
-	}
 }
 
 func (a *application) tradeSymbolView(c *ui.Context, t *ui.Theme, k palette) {
