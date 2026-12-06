@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -122,7 +123,7 @@ func scriptRange(k *indKind, s *series, from, to int, lo, hi float64) (float64, 
 // scriptRangeFor is scriptRange of ind's items drawn over the candles, main,
 // or those in its pane.
 func scriptRangeFor(ind *indicator, k *indKind, s *series, from, to int, lo, hi float64, main bool) (float64, float64) {
-	if s == nil || s.vm == nil {
+	if s == nil || s.vm == nil || s.vm.Err != nil {
 		return lo, hi
 	}
 	sc := k.script
@@ -215,7 +216,7 @@ func scriptRangeFor(ind *indicator, k *indKind, s *series, from, to int, lo, hi 
 
 // drawScript draws what ind's script worked out on cv.
 func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *series) {
-	if s == nil || s.vm == nil || k.script == nil {
+	if s == nil || s.vm == nil || s.vm.Err != nil || k.script == nil {
 		return
 	}
 	vm, sc, p := s.vm, k.script, cv.p
@@ -292,6 +293,9 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 	}
 	if !ind.itemHidden("labels") {
 		drawLabels(cv, s)
+	}
+	if !ind.itemHidden("tables") {
+		drawTables(cv, vm.Tables())
 	}
 	if vm.Strategy != nil && cv.main {
 		a.drawStrategyTrades(cv, s, vm.Strategy)
@@ -612,50 +616,205 @@ func drawBoxes(cv canvas, s *series) {
 			strokeBox(p, box, float32(min(b.BorderWidth, 10)), bc, strokeStyle(b.BorderStyle))
 		}
 		if b.Text != "" {
-			scriptBoxText(p, b, box)
+			textIn(p, scriptText(p, b.Text, b.TextColor, b.TextSize), box, b.HAlign, b.VAlign, 4, 4)
 		}
 	}
 }
 
-// scriptBoxText writes a box's text in it, line by line, aligned as the script
-// says, cut off at its edges.
-func scriptBoxText(p *ui.Painter, b pine.Box, box ui.Rect) {
-	tc, ok := toColor(b.TextColor)
-	if !ok {
-		return
+// scriptLines are a script's text, line by line, in its color and size,
+// and how wide and high they are; none when its color is none.
+type scriptLines struct {
+	spans []ui.Span
+	w, h  float32
+}
+
+func scriptText(p *ui.Painter, text string, color float64, size int) scriptLines {
+	tc, ok := toColor(color)
+	if !ok || text == "" {
+		return scriptLines{}
 	}
-	fs := float32(b.TextSize)
-	if b.TextSize <= 5 {
-		fs = labelFont[max(b.TextSize, 0)]
+	fs := float32(size)
+	if size <= 5 {
+		fs = labelFont[max(size, 0)]
 	}
-	lines := strings.Split(b.Text, "\n")
-	spans := make([]ui.Span, len(lines))
-	var th float32
-	for i, ln := range lines {
-		spans[i] = span(ln, fs, tc, 0)
-		_, h := p.MeasureText(0, spans[i])
-		th += h
+	var out scriptLines
+	for _, ln := range strings.Split(text, "\n") {
+		sp := span(ln, fs, tc, 0)
+		w, h := p.MeasureText(0, sp)
+		out.spans, out.w, out.h = append(out.spans, sp), max(out.w, w), out.h+h
 	}
-	const pad = 4
-	y := box.Y + (box.H-th)/2
-	switch b.VAlign {
+	return out
+}
+
+// textIn writes lines in box, aligned as the script says, padX and padY
+// in from its edges, cut off at them.
+func textIn(p *ui.Painter, lines scriptLines, box ui.Rect, halign, valign int, padX, padY float32) {
+	y := box.Y + (box.H-lines.h)/2
+	switch valign {
 	case pine.AlignTop:
-		y = box.Y + pad
+		y = box.Y + padY
 	case pine.AlignBottom:
-		y = box.Y + box.H - pad - th
+		y = box.Y + box.H - padY - lines.h
 	}
 	p.Clip(box, 0, func() {
-		for _, sp := range spans {
+		for _, sp := range lines.spans {
 			w, h := p.MeasureText(0, sp)
 			x := box.X + (box.W-w)/2
-			switch b.HAlign {
+			switch halign {
 			case pine.AlignLeft:
-				x = box.X + pad
+				x = box.X + padX
 			case pine.AlignRight:
-				x = box.X + box.W - pad - w
+				x = box.X + box.W - padX - w
 			}
 			p.RichText(x, y, 0, sp)
 			y += h
+		}
+	})
+}
+
+// tableMargin, tablePadX and tablePadY are the room between a table and
+// its pane's edges, and between a cell's edges and its text.
+const tableMargin, tablePadX, tablePadY = 8, 6, 3
+
+// drawTables draws the tables the script left, over everything else of
+// it: at each place on the pane the newest, which would cover the others,
+// as a script making one on every bar has them.
+func drawTables(cv canvas, tables []pine.Table) {
+	var drawn [9]bool
+	for _, t := range slices.Backward(tables) {
+		at := min(max(t.Position, 0), 8)
+		if cv.holds(t.Overlay) && !drawn[at] {
+			drawn[at] = true
+			drawTable(cv.p, cv.r, t)
+		}
+	}
+}
+
+// drawTable draws t on pane r: its columns as wide and its rows as high as
+// their widest and highest cell, those of merged cells widening the last
+// they span when they need more; a cell given a width or a height takes
+// that percent of the pane.
+func drawTable(p *ui.Painter, r ui.Rect, t pine.Table) {
+	if t.Cols <= 0 || t.Rows <= 0 {
+		return
+	}
+	frame, border := float32(0), float32(0)
+	frameCol, hasFrame := toColor(t.Frame)
+	if hasFrame && t.FrameWidth > 0 {
+		frame = float32(min(t.FrameWidth, 10))
+	}
+	borderCol, hasBorder := toColor(t.Border)
+	if hasBorder && t.BorderWidth > 0 {
+		border = float32(min(t.BorderWidth, 10))
+	}
+	// merged is, by cell, the merge it is in, -1 for none.
+	merged := make([]int, t.Cols*t.Rows)
+	for i := range merged {
+		merged[i] = -1
+	}
+	for mi, g := range t.Merges {
+		for row := g.Row0; row <= g.Row1; row++ {
+			for col := g.Col0; col <= g.Col1; col++ {
+				merged[row*t.Cols+col] = mi
+			}
+		}
+	}
+	texts := make([]scriptLines, len(t.Cells))
+	sizeOf := func(i int) (float32, float32) {
+		c := t.Cells[i]
+		if !c.Set {
+			return 0, 0
+		}
+		texts[i] = scriptText(p, c.Text, c.TextColor, c.TextSize)
+		w, h := texts[i].w+2*tablePadX, texts[i].h+2*tablePadY
+		if c.Width > 0 {
+			w = float32(c.Width) / 100 * r.W
+		}
+		if c.Height > 0 {
+			h = float32(c.Height) / 100 * r.H
+		}
+		return w, h
+	}
+	colW, rowH := make([]float32, t.Cols), make([]float32, t.Rows)
+	for i := range t.Cells {
+		if merged[i] < 0 {
+			w, h := sizeOf(i)
+			colW[i%t.Cols], rowH[i/t.Cols] = max(colW[i%t.Cols], w), max(rowH[i/t.Cols], h)
+		}
+	}
+	spanOf := func(sizes []float32, from, to int) float32 {
+		var s float32
+		for _, v := range sizes[from : to+1] {
+			s += v
+		}
+		return s + border*float32(to-from)
+	}
+	for _, g := range t.Merges {
+		w, h := sizeOf(g.Row0*t.Cols + g.Col0)
+		colW[g.Col1] += max(0, w-spanOf(colW, g.Col0, g.Col1))
+		rowH[g.Row1] += max(0, h-spanOf(rowH, g.Row0, g.Row1))
+	}
+	inW, inH := spanOf(colW, 0, t.Cols-1), spanOf(rowH, 0, t.Rows-1)
+	if inW <= border*float32(t.Cols-1) || inH <= border*float32(t.Rows-1) {
+		return // no cell set
+	}
+	w, h := inW+2*frame, inH+2*frame
+	at := min(max(t.Position, 0), 8)
+	x := [3]float32{r.X + tableMargin, r.X + (r.W-w)/2, r.X + r.W - w - tableMargin}[at%3]
+	y := [3]float32{r.Y + tableMargin, r.Y + (r.H-h)/2, r.Y + r.H - h - tableMargin}[at/3]
+	colX, rowY := make([]float32, t.Cols), make([]float32, t.Rows)
+	for i := range colX {
+		colX[i] = x + frame
+		if i > 0 {
+			colX[i] = colX[i-1] + colW[i-1] + border
+		}
+	}
+	for i := range rowY {
+		rowY[i] = y + frame
+		if i > 0 {
+			rowY[i] = rowY[i-1] + rowH[i-1] + border
+		}
+	}
+	p.Clip(r, 0, func() {
+		if bg, ok := toColor(t.Bg); ok {
+			p.Fill(ui.Rect{X: x, Y: y, W: w, H: h}, bg, 0)
+		}
+		if frame > 0 {
+			p.Fill(ui.Rect{X: x, Y: y, W: w, H: frame}, frameCol, 0)
+			p.Fill(ui.Rect{X: x, Y: y + h - frame, W: w, H: frame}, frameCol, 0)
+			p.Fill(ui.Rect{X: x, Y: y, W: frame, H: h}, frameCol, 0)
+			p.Fill(ui.Rect{X: x + w - frame, Y: y, W: frame, H: h}, frameCol, 0)
+		}
+		for i, c := range t.Cells {
+			col, row := i%t.Cols, i/t.Cols
+			last := pine.TableMerge{Col1: col, Row1: row}
+			if mi := merged[i]; mi >= 0 {
+				if g := t.Merges[mi]; g.Col0 != col || g.Row0 != row {
+					continue // drawn with the merge's first cell
+				}
+				last = t.Merges[mi]
+			}
+			cell := ui.Rect{X: colX[col], Y: rowY[row], W: spanOf(colW, col, last.Col1), H: spanOf(rowH, row, last.Row1)}
+			if bg, ok := toColor(c.Bg); ok && c.Set {
+				p.Fill(cell, bg, 0)
+			}
+			if len(texts[i].spans) > 0 {
+				textIn(p, texts[i], cell, c.HAlign, c.VAlign, tablePadX, tablePadY)
+			}
+			if border > 0 && last.Col1 < t.Cols-1 {
+				bh := cell.H
+				if last.Row1 < t.Rows-1 {
+					bh += border
+				}
+				p.Fill(ui.Rect{X: cell.X + cell.W, Y: cell.Y, W: border, H: bh}, borderCol, 0)
+			}
+			if border > 0 && last.Row1 < t.Rows-1 {
+				bw := cell.W
+				if last.Col1 < t.Cols-1 {
+					bw += border
+				}
+				p.Fill(ui.Rect{X: cell.X, Y: cell.Y + cell.H, W: bw, H: border}, borderCol, 0)
+			}
 		}
 	})
 }

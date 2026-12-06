@@ -16,7 +16,7 @@ When the user asks you to write an indicator for OpenBar:
 
 1. One indicator to a file, in this folder, named .pine, in UTF-8. **The file's name is the indicator's identity in OpenBar**: renaming it makes it another indicator (the one on the chart then reads "script file not found"). The name shown is indicator()'s first argument.
 2. Start with //@version=6, and have one line indicator("Name", overlay = true or false): overlay = true draws over the bars, false in a pane of its own under them.
-3. When done, wait 2 seconds and read _status.json in the same folder: one entry a file; when ok is false, error says which line and what is wrong; fix it and look again. warnings are what OpenBar skips (tables, say).
+3. When done, wait 2 seconds and read _status.json in the same folder: one entry a file; when ok is false, error says which line and what is wrong; fix it and look again. warnings are what OpenBar skips (plotcandle, say).
 4. To change an indicator, change its file; for a new one, make a new file, and do not rename others' files.
 5. Write nothing outside this folder, and leave OpenBar's settings alone.
 
@@ -41,6 +41,8 @@ When the user asks you to write an indicator for OpenBar:
 - Types of your own: type pivot with a field a line below it (float price, int bar = bar_index, line ln, array<float> xs, or another type of yours); pivot.new(…) takes values in order or by field name, the rest their defaults (worked out at each new), false for a bool; read p.price, change it with p.price := x or +=, chain as p.ln.delete() or pivots.get(0).price; copy with pivot.copy(p) or p.copy(). An object a var holds stays, and so do the objects and arrays in its fields and arrays.
 - Methods: method touch(pivot this, float x) => …, called as p.touch(x); the first parameter can be a type of yours, an array<…>, a line and so on, and methods of one name are told apart by its type.
 - request.security(syminfo.tickerid, tf, expression): the chart's market at a longer interval, with syminfo.tickerid, "", or ticker.standard / modify / heikinashi, and dynamic intervals such as input.timeframe or timeframe.from_seconds. The expression can be numbers as [a, b], with ta.*, inputs, input.source and outer series in it; lookahead and gaps are honored.
+- Tables: table.new(position, columns, rows, bgcolor, frame_color, frame_width, border_color, border_width), table.cell(…, text, width, height, text_color, text_halign, text_valign, text_size, bgcolor), cell_set_*, set_position / bgcolor / frame_* / border_*, merge_cells, clear, delete, table.all, or as methods like t.cell(...); the nine position.* places. Tables in Indicator Settings hides them.
+- runtime.error(message) stops the script and its legend says why in red; log.info / warning / error(message, or a "{0}" format and its arguments) keep log entries (the newest 500; pinecheck prints them).
 - alertcondition(condition, title, message) and alert(message, freq): add alerts on custom indicators from Indicator Settings or the Alerts dialog.
 - size.*, line.style_*, shape.*, extend.* and the like are text, as in TradingView: they go in input.string's options, string fields and constants of your own (TINY = size.tiny).
 
@@ -48,7 +50,6 @@ When the user asks you to write an indicator for OpenBar:
 
 - request.security on other markets: an error; at an interval shorter than the chart's, it works on the chart's own bars.
 - library, import, enum, matrix / map, arrays of text (array<string>, so str.split too): an error.
-- table: no error, but skipped, not drawn (warnings say so).
 - plotcandle, plotbar, barcolor: skipped.
 
 ## An example

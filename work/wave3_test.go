@@ -74,6 +74,88 @@ func TestFavoriteIntervals(t *testing.T) {
 	}
 }
 
+// The menu's foot makes bar sizes of a number and a unit, days at first:
+// 2, 5 and 15 days, each shown and kept in the menu to star or delete; one
+// the menu has is shown, not kept twice; one past the most is refused. In
+// a short window the list scrolls and the foot stays in it.
+func TestMenuMakesIntervals(t *testing.T) {
+	a := savedApp(t)
+	tt := newTester(a, false)
+	add := func(n string, enter bool) {
+		t.Helper()
+		if !a.ivMenu {
+			click(t, tt, "切换周期")
+		}
+		click(t, tt, "周期数量")
+		tt.Type(n)
+		tt.Frame()
+		if enter {
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			tt.Frame()
+		} else {
+			click(t, tt, "添加周期")
+		}
+	}
+	for _, c := range []struct {
+		n, iv string
+		enter bool
+	}{{"2", "2d", false}, {"5", "5d", true}, {"15", "15d", false}, {"2", "2d", true}} {
+		add(c.n, c.enter)
+		if a.interval != c.iv || a.ivMenu {
+			t.Fatalf("%s days added: showing %s, menu open %v, %q", c.n, a.interval, a.ivMenu, a.ivNew.err)
+		}
+	}
+	if want := []string{"2d", "5d", "15d"}; !slices.Equal(a.set.CustomIntervals, want) || len(loadSettings(a.file).CustomIntervals) != 3 {
+		t.Fatalf("kept %v, saved %v", a.set.CustomIntervals, loadSettings(a.file).CustomIntervals)
+	}
+	add("400", false)
+	if !a.ivMenu || a.interval != "2d" || len(a.set.CustomIntervals) != 3 || !tt.HasText(lang.T("没有这个周期：最多 1440 分、24 小时、365 日、52 周、12 个月")) {
+		t.Fatalf("400 days: menu open %v, showing %s, kept %v", a.ivMenu, a.interval, a.set.CustomIntervals)
+	}
+	click(t, tt, "月")
+	a.ivNew.n = ""
+	add("3", false)
+	if a.interval != "3M" || !slices.Contains(a.set.CustomIntervals, "3M") {
+		t.Fatalf("3 months: showing %s, kept %v", a.interval, a.set.CustomIntervals)
+	}
+	click(t, tt, "切换周期")
+	click(t, tt, "把5日线加到常用")
+	click(t, tt, "删除自定义周期15日线")
+	if !slices.Contains(a.set.FavIntervals, "5d") || slices.Contains(a.set.CustomIntervals, "15d") || !a.ivMenu {
+		t.Fatalf("starred %v, kept %v", a.set.FavIntervals, a.set.CustomIntervals)
+	}
+	click(t, tt, "5日线")
+	if a.interval != "5d" {
+		t.Fatalf("picked 5日线: showing %s", a.interval)
+	}
+
+	tt.SetSize(1320, 420)
+	tt.Frame()
+	click(t, tt, "切换周期")
+	foot, ok := tt.Find("添加周期")
+	if !ok || foot.Y+foot.H > 420 {
+		t.Fatalf("in 420px the foot is at %+v", foot)
+	}
+	if _, ok := tt.Find("月线"); !ok {
+		t.Fatal("the list is not in the menu")
+	}
+}
+
+// Bar sizes typed with a unit of any case or in Chinese.
+func TestParseIntervalUnits(t *testing.T) {
+	for in, want := range map[string]string{"2d": "2d", "5D": "5d", "15D": "15d", "2日": "2d", "5天": "5d", "10 日": "10d", "2周": "2w", "3月": "3M", "4小时": "4h", "90分": "90m", "120": "2h"} {
+		if iv, ok := parseInterval(in); !ok || iv.key != want {
+			t.Errorf("%q: %q %v, want %q", in, iv.key, ok, want)
+		}
+	}
+	for _, in := range []string{"0d", "366d", "2x", "2dd"} {
+		if iv, ok := parseInterval(in); ok {
+			t.Errorf("%q read as %q", in, iv.key)
+		}
+	}
+}
+
 // A digit typed over the chart opens 切换周期 with it, showing the bar size
 // it reads as; Enter switches to it, one the menu lacks, as 7 minutes, kept
 // in the menu, whose × deletes it. Digits that are no bar size, more

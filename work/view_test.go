@@ -54,6 +54,7 @@ func testAppFrom(set settings) *application {
 	a := newApplication(set, "", market.Binance{HTTP: offlineHTTP}, func(f func()) { f() })
 	a.yahoo.HTTP = offlineHTTP
 	a.east.HTTP = offlineHTTP
+	a.webhookHTTP = offlineHTTP
 	a.usFetch = func(context.Context) ([]byte, error) { return nil, errors.New("offline test") }
 	a.spawn = func(func()) {}
 	a.set.DrawTools = true // the tests draw from the column, which starts folded away
@@ -385,5 +386,112 @@ func TestDialogHeaderDragsTheDialog(t *testing.T) {
 	}
 	if r := drag(4000, 4000); !within(r.X+r.W, 1320) || !within(r.Y+r.H, 820) {
 		t.Fatalf("dragged past the bottom right to %v, want held in the 1320×820 window", r)
+	}
+}
+
+// A mouse wheel's notch eases the zoom in around the pointer over a few
+// frames, the bar under it staying there, a synced chart following each
+// step, and stops there with no frame after; two notches take it twice as
+// far. A touchpad zooms at once.
+func TestWheelGlides(t *testing.T) {
+	a := layoutApp("2h", [2]string{"BTCUSDT", "1h"})
+	a.set.Sync.Time = true
+	tt := newTester(a, true)
+	one, two := a.cells[0], a.cells[1]
+	x, y := one.bounds.X+one.plotW*0.4, one.bounds.Y+200
+	n := len(one.bars)
+	s0, at := one.view.spacing, one.view.index(x-one.bounds.X, one.plotW, n)
+	tt.Wheel(x, y, 0, -notch)
+	tt.Frame()
+	if one.view.spacing != s0 || !one.glide.moving() {
+		t.Fatalf("a notch jumped to %.3f at once", one.view.spacing)
+	}
+	settle := func(grow bool) (steps int) {
+		t.Helper()
+		prev := one.view.spacing
+		for one.glide.moving() {
+			if steps++; steps > 40 {
+				t.Fatal("the glide never stops")
+			}
+			tt.Advance(17 * time.Millisecond)
+			s := one.view.spacing
+			if grow && s < prev || !grow && s > prev {
+				t.Fatalf("step %d went back: %.4f after %.4f", steps, s, prev)
+			}
+			if two.view != one.view {
+				t.Fatalf("step %d: the synced chart at %+v, this one %+v", steps, two.view, one.view)
+			}
+			prev = s
+		}
+		return steps
+	}
+	steps := settle(true)
+	if want := s0 * zoomPerNotch; steps < 4 || math.Abs(float64(one.view.spacing-want)) > 1e-3*float64(want) {
+		t.Fatalf("after %d steps at %.4f, want %.4f", steps, one.view.spacing, want)
+	}
+	if d := one.view.index(x-one.bounds.X, one.plotW, n) - at; math.Abs(float64(d)) > 1e-2 {
+		t.Fatalf("the bar under the pointer moved by %.4f bars", d)
+	}
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("frames go on at rest")
+	}
+
+	s1 := one.view.spacing
+	tt.Wheel(x, y, 0, notch)
+	tt.Wheel(x, y, 0, notch)
+	tt.Frame()
+	settle(false)
+	if want := s1 / zoomPerNotch / zoomPerNotch; math.Abs(float64(one.view.spacing-want)) > 1e-3*float64(want) {
+		t.Fatalf("two notches out: %.4f, want %.4f", one.view.spacing, want)
+	}
+
+	s2 := one.view.spacing
+	tt.Scroll(x, y, 0, -notch)
+	tt.Frame()
+	if want := s2 * zoomPerNotch; one.glide.moving() || math.Abs(float64(one.view.spacing-want)) > 1e-3*float64(want) {
+		t.Fatalf("a touchpad zoomed to %.4f, want %.4f at once", one.view.spacing, want)
+	}
+}
+
+// A glide stops where it is when the chart is taken in hand, when another
+// interval shows, or when its view moves under it.
+func TestWheelGlideStops(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	x, y := chartLeft(a)+a.plotW*0.5, chartTop(a)+200
+	start := func() {
+		t.Helper()
+		tt.Wheel(x, y, 0, -notch)
+		tt.Frame()
+		tt.Advance(17 * time.Millisecond)
+		if !a.glide.moving() {
+			t.Fatal("no glide")
+		}
+	}
+	held := func(what string) {
+		t.Helper()
+		v := a.view
+		tt.Advance(300 * time.Millisecond)
+		if a.glide.moving() || a.view != v {
+			t.Fatalf("%s: glide %+v, view %+v after %+v", what, a.glide, a.view, v)
+		}
+	}
+	start()
+	tt.Press(x, y)
+	tt.Frame()
+	held("pressed")
+	tt.Move(x-40, y)
+	tt.Release(x-40, y)
+	tt.Frame()
+
+	start()
+	a.view.pan(25) // as the sync or a reset moves it
+	held("moved")
+
+	start()
+	pickInterval(t, tt, "4小时")
+	if a.glide.moving() {
+		t.Fatal("another interval kept the glide")
 	}
 }

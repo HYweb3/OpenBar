@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,6 +76,7 @@ type application struct {
 	toolsMenu   bool                     // the tools popover menu is open
 	pal         palette                  // the colors the last frame drew with, for a snapshot
 	ivq         ivQuick                  // the box a digit typed opens, to switch the bar size
+	ivNew       ivNew                    // the bar size being made at the foot of the menu of them
 	naming      naming                   // a list's or a section's name being typed
 	reveal      string                   // the market the watchlist scrolls to, stepped to by the keys
 	// The symbol search over the charts: open, shown last frame, and whether
@@ -212,16 +214,17 @@ type application struct {
 
 	// 转到日期: open, the date typed, what is wrong with it, and whether
 	// its field takes the focus.
-	gotoOpen  bool
-	gotoText  string
-	gotoErr   string
-	gotoFocus bool
+	gotoOpen       bool
+	gotoText       string
+	gotoErr        string
+	gotoFocus      bool
 	plus           plusState
 	alertPrev      map[string]float64
 	indAlertPrev   map[int64]float64
 	indAlertSeen   map[int64]bool
 	indAlertSeries map[int64]*series
 	alertID        int64
+	webhookHTTP    *http.Client // posts the alerts' webhooks
 
 	// Per-symbol chart notes / trade journal: see notes.go.
 	notesOpen  bool
@@ -252,28 +255,29 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		tq: tq, post: post, file: file, set: set,
 		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, priced: map[string]time.Time{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
-		usFetch:       func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
-		spawn:         func(f func()) { go f() },
-		infos:         map[string]market.Symbol{},
-		quotes:        map[string]market.Ticker{},
-		picks:         map[string]*choice[string]{},
-		colors:        map[string]*choice[ui.Color]{},
-		ptTimes:       map[string]*string{},
-		feeds:         map[string]*sharedFeed{},
-		nextID:        maxDrawingID(set.Drawings),
-		alertID:       maxAlertID(set.Alerts),
-		noteID:        maxNoteID(set.Notes),
+		usFetch:        func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
+		spawn:          func(f func()) { go f() },
+		infos:          map[string]market.Symbol{},
+		quotes:         map[string]market.Ticker{},
+		picks:          map[string]*choice[string]{},
+		colors:         map[string]*choice[ui.Color]{},
+		ptTimes:        map[string]*string{},
+		feeds:          map[string]*sharedFeed{},
+		nextID:         maxDrawingID(set.Drawings),
+		alertID:        maxAlertID(set.Alerts),
+		noteID:         maxNoteID(set.Notes),
 		alertPrev:      map[string]float64{},
 		indAlertPrev:   map[int64]float64{},
 		indAlertSeen:   map[int64]bool{},
 		indAlertSeries: map[int64]*series{},
-		notifyDesktop: func(string, string) {},
-		copyImage:     func([]byte) error { return errors.New("no clipboard") },
-		saveImage:     func(string, []byte) (string, error) { return "", nil },
-		saveCSV:       func(string, []byte) (string, error) { return "", nil },
-		icons:         newIcons("", bin.Icons, bin.Icon),
-		lang:          ownLanguage(),
-		menuPrice:     math.NaN(),
+		webhookHTTP:    &http.Client{Timeout: 10 * time.Second},
+		notifyDesktop:  func(string, string) {},
+		copyImage:      func([]byte) error { return errors.New("no clipboard") },
+		saveImage:      func(string, []byte) (string, error) { return "", nil },
+		saveCSV:        func(string, []byte) (string, error) { return "", nil },
+		icons:          newIcons("", bin.Icons, bin.Icon),
+		lang:           ownLanguage(),
+		menuPrice:      math.NaN(),
 	}
 	for _, cs := range set.Charts {
 		a.cells = append(a.cells, newCell(cs, set.Chart))
@@ -373,7 +377,7 @@ func (a *application) open(sym, iv string) {
 	}
 	a.symbol, a.interval = sym, iv
 	a.bars, a.loading, a.older, a.atStart, a.err, a.stream, a.drag = nil, true, false, false, "", connecting, dragNone
-	a.replay, a.ruler = replayState{}, ruler{} // a replay is of the bars it cut
+	a.replay, a.ruler, a.glide = replayState{}, ruler{}, glide{} // a replay is of the bars it cut
 	a.scale = prices{}
 	clear(a.paneViews)
 	a.sel, a.creating = 0, nil
@@ -504,7 +508,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 					// Away longer than a page: start over rather than leave a
 					// hole, the replay of the bars before it too.
 					if live := a.live(); len(live) == 0 || got[0].T > live[len(live)-1].T {
-						a.replay = replayState{}
+						a.replay, a.glide = replayState{}, glide{}
 						a.bars, a.atStart, a.view.offset = slices.Clone(got), len(got) < 1000, a.home()
 						return
 					}

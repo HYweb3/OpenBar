@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -780,6 +781,8 @@ plot(close, "SignalLine")
 	if !a.alertsOpen || !strings.HasPrefix(a.af.target, "cond:") {
 		t.Fatalf("expected alert dialog opened on condition target, got open=%v target=%q", a.alertsOpen, a.af.target)
 	}
+	srv, calls := hookServer(t, a, http.StatusOK)
+	a.af.hook, a.af.webhook = true, srv.URL
 	click(t, tt, "创建警报")
 	tt.Frame()
 	if len(a.set.Alerts) != 1 || a.set.Alerts[0].Cond != "cond" {
@@ -804,6 +807,9 @@ plot(close, "SignalLine")
 
 	if len(desk) != 2 {
 		t.Fatalf("expected both condition and plot alerts to fire, got %v", desk)
+	}
+	if len(*calls) != 2 || (*calls)[0].body != "Broke above resistance" {
+		t.Fatalf("expected each indicator alert to post its webhook, got %q", *calls)
 	}
 	if a.set.Alerts[0].Active || a.set.Alerts[1].Active {
 		t.Fatalf("expected one-shot alerts to deactivate after firing: %+v", a.set.Alerts)

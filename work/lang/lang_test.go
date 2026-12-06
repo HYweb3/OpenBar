@@ -19,7 +19,7 @@ import (
 var says = map[string][]int{
 	"T": {0}, "F": {0}, "errAt": {1}, "warn": {1}, "runErr": {0},
 	"row": {1}, "checkRow": {2}, "section": {2}, "triCheck": {2}, "boolCheck": {2},
-	"dialogHeader": {3, 4}, "dropdown": {1}, "intChoice": {1}, "well": {1},
+	"dialogHeader": {3, 4}, "dropdown": {1}, "formLabel": {2}, "intChoice": {1}, "well": {1},
 	"legendButton": {4}, "toolButton": {4}, "barButton": {4, 5}, "cornerButton": {2, 3},
 	"header": {2, 3}, "link": {1, 2}, "lineRow": {0}, "margin": {0, 3},
 }

@@ -170,8 +170,13 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 				a.strategyLegendPill(c, t, k, id, kind, s.vm.Strategy)
 			}
 		}
-		if kind.broken != "" {
+		failed := s != nil && s.vm != nil && s.vm.Err != nil
+		switch {
+		case kind.broken != "":
 			fixedText(c, span(shorten(kind.broken, 48), 12, k.down, 0)).Margin(0, 4, 0, 0)
+		case failed:
+			why := lang.F("运行出错：%s", s.vm.Err.Error())
+			fixedText(c, span(shorten(why, 48), 12, k.down, 0)).Margin(0, 4, 0, 0).Tooltip(why)
 		}
 		if hovered || ind.Hidden {
 			label, icon := "隐藏指标", eyeIcon
@@ -198,7 +203,7 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 				a.afterBuild(func() { a.deleteIndicator(id) })
 			}
 		}
-		if ind.Hidden || kind.broken != "" {
+		if ind.Hidden || kind.broken != "" || failed {
 			return
 		}
 		if kind.key == "vpvr" {
@@ -617,7 +622,7 @@ func (a *application) indicatorStyleSection(c *ui.Context, t *ui.Theme, k palett
 	hasPlots := slices.ContainsFunc(kind.plots, func(pl plotDef) bool { return !pl.hidden })
 	hasExtra := sc != nil && (len(sc.Hlines) > 0 || len(sc.Bgs) > 0 || len(sc.Barcolors) > 0 || len(sc.Shapes) > 0 ||
 		slices.ContainsFunc(sc.Fills, func(f pine.Fill) bool { return !f.Hidden }) ||
-		sc.HasBoxes || sc.HasLines || sc.HasLineFills || sc.HasPolylines || sc.HasLabels)
+		sc.HasBoxes || sc.HasLines || sc.HasLineFills || sc.HasPolylines || sc.HasLabels || sc.HasTables)
 	if !hasPlots && !hasExtra {
 		return
 	}
@@ -699,6 +704,7 @@ func (a *application) indicatorStyleSection(c *ui.Context, t *ui.Theme, k palett
 		{sc.HasLineFills, "linefills", "线间填充"},
 		{sc.HasPolylines, "polylines", "多段线"},
 		{sc.HasLabels, "labels", "标签"},
+		{sc.HasTables, "tables", "表格"},
 	} {
 		if layer.used {
 			itemToggle(layer.key, lang.T(layer.name))

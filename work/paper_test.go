@@ -338,6 +338,49 @@ func TestPaperTradingLive(t *testing.T) {
 	}
 }
 
+// With more than one chart, the one live bar is on the active chart: its
+// leverage, initial balance and orders work there, and it follows a click
+// on another chart.
+func TestPaperBarMultiChart(t *testing.T) {
+	a := layoutApp("2h", [2]string{"ETHUSDT", "1h"})
+	a.set.Paper.On = true
+	tt := newTester(a, true)
+	acct := &a.set.Paper.Acct
+	inCell := func(i int) {
+		t.Helper()
+		bar, ok := tt.Find("模拟交易")
+		r := a.cells[i].bounds
+		if !ok || bar.X < r.X || bar.X+bar.W > r.X+r.W {
+			t.Fatalf("bar %+v not on chart %d %+v", bar, i, r)
+		}
+	}
+	inCell(0)
+	click(t, tt, "杠杆与初始资金")
+	click(t, tt, "10x")
+	if acct.Leverage != 10 || !a.paper.lev {
+		t.Fatalf("leverage %v, menu open %v", acct.Leverage, a.paper.lev)
+	}
+	a.paper.capital = "50000"
+	click(t, tt, "按此资金重置账户")
+	if acct.Initial != 50000 || acct.Leverage != 10 || a.paper.lev {
+		t.Fatalf("reset: initial %v leverage %v, err %q", acct.Initial, acct.Leverage, a.paper.err)
+	}
+
+	r := a.cells[1].bounds
+	tt.Press(r.X+100, r.Y+200)
+	tt.Release(r.X+100, r.Y+200)
+	tt.Frame()
+	tt.Frame()
+	inCell(1)
+	click(t, tt, "杠杆与初始资金")
+	click(t, tt, "5x")
+	click(t, tt, "杠杆与初始资金")
+	click(t, tt, "买入")
+	if acct.Leverage != 5 || acct.Pos.Side != 1 || acct.Symbol != "ETHUSDT" {
+		t.Fatalf("on the second chart: leverage %v, %+v on %q", acct.Leverage, acct.Pos, acct.Symbol)
+	}
+}
+
 // The live bar and its menus have no Chinese in English.
 func TestPaperTradingEnglish(t *testing.T) {
 	lang.Set("en")

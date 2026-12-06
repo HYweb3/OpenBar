@@ -30,7 +30,7 @@ func (a *application) intervalBar(c *ui.Context, t *ui.Theme, k palette) {
 		})
 	}
 	b := ui.ButtonBase(c.Key("iv-menu")).Height(28).Shrink(0).Radius(4).Cursor(ui.CursorPointer).
-		Label(lang.T("切换周期")).Tooltip(lang.T("切换周期，也可以在图表上直接打数字，如 5、240"))
+		Label(lang.T("切换周期")).Tooltip(lang.T("切换周期，也可以在图表上直接打数字，如 5、240、2d"))
 	if pinned {
 		b.Width(22).Center().Margin(0, 6, 0, 2)
 	} else {
@@ -55,31 +55,97 @@ func (a *application) intervalBar(c *ui.Context, t *ui.Theme, k palette) {
 	})
 	if b.Clicked() {
 		a.ivMenu = !a.ivMenu
+		a.ivNew = ivNew{unit: ivDays}
 	}
+	// The list scrolls in what the window has below the bar, the row making
+	// a bar size staying at the foot.
+	_, wh := c.Size()
+	under := b.Bounds()
+	room := max(wh-under.Y-under.H-16, 160)
 	ui.Popover(c, b, &a.ivMenu, func() {
-		ui.Column(c).Width(212).Padding(4).Children(func() {
-			heading := func(s string) {
-				ui.Text(c, lang.T(s)).FontSize(11).TextColor(t.TextMuted).Padding(8, 10, 4, 10).SingleLine()
-			}
-			heading("常用")
-			ui.Grid(c).Columns(4).GapX(2).GapY(2).FillWidth().Padding(0, 0, 4, 0).Children(func() {
-				for _, iv := range a.allIntervals() {
-					if slices.Contains(a.set.FavIntervals, iv.key) {
-						a.intervalChip(c, t, k, iv, "iv-chip-")
+		ui.Column(c).Width(212).MaxHeight(room).Children(func() {
+			ui.Scroll(c.Key("iv-list")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Padding(4).Children(func() {
+					heading := func(s string) {
+						ui.Text(c, lang.T(s)).FontSize(11).TextColor(t.TextMuted).Padding(8, 10, 4, 10).SingleLine()
 					}
-				}
+					heading("常用")
+					ui.Grid(c).Columns(4).GapX(2).GapY(2).FillWidth().Padding(0, 0, 4, 0).Children(func() {
+						for _, iv := range a.allIntervals() {
+							if slices.Contains(a.set.FavIntervals, iv.key) {
+								a.intervalChip(c, t, k, iv, "iv-chip-")
+							}
+						}
+					})
+					a.pinIntervalsRow(c, t, k)
+					group := ""
+					for _, iv := range a.allIntervals() {
+						if iv.group != group {
+							group = iv.group
+							heading(group)
+						}
+						a.intervalRow(c, t, k, iv)
+					}
+				})
 			})
-			a.pinIntervalsRow(c, t, k)
-			group := ""
-			for _, iv := range a.allIntervals() {
-				if iv.group != group {
-					group = iv.group
-					heading(group)
-				}
-				a.intervalRow(c, t, k, iv)
-			}
+			a.newIntervalRow(c, t, k)
 		})
 	})
+}
+
+// ivUnits are the units the menu's foot makes a bar size of, each as
+// parseInterval reads it after the number.
+var ivUnits = []struct{ suffix, label string }{{"m", "分"}, {"h", "时"}, {"d", "日"}, {"w", "周"}, {"M", "月"}}
+
+const ivDays = 2 // ivUnits' days, chosen as the menu opens
+
+// ivNew is the bar size being made at the menu's foot: the number typed,
+// the unit chosen of ivUnits, and what was wrong with them.
+type ivNew struct {
+	n    string
+	unit int
+	err  string
+}
+
+// newIntervalRow, at the menu's foot, makes a bar size of a number and a
+// unit, 2 日 or 15 日, and shows it.
+func (a *application) newIntervalRow(c *ui.Context, t *ui.Theme, k palette) {
+	f := &a.ivNew
+	labels := make([]string, len(ivUnits))
+	for i, u := range ivUnits {
+		labels[i] = lang.T(u.label)
+	}
+	ui.Column(c.Key("iv-new")).FillWidth().Shrink(0).Padding(8).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
+		ui.Text(c, lang.T("添加自定义周期")).FontSize(11).TextColor(t.TextMuted).Padding(0, 2).SingleLine()
+		ui.Segmented(c.Key("iv-new-unit"), &f.unit, labels...).FillWidth().Label(lang.T("周期单位"))
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			in := ui.TextInput(c.Key("iv-new-n"), &f.n).Grow(1).MinWidth(0).Height(28).FontSize(13).FontFeatures("tnum").
+				Background(k.field).Placeholder(lang.T("如 2")).Label(lang.T("周期数量"))
+			if ui.Button(c.Key("iv-new-add"), lang.T("添加")).Label(lang.T("添加周期")).Clicked() || in.Submitted() {
+				a.newInterval()
+			}
+		})
+		if f.err != "" {
+			ui.Text(c, f.err).FontSize(11.5).TextColor(k.downInk).Padding(0, 2)
+		}
+	})
+}
+
+// newInterval keeps the bar size made at the menu's foot among the user's
+// own, unless the menu has it already, and shows it.
+func (a *application) newInterval() {
+	f := &a.ivNew
+	n := strings.TrimSpace(f.n)
+	iv, ok := parseInterval(n + ivUnits[f.unit].suffix)
+	if n == "" || !ok {
+		f.err = lang.T("没有这个周期：最多 1440 分、24 小时、365 日、52 周、12 个月")
+		return
+	}
+	a.addInterval(iv.key)
+	a.ivMenu = false
+	if iv.key != a.interval {
+		a.openSynced(a.symbol, iv.key)
+	}
 }
 
 // pinIntervalsRow, under 常用, pins them to the top bar or takes them off.
@@ -201,8 +267,8 @@ func (a *application) starInterval(key string, on bool) {
 // allIntervals are the menu's bar sizes, the user's own among them.
 func (a *application) allIntervals() []interval { return intervalsWith(a.set.CustomIntervals) }
 
-// addInterval keeps key, a bar size typed over the chart that the menu
-// lacks, among the user's own, and saves.
+// addInterval keeps key, a bar size typed over the chart or made at the
+// menu's foot that the menu lacks, among the user's own, and saves.
 func (a *application) addInterval(key string) {
 	if iv, ok := intervalOf(key); ok && iv.custom() && !slices.Contains(a.set.CustomIntervals, key) {
 		a.set.CustomIntervals = append(a.set.CustomIntervals, key)

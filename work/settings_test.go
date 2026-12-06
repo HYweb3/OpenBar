@@ -441,7 +441,8 @@ func setupApp(t *testing.T) *application {
 	a.set.Workspaces = []workspace{{Name: "早盘", Charts: []chartSettings{{Symbol: "ETHUSDT", Interval: "4h"}}}}
 	a.set.Templates = []indTemplate{{Name: "均线", Indicators: []indicator{{ID: 1, Kind: indKinds[0].key}}}}
 	a.set.Drawings = map[string][]drawing{"BTCUSDT": {{ID: 7, Kind: "trend", Pts: []point{{T: 1, P: 1}, {T: 2, P: 2}}}}}
-	a.set.Alerts = []priceAlert{{ID: 3, Symbol: "BTCUSDT", Price: 90000, Cond: "cross"}}
+	a.set.Alerts = []priceAlert{{ID: 3, Symbol: "BTCUSDT", Price: 90000, Cond: "cross", Note: `{"t":"{{ticker}}"}`,
+		NoToast: true, NoDesktop: true, Webhook: "https://example.com/hook", WebhookErr: "HTTP 500", ExpiresAt: 1_900_000_000_000, Active: true}}
 	a.set.Notes = map[string][]chartNote{"BTCUSDT": {{ID: 4, Text: "等回踩", CreatedAt: 1}}}
 	a.set.TqUser, a.set.TqPass, a.set.LocalAPI = "a-user", "a-secret", true
 	return a
@@ -486,7 +487,7 @@ func TestConfigBundleExportImport(t *testing.T) {
 	}
 	if !slices.Equal(b.set.Watch, a.set.Watch) || len(b.set.WatchDecks) != 1 || b.set.WatchDecks[0].Groups[0].Symbols[0] != "ETHUSDT" ||
 		len(b.set.Workspaces) != 1 || len(b.set.Templates) != 1 || len(b.set.Drawings["BTCUSDT"]) != 1 ||
-		len(b.set.Alerts) != 1 || b.set.Notes["BTCUSDT"][0].Text != "等回踩" {
+		len(b.set.Alerts) != 1 || b.set.Alerts[0] != a.set.Alerts[0] || b.set.Notes["BTCUSDT"][0].Text != "等回踩" {
 		t.Fatalf("imported %+v", b.set)
 	}
 	if b.set.TqUser != "b-user" || b.set.TqPass != "b-secret" || b.set.LocalAPI {

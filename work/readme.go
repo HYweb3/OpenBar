@@ -17,7 +17,7 @@ const readme = `<!-- ` + readmeVersion + ` -->
 
 1. 一个指标一个文件，放在这个文件夹，扩展名 .pine，UTF-8 编码。**文件名就是它在 OpenBar 里的身份**，改名等于换了一个指标（图上那个会变成「找不到脚本」）。显示的名字取 indicator() 的第一个参数。
 2. 第一行写 //@version=6，必须有一行 indicator("名字", overlay = true 或 false)：overlay = true 画在 K 线上，false 画在 K 线下面单独一栏。
-3. 写完等 2 秒，读同一文件夹的 _status.json：每个文件一条，ok 为 false 时 error 里写着第几行、什么错，改好再看一次。warnings 是 OpenBar 跳过的东西（比如 table）。
+3. 写完等 2 秒，读同一文件夹的 _status.json：每个文件一条，ok 为 false 时 error 里写着第几行、什么错，改好再看一次。warnings 是 OpenBar 跳过的东西（比如 plotcandle）。
 4. 改已有的指标就直接改它的文件；要新的就新建文件，别改别人的文件名。
 5. 不要写这个文件夹以外的东西，也不用碰 OpenBar 的设置。
 
@@ -42,6 +42,8 @@ const readme = `<!-- ` + readmeVersion + ` -->
 - 自定义类型：type pivot 下面每行一个字段（float price、int bar = bar_index、line ln、array<float> xs，也可以是别的自定义类型），pivot.new(…) 按顺序或字段名给值，没给的用默认值（每次 new 时现算），bool 默认 false；p.price 读，p.price := x、+= 改，p.ln.delete()、pivots.get(0).price 这样连着写也行；pivot.copy(p) 或 p.copy() 复制。var 拿着的对象一直留着，它字段里、数组里的对象和数组也留着。
 - 方法：method touch(pivot this, float x) => …，用 p.touch(x) 调用；第一个参数可以是自定义类型、array<…>、line 这些，同名方法按第一个参数的类型选。
 - request.security(syminfo.tickerid, tf, 表达式)：本品种更大周期的数据，如 1 小时图上取 4 小时、日线、周线、月线；品种支持 syminfo.tickerid、""、ticker.standard / modify / heikinashi，周期支持 input.timeframe、timeframe.from_seconds 等动态文字。表达式可以是 [a, b] 这样几个数，里面能用 ta.*、输入、input.source 和外层序列；lookahead、gaps 都认。
+- table：table.new(position, columns, rows, bgcolor, frame_color, frame_width, border_color, border_width)、table.cell(…, text, width, height, text_color, text_halign, text_valign, text_size, bgcolor)、cell_set_*、set_position / bgcolor / frame_* / border_*、merge_cells、clear、delete、table.all，也能写成 t.cell(...)；position.* 九个位置。指标设置里的「表格」可以把它藏起来。
+- runtime.error(消息) 让脚本停下，图例里用红字写出原因；log.info / warning / error(消息或 "{0}" 格式, 参数…) 记下日志（最新 500 条，pinecheck 会打出来）。
 - alertcondition(条件, 标题, 消息) 和 alert(消息, 频率)：可在指标设置或警报弹窗里直接为自定义指标创建条件警报或画线穿过警报。
 - size.*、line.style_*、shape.*、extend.* 这些常量和 TradingView 一样是文字，能放进 input.string 的选项、string 字段和自己的常量（TINY = size.tiny）。
 
@@ -49,7 +51,6 @@ const readme = `<!-- ` + readmeVersion + ` -->
 
 - request.security 拿别的品种的数据：会报错；比图表更小的周期按图表本身的 K 线算。
 - library、import、enum、matrix / map、文字的数组（array<string>，所以 str.split 也不行）：会报错。
-- table：不报错，但会跳过不画（warnings 里会写）。
 - plotcandle、plotbar、barcolor：跳过。
 
 ## 一个例子

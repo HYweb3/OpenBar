@@ -1231,7 +1231,7 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 		return v, nil
 	}
 	switch ns {
-	case objLabel, objLine, objBox, objLineFill, objPolyline:
+	case objLabel, objLine, objBox, objLineFill, objPolyline, objTable:
 		raw, err := c.rawArgs(x, sc)
 		if err != nil {
 			return cx{}, err
@@ -1245,8 +1245,6 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 			}
 			return c.pointCall(pn, raw, x.t)
 		}
-		fallthrough
-	case "table":
 		c.warn(x.t, "OpenBar 还不画 %s，会被跳过", x.fn)
 		return naX, nil
 	case "fill":
@@ -1262,8 +1260,6 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 		return c.arrayCall(name, nil, x, sc)
 	case "matrix", "map":
 		return cx{}, errAt(x.t, "OpenBar 不支持 %s（矩阵、map）", x.fn)
-	case "log", "runtime":
-		return naX, nil
 	}
 	b, ok := builtinFuncs[x.fn]
 	if !ok && c.version < 5 {

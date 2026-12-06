@@ -104,14 +104,26 @@ func intervalsWith(custom []string) []interval {
 	return out
 }
 
+// typedUnits are the units parseInterval reads after the number, as keys'.
+// A lowercase m is minutes, an uppercase M months.
+var typedUnits = map[string]byte{
+	"": 'm', "m": 'm', "分": 'm', "分钟": 'm',
+	"h": 'h', "H": 'h', "时": 'h', "小时": 'h',
+	"d": 'd', "D": 'd', "日": 'd', "天": 'd',
+	"w": 'w', "W": 'w', "周": 'w',
+	"M": 'M', "月": 'M', "个月": 'M',
+}
+
 // parseInterval reads a bar size typed as TradingView takes it: minutes as
 // a number (5, 60, 240), or a number and a unit, the number 1 left out:
-// 4h, 1d or d, 1w or w, 1M or M. A lowercase m is minutes, an uppercase M
-// months.
+// 4h, 1d or d, 2D, 5日, 1w or w, 1M or M.
 func parseInterval(s string) (interval, bool) {
 	s = strings.TrimSpace(s)
 	num := strings.TrimRightFunc(s, func(r rune) bool { return r < '0' || r > '9' })
-	unit := s[len(num):]
+	unit, ok := typedUnits[strings.TrimSpace(s[len(num):])]
+	if !ok || unit == 'm' && num == "" {
+		return interval{}, false
+	}
 	n := 1
 	if num != "" {
 		v, err := strconv.Atoi(num)
@@ -120,28 +132,10 @@ func parseInterval(s string) (interval, bool) {
 		}
 		n = v
 	}
-	var key string
-	switch unit {
-	case "", "m":
-		if num == "" {
-			return interval{}, false
-		}
-		key = strconv.Itoa(n) + "m"
-		if n%60 == 0 {
-			key = strconv.Itoa(n/60) + "h"
-		}
-	case "h", "H":
-		key = strconv.Itoa(n) + "h"
-	case "d", "D":
-		key = strconv.Itoa(n) + "d"
-	case "w", "W":
-		key = strconv.Itoa(n) + "w"
-	case "M":
-		key = strconv.Itoa(n) + "M"
-	default:
-		return interval{}, false
+	if unit == 'm' && n%60 == 0 {
+		n, unit = n/60, 'h'
 	}
-	return intervalOf(key)
+	return intervalOf(strconv.Itoa(n) + string(unit))
 }
 
 // barClose is when a bar of iv opening at t (Unix ms) closes: a month's on
@@ -215,6 +209,23 @@ func (v *view) clamp(w float32, n int) {
 	lo, hi := float32(keepBars-n), w/v.spacing-keepBars
 	v.offset = min(max(v.offset, lo), max(hi, lo))
 }
+
+// A glide eases a mouse wheel's notches in: the zoom still to come, as its
+// logarithm, around x, and the DIPs still to pan, each frame taking
+// 1-e^(-dt/glideTau) of them, the rest at once when too little is left to
+// see. last is the view the glide left: moved since by anything else, a
+// drag, a reset or another chart synced, the glide ends.
+type glide struct {
+	zoom float64
+	x    float32
+	pan  float32
+	at   time.Time
+	last view
+}
+
+const glideTau = 45 * time.Millisecond
+
+func (g glide) moving() bool { return g.zoom != 0 || g.pan != 0 }
 
 // axis is how a plot lays prices out: its height, the band the candles take
 // as fractions of it from the top, and whether the scale is logarithmic.

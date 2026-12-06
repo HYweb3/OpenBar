@@ -23,6 +23,7 @@ type cell struct {
 	symbol, interval string
 	bars             []market.Bar
 	view             view
+	glide            glide   // the mouse wheel's zoom or pan easing in
 	plotW, plotH     float32 // the candles' pane
 	boxH             float32 // the whole chart, the time axis too
 	dpi              float32 // the device pixels a DIP is, as the last frame drew it

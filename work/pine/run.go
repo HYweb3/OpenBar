@@ -2,6 +2,7 @@ package pine
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"candle/lang"
@@ -32,6 +33,7 @@ type Script struct {
 	HasLabels    bool
 	HasPolylines bool
 	HasLineFills bool
+	HasTables    bool
 	MaxLabels    int // the labels, lines and boxes it keeps: see obj.go
 	MaxLines     int
 	MaxBoxes     int
@@ -229,6 +231,7 @@ type Machine struct {
 	// by the keys of Off.
 	ShowLast   map[string]int
 	AlertCalls []AlertCall
+	Logs       []LogEntry // the newest maxLogs, oldest first
 	Strategy   *StrategyResult
 	Err        error // what stopped it
 
@@ -311,7 +314,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 		m.arrs, m.obj = arrays{byID: map[int][]float64{}}, objects{}
 		m.saved, m.savedOb, m.savedStrat, m.savedAt = arrays{}, objects{}, nil, -1
 		m.Strategy = nil
-		m.AlertCalls = nil
+		m.AlertCalls, m.Logs = nil, nil
 		if s.IsStrategy {
 			m.strat = newStrategyState(s.Strategy, len(bars))
 		} else {
@@ -328,6 +331,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 			}
 		}
 		m.AlertCalls = keep
+		m.Logs = slices.DeleteFunc(m.Logs, func(l LogEntry) bool { return l.Bar >= from })
 	}
 	m.lastFrom = from
 	out = m
