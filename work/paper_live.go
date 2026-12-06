@@ -215,9 +215,10 @@ func (a *application) resetPaper() {
 
 // paperBar floats over the chart's bottom while live paper trading is on:
 // the account, its leverage and money, the order to make, and the open
-// position's close, reverse and stops.
+// position's close, reverse and stops. There is one account and one form,
+// so one bar, on the active chart, which its orders trade.
 func (a *application) paperBar(c *ui.Context, t *ui.Theme, k palette) {
-	if !a.set.Paper.On || a.replay.active || a.replay.picking {
+	if !a.set.Paper.On || a.cell != a.activeCell() || a.replay.active || a.replay.picking {
 		return
 	}
 	acct, f := &a.set.Paper.Acct, &a.paper
