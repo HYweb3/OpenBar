@@ -131,17 +131,48 @@ func TestRealTradingBarLeverageAndSizeMode(t *testing.T) {
 	click(t, tt, "下单数量：固定数量或可用资金百分比")
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("25%") || !tt.HasText("50%") {
+	if !tt.HasText("25%") || !tt.HasText("50%") || !tt.HasText("80%") {
 		t.Fatalf("no percentage choices in %v", tt.Texts())
 	}
-	click(t, tt, "25%")
+	click(t, tt, "80%")
 	tt.Frame()
 	tt.Frame()
-	if s.SizeMode != "percent" || s.SizePct != 0.25 {
+	if s.SizeMode != "percent" || s.SizePct != 0.8 {
 		t.Fatalf("size mode = %s pct = %v", s.SizeMode, s.SizePct)
 	}
-	if !tt.HasText("25%") {
+	if !tt.HasText("80%") {
 		t.Fatalf("percent not shown after choosing in %v", tt.Texts())
+	}
+}
+
+// Opening real trading starts in percentage mode at 50% of available funds.
+func TestRealTradingDefaultsToPercent50(t *testing.T) {
+	a := testApp()
+	a.trading.Profiles = []trading.Config{{
+		ID: "test", Name: "test", Default: true,
+		Exchange: trading.Binance, Market: trading.Spot,
+		APIKey: "key", Secret: "secret",
+	}}
+	a.toggleRealTrading()
+	s := &a.realTrade
+	if !s.On {
+		t.Fatalf("real trading did not open: %q", s.Message)
+	}
+	if s.SizeMode != "percent" || s.SizePct != 0.5 {
+		t.Fatalf("default size mode = %s pct = %v, want percent/0.5", s.SizeMode, s.SizePct)
+	}
+	tt := newTester(a, true)
+	tt.SetSize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("50%") {
+		t.Fatalf("toolbar does not show default 50%% in %v", tt.Texts())
+	}
+	click(t, tt, "50%")
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("80%") {
+		t.Fatalf("80%% option missing in %v", tt.Texts())
 	}
 }
 

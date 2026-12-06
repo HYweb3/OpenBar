@@ -43,6 +43,17 @@ func realValue(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
 // value is not the exchange's live setting.
 const defaultRealLeverage = 10.0
 
+// The live toolbar opens in percentage mode at 50% of available funds; the
+// user can still switch to a fixed quantity from the same menu.
+const (
+	defaultRealSizeMode = "percent"
+	defaultRealSizePct  = 0.5
+)
+
+// realSizes are the share-of-funds choices on the live toolbar. Paper trading
+// keeps its own list; the live bar adds an 80% option.
+var realSizes = []float64{0.1, 0.25, 0.5, 0.8, 1}
+
 // realLeverage is the leverage the exchange uses for the account's symbol.
 // An open position is the most authoritative source; when there is no position
 // the exchange's account leverage setting is used. If neither is available a
@@ -500,7 +511,7 @@ func (a *application) realOrderControls(c *ui.Context, t *ui.Theme, k palette, c
 				s.SizeMode, s.SizeMenu = "fixed", false
 			}
 			replayDivider(c, k, false)
-			for _, p := range paperSizes {
+			for _, p := range realSizes {
 				if paperChoice(c, t, k, "real-size-"+sizeText(p), sizeText(p), s.SizeMode == "percent" && s.SizePct == p, false) {
 					s.SizeMode, s.SizePct, s.SizeMenu = "percent", p, false
 				}

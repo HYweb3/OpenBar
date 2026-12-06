@@ -192,8 +192,8 @@ func (a *application) toggleRealTrading() {
 	s.PositionSide = "net"
 	s.MarginMode = "cross"
 	s.QuantityUnit = "base"
-	s.SizeMode = "fixed"
-	s.SizePct = 1
+	s.SizeMode = defaultRealSizeMode
+	s.SizePct = defaultRealSizePct
 	if cfg := id.Config; cfg.Exchange == trading.Bitget && cfg.Market == trading.Spot {
 		s.QuantityUnit = "quote"
 	}
