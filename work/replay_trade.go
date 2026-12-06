@@ -377,6 +377,13 @@ func (a *application) paperReportDialog(c *ui.Context, t *ui.Theme, k palette) {
 	if len(a.bars) > 0 {
 		price = a.bars[len(a.bars)-1].C
 	}
+	if live {
+		price = a.paperMark()
+	}
+	reportSymbol := a.symbol
+	if live && sim.Symbol != "" {
+		reportSymbol = sim.Symbol
+	}
 	st := sim.stats(price)
 	_, wh := c.Size()
 	dialogBase(c.Key("replay-report"), &sim.ReportOpen, func(backdrop, panel ui.Element) {
@@ -387,11 +394,12 @@ func (a *application) paperReportDialog(c *ui.Context, t *ui.Theme, k palette) {
 			dialogHeader(c, t, k, title, "关闭交易统计", func() { sim.ReportOpen = false })
 			ui.Scroll(c.Key("replay-report-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Children(func() {
-					base, _ := a.names(a.symbol)
+					base, _ := a.names(reportSymbol)
 					iv, _ := intervalOf(a.interval)
-					sub := fmt.Sprintf("%s · %s · %s", base+a.after(a.symbol), iv.name(), lang.F("初始资金 %s · 杠杆 %s · 手续费 %s", formatWholeUSD(st.Initial), leverageText(sim.Leverage), "0.04%"))
+					sub := fmt.Sprintf("%s · %s · %s", base+a.after(reportSymbol), iv.name(), lang.F("初始资金 %s · 杠杆 %s · 手续费 %s", formatWholeUSD(st.Initial), leverageText(sim.Leverage), "0.04%"))
 					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).Padding(0, 24, 10, 24).SingleLine()
 					ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
+					a.paperCurrentPosition(c, t, k, sim, reportSymbol, price, st)
 
 					winRateText := "—"
 					if st.TotalTrades > 0 {
@@ -510,6 +518,35 @@ func (a *application) paperReportDialog(c *ui.Context, t *ui.Theme, k palette) {
 					sim.ReportOpen = false
 				}
 			})
+		})
+	})
+}
+
+func (a *application) paperCurrentPosition(c *ui.Context, t *ui.Theme, k palette, sim *paperAccount, symbol string, price float64, st paperStats) {
+	ui.Column(c.Key("paper-current-position")).FillWidth().Shrink(0).Padding(12, 24, 4, 24).Gap(6).Children(func() {
+		ui.Text(c, lang.T("当前持仓")).FontSize(12.5).FontWeight(600)
+		ui.Text(c, lang.F("账户余额 %s · 当前权益 %s", formatUSD(st.Cash), formatUSD(st.Equity))).FontSize(12).TextColor(t.TextMuted)
+		if sim.Pos.Side == 0 {
+			ui.Text(c, lang.T("暂无当前持仓")).FontSize(12).TextColor(t.TextMuted)
+			return
+		}
+		p := sim.Pos
+		side := lang.T("多")
+		if p.Side < 0 {
+			side = lang.T("空")
+		}
+		ui.Column(c).FillWidth().Padding(10, 12).Gap(5).Radius(8).Background(k.field).Border(1, k.line).Children(func() {
+			ui.Text(c, lang.F("%s · %s · 持仓数量 %s", symbol, side, strconv.FormatFloat(p.Qty, 'f', -1, 64))).FontSize(12).FontWeight(600)
+			ui.Text(c, lang.F("开仓价 %s · 当前价 %s", a.commaPrice(symbol, p.Entry), a.commaPrice(symbol, price))).FontSize(12)
+			ui.Text(c, lang.F("持仓未实现盈亏 %s", formatSignedUSD(st.Unrealized))).FontSize(13).FontWeight(600).TextColor(k.move(st.Unrealized))
+			sl, tp := lang.T("不设"), lang.T("不设")
+			if p.SL > 0 {
+				sl = a.commaPrice(symbol, p.SL)
+			}
+			if p.TP > 0 {
+				tp = a.commaPrice(symbol, p.TP)
+			}
+			ui.Text(c, lang.F("止损 %s · 止盈 %s", sl, tp)).FontSize(12).TextColor(t.TextMuted)
 		})
 	})
 }

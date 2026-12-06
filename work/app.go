@@ -119,6 +119,8 @@ type application struct {
 	dayOpens   map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
 	ext        map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
 	paper      paperForm            // the live paper trading bar's order being made
+	trading    tradingState
+	realTrade  realTradingState
 
 	searchIdx         int
 	searchReveal      bool
@@ -304,6 +306,7 @@ func (a *application) start() {
 	a.watchUpdates()
 	a.watchScripts()
 	a.watchSync()
+	a.resumeRealTradingProtection()
 	if a.set.LocalAPI {
 		a.syncLocalAPI()
 	}
@@ -317,6 +320,8 @@ func (a *application) shutdown() {
 	a.closeScreener()
 	a.stopOrderBook()
 	a.stopLocalAPI()
+	a.stopTrading()
+	a.shutdownRealTrading()
 }
 
 // save writes the settings, the charts' as they are. While the settings

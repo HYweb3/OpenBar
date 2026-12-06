@@ -40,12 +40,12 @@ jobs:
       - name: Core Package Tests (Linux)
         if: runner.os == 'Linux'
         working-directory: work
-        run: go test -count=1 ./pine ./lang ./market ./signalbot ./cmd/pinecheck
+        run: go test -count=1 ./pine ./lang ./market ./signalbot ./trading ./cmd/pinecheck
 
       - name: Race Detector (core packages)
         if: runner.os != 'Windows'
         working-directory: work
-        run: go test -race ./pine ./lang ./market ./signalbot ./cmd/pinecheck
+        run: go test -race ./pine ./lang ./market ./signalbot ./trading ./cmd/pinecheck
 
   cross-compile:
     name: Cross-compile & Tools

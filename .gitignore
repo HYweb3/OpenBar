@@ -2,3 +2,4 @@
 outputs/
 *.exe
 .DS_Store
+work/candle

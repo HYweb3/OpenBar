@@ -1,0 +1,912 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/trading"
+)
+
+type realLevel struct {
+	Revision         int
+	Key, Label, Kind string
+	Price            float64
+	Y                float32
+	Position         trading.Position
+	Order            trading.Order
+}
+
+func realValue(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
+
+// realLeverage is the leverage the exchange reports for the account's symbol.
+// Live leverage is set at the exchange, so this is read-only: 0 means unknown.
+func (a *application) realLeverage() float64 {
+	s := &a.realTrade
+	best := 0.0
+	for _, p := range s.Positions {
+		if p.Symbol != s.Symbol {
+			continue
+		}
+		if v := realValue(p.Leverage); v > 0 {
+			return v
+		}
+	}
+	for _, p := range s.Positions {
+		if v := realValue(p.Leverage); v > best {
+			best = v
+		}
+	}
+	return best
+}
+
+func (a *application) realLeverageText() string {
+	if v := a.realLeverage(); v > 0 {
+		return leverageText(v)
+	}
+	return "—"
+}
+
+// realContractValue is the base amount held by one OKX perpetual contract.
+// These are the common linear-swap face values; the exchange is authoritative.
+func realContractValue(symbol string) (float64, bool) {
+	base := strings.ToUpper(strings.TrimSuffix(strings.TrimSuffix(symbol, "-USDT-SWAP"), "USDT"))
+	switch base {
+	case "BTC", "WBTC":
+		return 0.01, true
+	case "ETH":
+		return 0.1, true
+	case "BNB", "AVAX", "APT", "ARB", "OP", "SUI", "INJ", "LINK", "UNI", "ATOM":
+		return 0.1, true
+	case "SOL", "LTC", "NEAR", "DOT", "FIL", "AAVE", "TON", "TRX":
+		return 1, true
+	case "XRP", "ADA", "DOGE", "SHIB", "PEPE":
+		return 100, true
+	}
+	return 0, false
+}
+
+// realOrderAmount turns the selected size mode into the quantity sent to the
+// exchange. Fixed uses the typed amount; percent sizes from available quote,
+// leverage and the current price, mirroring the paper account's size control.
+// The note is shown in the confirmation so the final quantity is always visible.
+func (a *application) realOrderAmount(side, price string) (string, string) {
+	s := &a.realTrade
+	if s.SizeMode != "percent" {
+		return strings.TrimSpace(s.Amount), ""
+	}
+	pct := s.SizePct
+	if pct <= 0 || pct > 1 {
+		pct = 1
+	}
+	_, free, _ := a.realBalance()
+	if free <= 0 {
+		return "", lang.T("可用计价币余额不足，无法按百分比下单")
+	}
+	spotQuote := s.Config.Market == trading.Spot && s.QuantityUnit == "quote"
+	lev := 1.0
+	if s.Config.Market == trading.Perpetual {
+		if v := a.realLeverage(); v > 0 {
+			lev = v
+		}
+	}
+	if spotQuote {
+		amount := strconv.FormatFloat(free*pct, 'f', 6, 64)
+		return amount, lang.F("按可用余额 %s × %s 估算的计价币金额", sizeText(pct), leverageText(lev))
+	}
+	px := realValue(price)
+	if px <= 0 {
+		if p, ok := a.livePrice(); ok {
+			px = p
+		}
+	}
+	if px <= 0 {
+		for _, p := range s.Positions {
+			if p.Symbol == s.Symbol {
+				px = realValue(p.MarkPrice)
+				break
+			}
+		}
+	}
+	if px <= 0 {
+		return "", lang.T("无法取得价格，无法按百分比下单")
+	}
+	base := free * pct * lev / px
+	unit := lang.T("基础币")
+	if s.Config.Exchange == trading.OKX && s.Config.Market == trading.Perpetual {
+		cv, ok := realContractValue(s.Symbol)
+		if !ok {
+			return "", lang.T("此合约的每张面值未知，请切换到固定数量手动输入")
+		}
+		base /= cv
+		unit = lang.T("张")
+	}
+	amount := strconv.FormatFloat(base, 'f', 6, 64)
+	return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s", lang.T("按"), a.realMoney(free), sizeText(pct), leverageText(lev), amount, unit)
+}
+
+func (a *application) realVisibleHere() bool {
+	s := &a.realTrade
+	if !s.On || a.cell != a.activeCell() || a.replay.active || a.replay.picking || s.MappingErr != "" {
+		return false
+	}
+	id, err := a.realIdentity()
+	return err == nil && id == s.identity
+}
+
+func (a *application) realStatus() string {
+	s := &a.realTrade
+	if s.GuardBusy {
+		return lang.T("正在核对成交保护…")
+	}
+	if s.Writing {
+		return lang.T("正在提交真实交易…")
+	}
+	if s.Querying && s.Updated.IsZero() {
+		return lang.T("正在查询真实账户…")
+	}
+	if s.MappingErr != "" {
+		return s.MappingErr
+	}
+	if s.BalanceErr != "" || s.PositionErr != "" || s.OrderErr != "" {
+		return lang.T("账户查询失败，交易已暂停")
+	}
+	if s.Updated.IsZero() {
+		return lang.T("尚未取得交易所账户数据")
+	}
+	if time.Since(s.Updated) > 12*time.Second {
+		return lang.T("账户数据已过期，请刷新")
+	}
+	return lang.F("交易所数据 %s · 每 2 秒刷新", s.Updated.Format("15:04:05"))
+}
+
+func (a *application) realBalance() (float64, float64, float64) {
+	var balance, free, pnl float64
+	quote := a.realQuote()
+	for _, b := range a.realTrade.Balances {
+		if b.Asset == quote {
+			balance += realValue(b.Total)
+			free += realValue(b.Free)
+		}
+	}
+	for _, p := range a.realTrade.Positions {
+		pnl += realValue(p.UnrealizedPnL)
+	}
+	return balance, free, pnl
+}
+
+// realTradingBar floats over the chart's bottom, laid out like the paper bar:
+// one lane with the account's PnL pill (opens 真实交易统计), the order controls,
+// 买入 / 卖出, the open position's 平仓 / 止盈止损, and the close button. The
+// second line carries the account status and any message.
+func (a *application) realTradingBar(c *ui.Context, t *ui.Theme, k palette) {
+	s := &a.realTrade
+	if !s.On || a.cell != a.activeCell() {
+		return
+	}
+	a.syncRealIdentity()
+	bottom := timeH + 12
+	if a.set.Paper.On {
+		bottom += 54
+	}
+	width := max(float32(320), min(float32(1060), a.plotW-20))
+	compact := width < 900
+	ui.Row(c.Key("real-lane")).Absolute().Left(0).Right(axisW).Bottom(float32(bottom)).Justify(ui.Center).PassThrough().Children(func() {
+		ui.Column(c.Key("real-trading-bar")).Width(width).Padding(0, 6).Radius(8).Background(k.field).Border(1, k.accent.Alpha(0.6)).
+			Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.25)).Label(lang.T("真实交易工具栏")).Children(func() {
+			ui.Row(c).Height(40).Gap(2).AlignItems(ui.Center).Children(func() {
+				a.realAccountPill(c, t, k, compact)
+				replayDivider(c, k, compact)
+				if !a.realHere() {
+					ui.Text(c, lang.F("持仓在 %s", s.Symbol)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Margin(0, 6)
+					a.replayTextButton(c, t, k, "real-goto", "切过去", "切到持仓的品种", replayIcon, compact, func() { a.realGoto() })
+				} else {
+					a.realOrderControls(c, t, k, compact)
+				}
+				if a.realHasPosition() {
+					replayDivider(c, k, compact)
+					a.realPositionControls(c, t, k, compact)
+				}
+				replayDivider(c, k, compact)
+				if a.replayIconButton(c, t, k, "real-off", "关闭真实交易", "关闭真实交易工具栏", clearIcon, s.Writing, compact) {
+					a.afterBuild(a.stopRealTrading)
+				}
+			})
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Padding(0, 8, 6, 8).Children(func() {
+				ui.Text(c, a.realStatus()).FontSize(10.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				if ui.Button(c.Key("real-refresh"), lang.T("刷新")).Disabled(s.Querying || s.Writing).Clicked() {
+					a.afterBuild(func() { a.refreshRealTrading(true) })
+				}
+			})
+			if s.Message != "" {
+				ui.Text(c, s.Message).FontSize(12).TextColor(k.accent).Padding(0, 8, 6, 8).SingleLine()
+			}
+		})
+	})
+}
+
+// realAccountPill shows the account's equity, or the open position's unrealized
+// gain, opening 真实交易统计 — the same control as the paper account pill.
+func (a *application) realAccountPill(c *ui.Context, t *ui.Theme, k palette, compact bool) {
+	s := &a.realTrade
+	_, _, pnl := a.realBalance()
+	text, col := lang.F("权益 %s", a.realMoneyShort()), t.Text
+	if p := a.realAnyPosition(); p != nil {
+		if p.Side == "long" {
+			text, col = lang.F("多 %s", formatCompactSignedUSD(pnl)), k.move(pnl)
+		} else {
+			text, col = lang.F("空 %s", formatCompactSignedUSD(pnl)), k.move(pnl)
+		}
+	} else if compact {
+		text = a.realMoneyShort()
+	}
+	b := ui.ButtonBase(c.Key("real-stats")).Height(28).PaddingX(8).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
+		Label(lang.T("真实交易统计")).Tooltip(lang.T("查看真实账户持仓、成交与盈亏"))
+	switch {
+	case s.ReportOpen:
+		b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
+	case b.Hovered():
+		b.Background(k.hover).Border(1, k.line)
+	default:
+		b.Background(k.bg.Alpha(0.5)).Border(1, k.line)
+	}
+	if b.Children(func() {
+		fixedText(c, ui.Span{Text: text, Size: 12, Weight: 600, Color: col, Features: "tnum"})
+	}).Clicked() {
+		s.ReportOpen = true
+		a.afterBuild(func() { a.refreshRealTrading(true) })
+	}
+}
+
+func (a *application) realMoneyShort() string {
+	balance, _, _ := a.realBalance()
+	return formatWholeUSD(balance)
+}
+
+// realHere reports whether the chart shows the account's symbol, so a position
+// elsewhere offers 切过去 like the paper bar does.
+func (a *application) realHere() bool {
+	s := &a.realTrade
+	return !a.realHasPosition() || s.Symbol == a.symbol
+}
+
+// realAnyPosition returns the first open position of the account's symbol.
+func (a *application) realAnyPosition() *trading.Position {
+	s := &a.realTrade
+	for i := range s.Positions {
+		if s.Positions[i].Symbol == s.Symbol {
+			return &s.Positions[i]
+		}
+	}
+	return nil
+}
+
+func (a *application) realHasPosition() bool {
+	return a.realAnyPosition() != nil
+}
+
+func (a *application) realGoto() {
+	a.choose(a.realTrade.Symbol)
+}
+
+// realOrderControls are the order's kind, price, size and 买入 / 卖出.
+func (a *application) realOrderControls(c *ui.Context, t *ui.Theme, k palette, compact bool) {
+	s := &a.realTrade
+	kindLabel := lang.T(map[string]string{"market": "市价", "limit": "限价"}[s.Kind])
+	if s.Config.Market == trading.Perpetual {
+		kindLabel += " · " + s.MarginMode + " / " + s.PositionSide
+	}
+	a.paperMenuButton(c, t, k, "real-lev", a.realLeverageText(), lang.T("账户杠杆（在交易所设置）"), &s.LeverageMenu, nil, func() {
+		ui.Column(c).Width(210).Padding(10).Gap(6).Children(func() {
+			ui.Text(c, lang.T("账户杠杆")).FontSize(13).FontWeight(600)
+			ui.Text(c, lang.T("真实账户的杠杆由交易所设置，请在交易所调整后刷新账户。")).FontSize(11.5).TextColor(t.TextMuted)
+			if v := a.realLeverage(); v > 0 {
+				ui.Text(c, lang.F("当前品种杠杆 %s", leverageText(v))).FontSize(12)
+			} else {
+				ui.Text(c, lang.T("当前没有持仓，无法读取杠杆")).FontSize(12).TextColor(t.TextMuted)
+			}
+		})
+	})
+	a.paperMenuButton(c, t, k, "real-kind", kindLabel, lang.T("订单类型与仓位模式"), &s.Kinds, nil, func() {
+		ui.Column(c).Width(190).Padding(4).Gap(2).Children(func() {
+			for _, kind := range []struct{ id, label string }{{"market", "市价"}, {"limit", "限价"}} {
+				if paperChoice(c, t, k, "real-kind-"+kind.id, lang.T(kind.label), s.Kind == kind.id, s.Writing) {
+					s.Kind, s.Kinds = kind.id, false
+					if p, ok := a.livePrice(); ok && s.Price == "" {
+						s.Price = strconv.FormatFloat(p, 'f', -1, 64)
+					}
+				}
+			}
+			if s.Config.Market == trading.Perpetual {
+				replayDivider(c, k, false)
+				for _, mode := range []string{"cross", "isolated"} {
+					if paperChoice(c, t, k, "real-margin-"+mode, mode, s.MarginMode == mode, s.Writing) {
+						s.MarginMode = mode
+					}
+				}
+				replayDivider(c, k, false)
+				for _, side := range []string{"net", "long", "short"} {
+					if paperChoice(c, t, k, "real-position-mode-"+side, side, s.PositionSide == side, s.Writing) {
+						s.PositionSide = side
+					}
+				}
+				replayDivider(c, k, false)
+				ui.Text(c, lang.T("入场止盈止损")).FontSize(11).TextColor(t.TextMuted)
+				for _, in := range []struct {
+					key, name string
+					text      *string
+				}{{"real-entry-sl", "下单止损", &s.SL}, {"real-entry-tp", "下单止盈", &s.TP}} {
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, lang.T(in.name)).FontSize(11).Width(56).Shrink(0)
+						ui.TextInput(c.Key(in.key), in.text).FillWidth().Height(28).FontSize(12).FontFeatures("tnum").
+							Background(k.bg).Placeholder(lang.T("不设")).Label(lang.T(in.name)).ReadOnly(s.Writing)
+					})
+				}
+			}
+		})
+	})
+	if s.Kind == "limit" {
+		a.realPriceControls(c, t, k, compact)
+	}
+	sizeLabel := lang.T("固定数量")
+	if s.SizeMode == "percent" {
+		sizeLabel = sizeText(s.SizePct)
+	}
+	a.paperMenuButton(c, t, k, "real-size", sizeLabel, lang.T("下单数量：固定数量或可用资金百分比"), &s.SizeMenu, nil, func() {
+		ui.Column(c).Width(150).Padding(4).Gap(2).Children(func() {
+			if paperChoice(c, t, k, "real-size-fixed", lang.T("固定数量"), s.SizeMode == "fixed", false) {
+				s.SizeMode, s.SizeMenu = "fixed", false
+			}
+			replayDivider(c, k, false)
+			for _, p := range paperSizes {
+				if paperChoice(c, t, k, "real-size-"+sizeText(p), sizeText(p), s.SizeMode == "percent" && s.SizePct == p, false) {
+					s.SizeMode, s.SizePct, s.SizeMenu = "percent", p, false
+				}
+			}
+		})
+	})
+	if s.SizeMode == "fixed" {
+		ui.TextInput(c.Key("real-amount"), &s.Amount).Width(86).Height(28).FontSize(12.5).FontFeatures("tnum").Background(k.bg).
+			Placeholder(lang.T("数量")).Label(lang.T("真实委托数量")).ReadOnly(s.Writing)
+	}
+	unit := lang.T("基础币")
+	if s.Config.Exchange == trading.OKX && s.Config.Market == trading.Perpetual {
+		unit = lang.T("张")
+	}
+	if s.Config.Exchange == trading.Bitget && s.Config.Market == trading.Spot {
+		unit = lang.T("金额")
+	}
+	ui.Text(c, unit).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+	padX := float32(9)
+	if compact {
+		padX = 6
+	}
+	for _, o := range []struct {
+		key, label string
+		tint, ink  ui.Color
+		side       string
+	}{{"real-buy", lang.T("买入"), k.up, k.upInk, "buy"}, {"real-sell", lang.T("卖出"), k.down, k.downInk, "sell"}} {
+		b := ui.ButtonBase(c.Key(o.key)).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
+			Label(o.label).Border(1, o.tint.Alpha(0.45)).Disabled(!a.realCanWrite())
+		bg := o.tint.Alpha(0.16)
+		if b.Hovered() {
+			bg = o.tint.Alpha(0.28)
+		}
+		b.Background(bg)
+		if b.Children(func() {
+			fixedText(c, ui.Span{Text: o.label, Size: 12.5, Weight: 600, Color: o.ink})
+		}).Clicked() {
+			side := o.side
+			a.afterBuild(func() { a.reviewRealEntry(side) })
+		}
+	}
+	if n := len(a.realOpenOrders()); n > 0 {
+		a.paperMenuButton(c, t, k, "real-orders", lang.F("挂单 %d", n), lang.T("挂单"), &s.OrdersMenu, nil, func() { a.realOrdersMenu(c, t, k) })
+	}
+}
+
+// realPriceControls holds the limit price field.
+func (a *application) realPriceControls(c *ui.Context, t *ui.Theme, k palette, compact bool) {
+	s := &a.realTrade
+	ui.TextInput(c.Key("real-limit-price"), &s.Price).Width(92).Height(28).FontSize(12.5).FontFeatures("tnum").
+		Background(k.bg).Placeholder(lang.T("限价")).Label(lang.T("真实限价价格")).ReadOnly(s.Writing)
+}
+
+// realOpenOrders lists this symbol's live orders, including protections.
+func (a *application) realOpenOrders() []trading.Order {
+	s := &a.realTrade
+	out := []trading.Order{}
+	for _, o := range s.Orders {
+		if o.Symbol == s.Symbol {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+func (a *application) realOrdersMenu(c *ui.Context, t *ui.Theme, k palette) {
+	ui.Column(c).Width(260).Padding(4).Gap(2).Children(func() {
+		for i, o := range a.realOpenOrders() {
+			labelText := o.Side + " " + o.Type + "  " + o.Amount
+			if o.StopLoss != "" {
+				labelText += "  SL " + o.StopLoss
+			}
+			if o.TakeProfit != "" {
+				labelText += "  TP " + o.TakeProfit
+			}
+			ui.Row(c.Key(fmt.Sprintf("real-order-%d", i))).FillWidth().Height(30).Padding(0, 4, 0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, labelText).FontSize(12.5).FontFeatures("tnum").Grow(1).SingleLine()
+				if a.replayIconButton(c, t, k, fmt.Sprintf("real-cancel-%d", i), "撤单", "撤单", clearIcon, !a.realCanWrite(), true) {
+					o := o
+					a.afterBuild(func() { a.reviewRealCancel(o) })
+				}
+			})
+		}
+	})
+}
+
+// realPositionControls close the position and set its stops, like the paper bar.
+func (a *application) realPositionControls(c *ui.Context, t *ui.Theme, k palette, compact bool) {
+	s := &a.realTrade
+	p := a.realAnyPosition()
+	if p == nil {
+		return
+	}
+	a.replayTextButton(c, t, k, "real-close", "平仓", "按市价平掉真实持仓", clearIcon, compact, func() { a.reviewRealPosition("close", *p) })
+	hasStops := false
+	for _, o := range s.Orders {
+		if realProtectiveOrder(o, *p) {
+			hasStops = true
+			break
+		}
+	}
+	stops := lang.T("止盈止损")
+	if hasStops {
+		stops += " ✓"
+	}
+	a.paperMenuButton(c, t, k, "real-stops", stops, lang.T("给真实持仓设止损和止盈"), &s.Stops, func() { a.editRealStops(*p) }, func() {
+		ui.Column(c).Width(220).Padding(10).Gap(8).Children(func() {
+			for _, in := range []struct {
+				key, name string
+				text      *string
+			}{{"real-sl", "止损", &s.SL}, {"real-tp", "止盈", &s.TP}} {
+				ui.Text(c, lang.T(in.name)).FontSize(12).TextColor(t.TextMuted)
+				ui.TextInput(c.Key(in.key), in.text).FillWidth().Height(30).FontSize(13).FontFeatures("tnum").Background(k.field).
+					Placeholder(lang.T("不设")).Label(lang.T(in.name)).ReadOnly(s.Writing)
+			}
+			if ui.PrimaryButton(c.Key("real-stops-set"), lang.T("设置")).Clicked() {
+				a.reviewRealPosition("protect", *p)
+				s.Stops = false
+			}
+			if ui.Button(c.Key("real-stops-clear"), lang.T("移除全部止盈止损")).Clicked() {
+				a.reviewRealPosition("cancel-protection", *p)
+				s.Stops = false
+			}
+		})
+	})
+}
+
+func (a *application) drawRealTrading(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
+	s := &a.realTrade
+	if !a.realVisibleHere() {
+		if a.cell == a.activeCell() {
+			s.Levels = nil
+		}
+		return
+	}
+	levels := []realLevel{}
+	for i, pos := range s.Positions {
+		if pos.Symbol != s.Symbol {
+			continue
+		}
+		levels = append(levels, realLevel{Key: fmt.Sprintf("position-%d", i), Kind: "position", Price: realValue(pos.EntryPrice), Position: pos, Label: lang.F("真实持仓 %s · %s · 盈亏 %s", pos.Side, pos.Amount, pos.UnrealizedPnL)})
+	}
+	for i, o := range s.Orders {
+		if o.Symbol != s.Symbol {
+			continue
+		}
+		if !o.Algo {
+			if price := realValue(o.Price); price > 0 {
+				levels = append(levels, realLevel{Key: fmt.Sprintf("order-%d", i), Kind: "order", Price: price, Order: o, Label: lang.F("真实委托 %s · %s", o.Side, o.Amount)})
+			}
+			continue
+		}
+		var pos trading.Position
+		ok := false
+		for _, candidate := range s.Positions {
+			if realProtectiveOrder(o, candidate) {
+				pos = candidate
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		if o.StopLoss != "" {
+			levels = append(levels, realLevel{Key: fmt.Sprintf("sl-%d", i), Kind: "stop", Price: realValue(o.StopLoss), Position: pos, Order: o, Label: lang.T("真实止损")})
+		}
+		if o.TakeProfit != "" {
+			levels = append(levels, realLevel{Key: fmt.Sprintf("tp-%d", i), Kind: "stop", Price: realValue(o.TakeProfit), Position: pos, Order: o, Label: lang.T("真实止盈")})
+		}
+		if o.StopLoss == "" && o.TakeProfit == "" && realValue(o.TriggerPrice) > 0 {
+			levels = append(levels, realLevel{Key: fmt.Sprintf("stop-%d", i), Kind: "stop", Price: realValue(o.TriggerPrice), Position: pos, Order: o, Label: lang.F("真实保护 %s", o.Type)})
+		}
+	}
+	for i := range levels {
+		level := &levels[i]
+		level.Revision = s.Revision
+		if level.Price <= 0 {
+			continue
+		}
+		yy := y(level.Price)
+		if math.IsNaN(float64(yy)) || math.IsInf(float64(yy), 0) {
+			continue
+		}
+		col := k.accent
+		if level.Kind == "stop" {
+			col = k.amber
+		}
+		if level.Kind == "position" {
+			col = k.move(realValue(level.Position.UnrealizedPnL))
+		}
+		if yy >= plot.Y && yy <= plot.Y+plot.H {
+			dash(p, plot.X, yy, plot.X+plot.W, yy, 1, col, "dotted")
+		}
+		level.Y = max(float32(48), min(yy-a.bounds.Y-11, a.plotH-230))
+	}
+	s.Levels = levels
+}
+
+func (a *application) realTradingOverlay(c *ui.Context, t *ui.Theme, k palette) {
+	if !a.realVisibleHere() {
+		return
+	}
+	s := &a.realTrade
+	used := []float32{}
+	for _, level := range s.Levels {
+		if level.Price <= 0 || level.Revision != s.Revision {
+			continue
+		}
+		y := level.Y
+		for _, previous := range used {
+			if math.Abs(float64(y-previous)) < 25 {
+				y = previous + 26
+			}
+		}
+		used = append(used, y)
+		ui.Row(c.Key("real-level-"+level.Key)).Absolute().Right(axisW+8).Top(y).Gap(2).AlignItems(ui.Center).Background(k.field).Border(1, k.accent.Alpha(0.7)).Radius(4).Children(func() {
+			if level.Kind == "position" {
+				a.realPositionTag(c, t, k, level)
+			} else {
+				label := level.Label + " · " + strconv.FormatFloat(level.Price, 'f', -1, 64)
+				if ui.Button(c.Key("real-level-label-"+level.Key), label).FontSize(11).Disabled(s.Writing).Clicked() {
+					if level.Kind == "stop" {
+						a.editRealStops(level.Position)
+					} else {
+						a.reviewRealCancel(level.Order)
+					}
+				}
+			}
+			if level.Kind == "position" && ui.Button(c.Key("real-level-close-"+level.Key), lang.T("快速平仓")).FontSize(11).Disabled(!a.realCanWrite()).Clicked() {
+				a.reviewRealPosition("close", level.Position)
+			}
+		})
+	}
+}
+
+// realPositionTag draws the open position's chart tag as a two-tone pill, like
+// the paper chart: the side and entry on a coloured field, then the live PnL
+// and its percentage. Clicking it opens 止盈止损.
+func (a *application) realPositionTag(c *ui.Context, t *ui.Theme, k palette, level realLevel) {
+	p := level.Position
+	pnl := realValue(p.UnrealizedPnL)
+	tint, ink := k.up, k.upInk
+	side := lang.T("多")
+	if p.Side == "short" {
+		tint, ink, side = k.down, k.downInk, lang.T("空")
+	}
+	if pnl < 0 {
+		tint, ink = k.move(pnl), onColor(k.move(pnl))
+	}
+	retPct := 0.0
+	entry, mark := realValue(p.EntryPrice), realValue(p.MarkPrice)
+	if entry > 0 {
+		retPct = (mark - entry) / entry * map[bool]float64{true: 1, false: -1}[p.Side == "long"] * 100
+	}
+	left := ui.ButtonBase(c.Key("real-level-label-" + level.Key)).Height(22).PaddingX(7).Shrink(0).Center().Radius(4).
+		Background(tint).Label(lang.T("修改真实止盈止损")).Disabled(a.realTrade.Writing)
+	right := ui.ButtonBase(c.Key("real-level-pnl-" + level.Key)).Height(22).PaddingX(7).Shrink(0).Center().Radius(4).
+		Background(k.field).Label(lang.T("修改真实止盈止损")).Disabled(a.realTrade.Writing)
+	left.Children(func() {
+		fixedText(c, ui.Span{Text: side + " " + a.commaPrice(p.Symbol, level.Price), Size: 11, Weight: 600, Color: ink})
+	})
+	right.Children(func() {
+		fixedText(c, ui.Span{Text: formatSignedUSD(pnl) + " (" + pctText(retPct, 1) + ")", Size: 11, Weight: 600, Color: k.move(pnl)})
+	})
+	if left.Clicked() || right.Clicked() {
+		a.editRealStops(p)
+	}
+}
+
+func (a *application) editRealStops(p trading.Position) {
+	if !a.realCanWrite() {
+		return
+	}
+	s := &a.realTrade
+	s.SL = ""
+	s.TP = ""
+	for _, o := range s.Orders {
+		if !realProtectiveOrder(o, p) {
+			continue
+		}
+		if o.StopLoss != "" {
+			s.SL = o.StopLoss
+		}
+		if o.TakeProfit != "" {
+			s.TP = o.TakeProfit
+		}
+		if o.StopLoss == "" && o.TakeProfit == "" {
+			if strings.Contains(o.Type, "loss") || strings.Contains(o.Type, "stop") {
+				s.SL = o.TriggerPrice
+			} else if strings.Contains(o.Type, "profit") {
+				s.TP = o.TriggerPrice
+			}
+		}
+	}
+	copy := p
+	s.Editing = &copy
+}
+
+func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
+	s := &a.realTrade
+	if s.Pending != nil {
+		a.realConfirmation(c, t, k)
+		return
+	}
+	if s.Editing != nil {
+		a.realStopDialog(c, t, k)
+		return
+	}
+	if !s.ReportOpen {
+		return
+	}
+	_, wh := c.Size()
+	dialogBase(c.Key("real-report"), &s.ReportOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
+		panel.Width(780).Height(min(700, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).Label(lang.T("真实交易统计"))
+		ui.Column(c).FillWidth().FillHeight().Children(func() {
+			dialogHeader(c, t, k, "真实交易统计", "关闭真实交易统计", func() { s.ReportOpen = false })
+			ui.Scroll(c.Key("real-report-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Padding(0, 22, 20, 22).Gap(12).Children(func() {
+					ui.Text(c, realProfileLabel(s.Config)+" · "+s.Symbol).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, a.realStatus()).FontSize(11).TextColor(t.TextMuted)
+					balance, free, pnl := a.realBalance()
+					ui.Row(c).FillWidth().Gap(8).Children(func() {
+						for _, tile := range []struct{ label, value string }{{"计价币余额", a.realMoney(balance)}, {"可用计价币", a.realMoney(free)}, {"未实现盈亏", a.realMoney(pnl)}} {
+							ui.Column(c).Grow(1).MinWidth(0).Padding(12).Gap(6).Radius(8).Background(k.field).Border(1, k.line).Children(func() {
+								ui.Text(c, lang.T(tile.label)).FontSize(11).TextColor(t.TextMuted)
+								ui.Text(c, tile.value).FontSize(17).FontWeight(700).FontFeatures("tnum")
+							})
+						}
+					})
+					ui.Text(c, lang.T("当前持仓")).FontSize(14).FontWeight(600)
+					if s.Config.Market == trading.Spot {
+						ui.Text(c, lang.T("现货资产请查看下方余额，未计算成本盈亏")).FontSize(12)
+					} else if len(s.Positions) == 0 {
+						ui.Text(c, lang.T("没有持仓")).FontSize(12)
+					}
+					for i, p := range s.Positions {
+						ui.Column(c.Key(fmt.Sprintf("real-report-position-%d", i))).FillWidth().Padding(12).Gap(6).Background(k.field).Radius(6).Children(func() {
+							ui.Text(c, fmt.Sprintf("%s · %s · %s", p.Symbol, p.Side, p.Amount)).FontSize(13).FontWeight(600)
+							ui.Text(c, lang.F("开仓价 %s · 标记价 %s · 未实现盈亏 %s", p.EntryPrice, p.MarkPrice, p.UnrealizedPnL)).FontSize(12)
+							ui.Row(c).Gap(8).Children(func() {
+								if ui.Button(c.Key(fmt.Sprintf("real-report-close-%d", i)), lang.T("快速平仓")).Disabled(!a.realCanWrite()).Clicked() {
+									a.reviewRealPosition("close", p)
+								}
+								if ui.Button(c.Key(fmt.Sprintf("real-report-stops-%d", i)), lang.T("修改止盈止损")).Disabled(!a.realCanWrite()).Clicked() {
+									a.editRealStops(p)
+								}
+							})
+						})
+					}
+					ui.Text(c, lang.T("资产余额")).FontSize(14).FontWeight(600)
+					for _, b := range s.Balances {
+						ui.Text(c, lang.F("%s · 可用 %s · 冻结 %s · 总额 %s", b.Asset, b.Free, b.Locked, b.Total)).FontSize(12)
+					}
+					// Order tables mirror the paper account's 成交记录: a labeled
+					// header with divider, then rows with a tinted direction chip.
+					orderTable := func(title string, orders []trading.Order, cancellable bool) {
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, lang.T(title)).FontSize(12.5).FontWeight(600).SingleLine()
+							ui.Text(c, strconv.Itoa(len(orders))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+						})
+						ui.Row(c).FillWidth().Height(28).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
+							ui.Text(c, lang.T("时间")).FontSize(11.5).TextColor(t.TextMuted).Width(118).Shrink(0).SingleLine()
+							ui.Text(c, lang.T("方向")).FontSize(11.5).TextColor(t.TextMuted).Width(52).Shrink(0).SingleLine()
+							ui.Text(c, lang.T("品种")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+							ui.Text(c, lang.T("数量")).FontSize(11.5).TextColor(t.TextMuted).Width(120).Shrink(0).TextAlign(ui.End).SingleLine()
+							ui.Text(c, lang.T("价格")).FontSize(11.5).TextColor(t.TextMuted).Width(90).Shrink(0).TextAlign(ui.End).SingleLine()
+							ui.Text(c, lang.T("状态")).FontSize(11.5).TextColor(t.TextMuted).Width(76).Shrink(0).TextAlign(ui.End).SingleLine()
+							if cancellable {
+								ui.Text(c, "").Width(44).Shrink(0)
+							}
+						})
+						if len(orders) == 0 {
+							ui.Column(c).FillWidth().Padding(18, 0).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, lang.T("没有订单")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
+							})
+							return
+						}
+						ui.Column(c).FillWidth().Padding(2, 0, 10, 0).Children(func() {
+							for i, o := range orders {
+								sideText, sideTint, sideInk := lang.T("买入"), k.up, k.upInk
+								if o.Side == "sell" {
+									sideText, sideTint, sideInk = lang.T("卖出"), k.down, k.downInk
+								}
+								statusInk := t.Text
+								if strings.Contains(strings.ToLower(o.Status), "cancel") || strings.Contains(strings.ToLower(o.Status), "reject") || strings.Contains(strings.ToLower(o.Status), "expire") {
+									statusInk = t.TextMuted
+								}
+								ui.Row(c.Key(fmt.Sprintf("real-report-%s-row-%d", title, i))).FillWidth().Height(32).Shrink(0).Gap(8).AlignItems(ui.Center).
+									BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).Children(func() {
+									ui.Text(c, trading.OrderTimeText(o.Time)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).Width(118).Shrink(0).SingleLine()
+									ui.Row(c).Width(52).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+										ui.Box(c).Padding(2, 6).Radius(4).Background(sideTint.Alpha(0.16)).Children(func() {
+											ui.Text(c, sideText).FontSize(11).FontWeight(600).TextColor(sideInk).SingleLine()
+										})
+									})
+									typeText := o.Type
+									if o.Algo {
+										if o.StopLoss != "" {
+											typeText = lang.T("止损") + " " + o.StopLoss
+										} else if o.TakeProfit != "" {
+											typeText = lang.T("止盈") + " " + o.TakeProfit
+										}
+									}
+									ui.Text(c, o.Symbol+" · "+typeText).FontSize(11.5).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
+									ui.Text(c, o.Filled+"/"+o.Amount).FontSize(11.5).FontFeatures("tnum").Width(120).Shrink(0).TextAlign(ui.End).SingleLine()
+									price := o.Price
+									if price == "" || price == "0" {
+										price = o.TriggerPrice
+									}
+									ui.Text(c, price).FontSize(11.5).FontFeatures("tnum").Width(90).Shrink(0).TextAlign(ui.End).SingleLine()
+									ui.Text(c, o.Status).FontSize(11.5).FontFeatures("tnum").TextColor(statusInk).Width(76).Shrink(0).TextAlign(ui.End).SingleLine()
+									if cancellable {
+										if ui.Button(c.Key(fmt.Sprintf("real-report-cancel-%d", i)), lang.T("撤单")).FontSize(11).Disabled(!a.realCanWrite()).Clicked() {
+											a.reviewRealCancel(o)
+										}
+									}
+								})
+							}
+						})
+					}
+					orderTable("当前委托", s.Orders, true)
+					if s.HistoryErr != "" {
+						ui.Text(c, s.HistoryErr).TextColor(k.down).FontSize(12)
+					}
+					orderTable("交易所订单记录", s.History, false)
+					for _, in := range s.Journal.Intents {
+						if in.State == "complete" || in.State == "rejected" {
+							continue
+						}
+						ui.Text(c, lang.F("保护跟踪 %s · 已保护 %s / %s · %s", in.Symbol, in.Protected, in.Amount, in.State)).FontSize(12).TextColor(k.amber)
+						if in.Error != "" {
+							ui.Text(c, in.Error).FontSize(11).TextColor(k.down)
+						}
+					}
+					if s.Message != "" {
+						ui.Text(c, s.Message).FontSize(12).MaxWidth(700)
+					}
+				})
+			})
+			ui.Row(c).FillWidth().Height(54).Shrink(0).Padding(8, 22).Gap(8).AlignItems(ui.Center).Children(func() {
+				if ui.Button(c, lang.T("刷新账户与记录")).Disabled(s.Querying || s.Writing).Clicked() {
+					a.afterBuild(func() { a.refreshRealTrading(true) })
+				}
+				ui.Box(c).Grow(1)
+				if ui.PrimaryButton(c, lang.T("关闭")).Clicked() {
+					s.ReportOpen = false
+				}
+			})
+		})
+	})
+}
+
+func (a *application) realConfirmation(c *ui.Context, t *ui.Theme, k palette) {
+	s := &a.realTrade
+	action := s.Pending
+	open := true
+	ww, wh := c.Size()
+	dialogBase(c.Key("real-confirmation"), &open, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.5))
+		panel.Width(min(620, ww-32)).Height(min(420, wh-48)).Radius(10).Background(k.bg).Border(1, k.accent).Label(lang.T("确认真实交易"))
+		ui.Column(c).FillWidth().FillHeight().Children(func() {
+			dialogHeader(c, t, k, "确认真实交易", "取消真实交易", func() { s.Pending = nil })
+			ui.Column(c).Grow(1).FillWidth().Padding(12, 24).Gap(12).Children(func() {
+				ui.Text(c, realProfileLabel(action.Identity.Config)).FontSize(14).FontWeight(600)
+				switch action.Kind {
+				case "entry":
+					ui.Text(c, fmt.Sprintf("%s · %s %s · %s", action.Request.Symbol, action.Request.Side, action.Request.Type, action.Request.Amount)).FontSize(15)
+					if action.SizeNote != "" {
+						ui.Text(c, action.SizeNote).FontSize(12).TextColor(k.amber).MaxWidth(550)
+					}
+					ui.Text(c, lang.F("价格 %s · 止损 %s · 止盈 %s", action.Request.Price, action.SL, action.TP)).FontSize(13)
+				case "close":
+					ui.Text(c, lang.F("市价平仓 %s · %s · 数量 %s", action.Position.Symbol, action.Position.Side, action.Position.Amount)).FontSize(14)
+				case "protect":
+					ui.Text(c, lang.F("保护持仓 %s · %s · 数量 %s", action.Position.Symbol, action.Position.Side, action.Position.Amount)).FontSize(14)
+					ui.Text(c, lang.F("止损 %s · 止盈 %s", action.SL, action.TP)).FontSize(13)
+				case "cancel-protection":
+					ui.Text(c, lang.F("移除 %s · %s 的全部已选保护单", action.Position.Symbol, action.Position.Side)).FontSize(14)
+					ui.Text(c, lang.T("此操作同时停用对应入场委托的自动保护，尚未成交的数量也不会自动补设保护。")).FontSize(12).TextColor(k.amber).MaxWidth(550)
+				case "cancel":
+					ui.Text(c, lang.F("撤销订单 %s · %s", action.Order.ID, action.Order.Symbol)).FontSize(14)
+				}
+				if action.Identity.Config.Exchange == trading.Binance && action.Kind == "entry" && (action.SL != "" || action.TP != "") {
+					ui.Text(c, lang.T("币安入场成交后由本机提交保护单；应用关闭时无法监控新的成交。")).FontSize(12).TextColor(k.amber).MaxWidth(550)
+				}
+				ui.Text(c, lang.T("提交后不会自动重试；网络超时后请先查询订单状态。")).FontSize(12).TextColor(t.TextMuted)
+			})
+			ui.Row(c).FillWidth().Height(56).Shrink(0).Padding(8, 24).Gap(10).AlignItems(ui.Center).Children(func() {
+				if ui.PrimaryButton(c.Key("real-confirm-submit"), lang.T("确认提交真实交易")).Disabled(!a.realCanWrite()).Clicked() {
+					a.confirmRealTrade()
+				}
+				if ui.Button(c, lang.T("取消")).Clicked() {
+					s.Pending = nil
+				}
+			})
+		})
+	})
+	if !open {
+		s.Pending = nil
+	}
+}
+
+func (a *application) realStopDialog(c *ui.Context, t *ui.Theme, k palette) {
+	s := &a.realTrade
+	position := *s.Editing
+	open := true
+	dialogBase(c.Key("real-edit-stops"), &open, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.5))
+		panel.Width(500).Height(330).Radius(10).Background(k.bg).Border(1, k.line).Label(lang.T("修改真实止盈止损"))
+		ui.Column(c).FillWidth().FillHeight().Children(func() {
+			dialogHeader(c, t, k, "修改真实止盈止损", "关闭止盈止损", func() { s.Editing = nil })
+			ui.Column(c).Grow(1).FillWidth().Padding(8, 22).Gap(10).Children(func() {
+				ui.Text(c, position.Symbol+" · "+position.Side+" · "+position.Amount).FontSize(13)
+				tradeInput(c, k, "real-edit-sl", "止损触发价", &s.SL, false, s.Writing)
+				tradeInput(c, k, "real-edit-tp", "止盈触发价", &s.TP, false, s.Writing)
+				ui.Text(c, lang.T("先建立新的保护单，再撤销旧的保护单。")).FontSize(12).TextColor(t.TextMuted)
+			})
+			ui.Row(c).FillWidth().Height(52).Shrink(0).Padding(8, 22).Children(func() {
+				if ui.PrimaryButton(c.Key("real-review-stops"), lang.T("核对止盈止损")).Disabled(!a.realCanWrite()).Clicked() {
+					a.reviewRealPosition("protect", position)
+				}
+				if ui.Button(c.Key("real-remove-stops"), lang.T("移除全部止盈止损")).Disabled(!a.realCanWrite()).Clicked() {
+					a.reviewRealPosition("cancel-protection", position)
+				}
+			})
+		})
+	})
+	if !open {
+		s.Editing = nil
+	}
+}
+
+func (a *application) realQuote() string {
+	s := a.realTrade.Symbol
+	for _, quote := range []string{"USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "EUR", "TRY"} {
+		if strings.HasSuffix(strings.TrimSuffix(s, "-SWAP"), quote) {
+			return quote
+		}
+	}
+	return "USDT"
+}
+func (a *application) realMoney(v float64) string {
+	return strconv.FormatFloat(v, 'f', 2, 64) + " " + a.realQuote()
+}

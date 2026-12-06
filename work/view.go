@@ -106,6 +106,8 @@ func (a *application) render(c *ui.Context) {
 		a.strategyDialog(c, t, k)
 		a.screenerDialog(c, t, k)
 		a.notesDialog(c, t, k)
+		a.tradingDialog(c, t, k)
+		a.realTradingDialog(c, t, k)
 	})
 	// What clicks in this frame do to the lists it was built from, now that
 	// it is built; and a frame to show it.
@@ -541,6 +543,8 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		a.plusButton(c, k, hx, hy, over)
 		a.replayBar(c, t, k)
 		a.paperBar(c, t, k)
+		a.realTradingBar(c, t, k)
+		a.realTradingOverlay(c, t, k)
 	}
 	if a.older {
 		ui.Text(c, lang.T("正在加载更早的 K 线…")).Absolute().Left(14).Bottom(timeH + 10).FontSize(12).TextColor(t.TextMuted).PassThrough()

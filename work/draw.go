@@ -676,6 +676,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		}
 		a.drawDrawings(p, plot, dm, k, hx, hy, over)
 		a.drawPaper(p, plot, bars, v, from, to, y, k, size, px, mid)
+		a.drawRealTrading(p, plot, y, k)
 		a.drawMeasure(p, plot, dm, k)
 	})
 

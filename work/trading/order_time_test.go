@@ -1,0 +1,67 @@
+package trading
+
+import (
+	"strconv"
+	"testing"
+	"time"
+)
+
+func TestOrderTimeText(t *testing.T) {
+	if got := OrderTimeText(""); got != "—" {
+		t.Fatalf("empty: %q", got)
+	}
+	ms := time.Date(2026, 12, 6, 13, 4, 5, 0, time.Local).UnixMilli()
+	got := OrderTimeText(strconv.FormatInt(ms, 10))
+	want := time.UnixMilli(ms).Local().Format("2006-01-02 15:04:05")
+	if got != want {
+		t.Fatalf("ms: got %q want %q", got, want)
+	}
+	got = OrderTimeText("2026-12-06T05:04:05Z")
+	if got == "" || got == "2026-12-06T05:04:05Z" {
+		t.Fatalf("rfc3339: %q", got)
+	}
+}
+
+func TestExchangeOrderParsesTime(t *testing.T) {
+	cases := []struct {
+		name  string
+		fn    func(map[string]any, bool) Order
+		row   map[string]any
+		field string
+	}{
+		{"binance", binanceOrder, map[string]any{"orderId": "1", "symbol": "BTCUSDT", "time": "1733475845000"}, "1733475845000"},
+		{"okx", okxOrder, map[string]any{"ordId": "1", "instId": "BTC-USDT-SWAP", "cTime": "1733475845000"}, "1733475845000"},
+		{"bitget", bitgetOrder, map[string]any{"orderId": "1", "symbol": "BTCUSDT", "createTime": "1733475845000"}, "1733475845000"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			o := tc.fn(tc.row, false)
+			if o.Time != tc.field {
+				t.Fatalf("%s: time = %q want %q", tc.name, o.Time, tc.field)
+			}
+			if OrderTimeText(o.Time) == "—" {
+				t.Fatalf("%s: rendered time is empty", tc.name)
+			}
+		})
+	}
+}
+
+func TestPositionParsesLeverage(t *testing.T) {
+	cases := []struct {
+		name string
+		fn   func(map[string]any, bool) Position
+		row  map[string]any
+		want string
+	}{
+		{"binance", func(r map[string]any, _ bool) Position { return Position{Leverage: firstText(r, "leverage")} }, map[string]any{"leverage": "10"}, "10"},
+		{"okx", func(r map[string]any, _ bool) Position { return Position{Leverage: firstText(r, "lever")} }, map[string]any{"lever": "5"}, "5"},
+		{"bitget", func(r map[string]any, _ bool) Position { return Position{Leverage: firstText(r, "leverage")} }, map[string]any{"leverage": "20"}, "20"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.fn(tc.row, false).Leverage; got != tc.want {
+				t.Fatalf("%s: leverage = %q want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+}

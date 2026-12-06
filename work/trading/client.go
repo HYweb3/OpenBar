@@ -1,0 +1,399 @@
+package trading
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Client struct {
+	cfg  Config
+	http *http.Client
+	host string
+	now  func() time.Time
+}
+
+func NewClient(cfg Config, h *http.Client) (*Client, error) {
+	if e := cfg.Validate(); e != nil {
+		return nil, e
+	}
+	if h == nil {
+		h = &http.Client{Timeout: 20 * time.Second}
+	}
+	copyHTTP := *h
+	if copyHTTP.Timeout == 0 {
+		copyHTTP.Timeout = 20 * time.Second
+	}
+	copyHTTP.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("Exchange redirects are disabled") }
+	host := "https://api.binance.com"
+	switch cfg.Exchange {
+	case Binance:
+		if cfg.Market == Perpetual {
+			host = "https://fapi.binance.com"
+		}
+		if cfg.Demo {
+			if cfg.Market == Spot {
+				host = "https://demo-api.binance.com"
+			} else {
+				host = "https://demo-fapi.binance.com"
+			}
+		}
+	case OKX:
+		host = "https://www.okx.com"
+	case Bitget:
+		host = "https://api.bitget.com"
+	}
+	return &Client{cfg: cfg, http: &copyHTTP, host: host, now: time.Now}, nil
+}
+
+func mac(secret, payload string) []byte {
+	h := hmac.New(sha256.New, []byte(secret))
+	_, _ = h.Write([]byte(payload))
+	return h.Sum(nil)
+}
+func (c *Client) redact(s string) string {
+	for _, secret := range []string{c.cfg.APIKey, c.cfg.Secret, c.cfg.Passphrase} {
+		if secret != "" {
+			s = strings.ReplaceAll(s, secret, "[redacted]")
+		}
+	}
+	s = strings.Map(func(r rune) rune {
+		if r < ' ' && r != '\t' {
+			return ' '
+		}
+		return r
+	}, s)
+	if len(s) > 500 {
+		s = s[:500]
+	}
+	return s
+}
+
+func (c *Client) request(ctx context.Context, method, path string, q url.Values, body any, id string) (any, error) {
+	if q == nil {
+		q = url.Values{}
+	}
+	var raw []byte
+	var e error
+	if body != nil {
+		raw, e = json.Marshal(body)
+		if e != nil {
+			return nil, e
+		}
+	}
+	stamp := c.now().UTC()
+	headers := http.Header{}
+	headers.Set("Content-Type", "application/json")
+	if c.cfg.Exchange == Binance {
+		q.Set("timestamp", strconv.FormatInt(stamp.UnixMilli(), 10))
+		q.Set("recvWindow", "5000")
+		q.Set("signature", hex.EncodeToString(mac(c.cfg.Secret, q.Encode())))
+		headers.Set("X-MBX-APIKEY", c.cfg.APIKey)
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	if c.cfg.Exchange == OKX {
+		ts := stamp.Format("2006-01-02T15:04:05.000Z")
+		headers.Set("OK-ACCESS-KEY", c.cfg.APIKey)
+		headers.Set("OK-ACCESS-PASSPHRASE", c.cfg.Passphrase)
+		headers.Set("OK-ACCESS-TIMESTAMP", ts)
+		headers.Set("OK-ACCESS-SIGN", base64.StdEncoding.EncodeToString(mac(c.cfg.Secret, ts+method+path+string(raw))))
+		if c.cfg.Demo {
+			headers.Set("x-simulated-trading", "1")
+		}
+	}
+	if c.cfg.Exchange == Bitget {
+		ts := strconv.FormatInt(stamp.UnixMilli(), 10)
+		headers.Set("ACCESS-KEY", c.cfg.APIKey)
+		headers.Set("ACCESS-PASSPHRASE", c.cfg.Passphrase)
+		headers.Set("ACCESS-TIMESTAMP", ts)
+		headers.Set("ACCESS-SIGN", base64.StdEncoding.EncodeToString(mac(c.cfg.Secret, ts+method+path+string(raw))))
+		headers.Set("locale", "en-US")
+		if c.cfg.Demo {
+			headers.Set("paptrading", "1")
+		}
+	}
+	r, e := http.NewRequestWithContext(ctx, method, c.host+path, bytes.NewReader(raw))
+	if e != nil {
+		return nil, errors.New("Could not construct exchange request")
+	}
+	r.Header = headers
+	resp, e := c.http.Do(r)
+	write := method != "GET"
+	if e != nil {
+		if write {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, errors.New("Exchange request failed; check connection, proxy and API permissions")
+	}
+	defer resp.Body.Close()
+	b, e := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
+	if e != nil || len(b) > 4*1024*1024 {
+		if write {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, errors.New("Invalid exchange response")
+	}
+	var result any
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	e = d.Decode(&result)
+	if e == nil {
+		var extra any
+		if d.Decode(&extra) != io.EOF {
+			e = errors.New("Trailing response content")
+		}
+	}
+	if e != nil {
+		if write {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, fmt.Errorf("Exchange returned HTTP %d with an invalid JSON response", resp.StatusCode)
+	}
+	if _, ok := result.([]any); !ok {
+		if m, ok := result.(map[string]any); !ok || len(m) == 0 {
+			if write {
+				return nil, &UnknownOutcome{ClientID: id}
+			}
+			return nil, errors.New("Invalid exchange response shape")
+		}
+	}
+	m, _ := result.(map[string]any)
+	code := str(m, "code")
+	failed := resp.StatusCode < 200 || resp.StatusCode >= 300
+	if c.cfg.Exchange == Binance {
+		failed = failed || strings.HasPrefix(code, "-")
+	} else {
+		success := "0"
+		if c.cfg.Exchange == Bitget {
+			success = "00000"
+		}
+		failed = failed || code != success
+	}
+	if failed {
+		if write && (resp.StatusCode >= 500 || code == "-1007" || code == "40010" || code == "40725" || code == "45001" || code == "50004") {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		if code == "" {
+			code = strconv.Itoa(resp.StatusCode)
+		}
+		msg := str(m, "msg")
+		if msg == "" {
+			msg = "Exchange rejected request"
+		}
+		return nil, &APIError{Exchange: c.cfg.Exchange, Code: c.redact(code), Message: c.redact(msg)}
+	}
+	if c.cfg.Exchange == Binance {
+		return result, nil
+	}
+	data := m["data"]
+	if data == nil {
+		if c.cfg.Exchange == Bitget && method == "POST" && strings.HasPrefix(path, "/api/v3/trade/cancel-strategy-order") {
+			return nil, nil
+		}
+		if write {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, errors.New("Exchange response is missing data")
+	}
+	if c.cfg.Exchange == OKX {
+		for _, row := range rows(data) {
+			if s := str(row, "sCode"); s != "" && s != "0" {
+				if write && s == "50004" {
+					return nil, &UnknownOutcome{ClientID: id}
+				}
+				return nil, &APIError{Exchange: c.cfg.Exchange, Code: c.redact(s), Message: c.redact(str(row, "sMsg"))}
+			}
+		}
+	}
+	return data, nil
+}
+
+func str(m map[string]any, k string) string {
+	switch v := m[k].(type) {
+	case string:
+		return v
+	case json.Number:
+		return string(v)
+	case bool:
+		return strconv.FormatBool(v)
+	}
+	return ""
+}
+
+// firstText returns the first non-empty field among keys. Exchanges name the
+// order creation time differently, so history parsing tries them in order.
+func firstText(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v := str(m, k); v != "" && v != "0" {
+			return v
+		}
+	}
+	return ""
+}
+
+// OrderTimeText renders an exchange timestamp (epoch ms or RFC3339) as a local
+// date-time. It returns "—" when absent, so the history table stays aligned.
+func OrderTimeText(raw string) string {
+	if raw == "" {
+		return "—"
+	}
+	if ms, err := strconv.ParseInt(raw, 10, 64); err == nil && ms > 0 {
+		return time.UnixMilli(ms).Local().Format("2006-01-02 15:04:05")
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.Local().Format("2006-01-02 15:04:05")
+	}
+	return raw
+}
+func obj(v any) map[string]any { m, _ := v.(map[string]any); return m }
+func rows(v any) []map[string]any {
+	a, _ := v.([]any)
+	out := make([]map[string]any, 0, len(a))
+	for _, v := range a {
+		if m, ok := v.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+func first(v any) map[string]any {
+	if a := rows(v); len(a) > 0 {
+		return a[0]
+	}
+	return obj(v)
+}
+func values(kv ...string) url.Values {
+	v := url.Values{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if kv[i+1] != "" {
+			v.Set(kv[i], kv[i+1])
+		}
+	}
+	return v
+}
+func closeSide(p Position) string {
+	if p.Side == "short" {
+		return "buy"
+	}
+	return "sell"
+}
+
+func queryRows(v any) ([]map[string]any, error) {
+	a, ok := v.([]any)
+	if !ok {
+		return nil, errors.New("Expected an exchange response list")
+	}
+	out := make([]map[string]any, 0, len(a))
+	for _, v := range a {
+		r, ok := v.(map[string]any)
+		if !ok {
+			return nil, errors.New("Invalid exchange response row")
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+func objectRows(v any, key string) ([]map[string]any, error) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("Expected an exchange response object")
+	}
+	return queryRows(m[key])
+}
+func (c *Client) acknowledged(v any, idKey, clientKey, id string, clientOnly bool) (map[string]any, error) {
+	r := first(v)
+	if str(r, idKey) == "" && (!clientOnly || str(r, clientKey) != id) {
+		return nil, &UnknownOutcome{ClientID: id}
+	}
+	if got := str(r, clientKey); got != "" && got != id {
+		return nil, &UnknownOutcome{ClientID: id}
+	}
+	return r, nil
+}
+
+func (c *Client) Balances(ctx context.Context) ([]Balance, error) {
+	switch c.cfg.Exchange {
+	case Binance:
+		return c.binanceBalances(ctx)
+	case OKX:
+		return c.okxBalances(ctx)
+	default:
+		if c.cfg.AccountMode == "unified" {
+			return c.utaBalances(ctx)
+		}
+		return c.bitgetBalances(ctx)
+	}
+}
+func (c *Client) Orders(ctx context.Context, symbol string, history bool) ([]Order, error) {
+	if e := c.validateSymbol(symbol); e != nil {
+		return nil, e
+	}
+	switch c.cfg.Exchange {
+	case Binance:
+		return c.binanceOrders(ctx, symbol, history)
+	case OKX:
+		return c.okxOrders(ctx, symbol, history)
+	default:
+		if c.cfg.AccountMode == "unified" {
+			return c.utaOrders(ctx, symbol, history)
+		}
+		return c.bitgetOrders(ctx, symbol, history)
+	}
+}
+func (c *Client) Positions(ctx context.Context, symbol string) ([]Position, error) {
+	if c.cfg.Market == Spot {
+		return []Position{}, nil
+	}
+	if symbol != "" {
+		if e := c.validateSymbol(symbol); e != nil {
+			return nil, e
+		}
+	}
+	switch c.cfg.Exchange {
+	case Binance:
+		return c.binancePositions(ctx, symbol)
+	case OKX:
+		return c.okxPositions(ctx, symbol)
+	default:
+		if c.cfg.AccountMode == "unified" {
+			return c.utaPositions(ctx, symbol)
+		}
+		return c.bitgetPositions(ctx, symbol)
+	}
+}
+func (c *Client) Cancel(ctx context.Context, o Order) error {
+	if e := c.validateSymbol(o.Symbol); e != nil {
+		return e
+	}
+	if o.ID == "" && o.ClientID == "" {
+		return errors.New("Order ID or client ID is required")
+	}
+	if len(o.ID) > 100 || len(o.ClientID) > 100 {
+		return errors.New("Invalid order ID")
+	}
+	switch c.cfg.Exchange {
+	case Binance:
+		return c.binanceCancel(ctx, o)
+	case OKX:
+		return c.okxCancel(ctx, o)
+	default:
+		if c.cfg.AccountMode == "unified" {
+			return c.utaCancel(ctx, o)
+		}
+		return c.bitgetCancel(ctx, o)
+	}
+}

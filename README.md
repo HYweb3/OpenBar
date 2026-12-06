@@ -19,7 +19,7 @@
 
 </div>
 
-> **OpenBar** (formerly Candle through v0.6.1) is a free, open-source native desktop alternative to TradingView for Windows 10/11 and macOS 12+ (Apple Silicon). Compiled directly in Go + MyGo with no Electron or WebView shell, no login wall, no subscription, and no exchange API key requirement, OpenBar ships 8 chart types (including Heikin Ashi, Renko, and Baseline), 36 built-in indicators and strategies (including VPVR, SMC, Candlestick Patterns, RSI Divergence, and Linear Regression Channel), Pine Script v5/v6 indicators and `strategy()` backtesting, 17 drawing tools (including Anchored VWAP and risk/reward sizing), multi-symbol percentage compare, all 41 multi-chart layouts, background desktop price alerts, Bar Replay with paper trading, a watchlist technical screener, live crypto L2 order book depth, chart notes, CSV export, and an opt-in loopback HTTP API for local AI agents inside a single lightweight binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP).
+> **OpenBar** (formerly Candle through v0.6.1) is a free, open-source native desktop alternative to TradingView for Windows 10/11 and macOS 12+ (Apple Silicon). Compiled directly in Go + MyGo with no Electron or WebView shell, no login wall, no subscription, and no exchange API key requirement for public charting, OpenBar ships 8 chart types (including Heikin Ashi, Renko, and Baseline), 36 built-in indicators and strategies (including VPVR, SMC, Candlestick Patterns, RSI Divergence, and Linear Regression Channel), Pine Script v5/v6 indicators and `strategy()` backtesting, 17 drawing tools (including Anchored VWAP and risk/reward sizing), multi-symbol percentage compare, all 41 multi-chart layouts, background desktop price alerts, Bar Replay with paper trading, a watchlist technical screener, live crypto L2 order book depth, chart notes, CSV export, and an opt-in loopback HTTP API for local AI agents inside a single lightweight binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP).
 
 ## Contents
 
@@ -116,12 +116,31 @@ OpenBar combines **10 global asset classes** in one instant symbol search (<kbd>
 
 ---
 
+### 7. Binance, OKX, and Bitget account trading
+
+Open **Tools > Exchange trading** to configure an exchange API key and secret. OKX and Bitget also require the API passphrase. Select spot or USDT perpetual and the live or demo environment before saving credentials.
+
+Save multiple named API accounts, including multiple keys on one exchange. Select a saved account and click **Use as default trading account**. Chart trading requires an explicit default when several accounts are configured.
+
+**Tools > Real trading**, above Paper trading, opens the chart trading bar. If a default account is missing, it directs you to account configuration. The bar supports market/limit orders, amount, stop loss, take profit, buy/sell, and account statistics. Each submission presents the account, symbol, and immutable order parameters for review. The chart displays exchange-reported positions, unrealized PnL, pending orders, and protective levels, with close and protection-edit actions. Account state refreshes through REST polling with visible freshness status. Real statistics include balances, current positions, PnL, and order history. Paper statistics also show current positions.
+
+Binance perpetual entry protection is submitted separately after fills. Pending protection records are stored locally, and the UI distinguishes waiting for fills, active protection, and outcomes requiring reconciliation. OKX and Bitget use exchange-supported attached entry protection. Spot asset balances do not supply a cost basis for derivative-style unrealized PnL.
+
+- Query balances, open orders, recent order history, and perpetual positions.
+- Place market or limit orders, cancel open orders, close a selected perpetual position, and submit position take-profit and stop-loss orders.
+- Enter the exchange's native symbol: `BTCUSDT` on Binance and Bitget, `BTC-USDT` for OKX spot, or `BTC-USDT-SWAP` for OKX perpetuals. OKX perpetual quantities are contracts. Bitget spot market buys use quote-currency quantities when quote sizing is selected.
+- Enable trading for the current session, then review and confirm each trade. A failed network request can have an unknown execution outcome. Refresh orders before submitting again.
+
+Credentials are stored separately from chart settings in `trading/accounts.json` beside `settings.json`. The directory uses mode `0700` and the file uses `0600` where supported by the operating system. The file contains plaintext credentials and is excluded from OpenBar's configuration export and sync. Query results refresh on request; they are not a private-account WebSocket feed. The trading symbol is independent of the chart symbol.
+
+The exchange validates tick size, quantity precision, minimum notional, permissions, and account mode. Configure API read/trade permissions on the exchange. Use separate demo credentials for the demo environment. For Bitget, select Classic Account v2 or Unified Trading Account v3 to match the API key’s account. TP/SL submissions are separate exchange orders; inspect their results and cancel any remaining protection orders when appropriate.
+
 ## OpenBar vs. TradingView Desktop
 
 | Criterion | OpenBar (v0.13.0) | TradingView Desktop (Free tier) |
 |---|---|---|
 | **Runtime & package size** | Native Go + MyGo binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP) | Electron / Chromium wrapper with larger footprint |
-| **Account & pricing** | MIT open-source, free, no login, no API key, no ads | Account required; paid plans unlock core charting limits |
+| **Account & pricing** | MIT open-source, free, no login or API key for charting, no ads | Account required; paid plans unlock core charting limits |
 | **Multi-chart & indicators** | All 41 layouts (up to 8 panes), 36 built-ins, and unlimited indicators locally | Free plan caps charts per tab and indicators per chart |
 | **Chart types, VPVR & compare** | 8 chart types (incl. Heikin Ashi, Renko, Baseline), VPVR (POC/VAH/VAL), Anchored VWAP, multi-symbol % compare | Renko, Volume Profile (VPVR), and extended compare features require paid plans |
 | **Pine Script & backtesting** | Pine v5/v6 indicators and `strategy()` backtesting (`Alt+B`) with local folder hot-reload | Full official Pine runtime, cross-symbol `request.security`, and community library |
@@ -129,7 +148,7 @@ OpenBar combines **10 global asset classes** in one instant symbol search (<kbd>
 | **Screener & L2 Order Book** | Parallel watchlist technical screener (`Alt+S`) and live Binance/Bybit L2 depth (`Alt+D`) | Web screener included; Level 2 DOM requires paid data or broker feed |
 | **Local API, CSV export & notes** | Opt-in `127.0.0.1` HTTP JSON API for local agents, one-click CSV export, per-symbol chart notes (`Alt+N`) | CSV export requires paid plans; no local agent HTTP API |
 | **Market coverage** | 10 public market feeds including China futures, Japan stocks, and Eastmoney + Tencent China/HK failover | Broader global exchanges and paid real-time exchange licenses |
-| **Live broker trading & cloud sync** | No live broker orders or cloud sync; all state stays local (replay paper trading and backtests are simulated) | Integrated live brokers and cross-device cloud sync |
+| **Live broker trading & cloud sync** | Binance, OKX, and Bitget spot/perpetual trading with locally stored API credentials; chart configuration supports folder-based sync | Integrated live brokers and cross-device cloud sync |
 
 ---
 
@@ -235,7 +254,7 @@ Place `.pine` files in `%APPDATA%\OpenBar\indicators` (Windows) or `~/Library/Ap
 
 ## Known Limitations
 
-- **Analysis only**: Not a live brokerage or real-money order-execution terminal (Bar Replay paper trading and Pine strategy backtesting run strictly as local simulations); no investment advice.
+- **Trading scope**: The exchange trading window supports Binance, OKX, and Bitget spot and USDT perpetual accounts. Other market feeds remain charting-only. Bar Replay paper trading and Pine backtests remain local simulations.
 - **Feed delays & caps**: CME futures are 10-min delayed, Korean KOSPI and Tokyo stocks 20-min delayed, Cboe VIX 15-min and the Nikkei 225 30-min delayed. Yahoo's Tokyo minutes start a few minutes after the 9:00 open. Forex comes from Yahoo without volume and covers up to 730 daily bars. China/HK intraday history depth is bounded by Eastmoney (~1.5 months) or Tencent failover windows (320–800 bars / 5 HK trading days).
 - **Platform coverage**: Prebuilt macOS releases target Apple Silicon (arm64) only; Intel Macs are not packaged.
 
@@ -296,6 +315,6 @@ From the longest bar size the exchange has that divides them: Binance's 6 minute
 
 Built with [MyGo](https://github.com/egoist/mygo) and [coder/websocket](https://github.com/coder/websocket), using public market endpoints from Binance, Bybit, MEXC, Yahoo Finance, Eastmoney, and Tencent. Released under the [MIT License](LICENSE); third-party license notices are bundled in [`licenses/`](licenses/).
 
-OpenBar is an independent project with no affiliation with TradingView, Binance, Bybit, or MEXC.
+OpenBar is an independent project with no affiliation with TradingView, Binance, OKX, Bitget, Bybit, or MEXC.
 
 **More MyGo apps by the same author**: [Mami](https://github.com/margbug01/mami) · [MySpotify](https://github.com/margbug01/MySpotify) · [MyShoes](https://github.com/margbug01/ShoesGUI) · [OpenBar](https://github.com/margbug01/OpenBar)

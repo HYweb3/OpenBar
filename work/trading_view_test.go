@@ -1,0 +1,458 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/trading"
+)
+
+type fakeTradingAPI struct {
+	balances                          []trading.Balance
+	orders                            []trading.Order
+	positions                         []trading.Position
+	places, cancels, closes, protects int
+	request                           trading.OrderRequest
+	placeResult                       *trading.Order
+	err                               error
+}
+
+func (f *fakeTradingAPI) Balances(context.Context) ([]trading.Balance, error) {
+	return f.balances, f.err
+}
+func (f *fakeTradingAPI) Orders(context.Context, string, bool) ([]trading.Order, error) {
+	return f.orders, f.err
+}
+func (f *fakeTradingAPI) Positions(context.Context, string) ([]trading.Position, error) {
+	return f.positions, f.err
+}
+func (f *fakeTradingAPI) Place(_ context.Context, r trading.OrderRequest) (trading.Order, error) {
+	f.places++
+	f.request = r
+	if f.placeResult != nil {
+		return *f.placeResult, f.err
+	}
+	return trading.Order{ID: "placed-1"}, f.err
+}
+func (f *fakeTradingAPI) Cancel(context.Context, trading.Order) error { f.cancels++; return f.err }
+func (f *fakeTradingAPI) Close(context.Context, trading.Position) (trading.Order, error) {
+	f.closes++
+	return trading.Order{ID: "close-1"}, f.err
+}
+func (f *fakeTradingAPI) Protect(context.Context, trading.Position, string, string) ([]trading.Order, error) {
+	f.protects++
+	return []trading.Order{{ID: "protect-1"}}, f.err
+}
+
+func tradingTestApp() (*application, *fakeTradingAPI) {
+	a := testApp()
+	f := &fakeTradingAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.openTrading()
+	a.trading.Config.APIKey = "key"
+	a.trading.Config.Secret = "secret"
+	a.syncTradingIdentity()
+	return a, f
+}
+
+func TestExchangeTradingOpensFromToolsAndMasksCredentials(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	click(t, tt, "工具")
+	click(t, tt, "交易所交易")
+	if !a.trading.Open || !a.modalOpen() {
+		t.Fatal("exchange modal did not own keyboard focus")
+	}
+	a.trading.Config.APIKey = "private-key-do-not-show"
+	a.trading.Config.Secret = "private-secret-do-not-show"
+	tt.Frame()
+	tt.Frame()
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, "do-not-show") {
+			t.Fatalf("credential appeared in rendered text: %q", text)
+		}
+	}
+	if _, ok := tt.Find("API Secret"); !ok {
+		t.Fatal("missing password control")
+	}
+	if a.trading.Enabled {
+		t.Fatal("trading enabled on open")
+	}
+	shot(t, tt, "exchange-trading-credentials")
+}
+
+func TestExchangeTradingProfileIsolation(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.saveTradingProfile()
+	a.trading.Enabled = true
+	a.trading.Balances = []trading.Balance{{Asset: "BTC", Total: "1"}}
+	a.chooseTradingProfile(trading.OKX, trading.Perpetual, false)
+	if a.trading.Config.APIKey != "" || a.trading.Enabled || len(a.trading.Balances) > 0 || a.trading.Symbol != "BTC-USDT-SWAP" {
+		t.Fatalf("profile change retained another account's state: %+v", a.trading)
+	}
+	a.chooseTradingProfile(trading.Binance, trading.Spot, true)
+	if a.trading.Config.APIKey != "key" || a.trading.Config.Secret != "secret" {
+		t.Fatal("saved profile not restored")
+	}
+	a.trading.Symbol = "ETHUSDT"
+	a.syncTradingIdentity()
+	if a.trading.Enabled || a.trading.Pending != nil {
+		t.Fatal("symbol edit retained write state")
+	}
+}
+
+func TestExchangeTradingBitgetAccountModesKeepSeparateKeys(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.chooseTradingProfile(trading.Bitget, trading.Perpetual, false)
+	a.trading.Config.APIKey, a.trading.Config.Secret, a.trading.Config.Passphrase = "classic-key", "classic-secret", "classic-pass"
+	a.saveTradingProfile()
+	a.trading.Enabled = true
+	a.chooseTradingAccountMode("unified")
+	if a.trading.Config.APIKey != "" || a.trading.Enabled || tradingAccountMode(a.trading.Config) != "unified" {
+		t.Fatal("UTA reused Classic credentials or enabled trading")
+	}
+	a.trading.Config.APIKey, a.trading.Config.Secret, a.trading.Config.Passphrase = "uta-key", "uta-secret", "uta-pass"
+	a.saveTradingProfile()
+	a.chooseTradingAccountMode("classic")
+	if a.trading.Config.APIKey != "classic-key" || tradingAccountMode(a.trading.Config) != "classic" {
+		t.Fatal("Classic profile was not restored")
+	}
+	a.saveTradingProfile()
+	if len(a.trading.Profiles) != 2 {
+		t.Fatalf("empty and classic account modes were not normalized: %d profiles", len(a.trading.Profiles))
+	}
+	a.chooseTradingAccountMode("unified")
+	if a.trading.Config.APIKey != "uta-key" {
+		t.Fatal("UTA profile was not restored")
+	}
+	tt := newTester(a, true)
+	if !tt.HasText("经典账户（v2）") || !tt.HasText("UTA 统一账户（v3）") {
+		t.Fatal("Bitget account mode selectors missing")
+	}
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, "uta-key") || strings.Contains(text, "uta-secret") || strings.Contains(text, "uta-pass") {
+			t.Fatal("UTA credential rendered without masking")
+		}
+	}
+	shot(t, tt, "exchange-trading-bitget-uta-zh")
+}
+
+func TestExchangeTradingPlaceRequiresReviewAndFrozenConfirmation(t *testing.T) {
+	a, f := tradingTestApp()
+	a.trading.Tab = "place"
+	a.trading.Amount = "0.01"
+	tt := newTester(a, true)
+	click(t, tt, "核对委托")
+	if a.trading.Pending != nil || f.places != 0 {
+		t.Fatal("read-only mode permitted a trade")
+	}
+	click(t, tt, "本次会话启用交易")
+	click(t, tt, "核对委托")
+	if a.trading.Pending == nil || f.places != 0 {
+		t.Fatal("review must not send a trade")
+	}
+	if !tt.HasText("核对交易操作") {
+		t.Fatal("missing review screen")
+	}
+	if a.trading.Pending.Request.MarginMode != "" || a.trading.Pending.Request.PositionSide != "" {
+		t.Fatal("spot order has derivative parameters")
+	}
+	a.trading.Amount = "7"
+	click(t, tt, "确认提交交易")
+	if f.places != 1 || f.request.Amount != "0.01" {
+		t.Fatalf("confirmation did not send reviewed immutable order: %+v", f.request)
+	}
+	if !strings.Contains(a.trading.Message, "placed-1") {
+		t.Fatal("accepted order ID not shown")
+	}
+	if a.trading.Pending != nil {
+		t.Fatal("confirmation left a duplicate submission ready")
+	}
+	a.confirmTrade()
+	if f.places != 1 {
+		t.Fatal("duplicate confirmation sent another order")
+	}
+	f.err = errors.New("balance refresh unavailable")
+	a.refreshTrading("balances")
+	if !strings.Contains(a.trading.Message, "placed-1") || !strings.Contains(a.trading.BalanceErr, "balance refresh unavailable") {
+		t.Fatal("query failure replaced the accepted trade outcome")
+	}
+	shot(t, tt, "exchange-trading-order-result")
+}
+
+func TestExchangeTradingAcceptedWriteWithoutOrderIDShowsClientID(t *testing.T) {
+	a, f := tradingTestApp()
+	f.placeResult = &trading.Order{ClientID: "ob-accepted-close"}
+	a.trading.Enabled = true
+	a.reviewTrade(tradeAction{Kind: "place", Request: trading.OrderRequest{Symbol: "BTCUSDT", Side: "buy", Type: "market", Amount: "0.01"}})
+	a.confirmTrade()
+	if f.places != 1 || !strings.Contains(a.trading.Message, "Client ID: ob-accepted-close") {
+		t.Fatal("accepted write lost its client order identifier")
+	}
+}
+
+func TestExchangeTradingOrdersShowClientIDAndCancelAfterReview(t *testing.T) {
+	a, f := tradingTestApp()
+	f.orders = []trading.Order{{ID: "order-123", ClientID: "ob-client-456", Symbol: "BTCUSDT", Side: "buy", Type: "limit", Amount: "0.01", Price: "60000", Status: "open"}}
+	f.err = errors.New("conditional query unavailable")
+	a.trading.Tab = "orders"
+	tt := newTester(a, true)
+	click(t, tt, "刷新查询")
+	if !tt.HasText("Client ID: ob-client-456") || !a.trading.OrderDone {
+		t.Fatal("order query hid the reconciliation ID")
+	}
+	if !tt.HasText("查询不完整：conditional query unavailable") {
+		t.Fatal("partial query warning missing")
+	}
+	f.err = nil
+	click(t, tt, "本次会话启用交易")
+	click(t, tt, "撤单")
+	if f.cancels != 0 || a.trading.Pending == nil {
+		t.Fatal("cancel bypassed review")
+	}
+	click(t, tt, "确认提交交易")
+	if f.cancels != 1 || a.trading.OrderDone {
+		t.Fatal("cancel did not submit once and invalidate order snapshot")
+	}
+}
+
+type tradingViewTransport func(*http.Request) (*http.Response, error)
+
+func (f tradingViewTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestExchangeTradingSpotOrderReachesRealAdapter(t *testing.T) {
+	a := testApp()
+	a.spawn = func(fn func()) { fn() }
+	a.openTrading()
+	a.trading.Config.APIKey, a.trading.Config.Secret = "key", "secret"
+	a.syncTradingIdentity()
+	a.trading.Tab = "place"
+	a.trading.Amount = "0.01"
+	sends := 0
+	a.bin.HTTP = &http.Client{Transport: tradingViewTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/api/v3/order" {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`[]`)), Header: make(http.Header)}, nil
+		}
+		sends++
+		if r.Method != "POST" || r.URL.Path != "/api/v3/order" {
+			t.Fatalf("wrong native request %s %s", r.Method, r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"orderId":42,"symbol":"BTCUSDT","side":"BUY","type":"MARKET","origQty":"0.01","status":"NEW"}`)), Header: make(http.Header)}, nil
+	})}
+	tt := newTester(a, true)
+	click(t, tt, "本次会话启用交易")
+	click(t, tt, "核对委托")
+	click(t, tt, "确认提交交易")
+	if sends != 1 || !strings.Contains(a.trading.Message, "42") {
+		t.Fatalf("spot order failed validation or submission: sends=%d message=%s", sends, a.trading.Message)
+	}
+}
+
+func TestExchangeTradingCloseAndProtectionRequirePositionSnapshot(t *testing.T) {
+	a, f := tradingTestApp()
+	a.chooseTradingProfile(trading.Binance, trading.Perpetual, true)
+	f.positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.01", MarginMode: "cross", PositionSide: "net"}}
+	a.trading.Tab = "positions"
+	a.refreshTrading("positions")
+	a.trading.Enabled = true
+	tt := newTester(a, true)
+	click(t, tt, "平仓")
+	if f.closes != 0 || a.trading.Pending == nil {
+		t.Fatal("close did not await review")
+	}
+	click(t, tt, "确认提交交易")
+	if f.closes != 1 || a.trading.PositionDone {
+		t.Fatal("close did not invalidate position snapshot")
+	}
+	a.refreshTrading("positions")
+	a.trading.SL = "65000"
+	a.trading.TP = "90000"
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "设置止盈止损")
+	if f.protects != 0 || a.trading.Pending == nil {
+		t.Fatal("protection did not await review")
+	}
+	f.err = errors.New("second protection failed")
+	click(t, tt, "确认提交交易")
+	if f.protects != 1 || !strings.Contains(a.trading.Message, "protect-1") || !strings.Contains(a.trading.Message, "second protection failed") {
+		t.Fatal("partial protection result hidden")
+	}
+}
+
+func TestExchangeTradingWriteCannotBeDismissedOrRetriedWhilePending(t *testing.T) {
+	a, f := tradingTestApp()
+	a.trading.Enabled = true
+	a.reviewTrade(tradeAction{Kind: "place", Request: trading.OrderRequest{Symbol: "BTCUSDT", Side: "buy", Type: "market", Amount: "0.01"}})
+	var run func()
+	a.spawn = func(fn func()) { run = fn }
+	a.confirmTrade()
+	if !a.trading.Busy || run == nil {
+		t.Fatal("write not started")
+	}
+	write := run
+	a.spawn = func(func()) {}
+	a.closeTrading()
+	if !a.trading.Open || !a.trading.Busy {
+		t.Fatal("closing discarded in-flight mutation")
+	}
+	tt := newTester(a, true)
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	if !a.trading.Open || !a.trading.Busy {
+		t.Fatal("Escape discarded in-flight mutation")
+	}
+	a.confirmTrade()
+	write()
+	if f.places != 1 || a.trading.Busy || !strings.Contains(a.trading.Message, "placed-1") {
+		t.Fatal("write result lost or duplicated")
+	}
+}
+
+func TestExchangeTradingRejectsStaleQuery(t *testing.T) {
+	a, f := tradingTestApp()
+	f.balances = []trading.Balance{{Asset: "BTC", Total: "1"}}
+	var run func()
+	a.spawn = func(fn func()) { run = fn }
+	a.refreshTrading("balances")
+	a.chooseTradingProfile(trading.OKX, trading.Spot, false)
+	run()
+	if a.trading.BalanceDone || len(a.trading.Balances) != 0 || a.trading.Busy {
+		t.Fatal("old account response replaced current account")
+	}
+}
+
+func TestExchangeTradingSmallWindowAndEnglish(t *testing.T) {
+	defer lang.Set("")
+	lang.Set("en")
+	a, _ := tradingTestApp()
+	tt := newTester(a, true)
+	tt.SetSize(960, 560)
+	tt.Frame()
+	tt.Frame()
+	panel := findBounds(t, tt, "Exchange trading")
+	footer := findBounds(t, tt, "Enable trading for this session")
+	if panel.H > 512 || !containsBounds(panel, footer) {
+		t.Fatalf("footer escaped capped modal: panel=%v footer=%v", panel, footer)
+	}
+	for _, tab := range []string{"Account configuration", "Balances", "Orders", "Positions", "Place order"} {
+		click(t, tt, tab)
+		for _, text := range tt.Texts() {
+			if han(text) {
+				t.Fatalf("Chinese text in English trading UI: %q", text)
+			}
+		}
+	}
+	a.chooseTradingProfile(trading.Bitget, trading.Spot, false)
+	a.trading.Tab = "config"
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("UTA unified account (v3)") {
+		t.Fatal("missing Bitget UTA selector")
+	}
+	for _, text := range tt.Texts() {
+		if han(text) {
+			t.Fatalf("Chinese text in English Bitget config: %q", text)
+		}
+	}
+	click(t, tt, "UTA unified account (v3)")
+	if tradingAccountMode(a.trading.Config) != "unified" {
+		t.Fatal("UTA button did not select unified account")
+	}
+	shot(t, tt, "exchange-trading-small-english")
+}
+
+func TestNamedTradingAccountsKeepSeparateKeysAndDefault(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.trading.Config.Name = "Personal"
+	a.saveTradingProfile()
+	first := a.trading.Config
+	a.newTradingProfile()
+	if a.trading.Config.APIKey != "" || a.trading.Config.Secret != "" || a.trading.Config.ID == first.ID {
+		t.Fatal("new profile reused credentials or identity")
+	}
+	a.trading.Config.Name = "Company"
+	a.trading.Config.APIKey, a.trading.Config.Secret = "company-key", "company-secret"
+	a.saveTradingProfile()
+	second := a.trading.Config
+	if len(a.trading.Profiles) != 2 {
+		t.Fatal("same exchange account overwritten")
+	}
+	if _, ok := a.defaultTradingProfile(); ok {
+		t.Fatal("multiple accounts selected implicitly")
+	}
+	a.setDefaultTradingProfile()
+	cfg, ok := a.defaultTradingProfile()
+	if !ok || cfg.ID != second.ID || cfg.APIKey != "company-key" {
+		t.Fatal("wrong default account")
+	}
+	a.selectTradingProfile(first)
+	if a.trading.Config.APIKey != "key" {
+		t.Fatal("selected named account reused another key")
+	}
+	a.trading.Config.APIKey = "unsaved-key"
+	cfg, ok = a.defaultTradingProfile()
+	if !ok || cfg.APIKey != "company-key" {
+		t.Fatal("default account used unsaved draft")
+	}
+	a.selectTradingProfile(second)
+	a.trading.Tab = "config"
+	tt := newTester(a, true)
+	if !tt.HasText("新增 API 账户") || !tt.HasText("设为默认交易账户") {
+		t.Fatal("profile controls missing")
+	}
+	shot(t, tt, "named-default-trading-accounts")
+}
+
+func TestDefaultTradingAccountPersistsOutsideExport(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.indDir = t.TempDir()
+	a.trading.Config.Name = "Primary account"
+	a.saveTradingProfile()
+	a.setDefaultTradingProfile()
+	data, _, err := a.bundle(time.Unix(123, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"secret", "Primary account"} {
+		if strings.Contains(string(data), secret) {
+			t.Fatal("trading credential metadata leaked into chart export")
+		}
+	}
+	other := testApp()
+	other.file = a.file
+	cfg, ok := other.defaultTradingProfile()
+	if !ok || cfg.Secret != "secret" || !cfg.Default || cfg.Name != "Primary account" {
+		t.Fatal("default account not loaded from separate store")
+	}
+}
+
+func TestFailedTradingProfileSaveKeepsDraftIdentity(t *testing.T) {
+	a, _ := tradingTestApp()
+	dir := t.TempDir()
+	a.file = filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(filepath.Join(dir, "trading"), []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := a.trading.Config
+	a.saveTradingProfile()
+	if a.trading.Config.ID != before.ID || len(a.trading.Profiles) != 0 {
+		t.Fatal("failed save created a phantom profile")
+	}
+	if !strings.Contains(a.trading.Message, "账户配置保存失败") {
+		t.Fatal("failed credential save not visible")
+	}
+}
