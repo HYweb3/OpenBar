@@ -218,6 +218,9 @@ func (a *application) uiZoom() float64 { return cmp.Or(a.set.Chart.Zoom, 1) }
 // zoom zooms the window a step in, for dir 1, out for -1, or back to its
 // size for 0, as ⌘= ⌘- and ⌘0 do in a browser.
 func (a *application) zoom(dir int) {
+	for _, c := range a.cells { // their glides' points are in the DIPs of the zoom before
+		c.glide = glide{}
+	}
 	a.set.Chart.Zoom = zoomed(a.set.Chart.Zoom, dir)
 	a.save()
 }
@@ -442,6 +445,9 @@ func (a *application) cellBox(c *ui.Context, t *ui.Theme, k palette, i int, box 
 				a.view.offset = h
 			}
 			a.homeShown = h
+		}
+		if a.glideStep(c.Now(), c.Preferences().ReduceMotion) {
+			c.Invalidate()
 		}
 		box.Clip().Children(func() {
 			a.chart(c, t, k)
@@ -731,15 +737,15 @@ func (a *application) resetView() {
 	a.syncTime()
 }
 
-// chartInput pans on a drag and zooms on the wheel, around the pointer; a
-// sideways swipe on a touchpad pans. Over the price axis the wheel, and a drag
-// up or down, scale the prices, which then stay put, the chart dragging them
-// up and down too, until a double click: on the axis that only fits them to
-// the bars again, on the chart it goes back to the newest bar as well. On a
-// chart of days a double click in a day's column opens its minutes, and so
-// does a click when the settings say so. An
-// indicator's pane is the same (paneInput), its prices scaled on their own;
-// the time is the same for all panes.
+// chartInput pans on a drag and zooms on the wheel, around the pointer, a
+// mouse wheel's notches easing in (glide); a sideways swipe pans. Over the
+// price axis the wheel, and a drag up or down, scale the prices, which then
+// stay put, the chart dragging them up and down too, until a double click:
+// on the axis that only fits them to the bars again, on the chart it goes
+// back to the newest bar as well. On a chart of days a double click in a
+// day's column opens its minutes, and so does a click when the settings say
+// so. An indicator's pane is the same (paneInput), its prices scaled on
+// their own; the time is the same for all panes.
 func (a *application) chartInput(ev ui.InputEvent) bool {
 	bars, _ := a.displayBars()
 	n := len(bars)
@@ -763,6 +769,7 @@ func (a *application) chartInput(ev ui.InputEvent) bool {
 		if ev.Button != 0 || corner || paneAxis {
 			return false
 		}
+		a.glide = glide{} // the chart taken in hand stops
 		if ev.Clicks >= 2 {
 			switch {
 			case onAxis:
@@ -828,15 +835,69 @@ func (a *application) chartInput(ev ui.InputEvent) bool {
 			a.scale.zoom(math.Pow(zoomPerNotch, float64(ev.DY/notch)), a.scale.at(ev.Y, a.axis), a.axis)
 			return true
 		}
-		if math.Abs(float64(ev.DX)) > math.Abs(float64(ev.DY)) {
+		sideways := math.Abs(float64(ev.DX)) > math.Abs(float64(ev.DY))
+		f := math.Pow(zoomPerNotch, float64(-ev.DY/notch))
+		switch {
+		case !ev.Precise && sideways: // a mouse wheel's notches ease in; a touchpad follows the fingers
+			a.wheel(1, ev.X, -ev.DX, ev.Time)
+			return true
+		case !ev.Precise:
+			a.wheel(f, ev.X, 0, ev.Time)
+			return true
+		case sideways:
 			a.view.pan(-ev.DX)
-		} else {
-			a.view.zoom(float32(math.Pow(zoomPerNotch, float64(-ev.DY/notch))), ev.X, a.plotW, n)
+		default:
+			a.view.zoom(float32(f), ev.X, a.plotW, n)
 		}
 	default:
 		return false
 	}
 	a.view.clamp(a.plotW, n)
+	return true
+}
+
+// wheel eases in a mouse wheel's notch: a zoom by f around x, or a pan of
+// dx, added to what the glide has still to do unless the view moved since.
+func (a *application) wheel(f float64, x, dx float32, at time.Time) {
+	g := &a.glide
+	if !g.moving() || a.view != g.last {
+		*g = glide{at: at}
+	}
+	g.zoom, g.x, g.pan, g.last = g.zoom+math.Log(f), x, g.pan+dx, a.view
+}
+
+// glideStep moves the chart its glide's step at now, the charts synced to
+// it too, and reports whether there is more to come. Asked for less
+// motion, the step is all of it.
+func (a *application) glideStep(now time.Time, still bool) bool {
+	g := &a.glide
+	if !g.moving() {
+		return false
+	}
+	bars, _ := a.displayBars()
+	n := len(bars)
+	if a.view != g.last || n == 0 || a.plotW <= 0 {
+		*g = glide{}
+		return false
+	}
+	k := 1 - math.Exp(-float64(max(now.Sub(g.at), 0))/float64(glideTau))
+	done := still || math.Abs(g.zoom*(1-k)) < 1e-3 && math.Abs(float64(g.pan)*(1-k)) < 0.25
+	if done {
+		k = 1
+	}
+	dz, dp := g.zoom*k, g.pan*float32(k)
+	g.zoom, g.pan, g.at = g.zoom-dz, g.pan-dp, now
+	if dz != 0 {
+		a.view.zoom(float32(math.Exp(dz)), g.x, a.plotW, n)
+	}
+	a.view.pan(dp)
+	a.view.clamp(a.plotW, n)
+	a.syncTime()
+	if done {
+		*g = glide{}
+		return false
+	}
+	g.last = a.view
 	return true
 }
 

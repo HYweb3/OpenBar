@@ -369,7 +369,7 @@ func (a *application) open(sym, iv string) {
 	}
 	a.symbol, a.interval = sym, iv
 	a.bars, a.loading, a.older, a.atStart, a.err, a.stream, a.drag = nil, true, false, false, "", connecting, dragNone
-	a.replay, a.ruler = replayState{}, ruler{} // a replay is of the bars it cut
+	a.replay, a.ruler, a.glide = replayState{}, ruler{}, glide{} // a replay is of the bars it cut
 	a.scale = prices{}
 	clear(a.paneViews)
 	a.sel, a.creating = 0, nil
@@ -500,7 +500,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 					// Away longer than a page: start over rather than leave a
 					// hole, the replay of the bars before it too.
 					if live := a.live(); len(live) == 0 || got[0].T > live[len(live)-1].T {
-						a.replay = replayState{}
+						a.replay, a.glide = replayState{}, glide{}
 						a.bars, a.atStart, a.view.offset = slices.Clone(got), len(got) < 1000, a.home()
 						return
 					}

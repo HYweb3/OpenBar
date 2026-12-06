@@ -210,6 +210,23 @@ func (v *view) clamp(w float32, n int) {
 	v.offset = min(max(v.offset, lo), max(hi, lo))
 }
 
+// A glide eases a mouse wheel's notches in: the zoom still to come, as its
+// logarithm, around x, and the DIPs still to pan, each frame taking
+// 1-e^(-dt/glideTau) of them, the rest at once when too little is left to
+// see. last is the view the glide left: moved since by anything else, a
+// drag, a reset or another chart synced, the glide ends.
+type glide struct {
+	zoom float64
+	x    float32
+	pan  float32
+	at   time.Time
+	last view
+}
+
+const glideTau = 45 * time.Millisecond
+
+func (g glide) moving() bool { return g.zoom != 0 || g.pan != 0 }
+
 // axis is how a plot lays prices out: its height, the band the candles take
 // as fractions of it from the top, and whether the scale is logarithmic.
 type axis struct {
