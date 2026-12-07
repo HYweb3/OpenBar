@@ -215,6 +215,30 @@ func (a *application) showRealTradingToolbar() {
 	a.toggleRealTrading()
 }
 
+// switchRealTradingAccount makes cfg the default API account and rebinds the
+// live bar to it. setDefaultTradingProfile persists the choice and calls
+// realProfilesChanged, which rebinds the identity and refreshes balances,
+// positions, orders, history and leverages on the new account.
+func (a *application) switchRealTradingAccount(cfg trading.Config) {
+	s := &a.realTrade
+	if s.Writing {
+		s.Message = lang.T("提交中不能切换账户")
+		return
+	}
+	if err := cfg.Validate(); err != nil {
+		s.Message = err.Error()
+		return
+	}
+	id := trading.ProfileID(cfg)
+	a.trading.Config = cfg
+	a.setDefaultTradingProfile()
+	if trading.ProfileID(a.trading.Config) != id {
+		a.realTrade.Message = a.trading.Message
+		return
+	}
+	s.Message = lang.F("已切换到账户 %s", tradingProfileLabel(a.trading.Config))
+}
+
 func (a *application) bindRealIdentity(id realIdentity) {
 	s := &a.realTrade
 	if s.queryStop != nil {

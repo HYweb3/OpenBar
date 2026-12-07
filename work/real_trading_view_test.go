@@ -164,6 +164,59 @@ func TestRealTagsToggleHidesChartPills(t *testing.T) {
 	}
 }
 
+// The live bar's leverage/account button lists saved API accounts. Picking
+// one makes it the default, rebinds the live bar and refreshes its data.
+func TestRealAccountSwitchFromToolbar(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	first := trading.Config{ID: "acct-a", Name: "账户A", Default: true, Exchange: trading.Binance, Market: trading.Spot, APIKey: "key-a", Secret: "secret-a"}
+	second := trading.Config{ID: "acct-b", Name: "账户B", Exchange: trading.Binance, Market: trading.Spot, APIKey: "key-b", Secret: "secret-b"}
+	a.trading.Profiles = []trading.Config{first, second}
+	a.trading.Config = first
+	a.toggleRealTrading()
+	if !a.realTrade.On {
+		t.Fatalf("live trading did not start: %q", a.realTrade.Message)
+	}
+	// Stale data from the old account must be dropped by the rebind.
+	s := &a.realTrade
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000"}}
+	s.Orders = []trading.Order{{ID: "old"}}
+	s.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", Value: 10}}
+
+	tt := newTester(a, true)
+	tt.SetSize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "账户杠杆 / 切换默认 API 账户")
+	target := tradingProfileLabel(second)
+	if !tt.HasText(target) {
+		t.Fatalf("account menu missing %q: %v", target, tt.Texts())
+	}
+	shot(t, tt, "real-account-switch-menu")
+
+	click(t, tt, target)
+	if a.trading.Config.ID != second.ID {
+		t.Fatalf("default account = %q, want %q", a.trading.Config.ID, second.ID)
+	}
+	if !a.trading.Profiles[1].Default || a.trading.Profiles[0].Default {
+		t.Fatalf("saved defaults = %+v", a.trading.Profiles)
+	}
+	if s.Config.ID != second.ID || s.identity.Config.ID != second.ID {
+		t.Fatalf("live bar still bound to %q: %+v", s.Config.ID, s.identity)
+	}
+	if len(s.Balances) != 0 || len(s.Orders) != 0 || len(s.AccountLeverages) != 0 || len(s.History) != 0 {
+		t.Fatalf("old account data not cleared: balances=%+v orders=%+v", s.Balances, s.Orders)
+	}
+	if !strings.Contains(s.Message, "账户B") {
+		t.Fatalf("switch message = %q", s.Message)
+	}
+	saved, err := trading.LoadConfigs(a.tradingPath())
+	if err != nil || len(saved) != 2 || !saved[1].Default || saved[0].Default {
+		t.Fatalf("persisted defaults = %+v, err %v", saved, err)
+	}
+	shot(t, tt, "real-account-switched")
+}
+
 // The live bar shows exchange leverage and lets the size switch between a
 // fixed quantity and a share of available funds, like the paper bar.
 func TestRealTradingBarLeverageAndSizeMode(t *testing.T) {

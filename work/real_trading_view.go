@@ -126,6 +126,25 @@ func (a *application) realLeverageText() string {
 	return "—"
 }
 
+// realAccountProfiles is the saved, usable API accounts offered by the live
+// bar's leverage/account button. Stored profiles are loaded on first use so
+// the menu works without first opening the exchange API dialog.
+func (a *application) realAccountProfiles() []trading.Config {
+	s := &a.trading
+	if len(s.Profiles) == 0 && a.tradingPath() != "" {
+		if profiles, err := trading.LoadConfigs(a.tradingPath()); err == nil {
+			s.Profiles = profiles
+		}
+	}
+	out := make([]trading.Config, 0, len(s.Profiles))
+	for _, p := range s.Profiles {
+		if p.Validate() == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // realOrderAmount turns the selected size mode into the quantity sent to the
 // exchange. Fixed uses the typed amount; percent sizes from available quote,
 // leverage and the current price, mirroring the paper account's size control.
@@ -449,18 +468,40 @@ func (a *application) realOrderControls(c *ui.Context, t *ui.Theme, k palette, c
 	if s.Config.Market == trading.Perpetual {
 		kindLabel += " · " + s.MarginMode + " / " + realPositionModeText(s.PositionMode)
 	}
-	a.paperMenuButton(c, t, k, "real-lev", a.realLeverageText(), lang.T("账户杠杆（在交易所设置）"), &s.LeverageMenu, nil, func() {
-		ui.Column(c).Width(210).Padding(10).Gap(6).Children(func() {
-			ui.Text(c, lang.T("账户杠杆")).FontSize(13).FontWeight(600)
-			ui.Text(c, lang.T("真实账户的杠杆由交易所设置，请在交易所调整后刷新账户。")).FontSize(11.5).TextColor(t.TextMuted)
+	a.paperMenuButton(c, t, k, "real-lev", a.realLeverageText(), lang.T("账户杠杆 / 切换默认 API 账户"), &s.LeverageMenu, nil, func() {
+		ui.Column(c).Width(320).Padding(6).Gap(2).Children(func() {
+			ui.Text(c, lang.T("切换默认 API 账户")).FontSize(12).FontWeight(600).Padding(4, 6)
+			profiles := a.realAccountProfiles()
+			if len(profiles) == 0 {
+				ui.Text(c, lang.T("尚未配置 API 账户")).FontSize(11.5).TextColor(t.TextMuted).Padding(4, 6)
+			}
+			currentID := ""
+			if cfg, ok := a.defaultTradingProfile(); ok {
+				currentID = trading.ProfileID(cfg)
+			}
+			for _, p := range profiles {
+				cfg := p
+				id := trading.ProfileID(cfg)
+				label := tradingProfileLabel(cfg)
+				if id == currentID {
+					label += " · " + lang.T("当前")
+				}
+				if paperChoice(c, t, k, "real-account-"+id, label, id == currentID, s.Writing) {
+					s.LeverageMenu = false
+					a.afterBuild(func() { a.switchRealTradingAccount(cfg) })
+				}
+			}
+			replayDivider(c, k, false)
+			ui.Text(c, lang.T("账户杠杆")).FontSize(13).FontWeight(600).Padding(4, 6)
+			ui.Text(c, lang.T("真实账户的杠杆由交易所设置，请在交易所调整后刷新账户。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 6, 4, 6)
 			if v := a.realLeverage(); v > 0 {
 				if src := a.realLeverageSource(); src != "" {
-					ui.Text(c, lang.F("当前品种杠杆 %s（%s）", leverageText(v), src)).FontSize(12)
+					ui.Text(c, lang.F("当前品种杠杆 %s（%s）", leverageText(v), src)).FontSize(12).Padding(0, 6)
 				} else {
-					ui.Text(c, lang.F("当前品种杠杆 %s", leverageText(v))).FontSize(12)
+					ui.Text(c, lang.F("当前品种杠杆 %s", leverageText(v))).FontSize(12).Padding(0, 6)
 				}
 			} else {
-				ui.Text(c, lang.T("尚未读取到杠杆设置，百分比下单暂按默认 10 倍估算")).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, lang.T("尚未读取到杠杆设置，百分比下单暂按默认 10 倍估算")).FontSize(12).TextColor(t.TextMuted).Padding(0, 6)
 			}
 		})
 	})
