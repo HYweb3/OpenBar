@@ -27,11 +27,11 @@ var chartTypeIcons = map[string]*ui.SVG{
 }
 
 var (
-	compareIcon  = svg("<circle cx='8' cy='8' r='5.8'/><path d='M8 5v6M5 8h6'/>")
-	undoIcon     = svg("<path d='M5 3.5 2 6.5l3 3'/><path d='M2 6.5h7.5a3.5 3.5 0 0 1 0 7H7'/>")
-	redoIcon     = svg("<path d='M11 3.5l3 3-3 3'/><path d='M14 6.5H6.5a3.5 3.5 0 0 0 0 7H9'/>")
-	cameraIcon   = svg("<path d='M2 5.5a1 1 0 0 1 1-1h2l1-1.5h4l1 1.5h2a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z'/><circle cx='8' cy='8.5' r='2.3'/>")
-	saveIcon     = svg("<path d='M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11v2.5h11V11'/>")
+	compareIcon    = svg("<circle cx='8' cy='8' r='5.8'/><path d='M8 5v6M5 8h6'/>")
+	undoIcon       = svg("<path d='M5 3.5 2 6.5l3 3'/><path d='M2 6.5h7.5a3.5 3.5 0 0 1 0 7H7'/>")
+	redoIcon       = svg("<path d='M11 3.5l3 3-3 3'/><path d='M14 6.5H6.5a3.5 3.5 0 0 0 0 7H9'/>")
+	cameraIcon     = svg("<path d='M2 5.5a1 1 0 0 1 1-1h2l1-1.5h4l1 1.5h2a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z'/><circle cx='8' cy='8.5' r='2.3'/>")
+	saveIcon       = svg("<path d='M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11v2.5h11V11'/>")
 	toolsIcon      = svg("<rect x='2' y='5' width='12' height='8.5' rx='1.5'/><path d='M5.5 5V3.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V5M2 8.8h12M7 8.8v1.6h2V8.8'/>")
 	screenerIcon   = svg("<circle cx='8' cy='8' r='5.8'/><circle cx='8' cy='8' r='2.6'/><path d='M8 8l4-3.2'/>")
 	strategyIcon   = svg("<path d='M2.5 12.5 6 8.5l2.8 2.2L13.5 4.5'/><path d='M10.5 4.5h3v3'/>")
