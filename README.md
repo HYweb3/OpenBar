@@ -118,7 +118,7 @@ OpenBar combines **10 global asset classes** in one instant symbol search (<kbd>
 
 ### 7. Binance, OKX, and Bitget account trading
 
-Open **Tools > Exchange trading** to configure an exchange API key and secret. OKX and Bitget also require the API passphrase. Select spot or USDT perpetual and the live or demo environment before saving credentials.
+Open **Tools > Exchange API** to configure an exchange API key and secret. OKX and Bitget also require the API passphrase. Select spot or USDT perpetual and the live or demo environment before saving credentials.
 
 Save multiple named API accounts, including multiple keys on one exchange. Select a saved account and click **Use as default trading account**. Chart trading requires an explicit default when several accounts are configured.
 
@@ -129,7 +129,7 @@ Binance perpetual entry protection is submitted separately after fills. Pending 
 - Query balances, open orders, recent order history, and perpetual positions.
 - Place market or limit orders, cancel open orders, close a selected perpetual position, and submit position take-profit and stop-loss orders.
 - Enter the exchange's native symbol: `BTCUSDT` on Binance and Bitget, `BTC-USDT` for OKX spot, or `BTC-USDT-SWAP` for OKX perpetuals. OKX perpetual quantities are contracts. Bitget spot market buys use quote-currency quantities when quote sizing is selected.
-- Enable trading for the current session, then review and confirm each trade. A failed network request can have an unknown execution outcome. Refresh orders before submitting again.
+- Enable trading for the current session, then review and confirm each trade; **Settings > Trade** can skip confirmation per action. A failed network request can have an unknown execution outcome. Refresh orders before submitting again.
 
 Credentials are stored separately from chart settings in `trading/accounts.json` beside `settings.json`. The directory uses mode `0700` and the file uses `0600` where supported by the operating system. The file contains plaintext credentials and is excluded from OpenBar's configuration export and sync. Query results refresh on request; they are not a private-account WebSocket feed. The trading symbol is independent of the chart symbol.
 
