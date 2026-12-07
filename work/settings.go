@@ -119,6 +119,55 @@ type settings struct {
 	// RealTagsHidden hides the chart's live order/PnL pills while keeping
 	// their price lines. The zero value keeps them visible for old settings.
 	RealTagsHidden bool `json:",omitempty"`
+
+	// AutoTrade mirrors a strategy chart's signals onto the connected live
+	// API account. See strategy_live.go. The webhook is this machine's alone.
+	AutoTrade autoTradeSettings `json:",omitempty"`
+
+	// TradeNotify sends a desktop notification and an optional webhook for
+	// every live order's result. See strategy_live.go.
+	TradeNotify notifySettings `json:",omitempty"`
+
+	// OrderConfirm holds the per-action switches for live trade review
+	// dialogs. They are stored as "skip" flags so a settings file written by
+	// an older build keeps the old behaviour: every order asks first.
+	OrderConfirm orderConfirmSettings `json:",omitempty"`
+}
+
+// orderConfirmSettings: each true skips that action's confirmation and
+// submits at once. The zero value keeps every confirmation on.
+type orderConfirmSettings struct {
+	SkipAll    bool `json:",omitempty"` // master: skip every action below
+	SkipBuy    bool `json:",omitempty"`
+	SkipSell   bool `json:",omitempty"`
+	SkipClose  bool `json:",omitempty"`
+	SkipStop   bool `json:",omitempty"` // set / cancel protection
+	SkipCancel bool `json:",omitempty"`
+}
+
+// notifySettings is the live order notification config, shared by manual and
+// strategy-mirrored orders. The webhook stays on this machine.
+type notifySettings struct {
+	On      bool   `json:",omitempty"` // desktop notification on each result
+	Webhook string `json:",omitempty"` // JSON POST on each result
+}
+
+// autoTradeSettings is the strategy → live bridge's persisted configuration.
+// On stays off until the user arms it for the session: a saved On must never
+// start placing real orders on its own after a restart.
+type autoTradeSettings struct {
+	IndID      int64   `json:",omitempty"` // the strategy's chart indicator id
+	SizeMode   string  `json:",omitempty"` // "percent" or "fixed"
+	SizePct    float64 `json:",omitempty"` // fraction of equity, 0..1
+	Amount     string  `json:",omitempty"` // fixed base quantity
+	SL, TP     string  `json:",omitempty"` // absolute overrides, blank to use the strategy's
+	AllowShort bool    `json:",omitempty"` // mirror short entries too
+	MaxOrders  int     `json:",omitempty"` // per session, 0 for unlimited
+
+	// SignalHook posts a TradingView-style JSON alert when the armed
+	// strategy produces a signal on a newly closed bar. The URL stays local.
+	SignalHook    bool   `json:",omitempty"`
+	SignalWebhook string `json:",omitempty"`
 }
 
 // chartSettings are a chart's: its market, its bars, its indicators and its comparisons.
@@ -159,6 +208,9 @@ func defaultSettings() settings {
 		Paper:        paperSettings{Acct: newPaperAccount(paperDefaultCapital, 1)},
 		RealBarX:     0.5,
 		RealBarY:     1,
+		AutoTrade: autoTradeSettings{
+			SizeMode: "percent", SizePct: 0.5, AllowShort: true,
+		},
 	}
 }
 

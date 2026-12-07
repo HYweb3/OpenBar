@@ -390,6 +390,16 @@ func (a *application) realTradingBar(c *ui.Context, t *ui.Theme, k palette) {
 				a.afterBuild(func() { a.refreshRealTrading(true) })
 			}
 			replayDivider(c, k, compact)
+			at := a.autoState()
+			autoLabel := lang.T("策略自动")
+			autoTip := lang.T("设置策略信号自动下单与通知")
+			if at.On {
+				autoLabel = lang.F("自动 %d", at.Orders)
+				autoTip = at.LastMessage
+			}
+			a.replayTextButton(c, t, k, "real-auto", autoLabel, autoTip, strategyIcon, compact, func() {
+				at.Dialog = true
+			})
 			if a.replayIconButton(c, t, k, "real-off", "关闭真实交易", "关闭真实交易工具栏", clearIcon, s.Writing, compact) {
 				a.afterBuild(a.stopRealTrading)
 			}
@@ -591,7 +601,7 @@ func (a *application) realOrderControls(c *ui.Context, t *ui.Theme, k palette, c
 			fixedText(c, ui.Span{Text: o.label, Size: 12.5, Weight: 600, Color: o.ink})
 		}).Clicked() {
 			side := o.side
-			a.afterBuild(func() { a.reviewRealEntry(side) })
+			a.afterBuild(func() { a.reviewRealEntryUI(side) })
 		}
 	}
 	// Stops sit right after 买入 / 卖出: without a position they preset the
@@ -658,7 +668,7 @@ func (a *application) realStopsMenu(c *ui.Context, t *ui.Theme, k palette, p *tr
 		}
 		if p != nil {
 			if ui.PrimaryButton(c.Key("real-quick-apply"), lang.T("应用到持仓")).Clicked() {
-				a.reviewRealPosition("protect", *p)
+				a.reviewRealPositionUI("protect", *p)
 				s.EntryStopsMenu = false
 			}
 		}
@@ -702,7 +712,7 @@ func (a *application) realOrdersMenu(c *ui.Context, t *ui.Theme, k palette) {
 				ui.Text(c, labelText).FontSize(12.5).FontFeatures("tnum").Grow(1).SingleLine()
 				if a.replayIconButton(c, t, k, fmt.Sprintf("real-cancel-%d", i), "撤单", "撤单", clearIcon, !a.realCanWrite(), true) {
 					o := o
-					a.afterBuild(func() { a.reviewRealCancel(o) })
+					a.afterBuild(func() { a.reviewRealCancelUI(o) })
 				}
 			})
 		}
@@ -716,7 +726,7 @@ func (a *application) realPositionControls(c *ui.Context, t *ui.Theme, k palette
 	if p == nil {
 		return
 	}
-	a.replayTextButton(c, t, k, "real-close", "平仓", "按市价平掉真实持仓", clearIcon, compact, func() { a.reviewRealPosition("close", *p) })
+	a.replayTextButton(c, t, k, "real-close", "平仓", "按市价平掉真实持仓", clearIcon, compact, func() { a.reviewRealPositionUI("close", *p) })
 	hasStops := false
 	for _, o := range s.Orders {
 		if realProtectiveOrder(o, *p) {
@@ -739,11 +749,11 @@ func (a *application) realPositionControls(c *ui.Context, t *ui.Theme, k palette
 					Placeholder(lang.T("不设")).Label(lang.T(in.name)).ReadOnly(s.Writing)
 			}
 			if ui.PrimaryButton(c.Key("real-stops-set"), lang.T("设置")).Clicked() {
-				a.reviewRealPosition("protect", *p)
+				a.reviewRealPositionUI("protect", *p)
 				s.Stops = false
 			}
 			if ui.Button(c.Key("real-stops-clear"), lang.T("移除全部止盈止损")).Clicked() {
-				a.reviewRealPosition("cancel-protection", *p)
+				a.reviewRealPositionUI("cancel-protection", *p)
 				s.Stops = false
 			}
 		})
@@ -919,12 +929,12 @@ func (a *application) realTradingOverlay(c *ui.Context, t *ui.Theme, k palette) 
 					if level.Kind == "preset" {
 						s.EntryStopsMenu = true
 					} else {
-						a.reviewRealCancel(level.Order)
+						a.reviewRealCancelUI(level.Order)
 					}
 				}
 			}
 			if level.Kind == "position" && ui.Button(c.Key("real-level-close-"+level.Key), lang.T("平仓")).FontSize(11).Disabled(!a.realCanWrite()).Clicked() {
-				a.reviewRealPosition("close", level.Position)
+				a.reviewRealPositionUI("close", level.Position)
 			}
 		}
 		if stopTag {
@@ -1103,7 +1113,7 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 							ui.Text(c, lang.F("开仓价 %s · 标记价 %s · 未实现盈亏 %s", p.EntryPrice, p.MarkPrice, p.UnrealizedPnL)).FontSize(12)
 							ui.Row(c).Gap(8).Children(func() {
 								if ui.Button(c.Key(fmt.Sprintf("real-report-close-%d", i)), lang.T("平仓")).Disabled(!a.realCanWrite()).Clicked() {
-									a.reviewRealPosition("close", p)
+									a.reviewRealPositionUI("close", p)
 								}
 								if ui.Button(c.Key(fmt.Sprintf("real-report-stops-%d", i)), lang.T("修改止盈止损")).Disabled(!a.realCanWrite()).Clicked() {
 									a.editRealStops(p)
@@ -1185,7 +1195,7 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 									}
 									if cancellable {
 										if ui.Button(c.Key(fmt.Sprintf("real-report-cancel-%d", i)), lang.T("撤单")).FontSize(11).Disabled(!a.realCanWrite()).Clicked() {
-											a.reviewRealCancel(o)
+											a.reviewRealCancelUI(o)
 										}
 									}
 								})
@@ -1291,10 +1301,10 @@ func (a *application) realStopDialog(c *ui.Context, t *ui.Theme, k palette) {
 			})
 			ui.Row(c).FillWidth().Height(52).Shrink(0).Padding(8, 22).Children(func() {
 				if ui.PrimaryButton(c.Key("real-review-stops"), lang.T("核对止盈止损")).Disabled(!a.realCanWrite()).Clicked() {
-					a.reviewRealPosition("protect", position)
+					a.reviewRealPositionUI("protect", position)
 				}
 				if ui.Button(c.Key("real-remove-stops"), lang.T("移除全部止盈止损")).Disabled(!a.realCanWrite()).Clicked() {
-					a.reviewRealPosition("cancel-protection", position)
+					a.reviewRealPositionUI("cancel-protection", position)
 				}
 			})
 		})

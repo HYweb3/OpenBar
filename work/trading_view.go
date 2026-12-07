@@ -416,6 +416,19 @@ func (a *application) reviewTrade(action tradeAction) {
 	s.Pending, s.Message = &action, ""
 }
 
+// tradeReviewUI applies the 下单确认 settings to the exchange-API panel's
+// actions, submitting at once when that action's confirmation is off.
+func (a *application) tradeReviewUI(action tradeAction) {
+	a.reviewTrade(action)
+	kind, side := action.Kind, ""
+	if action.Kind == "place" {
+		side = action.Request.Side
+	}
+	if a.trading.Pending != nil && !a.realConfirmNeeded(kind, side) {
+		a.confirmTrade()
+	}
+}
+
 func (a *application) confirmTrade() {
 	s := &a.trading
 	p := s.Pending
@@ -763,7 +776,7 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 					ui.Text(c, lang.T("条件订单")).FontSize(11)
 				}
 				if !s.History && ui.Button(c.Key("trade-cancel-"+strconv.Itoa(i)), lang.T("撤单")).Disabled(!s.Enabled || s.Busy).Clicked() {
-					a.reviewTrade(tradeAction{Kind: "cancel", Order: o})
+					a.tradeReviewUI(tradeAction{Kind: "cancel", Order: o})
 				}
 			})
 		}
@@ -796,10 +809,10 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Text(c, lang.F("开仓价 %s · 标记价 %s · 未实现盈亏 %s", p.EntryPrice, p.MarkPrice, p.UnrealizedPnL)).FontSize(12)
 			ui.Row(c).Gap(8).Children(func() {
 				if ui.Button(c.Key("trade-close-"+strconv.Itoa(i)), lang.T("平仓")).Disabled(!s.Enabled || s.Busy).Clicked() {
-					a.reviewTrade(tradeAction{Kind: "close", Position: p})
+					a.tradeReviewUI(tradeAction{Kind: "close", Position: p})
 				}
 				if ui.Button(c.Key("trade-protect-"+strconv.Itoa(i)), lang.T("设置止盈止损")).Disabled(!s.Enabled || s.Busy || (strings.TrimSpace(s.SL) == "" && strings.TrimSpace(s.TP) == "")).Clicked() {
-					a.reviewTrade(tradeAction{Kind: "protect", Position: p, SL: s.SL, TP: s.TP})
+					a.tradeReviewUI(tradeAction{Kind: "protect", Position: p, SL: s.SL, TP: s.TP})
 				}
 			})
 		})
@@ -871,7 +884,7 @@ func (a *application) tradeOrderView(c *ui.Context, t *ui.Theme, k palette) {
 		if s.Config.Market == trading.Spot && s.Kind == "market" && s.Side == "buy" {
 			r.QuantityUnit = s.QuantityUnit
 		}
-		a.reviewTrade(tradeAction{Kind: "place", Request: r})
+		a.tradeReviewUI(tradeAction{Kind: "place", Request: r})
 	}
 }
 

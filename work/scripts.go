@@ -47,6 +47,7 @@ var shippedScripts = []struct{ file, category, alias string }{
 	{"cmf", "成交量", "资金流 Chaikin Money Flow"},
 	{"strat_ma_cross", "策略", "策略 回测 双均线 交叉 EMA Strategy Backtest"},
 	{"strat_supertrend", "策略", "策略 回测 超级趋势 SuperTrend Strategy Backtest"},
+	{"strat_trend", "策略", "策略 回测 趋势 跟踪 Trend Following EMA ATR Strategy Backtest"},
 	{"smc", "形态", "Smart Money Concepts 聪明钱 市场结构 BOS CHoCH FVG 订单块 Order Block LuxAlgo"},
 	{"patterns", "形态", "Candlestick Patterns 蜡烛图 吞没 锤子线 十字星 启明星 黄昏星 TA-Lib"},
 	{"linreg", "通道", "Linear Regression Channel 线性回归通道 回归线 R2 Pearson"},

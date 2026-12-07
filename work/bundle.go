@@ -63,6 +63,8 @@ func machineOwn(s, from settings) settings {
 	s.TqUser, s.TqPass = from.TqUser, from.TqPass
 	s.LocalAPI, s.LocalAPIPort = from.LocalAPI, from.LocalAPIPort
 	s.SyncDir, s.SyncAt = from.SyncDir, from.SyncAt
+	s.TradeNotify.Webhook = from.TradeNotify.Webhook
+	s.AutoTrade.SignalWebhook = from.AutoTrade.SignalWebhook
 	return s
 }
 

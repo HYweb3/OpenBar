@@ -192,11 +192,16 @@ type application struct {
 	beforeAPI       bool
 	beforeAPIPort   int
 	apiPortInput    string
-	langBefore      string
-	lang            language
-	page            int
-	picks           map[string]*choice[string]
-	colors          map[string]*choice[ui.Color]
+	// The settings dialog's 下单确认 switches are inverted from the stored
+	// skip flags; they are written back only when 确认 keeps the settings.
+	confirmAll, confirmBuy, confirmSell, confirmClose, confirmStop, confirmCancel bool
+	signalHookBefore                                                              bool
+	signalWebhookBefore                                                           string
+	langBefore                                                                    string
+	lang                                                                          language
+	page                                                                          int
+	picks                                                                         map[string]*choice[string]
+	colors                                                                        map[string]*choice[ui.Color]
 
 	upd updates
 
@@ -237,6 +242,11 @@ type application struct {
 	api     *localAPIServer
 	apiErr  string
 	apiAddr string
+
+	// Strategy → live auto trading: see strategy_live.go. The arm flag is
+	// per session only; seen holds the signal ids already mirrored.
+	autoTrade     autoTradeRuntime
+	tradeNotifyOn bool
 
 	// What leaves the window, main.go's: a desktop notification, a PNG
 	// put on the clipboard, and files saved where the user picks, name

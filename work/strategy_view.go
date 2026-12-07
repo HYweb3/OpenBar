@@ -413,6 +413,11 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 
 			ui.Row(c).FillWidth().Height(54).Shrink(0).Padding(0, 24).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
 				indID := active.ind.ID
+				if ui.PrimaryButton(c.Key("strat-auto"), lang.T("应用到实盘")).Clicked() {
+					a.set.AutoTrade.IndID = indID
+					a.autoState().Dialog = true
+					a.stratOpen = false
+				}
 				if ui.Button(c.Key("strat-settings"), lang.T("参数设置")).Clicked() {
 					a.afterBuild(func() {
 						a.stratOpen = false

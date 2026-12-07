@@ -24,6 +24,7 @@ var (
 	dataIcon   = svg("<path d='M3 4.5c0-1.2 2.5-2 5-2s5 .8 5 2-2.5 2-5 2-5-.8-5-2z'/><path d='M3 4.5v3c0 1.2 2.5 2 5 2s5-.8 5-2v-3'/><path d='M3 7.5v3c0 1.2 2.5 2 5 2s5-.8 5-2v-3'/>")
 	syncIcon   = svg("<path d='M13 6.5A5 5 0 0 0 3.6 5M3 9.5A5 5 0 0 0 12.4 11'/><path d='M3.5 2.5V5H6M12.5 13.5V11H10'/>")
 	aboutIcon  = svg("<circle cx='8' cy='8' r='6'/><path d='M8 7.3v3.9'/><circle cx='8' cy='5.1' r='.5' fill='currentColor'/>")
+	tradeIcon  = svg("<path d='M2.5 12.5 6 8.5l2.8 2.2L13.5 4.5'/><path d='M10.5 4.5h3v3'/><path d='M2.5 14.5h11'/>")
 )
 
 var settingsPages = []struct {
@@ -37,6 +38,7 @@ var settingsPages = []struct {
 	{"版面", canvasIcon, (*application).canvasPage},
 	{"数据源", dataIcon, (*application).dataPage},
 	{"同步", syncIcon, (*application).syncPage},
+	{"交易", tradeIcon, (*application).tradePage},
 	{"关于", aboutIcon, (*application).aboutPage},
 }
 
@@ -62,6 +64,10 @@ func (a *application) openSettings() {
 	a.beforeTq = [2]string{a.set.TqUser, a.set.TqPass}
 	a.beforeAPI, a.beforeAPIPort = a.set.LocalAPI, a.set.LocalAPIPort
 	a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
+	c := a.set.OrderConfirm
+	a.confirmAll, a.confirmBuy, a.confirmSell = !c.SkipAll, !c.SkipBuy, !c.SkipSell
+	a.confirmClose, a.confirmStop, a.confirmCancel = !c.SkipClose, !c.SkipStop, !c.SkipCancel
+	a.signalHookBefore, a.signalWebhookBefore = a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook
 	a.langBefore = a.lang.chosen()
 }
 
@@ -95,6 +101,10 @@ func (a *application) closeSettings(keep bool) {
 		if a.set.Chart.Scale != a.before.Scale {
 			a.clearCompareAutoPct()
 		}
+		a.set.OrderConfirm = orderConfirmSettings{
+			SkipAll: !a.confirmAll, SkipBuy: !a.confirmBuy, SkipSell: !a.confirmSell,
+			SkipClose: !a.confirmClose, SkipStop: !a.confirmStop, SkipCancel: !a.confirmCancel,
+		}
 		a.save()
 		a.syncLocalAPI()
 		if [2]string{a.set.TqUser, a.set.TqPass} != a.beforeTq {
@@ -113,6 +123,7 @@ func (a *application) closeSettings(keep bool) {
 		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
 		a.set.LocalAPI, a.set.LocalAPIPort = a.beforeAPI, a.beforeAPIPort
 		a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
+		a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = a.signalHookBefore, a.signalWebhookBefore
 		if a.lang.chosen() != a.langBefore {
 			a.lang.choose(a.langBefore)
 		}
@@ -561,4 +572,30 @@ func (a *application) syncPage(c *ui.Context, t *ui.Theme, k palette) {
 	if a.syncer.err != "" {
 		note(a.syncer.err, k.down)
 	}
+}
+
+// tradePage configures live trading's review dialogs and the strategy
+// signal webhook. Both are kept in this machine's settings.
+func (a *application) tradePage(c *ui.Context, t *ui.Theme, k palette) {
+	section(c, t, "下单确认")
+	ui.Text(c, lang.T("关闭后对应操作不再显示核对对话框，点击即直接提交；总开关关闭时全部跳过。")).
+		FontSize(12).TextColor(t.TextMuted).MaxWidth(520).Padding(0, 0, 8, 0)
+	checkRow(c, &a.confirmAll, "启用下单确认", nil)
+	checkRow(c, &a.confirmBuy, "买入确认", nil)
+	checkRow(c, &a.confirmSell, "卖出确认", nil)
+	checkRow(c, &a.confirmClose, "平仓确认", nil)
+	checkRow(c, &a.confirmStop, "止盈止损确认", nil)
+	checkRow(c, &a.confirmCancel, "撤单确认", nil)
+
+	section(c, t, "策略信号通知")
+	ui.Text(c, lang.T("启用的策略在新收盘 K 线出现信号时，向指定地址发送一条 TradingView 风格的 JSON 警报。")).
+		FontSize(12).TextColor(t.TextMuted).MaxWidth(520).Padding(0, 0, 8, 0)
+	checkRow(c, &a.set.AutoTrade.SignalHook, "启用策略信号 Webhook", nil)
+	row(c, "信号 Webhook", func() {
+		ui.TextInput(c.Key("signal-webhook"), &a.set.AutoTrade.SignalWebhook).
+			Grow(1).Height(32).FontSize(13).Background(k.field).
+			Placeholder("https://").Label(lang.T("信号 Webhook"))
+	})
+	ui.Text(c, lang.T("格式：ticker、action、price、time、strategy 等字段；发送失败不影响下单。")).
+		FontSize(11.5).TextColor(t.TextMuted).MaxWidth(520).Padding(0, 4, 0, 150)
 }

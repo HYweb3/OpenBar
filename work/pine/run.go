@@ -315,6 +315,9 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 		m.saved, m.savedOb, m.savedStrat, m.savedAt = arrays{}, objects{}, nil, -1
 		m.Strategy = nil
 		m.AlertCalls, m.Logs = nil, nil
+		if m.strat != nil {
+			m.strat.signals = nil
+		}
 		if s.IsStrategy {
 			m.strat = newStrategyState(s.Strategy, len(bars))
 		} else {
@@ -332,6 +335,9 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 		}
 		m.AlertCalls = keep
 		m.Logs = slices.DeleteFunc(m.Logs, func(l LogEntry) bool { return l.Bar >= from })
+		if m.strat != nil {
+			m.strat.signals = slices.DeleteFunc(m.strat.signals, func(s StrategySignal) bool { return s.Bar >= from })
+		}
 	}
 	m.lastFrom = from
 	out = m

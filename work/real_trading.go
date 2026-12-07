@@ -32,6 +32,7 @@ type realAction struct {
 	Old              []trading.Order
 	SL, TP, SizeNote string
 	Covered          map[string]string
+	Auto             bool // mirrored from a strategy signal, for the alert text
 }
 
 type realProtectionIntent struct {
@@ -166,6 +167,7 @@ func (a *application) startRealPoll() {
 				if ctx.Err() == nil && s.On {
 					a.syncRealIdentity()
 					a.refreshRealTrading(false)
+					a.pollAutoTrade()
 				}
 			})
 		})
@@ -523,6 +525,53 @@ func (a *application) reviewRealCancel(o trading.Order) {
 	}
 }
 
+// realConfirmNeeded checks the user's 下单确认 settings for one action.
+// The zero value of every flag keeps the dialog, as before the setting.
+func (a *application) realConfirmNeeded(kind, side string) bool {
+	c := a.set.OrderConfirm
+	if c.SkipAll {
+		return false
+	}
+	switch kind {
+	case "entry":
+		if side == "sell" {
+			return !c.SkipSell
+		}
+		return !c.SkipBuy
+	case "close":
+		return !c.SkipClose
+	case "protect", "cancel-protection":
+		return !c.SkipStop
+	case "cancel":
+		return !c.SkipCancel
+	}
+	return true
+}
+
+// The review*UI wrappers are what the toolbar buttons call. When the action's
+// confirmation is switched off they submit the reviewed action at once, with
+// the same risk checks and journal the dialog's 确认提交真实交易 uses.
+func (a *application) reviewRealEntryUI(side string) {
+	a.reviewRealEntry(side)
+	if a.realTrade.Pending != nil && !a.realConfirmNeeded("entry", side) {
+		a.confirmRealTrade()
+	}
+}
+
+func (a *application) reviewRealPositionUI(kind string, p trading.Position) {
+	a.reviewRealPosition(kind, p)
+	if a.realTrade.Pending != nil && !a.realConfirmNeeded(kind, p.Side) {
+		a.confirmRealTrade()
+	}
+}
+
+func (a *application) reviewRealCancelUI(o trading.Order) {
+	a.reviewRealCancel(o)
+	if a.realTrade.Pending != nil && !a.realConfirmNeeded("cancel", o.Side) {
+		a.confirmRealTrade()
+	}
+}
+
 func realClientID() string {
 	b := make([]byte, 12)
 	if _, err := rand.Read(b); err != nil {
@@ -678,6 +727,9 @@ func (a *application) confirmRealTrade() {
 			if len(s.Journal.Operations) > 100 {
 				s.Journal.Operations = s.Journal.Operations[len(s.Journal.Operations)-100:]
 			}
+			// Every live order — manual or mirrored from a strategy — reports
+			// its result by desktop notification and, when set, a webhook.
+			a.notifyRealTrade(action, message, e)
 			if je := a.saveRealJournal(); je != nil {
 				s.Message += " · " + je.Error()
 			}

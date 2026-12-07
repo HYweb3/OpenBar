@@ -109,6 +109,17 @@ plot(strategy.closedtrades)
 	if !near(res.NetProfit, 180) || !near(res.Equity, 10180) || !near(res.WinRate, 100) || !math.IsInf(res.ProfitFactor, 1) {
 		t.Fatalf("summary mismatch: %+v", res)
 	}
+	// Every fill also becomes a live-tradable signal, in chronological order.
+	if len(res.Signals) != 4 {
+		t.Fatalf("signals = %d, want 4: %+v", len(res.Signals), res.Signals)
+	}
+	wantKinds := []string{"entry", "exit", "entry", "exit"}
+	wantIDs := []string{"L1", "S1", "S1", "Flat"}
+	for i, sg := range res.Signals {
+		if sg.Kind != wantKinds[i] || sg.ID != wantIDs[i] || sg.Bar != []int{2, 4, 4, 6}[i] {
+			t.Errorf("signal %d = %+v", i, sg)
+		}
+	}
 	// Check strategy.position_size, strategy.position_avg_price, strategy.closedtrades seen by script each bar.
 	checkPlot(t, m, 0, 0, 0, 10, 10, -10, -10, 0)
 	checkPlot(t, m, 1, na, na, 102, 102, 112, 112, na)

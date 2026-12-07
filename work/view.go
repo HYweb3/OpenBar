@@ -75,6 +75,7 @@ func (a *application) render(c *ui.Context) {
 			}
 			ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
 				a.chartArea(c, t, k)
+				a.strategySignalHook()
 				a.bottomBar(c, t, k)
 				if a.set.Chart.Watchlist == "bottom" {
 					a.watchBandView(c, t, k)
@@ -104,6 +105,7 @@ func (a *application) render(c *ui.Context) {
 		a.intradayDialog(c, t, k)
 		a.paperReportDialog(c, t, k)
 		a.strategyDialog(c, t, k)
+		a.autoDialog(c, t, k)
 		a.screenerDialog(c, t, k)
 		a.notesDialog(c, t, k)
 		a.tradingDialog(c, t, k)
