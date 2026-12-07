@@ -110,13 +110,21 @@ func legacyFib() []fibLevel {
 	return out
 }
 
-// fibLevels are d's levels: as set, else as before they could be.
+// fibLevels are d's levels: as set, else a Gann box's own, a retracement's
+// as before they could be.
 func fibLevels(d *drawing) []fibLevel {
-	if len(d.Levels) == 0 {
-		return legacyFib()
+	switch {
+	case len(d.Levels) > 0:
+		return d.Levels
+	case d.Kind == "gann_box":
+		return gannLevels()
 	}
-	return d.Levels
+	return legacyFib()
 }
+
+// hasLevels reports whether a drawing of kind is drawn at levels its
+// settings list.
+func hasLevels(kind string) bool { return kind == "fib" || kind == "fib_channel" || kind == "gann_box" }
 
 // oneColor reports whether d's levels take its color: as set, and for a
 // retracement drawn before its levels could be set.
@@ -211,14 +219,15 @@ func hasLineStyle(kind string) bool {
 	return kind != "text" && kind != "range" && kind != "callout" && !arrow && !isPosition(kind)
 }
 func hasExtend(kind string) bool {
-	return kind == "trend" || kind == "ray" || kind == "channel" || kind == "rect" || kind == "fib"
+	return kind == "trend" || kind == "ray" || kind == "channel" || kind == "rect" || kind == "fib" || kind == "fib_channel"
 }
 func hasBack(kind string) bool {
-	return kind == "rect" || kind == "channel" || kind == "fib" || kind == "avwap" || kind == "text" || kind == "range" || kind == "callout"
+	return kind == "rect" || kind == "channel" || hasLevels(kind) || kind == "avwap" || kind == "text" || kind == "range" || kind == "callout"
 }
 func hasMid(kind string) bool { return kind == "channel" || kind == "rect" }
 func hasLabels(kind string) bool {
-	return kind == "trend" || kind == "ray" || kind == "hline" || kind == "hray" || kind == "vline" || kind == "rect" || kind == "avwap"
+	return kind == "trend" || kind == "ray" || kind == "hline" || kind == "hray" || kind == "vline" || kind == "rect" || kind == "avwap" ||
+		kind == "fib_channel" || kind == "gann_box"
 }
 func hasText(kind string) bool {
 	_, arrow := arrowKind(kind)
@@ -260,8 +269,10 @@ func (a *application) newDrawing(kind string, id int64, n int) drawing {
 func builtinDrawing(kind string) drawing {
 	d := drawing{Kind: kind, Width: 2}
 	switch kind {
-	case "fib":
+	case "fib", "fib_channel":
 		d.Width, d.Levels = 1, defaultFibLevels()
+	case "gann_box":
+		d.Width, d.Levels = 1, gannLevels()
 	case "avwap":
 		d.Color, d.BandMult, d.Back, d.Opacity = hx("#2962ff"), 1, triOn, 0.1
 	case "text":
@@ -404,15 +415,20 @@ func boxText(p *ui.Painter, d *drawing, r ui.Rect, c ui.Color) {
 	p.RichText(x, y, max(r.W-8, 1), sp)
 }
 
-// fibText is the label of level l at price pr.
-func fibText(d *drawing, l fibLevel, pr float64, dec int) string {
-	s := ""
+// levelName is how d's labels name its level v: its value, in percent, or not.
+func levelName(d *drawing, v float64) string {
 	switch d.LevelText {
 	case 0:
-		s = strconv.FormatFloat(l.V, 'f', -1, 64)
+		return strconv.FormatFloat(v, 'f', -1, 64)
 	case 1:
-		s = strconv.FormatFloat(l.V*100, 'f', -1, 64) + "%"
+		return strconv.FormatFloat(v*100, 'f', -1, 64) + "%"
 	}
+	return ""
+}
+
+// fibText is the label of level l at price pr.
+func fibText(d *drawing, l fibLevel, pr float64, dec int) string {
+	s := levelName(d, l.V)
 	if statsOn(d) {
 		if s != "" {
 			s += " "

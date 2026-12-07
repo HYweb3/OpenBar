@@ -386,3 +386,212 @@ func TestPointerOverDrawings(t *testing.T) {
 	at(380, 100, ui.CursorNone, "panning")
 	tt.Release(wx-20, wy)
 }
+
+// The path, under 画笔: each click a point, a line on from the last to the
+// pointer, an arrowhead at its tip; a click on its last point (a double
+// click's second), Enter or Escape ends it, and one point leaves nothing.
+// Each point has its grip, a press on a line drags it whole, and it is
+// copied, undone and kept as the rest.
+func TestPath(t *testing.T) {
+	a := savedApp(t)
+	a.set.Magnet = false
+	tt := newTester(a, false)
+	click(t, tt, "更多画笔工具")
+	click(t, tt, "路径")
+	m := a.mapper()
+	want := []point{m.snap(200, 300, false), m.snap(320, 180, false), m.snap(460, 260, false)}
+	clickPlot(tt, a, 200, 300)
+	clickPlot(tt, a, 320, 180)
+	clickPlot(tt, a, 460, 260)
+	tt.Move(win(a, 560, 200))
+	tt.Frame()
+	if d := a.creating; d == nil || len(d.Pts) != 4 || d.Pts[3] != m.snap(560, 200, false) {
+		t.Fatalf("drawing a path: %+v", a.creating)
+	}
+	clickPlot(tt, a, 460, 260) // its last point again: the end
+	ds := drawings(a)
+	if len(ds) != 1 || ds[0].Kind != "path" || !equalPts(ds[0].Pts, want) || a.tool != "" || a.creating != nil {
+		t.Fatalf("drew %+v, want points %+v; tool %q", ds, want, a.tool)
+	}
+	if _, ok := tt.Find("路径"); !ok || a.set.BrushTool != "path" {
+		t.Fatalf("画笔's button shows %q", a.set.BrushTool)
+	}
+	tt.Move(1319, 819)
+	tt.Frame()
+	// The arrowhead's barbs, back from the tip either side of the line.
+	accent := paletteFor(false).accent
+	for _, side := range []float32{1, -1} {
+		ux, uy := float32(140)/161.25, float32(80)/161.25 // along the last line
+		bx, by := 460-ux*10.3, 260-uy*10.3
+		x, y := win(a, bx-uy*6*side, by+ux*6*side)
+		if n := inkIn(tt, ui.Rect{X: x - 1.5, Y: y - 1.5, W: 3, H: 3}, accent); n == 0 {
+			t.Errorf("no barb on side %v of the arrowhead", side)
+		}
+	}
+	if d, g := a.hitDrawing(m, 260, 240); d == nil || d.Kind != "path" || g != -1 {
+		t.Fatalf("a press on its first line takes %+v, grip %d", d, g)
+	}
+	tt.Advance(time.Second)          // a press, not a double click's second
+	dragPlot(tt, a, 320, 180, 0, 40) // its middle point's grip
+	d := cloneDrawing(drawings(a)[0])
+	if d.Pts[0] != want[0] || d.Pts[2] != want[2] || d.Pts[1].T != want[1].T || d.Pts[1].P >= want[1].P {
+		t.Fatalf("its middle point dragged down: %+v", d.Pts)
+	}
+	before := d.Pts
+	tt.Advance(time.Second)
+	dragPlot(tt, a, 260, 260, 40, 0) // its first line: the whole of it
+	d = drawings(a)[0]
+	for i := range d.Pts {
+		if d.Pts[i].T <= before[i].T {
+			t.Fatalf("dragged right whole: %+v, from %+v", d.Pts, before)
+		}
+	}
+	press(tt, ui.Cmd, ui.KeyC)
+	press(tt, ui.Cmd, ui.KeyV)
+	if ds := drawings(a); len(ds) != 2 || ds[1].Kind != "path" || len(ds[1].Pts) != 3 {
+		t.Fatalf("pasted %+v", ds)
+	}
+	press(tt, ui.Cmd, ui.KeyZ)
+	if kept := loadSettings(a.file).Drawings["BTCUSDT"]; len(kept) != 1 || kept[0].Kind != "path" || !equalPts(kept[0].Pts, d.Pts) {
+		t.Fatalf("kept %+v", kept)
+	}
+	end := func(how string, finish func()) {
+		t.Helper()
+		n := len(drawings(a))
+		a.pickTool("path")
+		clickPlot(tt, a, 200, 420)
+		clickPlot(tt, a, 300, 400)
+		finish()
+		if ds := drawings(a); len(ds) != n+1 || len(ds[n].Pts) != 2 || a.creating != nil {
+			t.Fatalf("ended by %s: %+v", how, ds)
+		}
+	}
+	end("Enter", func() { press(tt, 0, ui.KeyEnter) })
+	end("Escape", func() { press(tt, 0, ui.KeyEscape) })
+	end("a double click", func() { clickPlot(tt, a, 300, 400) })
+	n := len(drawings(a))
+	a.pickTool("path")
+	clickPlot(tt, a, 600, 100)
+	press(tt, 0, ui.KeyEscape)
+	if len(drawings(a)) != n || a.creating != nil {
+		t.Fatal("a path of one point was kept")
+	}
+}
+
+// The Fibonacci channel, under 斐波那契回撤: three clicks, as a parallel
+// channel's. Its levels run along the line between its first two points, 0
+// on it and 1 through the third, in their colors with bands between; a
+// click on one takes it, it drags whole, its settings list the levels, and
+// 反转 puts 1 on the first line.
+func TestFibChannel(t *testing.T) {
+	a := savedApp(t)
+	a.set.Magnet = false
+	tt := newTester(a, false)
+	click(t, tt, "更多斐波那契工具")
+	click(t, tt, "斐波那契通道")
+	clickPlot(tt, a, 250, 220)
+	clickPlot(tt, a, 450, 220)
+	clickPlot(tt, a, 350, 380)
+	ds := drawings(a)
+	if len(ds) != 1 || ds[0].Kind != "fib_channel" || len(ds[0].Pts) != 3 || a.set.FibTool != "fib_channel" {
+		t.Fatalf("drew %+v; 斐波那契回撤's button shows %q", ds, a.set.FibTool)
+	}
+	if _, ok := tt.Find("斐波那契通道"); !ok {
+		t.Fatal("the column shows no 斐波那契通道")
+	}
+	d := cloneDrawing(ds[0])
+	m := a.mapper()
+	_, y0 := m.xy(d.Pts[0])
+	off := channelOffset(m, &d)
+	tt.Move(1319, 819)
+	tt.Frame()
+	lineAt := func(v float64, c string) {
+		t.Helper()
+		y := y0 + off*float32(v)
+		x, wy := win(a, 330, y)
+		if n := inkIn(tt, ui.Rect{X: x, Y: wy - 1, W: 40, H: 3}, ui.Hex(c)); n < 20 {
+			t.Errorf("%d pixels of level %v's %s at %v", n, v, c, y)
+		}
+		if hit, _ := a.hitDrawing(m, 330, y+3); hit == nil || hit.ID != d.ID {
+			t.Errorf("no channel 3 DIPs off level %v", v)
+		}
+	}
+	lineAt(0.5, "#4caf50")
+	lineAt(0.618, "#089981")
+	a.openDrawing(d.ID)
+	tt.Frame()
+	if !tt.HasText("添加档位") || !tt.HasText("档位线") {
+		t.Fatal("its settings list no levels")
+	}
+	a.drawingByID(d.ID).Reverse = true
+	a.closeDrawing(true)
+	tt.Frame()
+	tt.Move(1319, 819)
+	tt.Frame()
+	lineAt(1-0.618, "#089981")
+	tt.Advance(time.Second)
+	dragPlot(tt, a, 330, y0+off*0.5, 40, 20)
+	moved := drawings(a)[0]
+	for i := range moved.Pts {
+		if moved.Pts[i].T <= d.Pts[i].T || moved.Pts[i].P >= d.Pts[i].P {
+			t.Fatalf("dragged right and down whole: %+v, from %+v", moved.Pts, d.Pts)
+		}
+	}
+	if kept := loadSettings(a.file).Drawings["BTCUSDT"]; len(kept) != 1 || !kept[0].Reverse || !equalPts(kept[0].Pts, moved.Pts) {
+		t.Fatalf("kept %+v", kept)
+	}
+}
+
+// The Gann box, under 斐波那契回撤: two clicks for its corners. Its levels
+// divide it across in price and down in time, in their colors, between its
+// diagonals; a click inside takes it while its background shows, else one
+// on its lines, and its corners drag as a rectangle's.
+func TestGannBox(t *testing.T) {
+	a := savedApp(t)
+	a.set.Magnet = false
+	tt := newTester(a, false)
+	click(t, tt, "更多斐波那契工具")
+	click(t, tt, "江恩箱")
+	clickPlot(tt, a, 300, 150)
+	clickPlot(tt, a, 500, 350)
+	ds := drawings(a)
+	if len(ds) != 1 || ds[0].Kind != "gann_box" || len(grips(&ds[0])) != 8 {
+		t.Fatalf("drew %+v", ds)
+	}
+	d := cloneDrawing(ds[0])
+	m := a.mapper()
+	x0, y0 := m.xy(d.Pts[0])
+	x1, y1 := m.xy(d.Pts[1])
+	tt.Move(1319, 819)
+	tt.Frame()
+	gx, _ := win(a, x0+(x1-x0)*0.5, 0)
+	_, top := win(a, 0, y0)
+	if n := inkIn(tt, ui.Rect{X: gx - 1, Y: top + 60, W: 3, H: 30}, ui.Hex("#4caf50")); n < 20 {
+		t.Errorf("%d pixels of the time level 0.5", n)
+	}
+	lx, ly := win(a, x0+60, y0+(y1-y0)*0.25)
+	if n := inkIn(tt, ui.Rect{X: lx, Y: ly - 1, W: 30, H: 3}, ui.Hex("#ff9800")); n < 20 {
+		t.Errorf("%d pixels of the price level 0.25", n)
+	}
+	inside, onLevel := [2]float32{x0 + 30, y0 + 62}, [2]float32{x0 + 30, y0 + (y1-y0)*0.5 + 3}
+	takes := func(at [2]float32) bool {
+		hit, _ := a.hitDrawing(m, at[0], at[1])
+		return hit != nil && hit.ID == d.ID
+	}
+	if !takes(inside) || !takes(onLevel) {
+		t.Fatal("with its background, a click inside it missed")
+	}
+	a.drawingByID(d.ID).Back = triOff
+	if takes(inside) || !takes(onLevel) {
+		t.Fatalf("without its background: inside %v, on a level %v", takes(inside), takes(onLevel))
+	}
+	tt.Advance(time.Second)
+	dragPlot(tt, a, x1, y1, 40, 20)
+	got := drawings(a)[0]
+	if got.Pts[0] != d.Pts[0] || got.Pts[1].T <= d.Pts[1].T || got.Pts[1].P >= d.Pts[1].P {
+		t.Fatalf("its corner dragged: %+v, from %+v", got.Pts, d.Pts)
+	}
+	if kept := loadSettings(a.file).Drawings["BTCUSDT"]; len(kept) != 1 || kept[0].Kind != "gann_box" || !equalPts(kept[0].Pts, got.Pts) {
+		t.Fatalf("kept %+v", kept)
+	}
+}

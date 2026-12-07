@@ -133,7 +133,8 @@ type application struct {
 	clip    *drawing // what Ctrl+C copied, and on which market
 	clipSym string
 	// The column's text tools under 文字: their menu.
-	textMenu bool
+	textMenu           bool
+	brushMenu, fibMenu bool // and those under 画笔 and 斐波那契回撤
 	// The object tree: open.
 	treeOpen bool
 
