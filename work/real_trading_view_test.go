@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"candle/trading"
 )
 
@@ -173,6 +175,53 @@ func TestRealTradingDefaultsToPercent50(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("80%") {
 		t.Fatalf("80%% option missing in %v", tt.Texts())
+	}
+}
+
+// A profitable short keeps its entry price visible on the red side pill.
+func TestRealPositionTagShortProfit(t *testing.T) {
+	a := testApp()
+	a.set.DrawTools = false
+	a.trading.Profiles = []trading.Config{{
+		ID: "test", Name: "test", Default: true,
+		Exchange: trading.Binance, Market: trading.Spot,
+		APIKey: "key", Secret: "secret",
+	}}
+	a.toggleRealTrading()
+	s := &a.realTrade
+	s.MarginMode, s.PositionSide = "cross", "short"
+	s.Updated = time.Now()
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000.00", Free: "900.00"}}
+	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "short", Amount: "0.001", EntryPrice: "80000", MarkPrice: "79000", UnrealizedPnL: "10", Leverage: "10"}}
+
+	tt := newTester(a, true)
+	tt.SetSize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "real-position-short-profit")
+}
+
+// The entry price on the chart pill must stay readable in every PnL state.
+// A profitable short used to paint red text on the red side field.
+func TestRealPositionEntryInkContrasts(t *testing.T) {
+	k := paletteFor(false)
+	cases := []struct {
+		name, side, pnl string
+		want            ui.Color
+	}{
+		{"long profit", "long", "10", k.up},
+		{"short profit", "short", "10", k.down},
+		{"long loss", "long", "-10", k.down},
+		{"short loss", "short", "-10", k.down},
+	}
+	for _, tc := range cases {
+		tint, ink, _ := realPositionTint(trading.Position{Side: tc.side, UnrealizedPnL: tc.pnl}, k)
+		if tint != tc.want {
+			t.Fatalf("%s: tint %v want %v", tc.name, tint, tc.want)
+		}
+		if ink == tint || math.Abs(luma(ink)-luma(tint)) < 0.3 {
+			t.Fatalf("%s: ink %v on tint %v lacks contrast", tc.name, ink, tint)
+		}
 	}
 }
 

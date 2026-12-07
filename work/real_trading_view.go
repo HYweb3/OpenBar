@@ -872,20 +872,28 @@ func (a *application) realTradingOverlay(c *ui.Context, t *ui.Theme, k palette) 
 	}
 }
 
+// realPositionTint picks the left pill's background and a readable ink for
+// "side + entry price". The ink must contrast with the tint: reusing upInk /
+// downInk paints red text on a red field (a profitable short) or green text on
+// a green field, which makes the entry price disappear.
+func realPositionTint(p trading.Position, k palette) (ui.Color, ui.Color, string) {
+	tint, side := k.up, lang.T("多")
+	if p.Side == "short" {
+		tint, side = k.down, lang.T("空")
+	}
+	if realValue(p.UnrealizedPnL) < 0 {
+		tint = k.move(realValue(p.UnrealizedPnL))
+	}
+	return tint, onColor(tint), side
+}
+
 // realPositionTag draws the open position's chart tag as a two-tone pill, like
 // the paper chart: the side and entry on a coloured field, then the live PnL
 // and its percentage. Clicking it opens 止盈止损.
 func (a *application) realPositionTag(c *ui.Context, t *ui.Theme, k palette, level realLevel) {
 	p := level.Position
 	pnl := realValue(p.UnrealizedPnL)
-	tint, ink := k.up, k.upInk
-	side := lang.T("多")
-	if p.Side == "short" {
-		tint, ink, side = k.down, k.downInk, lang.T("空")
-	}
-	if pnl < 0 {
-		tint, ink = k.move(pnl), onColor(k.move(pnl))
-	}
+	tint, ink, side := realPositionTint(p, k)
 	retPct := 0.0
 	entry, mark := realValue(p.EntryPrice), realValue(p.MarkPrice)
 	if entry > 0 {
