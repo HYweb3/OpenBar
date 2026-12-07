@@ -116,6 +116,9 @@ type settings struct {
 	// dragged, as a fraction of the room across and down the chart; the
 	// defaults (0.5, 1) dock it bottom-centre. See real_trading_view.go.
 	RealBarX, RealBarY float64
+	// RealTagsHidden hides the chart's live order/PnL pills while keeping
+	// their price lines. The zero value keeps them visible for old settings.
+	RealTagsHidden bool `json:",omitempty"`
 }
 
 // chartSettings are a chart's: its market, its bars, its indicators and its comparisons.

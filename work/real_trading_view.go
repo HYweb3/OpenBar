@@ -571,6 +571,25 @@ func (a *application) realOrderControls(c *ui.Context, t *ui.Theme, k palette, c
 	} else {
 		a.paperMenuButton(c, t, k, "real-entry-stops", stopLabel, lang.T("设置下单止盈止损或修改持仓保护"), &s.EntryStopsMenu, nil, func() { a.realStopsMenu(c, t, k, nil) })
 	}
+	// The eye toggle hides the chart's order/PnL pills without removing
+	// their price lines. It sits right after 止盈止损, as asked.
+	tagLabel, tagTip, tagIcon := lang.T("隐藏提示"), lang.T("隐藏图表订单盈亏提示条"), eyeIcon
+	if a.set.RealTagsHidden {
+		tagLabel, tagTip, tagIcon = lang.T("显示提示"), lang.T("显示图表订单盈亏提示条"), eyeOffIcon
+	}
+	toggle := ui.Row(c.Key("real-tag-toggle")).Height(30).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
+		Padding(0, 8).Gap(5).Label(tagLabel).Tooltip(tagTip)
+	if toggle.Hovered() {
+		toggle.Background(k.hover)
+	}
+	toggle.Children(func() {
+		ui.Icon(c, tagIcon).Size(15, 15).TextColor(t.Text)
+		fixedText(c, ui.Span{Text: tagLabel, Size: 12, Weight: 500, Color: t.Text})
+	})
+	if toggle.Clicked() {
+		a.set.RealTagsHidden = !a.set.RealTagsHidden
+		a.save()
+	}
 	if n := len(a.realOpenOrders()); n > 0 {
 		a.paperMenuButton(c, t, k, "real-orders", lang.F("挂单 %d", n), lang.T("挂单"), &s.OrdersMenu, nil, func() { a.realOrdersMenu(c, t, k) })
 	}
@@ -823,6 +842,11 @@ func (a *application) realTradingOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		}
 		y := level.Y
 		stopTag := level.Tone == "sl" || level.Tone == "tp"
+		if a.set.RealTagsHidden && !stopTag {
+			// The toggle hides the order/PnL pills; price lines and their
+			// stop-price tags stay on the chart.
+			continue
+		}
 		if !stopTag {
 			// Ordinary pills step aside from one another. Stop/target prices
 			// are painted onto their lines: nudging the hit area would take

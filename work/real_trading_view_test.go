@@ -108,6 +108,62 @@ func TestRealTradingBarWithPosition(t *testing.T) {
 	// The chart tag shows the live PnL of the open position.
 }
 
+// The eye toggle after 止盈止损 hides the chart's order/PnL pills, keeps the
+// price lines, and can bring the pills back.
+func TestRealTagsToggleHidesChartPills(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.set.DrawTools = false
+	a.trading.Profiles = []trading.Config{{
+		ID: "test", Name: "test", Default: true,
+		Exchange: trading.Binance, Market: trading.Spot,
+		APIKey: "key", Secret: "secret",
+	}}
+	a.toggleRealTrading()
+	s := &a.realTrade
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Kind, s.Amount = "market", "0.001"
+	s.MarginMode, s.PositionSide = "cross", "long"
+	s.Updated = time.Now()
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000.00", Free: "900.00"}}
+	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.001", EntryPrice: "80000", MarkPrice: "80500", UnrealizedPnL: "0.5", MarginMode: "cross", PositionSide: "long"}}
+
+	tt := newTester(a, true)
+	tt.SetSize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("隐藏提示") {
+		t.Fatalf("no 隐藏提示 button after 止盈止损: %v", tt.Texts())
+	}
+	if !tt.HasText("多 80,000.00") {
+		t.Fatalf("chart PnL pill missing before hiding: %v", tt.Texts())
+	}
+	shot(t, tt, "real-chart-tags-visible")
+
+	click(t, tt, "隐藏提示")
+	if !a.set.RealTagsHidden {
+		t.Fatal("hide did not persist")
+	}
+	if tt.HasText("多 80,000.00") {
+		t.Fatalf("chart PnL pill still visible after hiding: %v", tt.Texts())
+	}
+	if !tt.HasText("显示提示") {
+		t.Fatalf("toggle did not switch to 显示提示: %v", tt.Texts())
+	}
+	if got := loadSettings(a.file); !got.RealTagsHidden {
+		t.Fatal("hidden state not saved")
+	}
+	shot(t, tt, "real-chart-tags-hidden")
+
+	click(t, tt, "显示提示")
+	if a.set.RealTagsHidden {
+		t.Fatal("show did not restore the pills")
+	}
+	if !tt.HasText("多 80,000.00") {
+		t.Fatalf("chart PnL pill missing after showing: %v", tt.Texts())
+	}
+}
+
 // The live bar shows exchange leverage and lets the size switch between a
 // fixed quantity and a share of available funds, like the paper bar.
 func TestRealTradingBarLeverageAndSizeMode(t *testing.T) {
