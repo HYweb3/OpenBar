@@ -1020,16 +1020,11 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 				ui.Column(c).FillWidth().Padding(0, 22, 20, 22).Gap(12).Children(func() {
 					ui.Text(c, realProfileLabel(s.Config)+" · "+s.Symbol).FontSize(12).TextColor(t.TextMuted)
 					ui.Text(c, a.realStatus()).FontSize(11).TextColor(t.TextMuted)
-					balance, free, pnl := a.realBalance()
+					balance, _, pnl := a.realBalance()
 					st := computeRealStats(s.Config.Exchange, s.History, balance, pnl)
-					ui.Row(c).FillWidth().Gap(8).Children(func() {
-						for _, tile := range []struct{ label, value string }{{"计价币余额", a.realMoney(balance)}, {"可用计价币", a.realMoney(free)}, {"未实现盈亏", a.realMoney(pnl)}} {
-							ui.Column(c).Grow(1).MinWidth(0).Padding(12).Gap(6).Radius(8).Background(k.field).Border(1, k.line).Children(func() {
-								ui.Text(c, lang.T(tile.label)).FontSize(11).TextColor(t.TextMuted)
-								ui.Text(c, tile.value).FontSize(17).FontWeight(700).FontFeatures("tnum")
-							})
-						}
-					})
+					// Balance / available / unrealized tiles are hidden here;
+					// those figures stay available in the trading bar and the
+					// asset balances list below.
 					a.realReportStats(c, t, k, st)
 					ui.Text(c, lang.T("当前持仓")).FontSize(14).FontWeight(600)
 					if s.Config.Market == trading.Spot {

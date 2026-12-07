@@ -508,6 +508,12 @@ func TestRealReportHasPerformanceStats(t *testing.T) {
 			t.Errorf("report modal missing %q in %v", want, tt.Texts())
 		}
 	}
+	for _, hidden := range []string{"计价币余额", "可用计价币", "未实现盈亏"} {
+		if tt.HasText(hidden) {
+			t.Errorf("report modal still shows hidden tile %q in %v", hidden, tt.Texts())
+		}
+	}
+	shot(t, tt, "real-report-no-balance-tiles")
 }
 
 func TestRealEntryPositionSide(t *testing.T) {
