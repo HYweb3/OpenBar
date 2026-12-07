@@ -114,15 +114,19 @@ type application struct {
 	usLoading  bool
 	usFailed   time.Time // when the list last did not come
 	usFetch    func(context.Context) ([]byte, error)
-	searchGen  int // grows as what the search looks through changes
-	watchList  ui.ListState
-	found      foundCache
-	priced     map[string]time.Time // when the results' prices were asked for
-	dayOpens   map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
-	ext        map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
-	paper      paperForm            // the live paper trading bar's order being made
-	trading    tradingState
-	realTrade  realTradingState
+	// Slow instrument lists, cached on disk for marketCacheAge. The fetchers
+	// are fields so the cache can be tested without a network.
+	allFetch, perpFetch, othersFetch func(context.Context) ([]market.Ticker, error)
+	othersLoading, othersDone        bool
+	searchGen                        int // grows as what the search looks through changes
+	watchList                        ui.ListState
+	found                            foundCache
+	priced                           map[string]time.Time // when the results' prices were asked for
+	dayOpens                         map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
+	ext                              map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
+	paper                            paperForm            // the live paper trading bar's order being made
+	trading                          tradingState
+	realTrade                        realTradingState
 
 	searchIdx         int
 	searchReveal      bool
@@ -291,6 +295,13 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		lang:           ownLanguage(),
 		menuPrice:      math.NaN(),
 	}
+	// Read the client from a at call time: tests and proxies can replace it
+	// after the application is built.
+	a.allFetch = func(ctx context.Context) ([]market.Ticker, error) { return a.bin.Tickers(ctx) }
+	a.perpFetch = func(ctx context.Context) ([]market.Ticker, error) {
+		return market.Exchanges[0].Perp(a.bin.HTTP).Tickers(ctx)
+	}
+	a.othersFetch = func(ctx context.Context) ([]market.Ticker, error) { return fetchOtherTickers(ctx, a.bin.HTTP) }
 	for _, cs := range set.Charts {
 		a.cells = append(a.cells, newCell(cs, set.Chart))
 	}
@@ -312,7 +323,18 @@ func (a *application) start() {
 	for _, c := range a.cells[:a.shownCells()] {
 		a.on(c, func() { a.open(c.symbol, c.interval) })
 	}
+	// A day-old tick step is still right. Load it before the quotes start so
+	// the watcher does not ask the exchange for symbols we already know.
+	refresh := a.loadSymbolInfoCache()
 	a.watchQuotes()
+	if len(refresh) > 0 {
+		names := append([]string(nil), refresh...)
+		a.spawn(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			a.refreshSymbolInfo(ctx, names)
+		})
+	}
 	a.loadAll()
 	a.loadPerps()
 	a.loadExchanges()
@@ -769,6 +791,59 @@ func (a *application) stocksFor(q string) []market.Instrument {
 	return market.WithPopular(slices.Clone(a.usFound[q]))
 }
 
+// loadSymbolInfoCache puts yesterday's price steps in place before the first
+// quote request. It reports the watched symbols that need a background
+// refresh when the file is older than a day; a fresh file needs none.
+func (a *application) loadSymbolInfoCache() []string {
+	cached, ok, fresh := a.readSymbolCache(a.marketCacheFile("symbol-info.json"))
+	if !ok {
+		return nil
+	}
+	for name, sym := range cached {
+		a.infos[name] = sym
+	}
+	if fresh {
+		return nil
+	}
+	var refresh []string
+	for _, name := range a.quotedSymbols() {
+		if _, ok := cached[name]; ok {
+			refresh = append(refresh, name)
+		}
+	}
+	return refresh
+}
+
+// refreshSymbolInfo updates cached price steps without holding up startup.
+func (a *application) refreshSymbolInfo(ctx context.Context, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	got := a.fetchSymbols(ctx, names)
+	if len(got) == 0 {
+		return
+	}
+	byName := make(map[string]market.Symbol, len(got))
+	for _, s := range got {
+		byName[s.Name] = s
+	}
+	a.post(func() {
+		for name, sym := range byName {
+			a.infos[name] = sym
+		}
+		a.searchGen++
+	})
+	file := a.marketCacheFile("symbol-info.json")
+	cached, ok, _ := a.readSymbolCache(file)
+	if !ok {
+		cached = map[string]market.Symbol{}
+	}
+	for name, sym := range byName {
+		cached[name] = sym
+	}
+	a.writeSymbolCache(file, cached)
+}
+
 // loadUS reads the list of US stocks from the cache folder or, a week old or
 // missing, from Nasdaq, keeping the old one if Nasdaq does not answer.
 func (a *application) loadUS() {
@@ -1075,9 +1150,9 @@ func byFeed(names []string) (groups [][]string) {
 	return groups
 }
 
-// lookup fetches names and price steps. One delisted name fails a batch, so
-// then it asks one by one.
-func (a *application) lookup(ctx context.Context, names []string) {
+// fetchSymbols asks the exchanges for names and price steps. One delisted
+// name fails a batch, so then it asks one by one.
+func (a *application) fetchSymbols(ctx context.Context, names []string) []market.Symbol {
 	var syms []market.Symbol
 	for _, group := range byFeed(names) {
 		feed := a.feedOf(group[0])
@@ -1091,76 +1166,184 @@ func (a *application) lookup(ctx context.Context, names []string) {
 		}
 		syms = append(syms, got...)
 	}
-	a.post(func() {
-		for _, s := range syms {
-			a.infos[s.Name] = s
-		}
-	})
+	return syms
 }
 
-// loadPerps fetches every perpetual once, for the search. It takes a proxy
-// from mainland China; without one the search has no perpetuals.
+// lookup fills price steps from the day-old cache first, then asks only for
+// what is still missing. A stale cache is used while the exchange answers.
+func (a *application) lookup(ctx context.Context, names []string) {
+	file := a.marketCacheFile("symbol-info.json")
+	cached, ok, fresh := a.readSymbolCache(file)
+	if ok {
+		a.post(func() {
+			for name, sym := range cached {
+				a.infos[name] = sym
+			}
+			a.searchGen++
+		})
+	}
+	var missing []string
+	if fresh {
+		for _, name := range names {
+			if _, ok := cached[name]; !ok {
+				missing = append(missing, name)
+			}
+		}
+	} else {
+		missing = names
+	}
+	if len(missing) == 0 {
+		return
+	}
+	got := a.fetchSymbols(ctx, missing)
+	if len(got) == 0 {
+		return
+	}
+	byName := make(map[string]market.Symbol, len(got))
+	for _, s := range got {
+		byName[s.Name] = s
+	}
+	a.post(func() {
+		for name, sym := range byName {
+			a.infos[name] = sym
+		}
+		a.searchGen++
+	})
+	if !ok {
+		cached = map[string]market.Symbol{}
+	}
+	for name, sym := range byName {
+		cached[name] = sym
+	}
+	a.writeSymbolCache(file, cached)
+}
+
+// loadPerps fetches every perpetual once, for the search. A cached list
+// shows at once; a day-old one is refreshed in the background. It takes a
+// proxy from mainland China; without one the search has no perpetuals.
 func (a *application) loadPerps() {
 	if a.perpState == 1 || a.perpState == 2 {
 		return
 	}
 	a.perpState = 1
-	perp := market.Exchanges[0].Perp(a.bin.HTTP)
+	file := a.marketCacheFile("search-perps.json")
+	cached, ok, fresh := a.readTickerCache(file)
+	if ok {
+		a.perpState = 2
+		a.post(func() { a.perps = cached; a.searchGen++ })
+		if fresh {
+			return
+		}
+	}
 	a.spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		all, err := perp.Tickers(ctx)
+		all, err := a.perpFetch(ctx)
 		a.post(func() {
 			if err != nil {
-				a.perpState = 3
+				if !ok {
+					a.perpState = 3
+				}
 				return
 			}
 			a.perps, a.perpState = all, 2
 			a.searchGen++
+			a.writeTickerCache(file, all)
 		})
 	})
 }
 
-// loadExchanges fetches every market of the exchanges after Binance once,
-// for the search, each list as it comes; Binance's are loadAll's and
-// loadPerps'. A list that does not come is left out: from mainland China
-// they all take a proxy.
-func (a *application) loadExchanges() {
+// fetchOtherTickers is the default feed for the exchanges after Binance.
+// Each list comes on its own; a venue that is down is simply left out.
+func fetchOtherTickers(ctx context.Context, h *http.Client) ([]market.Ticker, error) {
+	feeds := make([]market.Crypto, 0, 2*(len(market.Exchanges)-1))
 	for _, ex := range market.Exchanges[1:] {
-		for _, feed := range []market.Crypto{ex.Spot(a.bin.HTTP), ex.Perp(a.bin.HTTP)} {
-			a.spawn(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-				defer cancel()
-				all, err := feed.Tickers(ctx)
-				if err != nil {
-					return
-				}
-				a.post(func() {
-					a.others = append(a.others, all...)
-					a.searchGen++
-				})
-			})
+		feeds = append(feeds, ex.Spot(h), ex.Perp(h))
+	}
+	got, errs := make([][]market.Ticker, len(feeds)), make([]error, len(feeds))
+	var wg sync.WaitGroup
+	for i, feed := range feeds {
+		wg.Add(1)
+		go func(i int, f market.Crypto) {
+			defer wg.Done()
+			got[i], errs[i] = f.Tickers(ctx)
+		}(i, feed)
+	}
+	wg.Wait()
+	var out []market.Ticker
+	for i := range feeds {
+		if errs[i] == nil {
+			out = append(out, got[i]...)
 		}
 	}
+	if len(out) == 0 {
+		return nil, errors.New("no exchange lists")
+	}
+	return out, nil
 }
 
-// loadAll fetches every market once, for the search.
+// loadExchanges fetches every market of the exchanges after Binance once,
+// for the search, as one cached list. Binance's are loadAll's and
+// loadPerps'. Without a proxy the other venues may not answer.
+func (a *application) loadExchanges() {
+	if a.othersLoading || a.othersDone {
+		return
+	}
+	file := a.marketCacheFile("search-others.json")
+	cached, ok, fresh := a.readTickerCache(file)
+	if ok {
+		a.othersDone = true
+		a.post(func() { a.others = cached; a.searchGen++ })
+		if fresh {
+			return
+		}
+	}
+	a.othersLoading = true
+	a.spawn(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		all, err := a.othersFetch(ctx)
+		a.post(func() {
+			a.othersLoading = false
+			if err != nil {
+				return // the old list stays until the venues answer
+			}
+			a.others, a.othersDone = all, true
+			a.searchGen++
+			a.writeTickerCache(file, all)
+		})
+	})
+}
+
+// loadAll fetches every Binance market once, for the search.
 func (a *application) loadAll() {
 	if a.allState == 1 || a.allState == 2 {
 		return
 	}
 	a.allState = 1
+	file := a.marketCacheFile("search-all.json")
+	cached, ok, fresh := a.readTickerCache(file)
+	if ok {
+		a.allState = 2
+		a.post(func() { a.all = cached; a.searchGen++ })
+		if fresh {
+			return
+		}
+	}
 	a.spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		all, err := a.bin.Tickers(ctx)
+		all, err := a.allFetch(ctx)
 		a.post(func() {
 			if err != nil {
-				a.allState = 3
+				if !ok {
+					a.allState = 3
+				}
 				return
 			}
 			a.all, a.allState = all, 2
 			a.searchGen++
+			a.writeTickerCache(file, all)
 		})
 	})
 }

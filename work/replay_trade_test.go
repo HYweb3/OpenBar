@@ -60,9 +60,9 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	if px := inkIn(tt, lineBand, k.up); px < 100 {
 		t.Fatalf("expected green dashed entry line along y=%.1f, found only %d up-colored pixels", ey, px)
 	}
-	pillRect := ui.Rect{X: chartLeft(a) + a.plotW - 260, Y: ey - 16, W: 256, H: 32}
+	pillRect := ui.Rect{X: chartLeft(a) + 8, Y: ey - 16, W: 256, H: 32}
 	if px := inkIn(tt, pillRect, k.up); px < 180 {
-		t.Fatalf("expected green open-position pill near right of entry line, found only %d pixels", px)
+		t.Fatalf("expected green open-position pill near left of entry line, found only %d pixels", px)
 	}
 
 	// 3. Click "平仓" -> realized trade recorded, PnL updated, pill shows trade count.
