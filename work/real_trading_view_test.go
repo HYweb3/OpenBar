@@ -460,7 +460,7 @@ func TestRealOrderSpecBook(t *testing.T) {
 		{trading.Bitget, "XRPUSDT", 1, 1, false},
 	}
 	for _, c := range cases {
-		sp, ok := realOrderSpec(c.ex, c.symbol)
+		sp, ok := trading.OrderSpec(c.ex, c.symbol)
 		if !ok {
 			t.Fatalf("no spec for %s %s", c.ex, c.symbol)
 		}
@@ -500,6 +500,20 @@ func TestRealOrderAmountPercentRounding(t *testing.T) {
 	check(trading.OKX, "XRP-USDT-SWAP", "2", "4.50", 900)
 	// OKX BNB: face 0.01, step 1 -> 900/600/0.01 = 150 contracts.
 	check(trading.OKX, "BNB-USDT-SWAP", "600", "150", 900)
+}
+
+// A spot size rounds down at six decimals: rounding up asks for more quote
+// than the account has and the exchange rejects it.
+func TestRealOrderAmountSpotRoundsDown(t *testing.T) {
+	a := testApp()
+	s := &a.realTrade
+	s.Config = trading.Config{Exchange: trading.Bitget, Market: trading.Spot}
+	s.Symbol, s.QuantityUnit = "BTCUSDT", "quote"
+	s.Balances = []trading.Balance{{Asset: "USDT", Free: "10.0000009"}}
+	s.SizeMode, s.SizePct = "percent", 1
+	if got, note := a.realOrderAmount("buy", ""); got != "10.000000" {
+		t.Fatalf("spot quote amount = %q, want 10.000000 (note %q)", got, note)
+	}
 }
 
 // A tiny percentage that funds less than the minimum notional must be refused
