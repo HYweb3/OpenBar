@@ -248,13 +248,30 @@ func (a *application) zoomShortcuts(c *ui.Context) {
 func (a *application) lastPrice() (last, from, chg float64, ok, moved bool) {
 	q, hasQ := a.quotes[a.symbol]
 	last, ok = q.Last, hasQ
-	// The newest bar, closer to the moment than the quote, but in the
-	// regular hours only, not once they are over.
-	if bars := a.live(); len(bars) > 0 && !(a.rth() && hasQ) {
+	if bars := a.live(); len(bars) > 0 && (!hasQ || a.fresherThanQuote(bars[len(bars)-1])) {
 		last, ok = bars[len(bars)-1].C, true
 	}
 	chg, moved = a.change(a.symbol, q)
 	return last, q.Last / (1 + chg), chg, ok, moved && hasQ
+}
+
+// fresherThanQuote is whether b, the chart's newest bar, is closer to the
+// moment than the market's quote: in the regular hours only, not once they
+// are over. A CME future's regular hours stop at 16:15; a US stock's last
+// hour leaves out the closing auction (AVGO's 15:30 hour closed at 316.91,
+// its day at 317.18), and its pre-market's and after-hours' bars are not
+// its regular price.
+func (a *application) fresherThanQuote(b market.Bar) bool {
+	if a.rth() {
+		return false
+	}
+	if !market.IsUSStock(a.symbol) {
+		return true
+	}
+	if _, ext := a.extQuote(a.symbol); ext {
+		return false
+	}
+	return a.intervalMs() >= 86_400_000 || market.USSession(b.T) == market.SessionRegular
 }
 
 // headline is the market's name, its last price and its move over 24 hours.

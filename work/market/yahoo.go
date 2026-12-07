@@ -599,8 +599,11 @@ func (y Yahoo) stream(ctx context.Context, symbol, interval string, fn func(bar 
 		case yi.ms >= 86_400_000:
 			from = now.Add(-30 * day).UnixMilli()
 		}
-		if last > 0 {
-			from = last - size // the bar before too, in case the newest is the first of a new one
+		// The bar before too, in case the newest is the first of a new one.
+		// Days and longer keep the weeks back: asked from after its last
+		// day, Yahoo answers the latest quote alone, nothing to place it by.
+		if last > 0 && yi.ms < 86_400_000 {
+			from = last - size
 		}
 		got, err := y.chart(ctx, in, yi, from/1000, now.Add(time.Minute).Unix(), p.prepost)
 		if err != nil {
@@ -756,10 +759,12 @@ func (y Yahoo) Quotes(ctx context.Context, ids []string) ([]Ticker, error) {
 // quotes is the last price and the last session's close of each market, in
 // one request a score of them. A currency pair's come from its hours, one
 // request a pair: spark rounds a pair to four decimals (its priceHint), and
-// its days close at the day before's close (see plan).
+// its days close at the day before's close (see plan). A request failing
+// leaves out only its markets: the error comes back with none to show.
 func (y Yahoo) quotes(ctx context.Context, ids []string) ([]Ticker, error) {
 	var rest []string
 	var out []Ticker
+	var failed error
 	for _, id := range ids {
 		in, _ := InstrumentOf(id)
 		if !in.FX {
@@ -768,7 +773,7 @@ func (y Yahoo) quotes(ctx context.Context, ids []string) ([]Ticker, error) {
 		}
 		t, ok, err := y.pairQuote(ctx, in)
 		if err != nil {
-			return nil, err
+			failed = err
 		}
 		if ok {
 			out = append(out, t)
@@ -776,9 +781,12 @@ func (y Yahoo) quotes(ctx context.Context, ids []string) ([]Ticker, error) {
 	}
 	got, err := y.spark(ctx, rest)
 	if err != nil {
-		return nil, err
+		failed = err
 	}
 	out = append(out, got...)
+	if len(out) == 0 && failed != nil {
+		return nil, failed
+	}
 	slices.SortFunc(out, func(a, b Ticker) int { return cmp.Compare(a.Symbol, b.Symbol) })
 	return out, nil
 }
@@ -803,9 +811,11 @@ func (y Yahoo) pairQuote(ctx context.Context, in Instrument) (Ticker, bool, erro
 	return t, true, nil
 }
 
-// spark asks for the quotes of ids over a day of days.
+// spark asks for the quotes of ids over a day of days, a score at a time:
+// those of the requests that came, and the last error of those that did not.
 func (y Yahoo) spark(ctx context.Context, ids []string) ([]Ticker, error) {
 	var out []Ticker
+	var failed error
 	for i := 0; i < len(ids); i += 20 {
 		chunk := ids[i:min(i+20, len(ids))]
 		var tickers []string
@@ -822,15 +832,17 @@ func (y Yahoo) spark(ctx context.Context, ids []string) ([]Ticker, error) {
 		q := url.Values{"symbols": {strings.Join(tickers, ",")}, "range": {"1d"}, "interval": {"1d"}}
 		body, err := get(ctx, y.HTTP, y.base()+"/v8/finance/spark?"+q.Encode())
 		if err != nil {
-			return nil, fmt.Errorf("yahoo quotes: %w", err)
+			failed = fmt.Errorf("yahoo quotes: %w", err)
+			continue
 		}
 		got, err := parseSpark(body, byTicker)
 		if err != nil {
-			return nil, fmt.Errorf("yahoo quotes: %w", err)
+			failed = fmt.Errorf("yahoo quotes: %w", err)
+			continue
 		}
 		out = append(out, got...)
 	}
-	return out, nil
+	return out, failed
 }
 
 // parseSpark reads {"NQ=F": {"close": [...], "chartPreviousClose": p}, ...}:
@@ -868,12 +880,13 @@ func parseSpark(body []byte, byTicker map[string]string) ([]Ticker, error) {
 	return out, nil
 }
 
-// Watch calls fn with each market's quote every ten seconds or so, until ctx
-// ends or a request fails.
+// Watch calls fn with each market's quote every five seconds or so, as
+// often as Stream asks for the chart's bars, until ctx ends or no quote
+// comes.
 func (y Yahoo) Watch(ctx context.Context, symbols []string, fn func(Ticker)) error {
-	every := y.Every * 2
+	every := y.Every
 	if every == 0 {
-		every = 10 * time.Second
+		every = 5 * time.Second
 	}
 	for {
 		got, err := y.Quotes(ctx, symbols)
@@ -975,6 +988,7 @@ type chartResponse struct {
 		Result []struct {
 			Meta struct {
 				Timezone    string  `json:"exchangeTimezoneName"`
+				Type        string  `json:"instrumentType"` // FUTURE for the CME's
 				Granularity string  `json:"dataGranularity"`
 				Regular     float64 `json:"regularMarketPrice"`
 				// Intraday only: see tradingPeriods.
@@ -1108,17 +1122,27 @@ func parseChart(body []byte, interval string) (Chart, error) {
 		c.Bars = append(c.Bars, b)
 	}
 	// While it trades, the last row is the latest quote, at its own time
-	// (12:05:23 among 1-minute bars, or Thursday among weeks beginning on
-	// Monday): it belongs to the bar it falls in. Its volume is not that
-	// bar's: none on a minute, the day's on a week.
+	// (12:05:23 among 1-minute bars, Thursday among weeks beginning on
+	// Monday): it belongs to the bar it falls in, its volume not that bar's
+	// (none on a minute, the day's on a week). Past the last day listed (a
+	// future's Sunday evening) it opens the day Yahoo lists from midnight.
 	if n := len(c.Bars); n >= 2 && size > 0 {
 		last, prev := c.Bars[n-1], &c.Bars[n-2]
-		// A day's or a week's bars open at one time of day (a day after
-		// the clocks go forward, an hour less than a day after the last).
-		quote := size < 86400 || clock(last.T) != clock(prev.T)
-		if last.T-prev.T < size*1000 && quote {
+		open := last.T
+		if size >= 86400 {
+			loc, err := time.LoadLocation(res.Meta.Timezone)
+			if err != nil || res.Meta.Timezone == "" {
+				loc = newYork
+			}
+			open = periodOpen(last.T, prev.T, interval, loc, res.Meta.Type == "FUTURE")
+		} else if last.T-prev.T < size*1000 {
+			open = prev.T
+		}
+		if open <= prev.T {
 			prev.H, prev.L, prev.C = max(prev.H, last.H), min(prev.L, last.L), last.C
 			c.Bars, c.Skipped = c.Bars[:n-1], c.Skipped+1
+		} else {
+			c.Bars[n-1].T = open
 		}
 	}
 	// One left that is no bar's opening, with nothing before it to fold into.
@@ -1128,10 +1152,24 @@ func parseChart(body []byte, interval string) (Chart, error) {
 	return c, nil
 }
 
-// clock is the time of day in New York at t, Unix ms, in seconds.
-func clock(t int64) int {
-	n := time.UnixMilli(t).In(newYork)
-	return n.Hour()*3600 + n.Minute()*60 + n.Second()
+// periodOpen is when Yahoo's day, week or month (by interval) holding the
+// quote at t opens, Unix ms: at the time of day prev, a bar of its, opens
+// on loc's clock (so across a change of the clocks too), a week on Monday,
+// a month on the 1st. A future trades from 18:00 New York time for the
+// next day.
+func periodOpen(t, prev int64, interval string, loc *time.Location, future bool) int64 {
+	day, p := time.UnixMilli(t).In(loc), time.UnixMilli(prev).In(loc)
+	if future && time.UnixMilli(t).In(newYork).Hour() >= 18 {
+		day = day.AddDate(0, 0, 1)
+	}
+	y, m, d := day.Date()
+	switch interval {
+	case "1wk":
+		d -= (int(day.Weekday()) + 6) % 7
+	case "1mo":
+		d = 1
+	}
+	return time.Date(y, m, d, p.Hour(), p.Minute(), p.Second(), 0, loc).UnixMilli()
 }
 
 // A tradingPeriod is a session of a day of Yahoo's chart, [start, end) in

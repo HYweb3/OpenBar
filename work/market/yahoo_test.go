@@ -56,6 +56,48 @@ func TestParseChartFoldsTheQuote(t *testing.T) {
 	if len(c.Bars) != 3 {
 		t.Fatalf("weeks across the change: %+v", c.Bars)
 	}
+	// A quote past the last day Yahoo lists opens the day it trades for, at
+	// the days' time of day, a future's from 18:00 New York time the
+	// evening before: every tick lands on the same bar, the one Yahoo
+	// lists from midnight on.
+	ny := func(mo time.Month, d, h, m, s int) int64 { return time.Date(2026, mo, d, h, m, s, 0, newYork).Unix() }
+	fut := `,"instrumentType":"FUTURE"`
+	for _, c := range []struct {
+		name     string
+		gran     string
+		ts       []int64
+		extra    string
+		bars     int
+		lastOpen int64
+	}{
+		{"Sunday evening", "1d", []int64{ny(12, 3, 0, 0, 0), ny(12, 4, 0, 0, 0), ny(12, 6, 22, 57, 34)}, fut, 3, ny(12, 7, 0, 0, 0)},
+		{"Sunday evening, later", "1d", []int64{ny(12, 3, 0, 0, 0), ny(12, 4, 0, 0, 0), ny(12, 6, 22, 57, 39)}, fut, 3, ny(12, 7, 0, 0, 0)},
+		{"past midnight, still a quote", "1d", []int64{ny(12, 3, 0, 0, 0), ny(12, 4, 0, 0, 0), ny(12, 7, 0, 5, 2)}, fut, 3, ny(12, 7, 0, 0, 0)},
+		{"past midnight, listed", "1d", []int64{ny(12, 3, 0, 0, 0), ny(12, 4, 0, 0, 0), ny(12, 7, 0, 0, 0)}, fut, 3, ny(12, 7, 0, 0, 0)},
+		{"Monday's own", "1d", []int64{ny(12, 4, 0, 0, 0), ny(12, 7, 0, 0, 0), ny(12, 7, 11, 39, 27)}, fut, 2, ny(12, 7, 0, 0, 0)},
+		{"Monday evening trades Tuesday", "1d", []int64{ny(12, 4, 0, 0, 0), ny(12, 7, 0, 0, 0), ny(12, 7, 18, 30, 0)}, fut, 3, ny(12, 8, 0, 0, 0)},
+		{"Friday after the close", "1d", []int64{ny(12, 3, 0, 0, 0), ny(12, 4, 0, 0, 0), ny(12, 4, 16, 59, 0)}, fut, 2, ny(12, 4, 0, 0, 0)},
+		{"clocks back", "1d", []int64{ny(10, 29, 0, 0, 0), ny(10, 30, 0, 0, 0), ny(11, 1, 19, 0, 0)}, fut, 3, ny(11, 2, 0, 0, 0)},
+		{"clocks forward", "1d", []int64{ny(3, 5, 0, 0, 0), ny(3, 6, 0, 0, 0), ny(3, 8, 19, 0, 0)}, fut, 3, ny(3, 9, 0, 0, 0)},
+		{"a stock's Monday", "1d", []int64{ny(12, 3, 9, 30, 0), ny(12, 4, 9, 30, 0), ny(12, 7, 10, 15, 0)}, "", 3, ny(12, 7, 9, 30, 0)},
+		{"a future's week", "1wk", []int64{ny(11, 23, 0, 0, 0), ny(11, 30, 0, 0, 0), ny(12, 6, 22, 57, 34)}, fut, 3, ny(12, 7, 0, 0, 0)},
+		{"a future's month", "1mo", []int64{ny(4, 1, 0, 0, 0), ny(5, 1, 0, 0, 0), ny(5, 31, 19, 0, 0)}, fut, 3, ny(6, 1, 0, 0, 0)},
+		{"a stock's month", "1mo", []int64{ny(11, 1, 0, 0, 0), ny(12, 1, 0, 0, 0), ny(12, 7, 11, 50, 37)}, "", 2, ny(12, 1, 0, 0, 0)},
+	} {
+		got, err := parseChart(chartBody(c.gran, c.ts, []float64{1, 2, 3}, []float64{10, 20, 5}, c.extra), c.gran)
+		if err != nil {
+			t.Fatal(c.name, err)
+		}
+		if b := got.Bars[len(got.Bars)-1]; len(got.Bars) != c.bars || b.T != c.lastOpen*1000 || b.C != 3 {
+			t.Errorf("%s: %d bars, the last %s %+v", c.name, len(got.Bars), time.UnixMilli(b.T).In(newYork), b)
+		}
+	}
+	tokyo, _ := time.LoadLocation("Asia/Tokyo")
+	jp := func(d, h, m int) int64 { return time.Date(2026, 12, d, h, m, 0, 0, tokyo).Unix() }
+	c, _ = parseChart(chartBody("1d", []int64{jp(3, 9, 0), jp(4, 9, 0), jp(7, 15, 45)}, []float64{1, 2, 3}, []float64{1, 1, 0}, `,"exchangeTimezoneName":"Asia/Tokyo"`), "1d")
+	if len(c.Bars) != 3 || c.Bars[2].T != jp(7, 9, 0)*1000 {
+		t.Fatalf("Tokyo's Monday: %+v", c.Bars)
+	}
 	// Hours asked as 1h come back as 60m.
 	if _, err := parseChart(chartBody("60m", []int64{3600}, []float64{1}, []float64{1}, ""), "1h"); err != nil {
 		t.Fatal(err)
@@ -344,6 +386,97 @@ func TestYahooStream(t *testing.T) {
 	}
 	if time.Since(time.Unix(p1[0], 0)) < 3*day || p1[1]*1000 != got[1].T-3_600_000-1000 {
 		t.Fatalf("asked from %v, then from %v", time.Unix(p1[0], 0), time.Unix(p1[1], 0))
+	}
+}
+
+// A future's days, streamed while one trades that Yahoo has yet to list:
+// it ends the days before with the latest quote at its own second, and
+// asked only from after the last of them, answers that quote alone. Every
+// poll lands on one bar, at midnight New York time, never a bar a tick.
+func TestYahooStreamDayQuote(t *testing.T) {
+	now := time.Now().In(newYork)
+	trades := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, newYork)
+	if now.Hour() >= 18 {
+		trades = trades.AddDate(0, 0, 1)
+	}
+	var listed []int64
+	for d := trades.AddDate(0, 0, -40); d.Before(trades); d = d.AddDate(0, 0, 1) {
+		if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
+			listed = append(listed, d.Unix())
+		}
+	}
+	var mu sync.Mutex
+	tick := int64(0)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p1, _ := strconv.ParseInt(r.URL.Query().Get("period1"), 10, 64)
+		mu.Lock()
+		tick++
+		quote := time.Now().Unix() + tick
+		mu.Unlock()
+		var ts []int64
+		for _, d := range listed {
+			if d >= p1 {
+				ts = append(ts, d)
+			}
+		}
+		ts = append(ts, quote)
+		cl := make([]float64, len(ts))
+		for i := range cl {
+			cl[i] = 2000 + float64(i)
+		}
+		w.Write(chartBody("1d", ts, cl, cl, `,"instrumentType":"FUTURE"`))
+	}))
+	defer srv.Close()
+	y := Yahoo{HTTP: srv.Client(), Base: srv.URL, Every: time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	opens := map[int64]bool{}
+	n := 0
+	y.Stream(ctx, "CME:GC", "1d", func(b Bar, _ bool, _ int64) {
+		opens[b.T] = true
+		if n++; n == 8 {
+			cancel()
+		}
+	})
+	if len(opens) != 2 || !opens[trades.UnixMilli()] || !opens[listed[len(listed)-1]*1000] {
+		t.Fatalf("streamed bars opening at %v, want %s and the day before", opens, trades)
+	}
+}
+
+// One request of the quotes failing (a pair's, a score of stocks') leaves
+// out only its markets; with none to show, the error comes back.
+func TestYahooQuotesPartly(t *testing.T) {
+	down := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		syms := strings.Split(r.URL.Query().Get("symbols"), ",")
+		if strings.HasSuffix(r.URL.Path, "/spark") && !down["spark "+syms[0]] {
+			out := map[string]any{}
+			for _, s := range syms {
+				out[s] = map[string]any{"close": []float64{2}, "chartPreviousClose": 1}
+			}
+			json.NewEncoder(w).Encode(out)
+			return
+		}
+		if !strings.HasSuffix(r.URL.Path, "/spark") && !down[r.URL.Path] {
+			now := time.Now().Unix() / 3600 * 3600
+			w.Write(chartBody("1h", []int64{now - 3600, now}, []float64{1.1, 1.2}, []float64{1, 1}, ""))
+			return
+		}
+		w.WriteHeader(500)
+	}))
+	defer srv.Close()
+	y := Yahoo{HTTP: srv.Client(), Base: srv.URL}
+	ids := []string{"FX:EURUSD", "FX:GBPUSD"}
+	for i := range 25 {
+		ids = append(ids, fmt.Sprintf("US:S%02d", i))
+	}
+	down["/v8/finance/chart/EURUSD=X"], down["spark S20"] = true, true
+	got, err := y.Quotes(context.Background(), ids)
+	if err != nil || len(got) != 21 || got[0].Symbol != "FX:GBPUSD" || got[1].Symbol != "US:S00" || got[20].Symbol != "US:S19" {
+		t.Fatalf("with a pair and a score down: %d quotes, %v", len(got), err)
+	}
+	down["/v8/finance/chart/GBPUSD=X"], down["spark S00"] = true, true
+	if got, err := y.Quotes(context.Background(), ids); err == nil || len(got) != 0 {
+		t.Fatalf("all down: %d quotes, %v", len(got), err)
 	}
 }
 

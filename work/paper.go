@@ -247,9 +247,13 @@ func (a *paperAccount) reverse(price float64, t int64) bool {
 	return true
 }
 
-// place has an order of kind wait for price, sized at mark now.
+// place has an order of kind wait for price, sized at mark now; against the
+// open position it is sized to close it, as fill closes it whole.
 func (a *paperAccount) place(kind orderKind, side int, size, price, mark float64, t int64) bool {
 	qty := a.sizeAt(size, mark)
+	if a.Pos.Side == -side {
+		qty = a.Pos.Qty
+	}
 	if side != 1 && side != -1 || !validPrice(price) || qty <= 0 {
 		return false
 	}
