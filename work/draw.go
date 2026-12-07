@@ -708,8 +708,8 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	// The crosshair runs down every pane; its line across, and the label on
 	// the axis, are in the pane the pointer is in.
 	if over && hx >= 0 && hx < plot.W && hy >= 0 && r.Y+hy < bottom {
-		hover := a.hoverBar(hx, hy, over)
-		cx, cy := mid(plot.X+v.x(hover, plot.W, n)), mid(r.Y+hy)
+		slot, t := a.hoverSlot(hx)
+		cx, cy := mid(plot.X+v.x(slot, plot.W, n)), mid(r.Y+hy)
 		cross := st.Cross.or(k.cross)
 		dash(p, cx, plot.Y, cx, bottom, px, cross, st.CrossStyle)
 		across := func(top, h float32, text string) {
@@ -727,7 +727,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 				across(top, pn.h, a.valueText(ps.k, ps.sc.at(cy-top, ps.ax)))
 			}
 		}
-		ts := span(st.crossTime(bars[hover].T, ivMs), size+0.5, k.onLabel, 0)
+		ts := span(st.crossTime(t, ivMs), size+0.5, k.onLabel, 0)
 		w, _ := p.MeasureText(0, ts)
 		bx := min(max(cx-w/2-8, plot.X), plot.X+plot.W-w-16)
 		p.Fill(ui.Rect{X: bx, Y: bottom + 3, W: w + 16, H: timeH - 6}, k.label, 2)
@@ -738,7 +738,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 
 	// The crosshair on another chart of the layout: down this one at its
 	// time, and across at its price on the same market.
-	if i, ok := a.syncedBar(); ok && !over {
+	if i, ok := a.syncedSlot(); ok && !over {
 		cx := mid(plot.X + v.x(i, plot.W, n))
 		if cx < plot.X || cx > plot.X+plot.W {
 			return
@@ -752,7 +752,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 				label(p, axisX, cy, span(priceText(pr), size+0.5, k.onLabel, 0), alignStart)
 			}
 		}
-		ts := span(st.crossTime(bars[i].T, ivMs), size+0.5, k.onLabel, 0)
+		ts := span(st.crossTime(timeAt(bars, float32(i), ivMs), ivMs), size+0.5, k.onLabel, 0)
 		w, _ := p.MeasureText(0, ts)
 		bx := min(max(cx-w/2-8, plot.X), plot.X+plot.W-w-16)
 		p.Fill(ui.Rect{X: bx, Y: bottom + 3, W: w + 16, H: timeH - 6}, k.label, 2)

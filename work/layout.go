@@ -185,26 +185,36 @@ func (a *application) findCross(area ui.Element, n int) {
 				}
 				price = a.shown.at(py, a.axis)
 			}
-			a.cross = crossPoint{from: c, t: bars[a.hoverBar(hx, hy, true)].T, price: price}
+			_, t := a.hoverSlot(hx)
+			a.cross = crossPoint{from: c, t: t, price: price}
 		})
 	}
 }
 
-// syncedBar is the bar on this chart at the time of the crosshair on
-// another, when the layout syncs the crosshair.
-func (a *application) syncedBar() (int, bool) {
+// syncedSlot is the bar slot on this chart at the time of the crosshair on
+// another, when the layout syncs the crosshair: the bar holding that time,
+// or before the first bar or after the newest the slot it falls in.
+func (a *application) syncedSlot() (int, bool) {
 	if !a.set.Sync.Crosshair || a.cross.from == nil || a.cross.from == a.cell {
 		return 0, false
 	}
 	bars, _ := a.displayBars()
-	return barAt(bars, a.cross.t, a.intervalMs())
+	if len(bars) == 0 {
+		return 0, false
+	}
+	iv := a.intervalMs()
+	if i, ok := barAt(bars, a.cross.t, iv); ok {
+		return i, true
+	}
+	return int(math.Floor(float64(indexAt(bars, a.cross.t, iv)))), true
 }
 
 // legendBar is the bar the legend reads out: the one under the crosshair,
 // on this chart or, synced, on another, else the newest.
 func (a *application) legendBar(hx, hy float32, over bool) int {
-	if i, ok := a.syncedBar(); ok && !over {
-		return i
+	if i, ok := a.syncedSlot(); ok && !over {
+		bars, _ := a.displayBars()
+		return min(max(i, 0), len(bars)-1)
 	}
 	return a.hoverBar(hx, hy, over)
 }
