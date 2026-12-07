@@ -593,10 +593,12 @@ func parseMeta(body []byte) (yahooMeta, error) {
 // Quotes is the last price and the last session's close of each market, in
 // one request a score of them. A currency pair's come from its hours, one
 // request a pair: spark rounds a pair to four decimals (its priceHint), and
-// its days close at the day before's close (see plan).
+// its days close at the day before's close (see plan). A request failing
+// leaves out only its markets: the error comes back with none to show.
 func (y Yahoo) Quotes(ctx context.Context, ids []string) ([]Ticker, error) {
 	var rest []string
 	var out []Ticker
+	var failed error
 	for _, id := range ids {
 		in, _ := InstrumentOf(id)
 		if !in.FX {
@@ -605,7 +607,7 @@ func (y Yahoo) Quotes(ctx context.Context, ids []string) ([]Ticker, error) {
 		}
 		t, ok, err := y.pairQuote(ctx, in)
 		if err != nil {
-			return nil, err
+			failed = err
 		}
 		if ok {
 			out = append(out, t)
@@ -613,9 +615,12 @@ func (y Yahoo) Quotes(ctx context.Context, ids []string) ([]Ticker, error) {
 	}
 	got, err := y.spark(ctx, rest)
 	if err != nil {
-		return nil, err
+		failed = err
 	}
 	out = append(out, got...)
+	if len(out) == 0 && failed != nil {
+		return nil, failed
+	}
 	slices.SortFunc(out, func(a, b Ticker) int { return cmp.Compare(a.Symbol, b.Symbol) })
 	return out, nil
 }
@@ -640,9 +645,11 @@ func (y Yahoo) pairQuote(ctx context.Context, in Instrument) (Ticker, bool, erro
 	return t, true, nil
 }
 
-// spark asks for the quotes of ids over a day of days.
+// spark asks for the quotes of ids over a day of days, a score at a time:
+// those of the requests that came, and the last error of those that did not.
 func (y Yahoo) spark(ctx context.Context, ids []string) ([]Ticker, error) {
 	var out []Ticker
+	var failed error
 	for i := 0; i < len(ids); i += 20 {
 		chunk := ids[i:min(i+20, len(ids))]
 		var tickers []string
@@ -659,15 +666,17 @@ func (y Yahoo) spark(ctx context.Context, ids []string) ([]Ticker, error) {
 		q := url.Values{"symbols": {strings.Join(tickers, ",")}, "range": {"1d"}, "interval": {"1d"}}
 		body, err := get(ctx, y.HTTP, y.base()+"/v8/finance/spark?"+q.Encode())
 		if err != nil {
-			return nil, fmt.Errorf("yahoo quotes: %w", err)
+			failed = fmt.Errorf("yahoo quotes: %w", err)
+			continue
 		}
 		got, err := parseSpark(body, byTicker)
 		if err != nil {
-			return nil, fmt.Errorf("yahoo quotes: %w", err)
+			failed = fmt.Errorf("yahoo quotes: %w", err)
+			continue
 		}
 		out = append(out, got...)
 	}
-	return out, nil
+	return out, failed
 }
 
 // parseSpark reads {"NQ=F": {"close": [...], "chartPreviousClose": p}, ...}:
@@ -705,12 +714,13 @@ func parseSpark(body []byte, byTicker map[string]string) ([]Ticker, error) {
 	return out, nil
 }
 
-// Watch calls fn with each market's quote every ten seconds or so, until ctx
-// ends or a request fails.
+// Watch calls fn with each market's quote every five seconds or so, as
+// often as Stream asks for the chart's bars, until ctx ends or no quote
+// comes.
 func (y Yahoo) Watch(ctx context.Context, symbols []string, fn func(Ticker)) error {
-	every := y.Every * 2
+	every := y.Every
 	if every == 0 {
-		every = 10 * time.Second
+		every = 5 * time.Second
 	}
 	for {
 		got, err := y.Quotes(ctx, symbols)

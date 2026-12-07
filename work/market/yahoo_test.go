@@ -442,6 +442,44 @@ func TestYahooStreamDayQuote(t *testing.T) {
 	}
 }
 
+// One request of the quotes failing (a pair's, a score of stocks') leaves
+// out only its markets; with none to show, the error comes back.
+func TestYahooQuotesPartly(t *testing.T) {
+	down := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		syms := strings.Split(r.URL.Query().Get("symbols"), ",")
+		if strings.HasSuffix(r.URL.Path, "/spark") && !down["spark "+syms[0]] {
+			out := map[string]any{}
+			for _, s := range syms {
+				out[s] = map[string]any{"close": []float64{2}, "chartPreviousClose": 1}
+			}
+			json.NewEncoder(w).Encode(out)
+			return
+		}
+		if !strings.HasSuffix(r.URL.Path, "/spark") && !down[r.URL.Path] {
+			now := time.Now().Unix() / 3600 * 3600
+			w.Write(chartBody("1h", []int64{now - 3600, now}, []float64{1.1, 1.2}, []float64{1, 1}, ""))
+			return
+		}
+		w.WriteHeader(500)
+	}))
+	defer srv.Close()
+	y := Yahoo{HTTP: srv.Client(), Base: srv.URL}
+	ids := []string{"FX:EURUSD", "FX:GBPUSD"}
+	for i := range 25 {
+		ids = append(ids, fmt.Sprintf("US:S%02d", i))
+	}
+	down["/v8/finance/chart/EURUSD=X"], down["spark S20"] = true, true
+	got, err := y.Quotes(context.Background(), ids)
+	if err != nil || len(got) != 21 || got[0].Symbol != "FX:GBPUSD" || got[1].Symbol != "US:S00" || got[20].Symbol != "US:S19" {
+		t.Fatalf("with a pair and a score down: %d quotes, %v", len(got), err)
+	}
+	down["/v8/finance/chart/GBPUSD=X"], down["spark S00"] = true, true
+	if got, err := y.Quotes(context.Background(), ids); err == nil || len(got) != 0 {
+		t.Fatalf("all down: %d quotes, %v", len(got), err)
+	}
+}
+
 func TestParseSpark(t *testing.T) {
 	body := []byte(`{"NQ=F":{"timestamp":[1],"symbol":"NQ=F","close":[29739.5,null],"chartPreviousClose":29979.5},"AAPL":{"close":[343.83],"chartPreviousClose":347.1},"ZZZ":{"close":[null]}}`)
 	got, err := parseSpark(body, map[string]string{"NQ=F": "CME:NQ", "AAPL": "US:AAPL", "ZZZ": "US:ZZZ"})
