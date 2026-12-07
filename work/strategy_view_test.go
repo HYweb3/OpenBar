@@ -370,3 +370,62 @@ func TestStrategyRangeRerunsBacktest(t *testing.T) {
 		t.Fatal("invalid custom dates were accepted")
 	}
 }
+
+// The backtest window's picker lists every strategy even when the chart is
+// empty; choosing one adds it, reruns the report and can apply it to live.
+func TestStrategyPickerBacktestAndApply(t *testing.T) {
+	a := testApp()
+	a.bars = readmeBars(400, 3_600_000)
+	a.stratOpen = true
+	tt := newTester(a, true)
+	if !tt.HasText("选择策略回测") {
+		t.Fatalf("backtest picker missing: %v", tt.Texts())
+	}
+	click(t, tt, "选择策略回测")
+	for _, want := range []string{"添加 · 双均线交叉策略", "添加 · 超级趋势策略", "添加 · 趋势跟踪策略"} {
+		if !tt.HasText(want) {
+			t.Fatalf("strategy menu missing %q: %v", want, tt.Texts())
+		}
+	}
+	shot(t, tt, "backtest-strategy-picker")
+	click(t, tt, "添加 · 趋势跟踪策略")
+	if len(a.indicators) != 1 || a.indicators[0].Kind != "strat_trend" {
+		t.Fatalf("picked strategy not added: %+v", a.indicators)
+	}
+	if a.stratID != a.indicators[0].ID {
+		t.Fatalf("report bound ind=%d, want %d", a.stratID, a.indicators[0].ID)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("净利润") || !tt.HasText("成交明细") {
+		t.Fatalf("new strategy did not rerun the backtest: %v", tt.Texts())
+	}
+	click(t, tt, "应用到实盘")
+	if !a.autoState().Dialog || a.set.AutoTrade.IndID != a.indicators[0].ID {
+		t.Fatalf("apply to live bound ind=%d dialog=%v", a.set.AutoTrade.IndID, a.autoState().Dialog)
+	}
+}
+
+// Switching strategies from the report reruns with the new script.
+func TestStrategyPickerSwitchBacktest(t *testing.T) {
+	a := testApp()
+	a.bars = readmeBars(400, 3_600_000)
+	a.addIndicator(kindOfMust(t, "strat_ma_cross"))
+	a.addIndicator(kindOfMust(t, "strat_supertrend"))
+	a.stratID, a.stratOpen = a.indicators[1].ID, true
+	tt := newTester(a, true)
+	click(t, tt, "选择策略回测")
+	// Already added strategies are listed by name, not as "添加 · …".
+	for _, want := range []string{"双均线交叉策略", "超级趋势策略"} {
+		if !tt.HasText(want) {
+			t.Fatalf("menu missing chart strategy %q: %v", want, tt.Texts())
+		}
+	}
+	click(t, tt, "双均线交叉策略")
+	if a.stratID != a.indicators[0].ID {
+		t.Fatalf("report did not switch: ind=%d, want %d", a.stratID, a.indicators[0].ID)
+	}
+	if len(a.indicators) != 2 {
+		t.Fatalf("switching added a duplicate: %+v", a.indicators)
+	}
+}

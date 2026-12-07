@@ -153,6 +153,7 @@ type application struct {
 	indEdit    int64
 	indBefore  indicator
 	stratOpen  bool
+	stratMenu  bool
 	stratID    int64
 	stratRange strategyRangeState // backtest date range and its cached result
 	scr        screenerState

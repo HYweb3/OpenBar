@@ -23,19 +23,20 @@ import (
 // user to arm it again, and every order still goes through realCanWrite.
 
 type autoTradeRuntime struct {
-	On          bool            // armed for this session
-	Dialog      bool            // settings dialog open
-	Symbol      string          // chart symbol the armed strategy runs on
-	Interval    string          // chart interval it runs on
-	Strategy    string          // display name
-	LastBarT    int64           // newest closed bar already checked
-	Seen        map[string]bool // signal keys mirrored, deduped across frames
-	Orders      int             // orders mirrored this session
-	Error       string          // last reason a signal was not mirrored
-	LastAt      time.Time       // last mirrored signal
-	LastMessage string          // short status for the toolbar
-	SizeMenu    bool            // size menu open
-	NotifyMenu  bool            // notification menu open
+	On           bool            // armed for this session
+	Dialog       bool            // settings dialog open
+	Symbol       string          // chart symbol the armed strategy runs on
+	Interval     string          // chart interval it runs on
+	Strategy     string          // display name
+	LastBarT     int64           // newest closed bar already checked
+	Seen         map[string]bool // signal keys mirrored, deduped across frames
+	Orders       int             // orders mirrored this session
+	Error        string          // last reason a signal was not mirrored
+	LastAt       time.Time       // last mirrored signal
+	LastMessage  string          // short status for the toolbar
+	SizeMenu     bool            // size menu open
+	NotifyMenu   bool            // notification menu open
+	StrategyMenu bool            // strategy picker open
 	// The signal webhook is independent of arming: it follows the strategy
 	// on the chart even when no live orders are mirrored.
 	SignalT    int64
@@ -73,7 +74,7 @@ func (a *application) armAutoTrade() {
 	cfg := &a.set.AutoTrade
 	e, ok := a.autoStrategy()
 	if !ok || !a.realTrade.On {
-		at.Error = lang.T("请先在图表上添加策略，并打开真实交易工具栏")
+		at.Error = lang.T("请先选择策略，并打开真实交易工具栏")
 		return
 	}
 	if cfg.SizeMode != "fixed" {
@@ -334,7 +335,10 @@ func (a *application) autoDialog(c *ui.Context, t *ui.Theme, k palette) {
 		panel.Width(min(620, ww-32)).Height(min(620, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("策略自动交易"))
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "策略自动交易", "关闭", func() { at.Dialog = false; a.save() })
+			dialogHeader(c, t, k, "策略自动交易", "关闭", func() { at.Dialog, at.StrategyMenu = false, false; a.save() })
+			ui.Row(c).FillWidth().Height(42).Shrink(0).Padding(0, 18).AlignItems(ui.Center).Children(func() {
+				a.strategyPicker(c, t, k, "auto-strategy", lang.T("选择自动交易策略"), &at.StrategyMenu, cfg.IndID, true)
+			})
 			ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(18, 22).Gap(12).Children(func() {
 					e, ok := a.autoStrategy()

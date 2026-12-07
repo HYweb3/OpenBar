@@ -123,6 +123,152 @@ func (a *application) strategyEntries() []strategyEntry {
 	return out
 }
 
+// strategyChoice is one selectable strategy: indID > 0 means it is already
+// on the chart, 0 means selecting it adds the script to the chart first.
+type strategyChoice struct {
+	kind  *indKind
+	indID int64
+}
+
+func strategyKindUsable(k *indKind) bool {
+	return k != nil && k.script != nil && k.script.IsStrategy && k.broken == ""
+}
+
+// strategyChoices lists every runnable strategy: the ones on the chart first,
+// then the inbuilt and user Pine strategies that can be added in one click.
+func (a *application) strategyChoices() []strategyChoice {
+	var out []strategyChoice
+	onChart := map[string]bool{}
+	for _, e := range a.strategyEntries() {
+		if !strategyKindUsable(e.kind) {
+			continue
+		}
+		onChart[e.kind.key] = true
+		out = append(out, strategyChoice{kind: e.kind, indID: e.ind.ID})
+	}
+	kinds := make([]*indKind, 0, len(indKinds)+len(customs))
+	for i := range indKinds {
+		kinds = append(kinds, &indKinds[i])
+	}
+	kinds = append(kinds, customList()...)
+	for _, k := range kinds {
+		if !strategyKindUsable(k) || onChart[k.key] {
+			continue
+		}
+		out = append(out, strategyChoice{kind: k})
+	}
+	return out
+}
+
+// strategyEntryByID is the on-chart strategy bound to id, if still there.
+func (a *application) strategyEntryByID(id int64) (strategyEntry, bool) {
+	if id <= 0 {
+		return strategyEntry{}, false
+	}
+	for _, e := range a.strategyEntries() {
+		if e.ind.ID == id {
+			return e, true
+		}
+	}
+	return strategyEntry{}, false
+}
+
+// chooseStrategy binds a strategy to the backtest report and, when live is
+// set, to the strategy → live bridge. A script not yet on the chart is added
+// first. Changing the live strategy stops an armed session: its cursors and
+// dedupe keys belong to the old script's signals.
+func (a *application) chooseStrategy(ch strategyChoice, live bool) {
+	id := ch.indID
+	if id == 0 {
+		if !strategyKindUsable(ch.kind) {
+			return
+		}
+		a.addIndicator(ch.kind)
+		if n := len(a.indicators); n > 0 {
+			id = a.indicators[n-1].ID
+		}
+	}
+	if id == 0 {
+		return
+	}
+	a.stratID = id
+	a.stratRange.cacheKey = ""
+	if !live {
+		a.save()
+		return
+	}
+	a.set.AutoTrade.IndID = id
+	at := a.autoState()
+	if at.On {
+		at.On = false
+		at.LastMessage = lang.T("策略已切换，请重新启动")
+	}
+	at.Seen = map[string]bool{}
+	at.SignalSeen = map[string]bool{}
+	at.SignalT = 0
+	a.save()
+}
+
+// strategyPicker is the dropdown shared by the backtest report and the live
+// auto-trade dialog. It lists every strategy, not just those already on the
+// chart, so neither window can show an empty list.
+func (a *application) strategyPicker(c *ui.Context, t *ui.Theme, k palette, key, tip string, open *bool, currentID int64, live bool) {
+	label := lang.T("选择策略")
+	if e, ok := a.strategyEntryByID(currentID); ok && e.kind != nil {
+		label = lang.F("策略：%s", lang.T(e.kind.name))
+	}
+	b := ui.ButtonBase(c.Key(key)).Height(28).PaddingX(8).Shrink(0).Center().Radius(6).
+		Cursor(ui.CursorPointer).Label(tip).Tooltip(tip)
+	switch {
+	case *open:
+		b.Background(k.chosen)
+	case b.Hovered():
+		b.Background(k.hover)
+	}
+	b.Children(func() {
+		fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: t.Text})
+		ui.Icon(c, moreChevron).Size(11, 11).TextColor(t.TextMuted)
+	})
+	if b.Clicked() {
+		*open = !*open
+	}
+	ui.Popover(c, b, open, func() {
+		choices := a.strategyChoices()
+		ui.Column(c).Width(300).Padding(6).Gap(2).Children(func() {
+			for _, group := range []struct {
+				title   string
+				onChart bool
+			}{{lang.T("图表上的策略"), true}, {lang.T("可添加的策略"), false}} {
+				count := 0
+				for _, ch := range choices {
+					if (ch.indID > 0) == group.onChart {
+						count++
+					}
+				}
+				if count == 0 {
+					continue
+				}
+				ui.Text(c, group.title).FontSize(11.5).TextColor(t.TextMuted).Padding(4, 6).Shrink(0)
+				for _, ch := range choices {
+					if (ch.indID > 0) != group.onChart {
+						continue
+					}
+					name := lang.T(ch.kind.name)
+					menuKey := fmt.Sprintf("%s-choice-%s-%d", key, ch.kind.key, ch.indID)
+					if ch.indID == 0 {
+						name = lang.T("添加") + " · " + name
+					}
+					if paperChoice(c, t, k, menuKey, name, ch.indID > 0 && ch.indID == currentID, false) {
+						picked := ch
+						*open = false
+						a.afterBuild(func() { a.chooseStrategy(picked, live) })
+					}
+				}
+			}
+		})
+	})
+}
+
 func (a *application) openStrategyTester(id int64) {
 	a.stratOpen = true
 	if id > 0 {
@@ -236,7 +382,10 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 		panel.Width(min(900, ww-32)).Height(min(680, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("策略回测"))
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "策略回测", "关闭策略回测", func() { a.stratOpen = false })
+			dialogHeader(c, t, k, "策略回测", "关闭策略回测", func() { a.stratOpen, a.stratMenu = false, false })
+			ui.Row(c).FillWidth().Height(42).Shrink(0).Padding(0, 18).AlignItems(ui.Center).Children(func() {
+				a.strategyPicker(c, t, k, "strat-picker", lang.T("选择策略回测"), &a.stratMenu, a.stratID, false)
+			})
 			if len(entries) == 0 {
 				a.strategyEmptyState(c, t, k)
 				return

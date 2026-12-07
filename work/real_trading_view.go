@@ -385,7 +385,7 @@ func (a *application) realTradingBar(c *ui.Context, t *ui.Theme, k palette) {
 			if s.Message != "" {
 				status, ink = s.Message, k.accent
 			}
-			ui.Text(c, status).FontSize(10.5).TextColor(ink).Shrink(0).MaxWidth(190).SingleLine()
+			ui.Text(c, status).FontSize(10.5).TextColor(ink).Shrink(0).MaxWidth(95).SingleLine()
 			if a.replayIconButton(c, t, k, "real-refresh", "刷新", "刷新真实账户", refreshIcon, s.Querying || s.Writing, true) {
 				a.afterBuild(func() { a.refreshRealTrading(true) })
 			}

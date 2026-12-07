@@ -718,6 +718,45 @@ func TestRealTradingBarSingleLine(t *testing.T) {
 	}
 }
 
+// The right-hand status/message slot is half as wide as before, and its text
+// is elided rather than stretching the toolbar.
+func TestRealTradingBarStatusWidth(t *testing.T) {
+	a := testApp()
+	a.set.DrawTools = false
+	s := &a.realTrade
+	s.On = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Kind, s.Amount = "market", "0.001"
+	s.Updated = time.Now()
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
+	long := "策略信号已提交交易所并等待成交确认，订单编号 1234567890"
+	s.Message = long
+
+	tt := newTester(a, true)
+	tt.SetSize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "real-bar-status-elided")
+	bar, ok := tt.Find("真实交易工具栏")
+	if !ok {
+		t.Fatal("no live bar")
+	}
+	msg, ok := tt.Find(long)
+	if !ok {
+		t.Fatalf("status message not shown: %v", tt.Texts())
+	}
+	if msg.W > 100 {
+		t.Fatalf("status width = %.0f, want <= 100 (half the old 190)", msg.W)
+	}
+	if msg.X+msg.W > bar.X+bar.W {
+		t.Fatalf("status text overflows the bar: msg=%+v bar=%+v", msg, bar)
+	}
+	if !tt.HasText("刷新") {
+		t.Fatalf("refresh control missing: %v", tt.Texts())
+	}
+}
+
 // Stop lines are red and take-profit lines green, and their chart labels
 // carry only the price — no 真实止损 / 真实止盈 words.
 func TestRealStopLineColorsAndLabels(t *testing.T) {

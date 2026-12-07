@@ -163,6 +163,45 @@ func TestStrategyReportApplyOpensAutoDialog(t *testing.T) {
 	shot(t, tt, "auto-trade-dialog")
 }
 
+// The auto-trade dialog lists all strategies, not just those on the chart,
+// and switching the strategy rebinds the live bridge.
+func TestAutoDialogStrategyPicker(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	tt := newTester(a, true)
+	click(t, tt, "选择自动交易策略")
+	for _, want := range []string{"添加 · 双均线交叉策略", "添加 · 超级趋势策略", "添加 · 趋势跟踪策略"} {
+		if !tt.HasText(want) {
+			t.Fatalf("auto strategy menu missing %q: %v", want, tt.Texts())
+		}
+	}
+	shot(t, tt, "auto-strategy-picker")
+	click(t, tt, "添加 · 双均线交叉策略")
+	if len(a.indicators) != 1 || a.indicators[0].Kind != "strat_ma_cross" {
+		t.Fatalf("picked strategy not added: %+v", a.indicators)
+	}
+	first := a.indicators[0].ID
+	if a.set.AutoTrade.IndID != first {
+		t.Fatalf("auto strategy ind=%d, want %d", a.set.AutoTrade.IndID, first)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("策略：双均线交叉策略") {
+		t.Fatalf("dialog does not show the chosen strategy: %v", tt.Texts())
+	}
+
+	click(t, tt, "选择自动交易策略")
+	click(t, tt, "添加 · 趋势跟踪策略")
+	if len(a.indicators) != 2 || a.set.AutoTrade.IndID != a.indicators[1].ID {
+		t.Fatalf("strategy switch failed: indicators=%+v bound=%d", a.indicators, a.set.AutoTrade.IndID)
+	}
+	click(t, tt, "选择自动交易策略")
+	click(t, tt, "双均线交叉策略")
+	if a.set.AutoTrade.IndID != first || len(a.indicators) != 2 {
+		t.Fatalf("chart strategy reselect failed: bound=%d indicators=%d", a.set.AutoTrade.IndID, len(a.indicators))
+	}
+}
+
 // The live toolbar shows the auto button and its state.
 func TestRealBarAutoButton(t *testing.T) {
 	a, _ := armedAuto(t)
