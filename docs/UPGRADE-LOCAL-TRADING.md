@@ -1,8 +1,8 @@
 # OpenBar 本地真实交易定制升级说明
 
-> 适用版本：本地 **0.13.8**（基于官方 **v0.13.1** 合并本地真实交易定制）
+> 适用版本：本地 **0.13.12**（基于官方 **v0.13.1** 合并本地真实交易定制）
 > 源码仓库：`/Users/www1/Documents/ChatGPT/openbar`，分支 `codex/multi-exchange-trading`
-> 安装位置：`/Applications/OpenBar.app`（已替换为 0.13.8 并 ad-hoc 签名）
+> 安装位置：`/Applications/OpenBar.app`（已替换为 0.13.12 并 ad-hoc 签名）
 
 ## 一、升级总览
 
@@ -11,7 +11,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 基线版本 | 官方 v0.13.1（警报/Webhook、自定义大周期、平滑缩放、Pine table 等） |
-| 本地版本 | 0.13.2 → 0.13.6 → 0.13.7 → 0.13.8（逐步叠加） |
+| 本地版本 | 0.13.2 → 0.13.8 → 0.13.9 → 0.13.10 → 0.13.11 → 0.13.12（逐步叠加） |
 | 支持交易所 | Binance USDⓈ-M、OKX SWAP、Bitget USDT-FUTURES（经典 v2 / UTA v3） |
 | 支持市场 | 现货、USDT 永续；实盘与模拟盘分别配置 |
 | 主要入口 | 工具 › 真实交易；工具 › 交易所 API（原「交易所交易」） |
@@ -66,6 +66,24 @@
 - 策略回测报告新增「回测区间」控制：最近 30 天 / 60 天 / 180 天、默认最近 1 年，并可输入开始/结束日期（YYYY-MM-DD）自定义。
 - 区间基于当前加载 K 线的最新一根日期计算；切换区间会在该子集上重新运行 Pine 策略，KPI、资金曲线、回撤和成交明细同步更新，图表上的成交标记仍保留完整范围。
 - 成交明细第一列新增开仓时间（`YYYY-MM-DD HH:mm`）；新增区间重算与界面回归测试。
+
+### 9. Yahoo 不可用时的备用数据源
+
+参考 [SnowView](https://github.com/kaitoX2024/snowview) 使用的公开接口，新增 `market/backup.go`：Yahoo 报价或 K 线请求失败（本机当前为 429 限流）时自动切换到备用源，无需手工设置或 API Key。
+
+| 市场 | 备用源 | 覆盖范围 |
+| --- | --- | --- |
+| `US:代码`（美股 / ETF） | 新浪 `US_MinKService` + `hq.sinajs.cn` | 分钟 1/5/15/30/60 分钟、日线；报价取收盘价与前收 |
+| `CME:NQ/ES/YM/GC/SI/CL` | 新浪 `GlobalService` / `GlobalFuturesService` | 5/15/60 分钟与日线；只覆盖主力合约 |
+| `FX:货币对` | 新浪 `NewForexService` | 5/15/60 分钟与日线；无成交量 |
+| `KRX:六位代码` | Naver 韩国本土接口 | 分钟与日线、报价 |
+| `TSE:四位代码` | Naver 海外股票接口 | 日线、报价 |
+| `CBOE:VIX`、`TVC:NI225` | Naver 指数接口，VIX 另备 Cboe CSV | 日线（指数无分钟备用），报价 |
+
+- **自动切换**：`market.NewYahoo` 装配备用源；Yahoo 的 K 线、报价、品种信息、搜索任一请求失败即改用备用源，并在 15 分钟内让所有图表副本直接走备用源，避免反复打限流接口；备用源成功后保持该状态，Yahoo 恢复成功则自动切回。
+- **一致性**：仍使用原来的 OpenBar 品种代码、价格精度与周期键；周/月线由日线按交易日历合成，非 1/5/15/30/60 分钟的周期由可用分钟线聚合；新浪分钟线按北京时间（外汇/期货）或纽约时间（美股）换算为开盘时间，Naver 分钟线按首尔时间换算。
+- **不覆盖**：CME 微型合约（MNQ/MES/MGC/MYM/M2K/MCL）与罗素 2000（RTY）在新浪没有独立行情，仍只能依赖 Yahoo；美股盘前/盘后的备用分钟线不提供独立时段底色。
+- **排查命令**：`go run ./cmd/probe backup -symbol US:AAPL -interval 1h` 只测备用源；`go run ./cmd/probe fallback -symbol CME:NQ -interval 1h` 测「Yahoo 失败 → 备用源」整条链路。两者都支持 `-proxy` 走系统代理。
 
 ## 三、缺陷修复清单
 

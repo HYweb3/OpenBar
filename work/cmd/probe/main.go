@@ -3,6 +3,7 @@
 //
 //	go run ./cmd/probe binance [-proxy] [-symbol BTCUSDT] [-interval 1m] [-pages 5] [-live 70s]
 //	go run ./cmd/probe yahoo [-direct] [-symbol AAPL] [-interval 1d] [-days 0]
+//	go run ./cmd/probe backup [-proxy] [-symbol AAPL] [-interval 1d] [-limit 10]
 package main
 
 import (
@@ -21,7 +22,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: probe binance|yahoo [flags]")
+		fmt.Fprintln(os.Stderr, "usage: probe binance|yahoo|backup [flags]")
 		os.Exit(2)
 	}
 	var err error
@@ -30,6 +31,10 @@ func main() {
 		err = probeBinance(os.Args[2:])
 	case "yahoo":
 		err = probeYahoo(os.Args[2:])
+	case "backup":
+		err = probeBackup(os.Args[2:])
+	case "fallback":
+		err = probeFallback(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown source %q", os.Args[1])
 	}
@@ -185,6 +190,71 @@ func probeYahoo(args []string) error {
 		fmt.Printf("  %s  O %g H %g L %g C %g V %g\n", time.UnixMilli(b.T).In(loc).Format("2006-01-02 15:04 MST"), b.O, b.H, b.L, b.C, b.V)
 	}
 	fmt.Printf("newest bar opened %v ago\n", time.Since(time.UnixMilli(chart.Bars[len(chart.Bars)-1].T)).Round(time.Minute))
+	return nil
+}
+
+// probeFallback checks the whole path: Yahoo first, then the backup.
+func probeFallback(args []string) error {
+	fs := flag.NewFlagSet("fallback", flag.ExitOnError)
+	proxy := fs.Bool("proxy", false, "connect through the system proxy")
+	symbol := fs.String("symbol", "US:AAPL", "OpenBar symbol")
+	interval := fs.String("interval", "1d", "bar size")
+	limit := fs.Int("limit", 2, "how many bars to print")
+	fs.Parse(args)
+
+	y := market.NewYahoo(client(*proxy))
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	bars, err := y.Klines(ctx, *symbol, *interval, 0, *limit)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s %s through Yahoo+backup: %d bars in %v\n", *symbol, *interval, len(bars), since(t0))
+	for _, bar := range bars {
+		fmt.Printf("  %s O %g H %g L %g C %g V %g\n", stamp(bar.T), bar.O, bar.H, bar.L, bar.C, bar.V)
+	}
+	quotes, err := y.Quotes(ctx, []string{*symbol})
+	if err != nil {
+		return err
+	}
+	for _, q := range quotes {
+		fmt.Printf("quote %s: last %g, open %g\n", q.Symbol, q.Last, q.Open)
+	}
+	return nil
+}
+
+// probeBackup checks the free sources OpenBar uses when Yahoo is down.
+func probeBackup(args []string) error {
+	fs := flag.NewFlagSet("backup", flag.ExitOnError)
+	proxy := fs.Bool("proxy", false, "connect through the system proxy")
+	symbol := fs.String("symbol", "AAPL", "OpenBar symbol: US:AAPL, CME:NQ, FX:EURUSD, KRX:000660, CBOE:VIX…")
+	interval := fs.String("interval", "1d", "bar size, e.g. 1m 15m 1h 1d 1w 1M")
+	limit := fs.Int("limit", 10, "how many bars to print")
+	fs.Parse(args)
+
+	b := market.Backup{HTTP: client(*proxy)}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	quotes, err := b.Quotes(ctx, []string{*symbol})
+	if err != nil {
+		return err
+	}
+	for _, q := range quotes {
+		fmt.Printf("quote %s: last %g, open %g, change %+.2f%%\n", q.Symbol, q.Last, q.Open, q.Change()*100)
+	}
+	if len(quotes) == 0 {
+		fmt.Printf("%s: no quote from the backup sources\n", *symbol)
+	}
+	bars, err := b.Klines(ctx, *symbol, *interval, 0, *limit)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s %s: %d bars in %v\n", *symbol, *interval, len(bars), since(t0))
+	for _, bar := range bars {
+		fmt.Printf("  %s O %g H %g L %g C %g V %g\n", stamp(bar.T), bar.O, bar.H, bar.L, bar.C, bar.V)
+	}
 	return nil
 }
 
