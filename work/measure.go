@@ -50,6 +50,9 @@ func (a *application) measureInput(ev ui.InputEvent, inPlot bool, m mapper) bool
 			return true
 		}
 		shift := ev.Mods&ui.Shift != 0 && a.tool == "" && a.creating == nil
+		if _, grip := a.hitDrawing(m, ev.X, ev.Y); shift && grip >= 0 { // the grip's drag, held at 45°
+			shift = false
+		}
 		if a.tool != "measure" && !shift {
 			return false
 		}

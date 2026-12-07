@@ -269,8 +269,16 @@ func (a *application) drawInput(ev ui.InputEvent, inPlot bool) bool {
 	if a.measureInput(ev, inPlot, m) {
 		return true
 	}
-	magnet := a.set.Magnet != (ev.Mods&ui.Cmd != 0)
+	magnet, shift := a.set.Magnet != (ev.Mods&ui.Cmd != 0), ev.Mods&ui.Shift != 0
 	snap := func() point { return m.snap(ev.X, ev.Y, magnet) }
+	// aim is where the drawing's next point goes: as snap, or, with Shift
+	// held, on a line from the point before across, down or at 45°.
+	aim := func() point {
+		if d := a.creating; d != nil && shift && (d.Kind == "path" || a.stage == 1 && angled(d.Kind)) {
+			return m.angleSnap(d.Pts[a.stage-1], ev.X, ev.Y)
+		}
+		return snap()
+	}
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button != 0 || !inPlot {
@@ -284,7 +292,7 @@ func (a *application) drawInput(ev ui.InputEvent, inPlot bool) bool {
 			return true
 		}
 		if a.creating != nil {
-			a.place(m, snap(), ev.X, ev.Y)
+			a.place(m, aim(), ev.X, ev.Y)
 			a.drag, a.pressX, a.pressY, a.dragged = dragCreate, ev.X, ev.Y, false
 			return true
 		}
@@ -348,7 +356,7 @@ func (a *application) drawInput(ev ui.InputEvent, inPlot bool) bool {
 			if a.drag == dragCreate && ev.Button == 0 && math.Hypot(float64(ev.X-a.pressX), float64(ev.Y-a.pressY)) > 4 {
 				a.dragged = true
 			}
-			pt := snap()
+			pt := aim()
 			for i := a.stage; i < len(a.creating.Pts); i++ {
 				a.creating.Pts[i] = pt
 			}
@@ -357,7 +365,7 @@ func (a *application) drawInput(ev ui.InputEvent, inPlot bool) bool {
 				a.endDrag()
 				return true
 			}
-			a.dragTo(m, ev.X, ev.Y, magnet)
+			a.dragTo(m, ev.X, ev.Y, magnet, shift)
 		default:
 			return false
 		}
@@ -371,7 +379,7 @@ func (a *application) drawInput(ev ui.InputEvent, inPlot bool) bool {
 		case a.creating != nil && a.drag == dragCreate:
 			a.drag = dragNone
 			if a.dragged { // drawn by dragging: letting go places the point
-				a.place(m, snap(), ev.X, ev.Y)
+				a.place(m, aim(), ev.X, ev.Y)
 			}
 		case a.drag == dragDrawing:
 			a.endDrag()
@@ -439,15 +447,21 @@ func (a *application) endPath() {
 }
 
 // dragTo moves the selected drawing's point being dragged to x, y, or the
-// whole drawing by whole bars along and as far up or down as the pointer went.
-func (a *application) dragTo(m mapper, x, y float32, magnet bool) {
+// whole drawing by whole bars along and as far up or down as the pointer
+// went. With shift, an end of a line stays across, down or at 45° from the
+// other.
+func (a *application) dragTo(m mapper, x, y float32, magnet, shift bool) {
 	d := a.selected()
 	if d == nil || a.drawingLocked(d) {
 		a.drag = dragNone
 		return
 	}
 	if a.handle >= 0 && d.Kind != "brush" { // a stroke's ends move it whole
-		grips(d)[a.handle].set(d, m.snap(x, y, magnet))
+		pt := m.snap(x, y, magnet)
+		if shift && a.handle < 2 && angled(d.Kind) {
+			pt = m.angleSnap(d.Pts[1-a.handle], x, y)
+		}
+		grips(d)[a.handle].set(d, pt)
 		if d.Kind == "avwap" {
 			clampAVWAPAnchor(d, m.bars)
 		}

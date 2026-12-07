@@ -113,6 +113,12 @@ var drawTools = []drawTool{
 	{"path", "路径", manyPoints, svg("<path d='M2.5 13 6 7.5l3.5 3L13.5 3'/><path d='M10.2 3.4l3.3-.4-.4 3.3'/>")},
 }
 
+// angled reports whether kind's first two points make a line Shift holds
+// across, down or at 45°.
+func angled(kind string) bool {
+	return kind == "trend" || kind == "ray" || kind == "channel" || kind == "fib_channel"
+}
+
 // arrowKind reports whether kind is an arrow marker, and which way it points.
 func arrowKind(kind string) (up, ok bool) {
 	return kind == "arrow_up", kind == "arrow_up" || kind == "arrow_down"
@@ -217,6 +223,27 @@ func (m mapper) snap(x, y float32, magnet bool) point {
 		}
 	}
 	return pt
+}
+
+// angleSnap is the anchor for x, y on a line from from held, as Shift
+// holds it, across, down or at 45° on the screen, whichever is nearest: on
+// the bar under x, at 45° as many DIPs up or down as that bar is across.
+func (m mapper) angleSnap(from point, x, y float32) point {
+	x0, y0 := m.xy(from)
+	dx, dy := math.Abs(float64(x-x0)), math.Abs(float64(y-y0))
+	tan := math.Tan(math.Pi / 8) // 22.5°, halfway to the next 45°
+	switch {
+	case dy <= dx*tan:
+		return point{T: m.snap(x, y, false).T, P: from.P}
+	case dx <= dy*tan:
+		return point{T: from.T, P: m.sc.at(y, m.ax)}
+	}
+	t := m.snap(x, y, false).T
+	rise := float32(math.Abs(float64(m.x(t) - x0)))
+	if y < y0 {
+		rise = -rise
+	}
+	return point{T: t, P: m.sc.at(y0+rise, m.ax)}
 }
 
 // free is the anchor at x, y as it is, between bars too, with no magnet:

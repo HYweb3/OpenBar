@@ -73,6 +73,79 @@ func clickPlot(tt *ui.Tester, a *application, x, y float32) {
 
 func drawings(a *application) []drawing { return a.set.Drawings[a.symbol] }
 
+// feedPlot hands ev, at x, y of the plot, to the active chart as the
+// window would, and lays a frame out.
+func feedPlot(tt *ui.Tester, a *application, ev ui.InputEvent) {
+	a.onCell(a.activeCell(), func() bool { return a.chartInput(ev) })
+	tt.Frame()
+}
+
+// clickWith clicks x, y of the plot with mods held, after moving there.
+func clickWith(tt *ui.Tester, a *application, mods ui.Modifiers, x, y float32) {
+	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerMove, X: x, Y: y, Button: -1, Mods: mods})
+	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerDown, X: x, Y: y, Clicks: 1, Mods: mods})
+	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerUp, X: x, Y: y, Mods: mods})
+}
+
+// Shift holds a line being drawn, and an end of one dragged, across, down
+// or at 45° on the screen from its other point, whichever is nearest, as
+// TradingView's; a channel's first line too. Off a drawing's grips, Shift
+// and a press still measure.
+func TestShiftHoldsTheAngle(t *testing.T) {
+	a, tt := drawApp(t)
+	draw := func(kind string, mods ui.Modifiers, pts ...[2]float32) drawing {
+		t.Helper()
+		a.pickTool(kind)
+		for i, p := range pts {
+			clickWith(tt, a, map[bool]ui.Modifiers{true: 0, false: mods}[i == 0], p[0], p[1])
+		}
+		ds := drawings(a)
+		if len(ds) == 0 || a.creating != nil || ds[len(ds)-1].Kind != kind {
+			t.Fatalf("drawing %s left %+v", kind, ds)
+		}
+		return cloneDrawing(ds[len(ds)-1])
+	}
+	m := a.mapper()
+	if d := draw("trend", 0, [2]float32{300, 300}, [2]float32{460, 330}); d.Pts[1].P == d.Pts[0].P {
+		t.Fatal("held across without Shift")
+	}
+	if d := draw("trend", ui.Shift, [2]float32{300, 300}, [2]float32{460, 330}); d.Pts[1] != (point{T: m.snap(460, 330, false).T, P: d.Pts[0].P}) {
+		t.Errorf("near across: %+v", d.Pts)
+	}
+	if d := draw("ray", ui.Shift, [2]float32{300, 300}, [2]float32{320, 140}); d.Pts[1].T != d.Pts[0].T || math.Abs(float64(m.y(d.Pts[1].P)-140)) > 0.01 {
+		t.Errorf("near down: %+v", d.Pts)
+	}
+	diagonal := func(d drawing) bool {
+		x0, y0 := m.xy(d.Pts[0])
+		x1, y1 := m.xy(d.Pts[1])
+		return x1-x0 > 50 && math.Abs(float64((x1-x0)-(y0-y1))) < 0.01
+	}
+	d := draw("trend", ui.Shift, [2]float32{300, 300}, [2]float32{420, 196})
+	if !diagonal(d) || d.Pts[1].T != m.snap(420, 196, false).T {
+		t.Errorf("near 45° up: %+v", d.Pts)
+	}
+	if c := draw("fib_channel", ui.Shift, [2]float32{300, 300}, [2]float32{440, 288}, [2]float32{400, 380}); c.Pts[1].P != c.Pts[0].P {
+		t.Errorf("a Fibonacci channel's first line, near across: %+v", c.Pts)
+	}
+	// The trend line at 45°, its end dragged with Shift near across: held
+	// across, its start where it was, no measure.
+	a.sel = d.ID
+	tt.Frame()
+	x1, y1 := m.xy(d.Pts[1])
+	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerDown, X: x1, Y: y1, Clicks: 1, Mods: ui.Shift})
+	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerMove, X: x1 + 40, Y: y1 + 80, Mods: ui.Shift})
+	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerMove, X: x1 + 60, Y: y1 + 98, Mods: ui.Shift})
+	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerUp, X: x1 + 60, Y: y1 + 98, Mods: ui.Shift})
+	got := *a.drawingByID(d.ID)
+	if a.ruler.state != rulerOff || got.Pts[0] != d.Pts[0] || got.Pts[1].P != d.Pts[0].P || got.Pts[1].T != m.snap(x1+60, 0, false).T {
+		t.Fatalf("its end dragged with Shift: %+v, from %+v; measure %+v", got.Pts, d.Pts, a.ruler)
+	}
+	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerDown, X: 650, Y: 420, Clicks: 1, Mods: ui.Shift})
+	if a.ruler.state != rulerFollows {
+		t.Fatalf("Shift and a press off the drawings: %+v", a.ruler)
+	}
+}
+
 func TestDrawTrendLineByClicks(t *testing.T) {
 	a, tt := drawApp(t)
 	m := a.mapper()
