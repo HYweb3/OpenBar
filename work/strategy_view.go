@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/market"
 	"candle/pine"
 )
 
@@ -15,6 +17,92 @@ type strategyEntry struct {
 	ind  *indicator
 	kind *indKind
 	res  *pine.StrategyResult
+}
+
+const strategyDateLayout = "2006-01-02"
+
+// strategyRangeState is the report's date filter. Presets resolve to dates
+// from the newest loaded bar, so "last year" follows the chart's data instead
+// of the wall clock. Users can also type their own dates, which switches to
+// the custom preset. The result is cached because the dialog draws every
+// frame and a full Pine run is far too expensive to repeat each time.
+type strategyRangeState struct {
+	Preset, From, To string
+	seenFrom, seenTo string
+	invalid          string
+	cacheKey         string
+	result           *pine.StrategyResult
+}
+
+// strategyRangeBounds resolves the selected range against the loaded bars.
+func (a *application) strategyRangeBounds(bars []market.Bar) (time.Time, time.Time, bool) {
+	r := &a.stratRange
+	if len(bars) == 0 {
+		return time.Time{}, time.Time{}, false
+	}
+	endDay := time.UnixMilli(bars[len(bars)-1].T).UTC().Truncate(24 * time.Hour)
+	first := time.UnixMilli(bars[0].T).UTC().Truncate(24 * time.Hour)
+	if r.Preset == "" {
+		r.Preset = "1y"
+	}
+	days := map[string]int{"30d": 30, "60d": 60, "180d": 180, "1y": 365}[r.Preset]
+	if days > 0 {
+		start := endDay.AddDate(0, 0, -days)
+		if start.Before(first) {
+			start = first
+		}
+		r.From, r.To = start.Format(strategyDateLayout), endDay.Format(strategyDateLayout)
+		r.seenFrom, r.seenTo = r.From, r.To
+		r.invalid = ""
+		return start, endDay.AddDate(0, 0, 1).Add(-time.Millisecond), true
+	}
+	from, e1 := time.ParseInLocation(strategyDateLayout, r.From, time.UTC)
+	to, e2 := time.ParseInLocation(strategyDateLayout, r.To, time.UTC)
+	if e1 != nil || e2 != nil || from.After(to) {
+		r.invalid = lang.T("日期格式应为 YYYY-MM-DD，且开始日期不晚于结束日期")
+		return time.Time{}, time.Time{}, false
+	}
+	r.invalid = ""
+	return from, to.AddDate(0, 0, 1).Add(-time.Millisecond), true
+}
+
+// strategyRangedResult reruns the strategy on just the bars in the selected
+// window. The chart's own result stays untouched, so its markers and legend
+// keep showing the full loaded range.
+func (a *application) strategyRangedResult(e strategyEntry, from, to time.Time) *pine.StrategyResult {
+	bars, _ := a.displayBars()
+	if len(bars) == 0 || e.kind == nil || e.kind.script == nil {
+		return nil
+	}
+	env, envKey := a.pineEnv()
+	key := fmt.Sprintf("%s|%s|%d|%d|%d|%d|%v|%s|%s|%s", a.symbol, a.interval,
+		len(bars), bars[0].T, bars[len(bars)-1].T, e.ind.ID, e.ind.Params, envKey,
+		from.Format(strategyDateLayout), to.Format(strategyDateLayout))
+	r := &a.stratRange
+	if r.cacheKey == key {
+		return r.result
+	}
+	subset := make([]market.Bar, 0, len(bars))
+	for _, b := range bars {
+		if b.T >= from.UnixMilli() && b.T <= to.UnixMilli() {
+			subset = append(subset, b)
+		}
+	}
+	var res *pine.StrategyResult
+	if len(subset) > 0 {
+		res = e.kind.script.Run(nil, subset, e.ind.Params, 0, env).Strategy
+	}
+	r.cacheKey, r.result = key, res
+	return res
+}
+
+// strategyTradeTime is the entry time of a round-trip trade, in the same
+// local format the other trade tables use.
+func strategyTradeTime(tr pine.StrategyTrade) string {
+	if tr.EntryTime <= 0 {
+		return "—"
+	}
+	return time.UnixMilli(tr.EntryTime).Local().Format("2006-01-02 15:04")
 }
 
 func (a *application) strategyEntries() []strategyEntry {
@@ -142,10 +230,10 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 		return
 	}
 	entries := a.strategyEntries()
-	_, wh := c.Size()
+	ww, wh := c.Size()
 	dialogBase(c.Key("strategy-dialog"), &a.stratOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(760).Height(min(680, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
+		panel.Width(min(900, ww-32)).Height(min(680, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("策略回测"))
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
 			dialogHeader(c, t, k, "策略回测", "关闭策略回测", func() { a.stratOpen = false })
@@ -195,7 +283,14 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 						})
 					}
 
+					bars, _ := a.displayBars()
+					from, to, ok := a.strategyRangeBounds(bars)
 					res := active.res
+					if ok {
+						if ranged := a.strategyRangedResult(active, from, to); ranged != nil {
+							res = ranged
+						}
+					}
 					if res == nil {
 						res = &pine.StrategyResult{InitialCapital: active.kind.script.Strategy.InitialCapital, Equity: active.kind.script.Strategy.InitialCapital, Cash: active.kind.script.Strategy.InitialCapital}
 					}
@@ -208,7 +303,34 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 						iv.name(),
 						lang.F("初始资金 %s · 手续费 %s", formatWholeUSD(res.InitialCapital), strategyCommissionText(cfg)),
 					)
-					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).Padding(0, 24, 10, 24).SingleLine()
+					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).Padding(0, 18, 8, 24).SingleLine()
+					ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 9, 24).Gap(6).Children(func() {
+						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, lang.T("回测区间")).FontSize(12).FontWeight(600).Width(60).Shrink(0).SingleLine()
+							for _, p := range []struct{ id, label string }{
+								{"30d", "最近30天"}, {"60d", "最近60天"}, {"180d", "最近180天"}, {"1y", "最近1年"},
+							} {
+								if tradeSegment(c, t, k, "strat-range-"+p.id, p.label, a.stratRange.Preset == p.id, false) {
+									a.stratRange.Preset = p.id
+									a.stratRange.From, a.stratRange.To = "", ""
+									a.stratRange.seenFrom, a.stratRange.seenTo = "", ""
+								}
+							}
+							ui.Text(c, lang.T("开始日期")).FontSize(11.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
+							ui.TextInput(c.Key("strat-range-from"), &a.stratRange.From).Width(106).Height(30).FontSize(12).
+								FontFeatures("tnum").Background(k.field).Placeholder(strategyDateLayout).Label(lang.T("开始日期"))
+							ui.Text(c, lang.T("结束日期")).FontSize(11.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
+							ui.TextInput(c.Key("strat-range-to"), &a.stratRange.To).Width(106).Height(30).FontSize(12).
+								FontFeatures("tnum").Background(k.field).Placeholder(strategyDateLayout).Label(lang.T("结束日期"))
+						})
+						if !ok && a.stratRange.invalid != "" {
+							ui.Text(c, a.stratRange.invalid).FontSize(11.5).TextColor(k.accent).SingleLine()
+						}
+						if a.stratRange.From != a.stratRange.seenFrom || a.stratRange.To != a.stratRange.seenTo {
+							a.stratRange.seenFrom, a.stratRange.seenTo = a.stratRange.From, a.stratRange.To
+							a.stratRange.Preset = "custom"
+						}
+					})
 					ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
 
 					a.strategyKPIs(c, t, k, res)
@@ -232,6 +354,7 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 						ui.Text(c, lang.T("点击任意一笔跳转到图表对应 K 线")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 					})
 					ui.Row(c).FillWidth().Shrink(0).Height(28).Padding(0, 24).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
+						ui.Text(c, lang.T("时间")).FontSize(11.5).TextColor(t.TextMuted).Width(116).Shrink(0).SingleLine()
 						ui.Text(c, "#").FontSize(11.5).TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
 						ui.Text(c, lang.T("方向")).FontSize(11.5).TextColor(t.TextMuted).Width(48).Shrink(0).SingleLine()
 						ui.Text(c, lang.T("信号")).FontSize(11.5).TextColor(t.TextMuted).Width(164).Shrink(0).SingleLine()
@@ -262,6 +385,7 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 									row.Background(k.hover)
 								}
 								row.Children(func() {
+									ui.Text(c, strategyTradeTime(trade)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).Width(116).Shrink(0).SingleLine()
 									ui.Text(c, strconv.Itoa(trade.ID)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
 									ui.Row(c).Width(48).Shrink(0).AlignItems(ui.Center).Children(func() {
 										ui.Box(c).Padding(2, 7).Radius(4).Background(sideTint.Alpha(0.16)).Children(func() {

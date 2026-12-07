@@ -154,6 +154,7 @@ type application struct {
 	indBefore  indicator
 	stratOpen  bool
 	stratID    int64
+	stratRange strategyRangeState // backtest date range and its cached result
 	scr        screenerState
 	ob         orderBookState
 	later      []func()

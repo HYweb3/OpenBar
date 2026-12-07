@@ -164,7 +164,7 @@ func TestStrategyTesterUI(t *testing.T) {
 	}
 
 	// Verify all 8 KPI cards, equity curve canvas pixels, and trade rows.
-	for _, want := range []string{"策略回测", "净利润", "胜率", "盈亏比", "最大回撤", "夏普比率", "总成交", "平均盈利", "平均亏损", "资金曲线与回撤", "成交明细", "方向", "信号", "开仓价", "平仓价", "收益率", "净盈亏", a.commaPrice(a.symbol, res.Trades[0].Entry)} {
+	for _, want := range []string{"策略回测", "净利润", "胜率", "盈亏比", "最大回撤", "夏普比率", "总成交", "平均盈利", "平均亏损", "资金曲线与回撤", "成交明细", "回测区间", "最近30天", "最近60天", "最近180天", "最近1年", "开始日期", "结束日期", "时间", "方向", "信号", "开仓价", "平仓价", "收益率", "净盈亏", strategyTradeTime(res.Trades[0]), a.commaPrice(a.symbol, res.Trades[0].Entry)} {
 		if !tt.HasText(want) {
 			t.Errorf("Strategy Tester modal missing %q in %v", want, tt.Texts())
 		}
@@ -181,6 +181,19 @@ func TestStrategyTesterUI(t *testing.T) {
 	curvePx := countPixels(tt.Image(), curveArea, func(p color.RGBA) bool { return near8(p, curveCol, 70) })
 	if curvePx < 200 {
 		t.Fatalf("expected colored equity curve in Strategy Tester, found only %d pixels in %+v", curvePx, curveArea)
+	}
+	// Presets resolve to dates from the newest loaded bar and can be switched.
+	click(t, tt, "最近30天")
+	tt.Frame()
+	tt.Frame()
+	if a.stratRange.Preset != "30d" || a.stratRange.From == "" || a.stratRange.To == "" {
+		t.Fatalf("30-day preset not applied: %+v", a.stratRange)
+	}
+	click(t, tt, "最近1年")
+	tt.Frame()
+	tt.Frame()
+	if a.stratRange.Preset != "1y" || a.stratRange.From == "" {
+		t.Fatalf("1-year preset not applied: %+v", a.stratRange)
 	}
 	tt.Move(1319, 819)
 	tt.Frame()
@@ -312,5 +325,48 @@ func TestStrategySuperTrendEndToEnd(t *testing.T) {
 	wantPill := lang.F("回测 %s (%d笔)", pctText(res.NetProfitPct, 1), res.TotalTrades)
 	if !tt.HasText(wantPill) {
 		t.Fatalf("legend missing SuperTrend backtest pill %q in %v", wantPill, tt.Texts())
+	}
+}
+
+// The report's date filter reruns the strategy on a subset of bars instead of
+// merely hiding rows, so KPIs, the equity curve and the trade list agree.
+func TestStrategyRangeRerunsBacktest(t *testing.T) {
+	a := testApp()
+	a.bars = fakeBars(500, 86_400_000) // 500 daily bars
+	a.interval = "1d"
+	kind, _ := kindOf("strat_ma_cross")
+	a.addIndicator(kind)
+	entries := a.strategyEntries()
+	if len(entries) == 0 {
+		t.Fatal("no strategy entry")
+	}
+	e := entries[0]
+	a.stratRange = strategyRangeState{}
+
+	from, to, ok := a.strategyRangeBounds(a.bars)
+	if !ok || a.stratRange.Preset != "1y" {
+		t.Fatalf("default range = %+v ok=%v", a.stratRange, ok)
+	}
+	year := a.strategyRangedResult(e, from, to)
+
+	a.stratRange.Preset = "30d"
+	a.stratRange.From, a.stratRange.To = "", ""
+	a.stratRange.seenFrom, a.stratRange.seenTo = "", ""
+	from, to, ok = a.strategyRangeBounds(a.bars)
+	if !ok {
+		t.Fatal("30-day range did not resolve")
+	}
+	month := a.strategyRangedResult(e, from, to)
+	if year == nil || month == nil {
+		t.Fatalf("missing ranged results: year=%+v month=%+v", year, month)
+	}
+	if month.TotalTrades >= year.TotalTrades || len(month.EquityCurve) >= len(year.EquityCurve) {
+		t.Fatalf("30-day range did not narrow the backtest: month=%d/%d year=%d/%d",
+			month.TotalTrades, len(month.EquityCurve), year.TotalTrades, len(year.EquityCurve))
+	}
+
+	a.stratRange.Preset, a.stratRange.From, a.stratRange.To = "custom", "bad-date", "2026-01-01"
+	if _, _, ok := a.strategyRangeBounds(a.bars); ok {
+		t.Fatal("invalid custom dates were accepted")
 	}
 }
