@@ -641,12 +641,12 @@ func (a *application) watchQuotes() {
 	if a.stopWatch != nil {
 		a.stopWatch()
 	}
+	ctx, stop := context.WithCancel(context.Background())
+	a.stopWatch = stop
 	list := a.quotedSymbols()
 	if len(list) == 0 {
 		return
 	}
-	ctx, stop := context.WithCancel(context.Background())
-	a.stopWatch = stop
 	var missing []string
 	for _, s := range list {
 		if _, ok := a.infos[s]; !ok {
