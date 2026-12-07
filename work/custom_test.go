@@ -445,6 +445,7 @@ bgcolor(#0000ff, display = d)
 	if got := ind.paramText(); got != "" {
 		t.Fatalf("legend lists %q, display.none inputs included", got)
 	}
+	tt.Move(1319, 819) // no crosshair over the sampled pixel
 	check := func(shown bool) {
 		t.Helper()
 		tt.Frame()
@@ -453,7 +454,7 @@ bgcolor(#0000ff, display = d)
 			t.Fatalf("show = %v: %d price tags", shown, n)
 		}
 		m := a.mapper()
-		x, y := win(a, m.v.x(len(m.bars)-10, m.w, len(m.bars)), chartTop(a)+20)
+		x, y := win(a, m.v.x(len(m.bars)-10, m.w, len(m.bars)), 100) // under the floating drawing toolbar
 		if got := tt.Image().RGBAAt(int(x), int(y)); (got.B > 200 && got.R < 60 && got.G < 60) != shown {
 			t.Fatalf("show = %v: background pixel %v", shown, got)
 		}
@@ -618,6 +619,7 @@ bgcolor(bar_index == last_bar_index - 10 ? #0000ff : na, offset = 3)
 	click(t, tt, "指标")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
+	tt.Move(1319, 819) // no crosshair over the sampled pixels
 	tt.Frame()
 	tt.Frame()
 	if findInd(a, "pine:Show Last Test") == nil {
@@ -635,7 +637,7 @@ bgcolor(bar_index == last_bar_index - 10 ? #0000ff : na, offset = 3)
 		t.Fatalf("show_last = 5: 2 bars back %v, 20 bars back %v", at(2, m.bars[last-2].C*1.02), at(20, m.bars[last-20].C*1.02))
 	}
 	bg := func(back int) color.RGBA {
-		x, y := win(a, m.v.x(last-back, m.w, len(m.bars)), chartTop(a)+20)
+		x, y := win(a, m.v.x(last-back, m.w, len(m.bars)), 100)
 		return img.RGBAAt(int(x), int(y))
 	}
 	blue := func(c color.RGBA) bool { return c.B > 200 && c.R < 60 && c.G < 60 }
