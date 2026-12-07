@@ -142,6 +142,8 @@ func init() {
 		"近100笔按先进先出配对": "FIFO-matched from last 100 fills",
 		"策略自动交易仅支持永续合约账户：现货无法按平仓信号卖出": "Strategy auto trading needs a perpetual account: spot cannot follow exit signals",
 		"%d 个信号等待账户就绪超时，已放弃":          "%d signal(s) dropped: the account was not ready in time",
+		"关闭真实交易":    "Close live trading",
+		"按市价平掉真实持仓": "Close the live position at market",
 	} {
 		en[zh] = enText
 	}
