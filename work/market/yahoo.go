@@ -501,8 +501,11 @@ func (y Yahoo) Stream(ctx context.Context, symbol, interval string, fn func(bar 
 		case yi.ms >= 86_400_000:
 			from = now.Add(-30 * day).UnixMilli()
 		}
-		if last > 0 {
-			from = last - size // the bar before too, in case the newest is the first of a new one
+		// The bar before too, in case the newest is the first of a new one.
+		// Days and longer keep the weeks back: asked from after its last
+		// day, Yahoo answers the latest quote alone, nothing to place it by.
+		if last > 0 && yi.ms < 86_400_000 {
+			from = last - size
 		}
 		got, err := y.chart(ctx, in, yi, from/1000, now.Add(time.Minute).Unix(), p.prepost)
 		if err != nil {
@@ -794,6 +797,7 @@ type chartResponse struct {
 		Result []struct {
 			Meta struct {
 				Timezone    string  `json:"exchangeTimezoneName"`
+				Type        string  `json:"instrumentType"` // FUTURE for the CME's
 				Granularity string  `json:"dataGranularity"`
 				Regular     float64 `json:"regularMarketPrice"`
 				// Intraday only: see tradingPeriods.
@@ -911,17 +915,27 @@ func parseChart(body []byte, interval string) (Chart, error) {
 		c.Bars = append(c.Bars, b)
 	}
 	// While it trades, the last row is the latest quote, at its own time
-	// (12:05:23 among 1-minute bars, or Thursday among weeks beginning on
-	// Monday): it belongs to the bar it falls in. Its volume is not that
-	// bar's: none on a minute, the day's on a week.
+	// (12:05:23 among 1-minute bars, Thursday among weeks beginning on
+	// Monday): it belongs to the bar it falls in, its volume not that bar's
+	// (none on a minute, the day's on a week). Past the last day listed (a
+	// future's Sunday evening) it opens the day Yahoo lists from midnight.
 	if n := len(c.Bars); n >= 2 && size > 0 {
 		last, prev := c.Bars[n-1], &c.Bars[n-2]
-		// A day's or a week's bars open at one time of day (a day after
-		// the clocks go forward, an hour less than a day after the last).
-		quote := size < 86400 || clock(last.T) != clock(prev.T)
-		if last.T-prev.T < size*1000 && quote {
+		open := last.T
+		if size >= 86400 {
+			loc, err := time.LoadLocation(res.Meta.Timezone)
+			if err != nil || res.Meta.Timezone == "" {
+				loc = newYork
+			}
+			open = periodOpen(last.T, prev.T, interval, loc, res.Meta.Type == "FUTURE")
+		} else if last.T-prev.T < size*1000 {
+			open = prev.T
+		}
+		if open <= prev.T {
 			prev.H, prev.L, prev.C = max(prev.H, last.H), min(prev.L, last.L), last.C
 			c.Bars, c.Skipped = c.Bars[:n-1], c.Skipped+1
+		} else {
+			c.Bars[n-1].T = open
 		}
 	}
 	// One left that is no bar's opening, with nothing before it to fold into.
@@ -931,10 +945,24 @@ func parseChart(body []byte, interval string) (Chart, error) {
 	return c, nil
 }
 
-// clock is the time of day in New York at t, Unix ms, in seconds.
-func clock(t int64) int {
-	n := time.UnixMilli(t).In(newYork)
-	return n.Hour()*3600 + n.Minute()*60 + n.Second()
+// periodOpen is when Yahoo's day, week or month (by interval) holding the
+// quote at t opens, Unix ms: at the time of day prev, a bar of its, opens
+// on loc's clock (so across a change of the clocks too), a week on Monday,
+// a month on the 1st. A future trades from 18:00 New York time for the
+// next day.
+func periodOpen(t, prev int64, interval string, loc *time.Location, future bool) int64 {
+	day, p := time.UnixMilli(t).In(loc), time.UnixMilli(prev).In(loc)
+	if future && time.UnixMilli(t).In(newYork).Hour() >= 18 {
+		day = day.AddDate(0, 0, 1)
+	}
+	y, m, d := day.Date()
+	switch interval {
+	case "1wk":
+		d -= (int(day.Weekday()) + 6) % 7
+	case "1mo":
+		d = 1
+	}
+	return time.Date(y, m, d, p.Hour(), p.Minute(), p.Second(), 0, loc).UnixMilli()
 }
 
 // A tradingPeriod is a session of a day of Yahoo's chart, [start, end) in
