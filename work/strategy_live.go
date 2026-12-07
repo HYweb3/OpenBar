@@ -30,13 +30,17 @@ type autoTradeRuntime struct {
 	Strategy     string          // display name
 	LastBarT     int64           // newest closed bar already checked
 	Seen         map[string]bool // signal keys mirrored, deduped across frames
-	Orders       int             // orders mirrored this session
-	Error        string          // last reason a signal was not mirrored
-	LastAt       time.Time       // last mirrored signal
-	LastMessage  string          // short status for the toolbar
-	SizeMenu     bool            // size menu open
-	NotifyMenu   bool            // notification menu open
-	StrategyMenu bool            // strategy picker open
+	Queue        []pine.StrategySignal
+	QueueUntil   time.Time // the queue is dropped unsent after this
+	PolledAt     time.Time // last poll; a longer gap means bars closed unwatched
+	resync       bool      // skip to the newest closed bar without trading
+	Orders       int       // orders mirrored this session
+	Error        string    // last reason a signal was not mirrored
+	LastAt       time.Time // last mirrored signal
+	LastMessage  string    // short status for the toolbar
+	SizeMenu     bool      // size menu open
+	NotifyMenu   bool      // notification menu open
+	StrategyMenu bool      // strategy picker open
 	// The signal webhook is independent of arming: it follows the strategy
 	// on the chart even when no live orders are mirrored.
 	SignalT    int64
@@ -77,6 +81,18 @@ func (a *application) armAutoTrade() {
 		at.Error = lang.T("请先选择策略，并打开真实交易工具栏")
 		return
 	}
+	// A spot account has no position to close on an exit signal, so the
+	// bridge would only ever buy.
+	if a.realTrade.Config.Market != trading.Perpetual {
+		at.Error = lang.T("策略自动交易仅支持永续合约账户：现货无法按平仓信号卖出")
+		return
+	}
+	// The live bar trades the chart it was bound to; its exchange symbol is
+	// spelled differently (BTCUSDT.P on the chart, BTC-USDT-SWAP at OKX).
+	if chart := a.realTrade.Chart; chart != a.symbol {
+		at.Error = lang.F("图表品种 %s 与实盘品种 %s 不同，请切换图表或账户", a.symbol, a.realTrade.Symbol)
+		return
+	}
 	if cfg.SizeMode != "fixed" {
 		cfg.SizeMode = "percent"
 	}
@@ -93,20 +109,14 @@ func (a *application) armAutoTrade() {
 	}
 	at.On, at.Error, at.Orders = true, "", 0
 	at.Seen = map[string]bool{}
+	at.Queue = nil
 	// Start from the last CLOSED bar as it is now. Signals are recorded at
 	// their fill bar's open; the newest fill on a forming bar is still ahead
 	// of us, so the cursor sits one bar back and catches it when it closes.
-	if bars, _ := a.displayBars(); len(bars) > 1 {
-		at.LastBarT = bars[len(bars)-2].T
-	} else if bars, _ := a.displayBars(); len(bars) == 1 {
-		at.LastBarT = bars[0].T
-	}
+	at.LastBarT, _, _ = a.closedBarTimes()
+	at.PolledAt, at.resync = time.Now(), false
 	at.Symbol, at.Interval = a.symbol, a.interval
 	at.Strategy = lang.T(e.kind.name)
-	if s := a.realTrade.Symbol; s != "" && s != a.symbol {
-		at.Error = lang.F("图表品种 %s 与实盘品种 %s 不同，请切换图表或账户", a.symbol, s)
-		at.On = false
-	}
 	a.save()
 	a.notify(lang.T("策略自动交易已启动：只对新收盘的信号下单"), "")
 }
@@ -115,76 +125,147 @@ func (a *application) disarmAutoTrade() {
 	at := a.autoState()
 	at.On = false
 	at.Dialog = false
+	at.Queue = nil
 	at.LastMessage = lang.T("已停止")
 	a.notify(lang.T("策略自动交易已停止"), "")
 }
 
+// autoPollGap is how long the 2s poll may go quiet before the bridge stops
+// trusting its cursor: live trading was off, or the machine slept.
+const autoPollGap = 10 * time.Second
+
+// autoSignalLife is how long after its bar closed a signal may still be
+// sent, while the account refreshes between the orders of one bar.
+const autoSignalLife = time.Minute
+
+// closedBarTimes is the open time of the chart's newest closed bar and of
+// the bar before it. The last bar is still forming unless its whole
+// interval has elapsed.
+func (a *application) closedBarTimes() (closed, prev int64, ok bool) {
+	bars, _ := a.displayBars()
+	n := len(bars)
+	if n == 0 {
+		return 0, 0, false
+	}
+	iv, _ := market.ParseInterval(a.interval)
+	if time.Now().UnixMilli()+a.clock < bars[n-1].T+iv.Ms() {
+		n--
+	}
+	if n == 0 {
+		return 0, 0, false
+	}
+	if n > 1 {
+		prev = bars[n-2].T
+	}
+	return bars[n-1].T, prev, true
+}
+
+// newBarSignals are the strategy's signals on the bar that closed at closed,
+// after the cursor. Older ones are never sent late: they belong to bars that
+// closed while nobody was watching.
+func newBarSignals(signals []pine.StrategySignal, cursor, closed, prev int64) []pine.StrategySignal {
+	from := max(cursor, prev)
+	var out []pine.StrategySignal
+	for _, sig := range signals {
+		if sig.Time > from && sig.Time <= closed {
+			out = append(out, sig)
+		}
+	}
+	return out
+}
+
 // pollAutoTrade is called from the live account's 2s timer. It checks the
-// newest CLOSED bar only, so a forming candle can never fire an order early.
+// newest CLOSED bar only, so a forming candle can never fire an order early,
+// and sends that bar's signals one at a time, in the strategy's order: a
+// reversal closes the old position before it opens the new one.
 func (a *application) pollAutoTrade() {
 	at := a.autoState()
 	if !at.On {
 		return
 	}
+	now := time.Now()
+	if now.Sub(at.PolledAt) > autoPollGap {
+		at.resync = true
+	}
+	at.PolledAt = now
 	if !a.realTrade.On {
 		at.Error = lang.T("真实交易已关闭，自动交易暂停")
+		at.resync = true
 		return
 	}
 	cfg := &a.set.AutoTrade
 	if cfg.MaxOrders > 0 && at.Orders >= cfg.MaxOrders {
-		at.On = false
+		at.On, at.Queue = false, nil
 		at.Error = lang.F("已达到本次会话的下单上限 %d 笔", cfg.MaxOrders)
 		return
 	}
 	if a.symbol != at.Symbol || a.interval != at.Interval {
 		at.Error = lang.T("图表品种或周期已改变，自动交易暂停")
+		at.resync = true
 		return
 	}
-	e, ok := a.autoStrategy()
-	if !ok || e.res == nil || len(e.res.Signals) == 0 {
+	closedT, prevT, ok := a.closedBarTimes()
+	if !ok {
 		return
 	}
-	bars, _ := a.displayBars()
-	if len(bars) < 2 {
+	if at.resync {
+		at.LastBarT, at.Queue, at.resync = max(at.LastBarT, closedT), nil, false
 		return
 	}
-	iv, _ := market.ParseInterval(a.interval)
-	closedT := bars[len(bars)-1].T
-	// The last bar is still forming unless its whole interval has elapsed.
-	if time.Now().UnixMilli()+a.clock < bars[len(bars)-1].T+iv.Ms() {
-		closedT = bars[len(bars)-2].T
-	}
-	if closedT <= at.LastBarT {
-		return
-	}
-	// Only signals on bars that just closed, newest first, oldest executed last.
-	var fresh []pine.StrategySignal
-	for _, sig := range e.res.Signals {
-		if sig.Time > at.LastBarT && sig.Time <= closedT {
-			fresh = append(fresh, sig)
+	if closedT > at.LastBarT {
+		var fresh []pine.StrategySignal
+		if e, ok := a.autoStrategy(); ok && e.res != nil {
+			fresh = newBarSignals(e.res.Signals, at.LastBarT, closedT, prevT)
 		}
+		at.LastBarT = closedT
+		iv, _ := market.ParseInterval(a.interval)
+		at.Queue, at.QueueUntil = autoQueue(fresh, at.Seen), time.UnixMilli(closedT+iv.Ms()-a.clock).Add(autoSignalLife)
 	}
-	at.LastBarT = closedT
-	if len(fresh) == 0 {
+	if len(at.Queue) == 0 {
 		return
 	}
-	// One signal per bar at most: a script that queues several orders on the
-	// same candle is a script bug, not a reason to double the live position.
-	last := fresh[len(fresh)-1]
-	key := a.autoSignalKey(last)
-	if at.Seen[key] {
+	if now.After(at.QueueUntil) {
+		at.Error = lang.F("%d 个信号等待账户就绪超时，已放弃", len(at.Queue))
+		at.Queue = nil
 		return
 	}
-	at.Seen[key] = true
-	switch last.Kind {
+	// The previous order of this bar is still being sent or its result is
+	// not refreshed yet; the next poll tries again.
+	if s := &a.realTrade; s.Writing || s.Pending != nil || !a.realCanWrite() {
+		return
+	}
+	sig := at.Queue[0]
+	at.Queue = at.Queue[1:]
+	at.Seen[autoSignalKey(sig)] = true
+	switch sig.Kind {
 	case "entry":
-		a.autoEntry(last)
+		a.autoEntry(sig)
 	case "exit", "close":
-		a.autoExit(last)
+		a.autoExit(sig)
 	}
 }
 
-func (a *application) autoSignalKey(s pine.StrategySignal) string {
+// autoQueue orders one closed bar's signals for sending: exits as they came,
+// and only the bar's last entry, so a script that queues several entries on
+// one candle does not multiply the live position.
+func autoQueue(fresh []pine.StrategySignal, seen map[string]bool) []pine.StrategySignal {
+	lastEntry := -1
+	for i, sig := range fresh {
+		if sig.Kind == "entry" {
+			lastEntry = i
+		}
+	}
+	var out []pine.StrategySignal
+	for i, sig := range fresh {
+		if sig.Kind == "entry" && i != lastEntry || seen[autoSignalKey(sig)] {
+			continue
+		}
+		out = append(out, sig)
+	}
+	return out
+}
+
+func autoSignalKey(s pine.StrategySignal) string {
 	return fmt.Sprintf("%d|%s|%s|%d", s.Time, s.Kind, s.ID, s.Side)
 }
 
@@ -200,7 +281,7 @@ func (a *application) autoEntry(sig pine.StrategySignal) {
 		at.Error = lang.T("策略出现空头信号，但允许做空未开启")
 		return
 	}
-	if at.Symbol != "" && s.Symbol != at.Symbol {
+	if s.Chart != at.Symbol {
 		at.Error = lang.F("实盘品种 %s 与策略品种 %s 不符", s.Symbol, at.Symbol)
 		return
 	}
@@ -208,8 +289,12 @@ func (a *application) autoEntry(sig pine.StrategySignal) {
 	if sig.Side < 0 {
 		side = "sell"
 	}
+	// The order is built from the toolbar's fields; put back what the user
+	// had there, or their next manual order would carry the strategy's
+	// size and stop.
+	kind, mode, pct, amount, sl, tp := s.Kind, s.SizeMode, s.SizePct, s.Amount, s.SL, s.TP
+	defer func() { s.Kind, s.SizeMode, s.SizePct, s.Amount, s.SL, s.TP = kind, mode, pct, amount, sl, tp }()
 	s.Kind = "market"
-	s.Symbol = a.symbol
 	s.SizeMode, s.SizePct, s.Amount = cfg.SizeMode, cfg.SizePct, cfg.Amount
 	s.SL, s.TP = strings.TrimSpace(cfg.SL), strings.TrimSpace(cfg.TP)
 	if s.SL == "" && validPrice(sig.SL) {
@@ -226,10 +311,6 @@ func (a *application) autoEntry(sig pine.StrategySignal) {
 		at.Error = lang.F("信号 %s 未生成订单：%s", sig.ID, s.Message)
 		return
 	}
-	if a.realTrade.Config.Exchange == trading.Binance && (s.SL != "" || s.TP != "") {
-		// Binance needs the guardian to attach protection after the fill;
-		// confirmRealTrade registers that intent itself.
-	}
 	at.Error = ""
 	a.confirmRealTrade()
 	at.Orders++
@@ -240,20 +321,31 @@ func (a *application) autoEntry(sig pine.StrategySignal) {
 	}
 }
 
-// autoExit closes the live position on the matching side.
+// autoExit closes the live position on the side the strategy closed: a
+// hedge account may hold both.
 func (a *application) autoExit(sig pine.StrategySignal) {
 	at, s := a.autoState(), &a.realTrade
 	if !a.realCanWrite() || s.Writing || s.Pending != nil {
 		at.Error = lang.T("账户尚未就绪或有一笔正在提交，跳过本次平仓信号")
 		return
 	}
-	pos := a.realAnyPosition()
-	if pos == nil {
-		at.Error = lang.T("策略出现平仓信号，但实盘没有持仓")
+	if s.Chart != at.Symbol {
+		at.Error = lang.F("实盘品种 %s 与策略品种 %s 不符", s.Symbol, at.Symbol)
 		return
 	}
-	if at.Symbol != "" && pos.Symbol != at.Symbol && s.Symbol != at.Symbol {
-		at.Error = lang.F("持仓 %s 与策略品种 %s 不符", pos.Symbol, at.Symbol)
+	side := "short"
+	if sig.Side > 0 {
+		side = "long"
+	}
+	var pos *trading.Position
+	for i, p := range s.Positions {
+		if p.Symbol == s.Symbol && (sig.Side == 0 || p.Side == side) {
+			pos = &s.Positions[i]
+			break
+		}
+	}
+	if pos == nil {
+		at.Error = lang.T("策略出现平仓信号，但实盘没有持仓")
 		return
 	}
 	a.reviewRealPosition("close", *pos)
@@ -540,24 +632,20 @@ func (a *application) signalAlertJSON(sig pine.StrategySignal, e strategyEntry, 
 // latest closed bar when enabled, so history is never replayed as alerts.
 func (a *application) strategySignalHook() {
 	cfg := &a.set.AutoTrade
+	at := a.autoState()
 	hook := strings.TrimSpace(cfg.SignalWebhook)
 	if !cfg.SignalHook || hook == "" {
+		at.SignalT = 0 // re-enabling starts from the bar closed then
 		return
 	}
 	e, ok := a.webhookStrategyEntry()
 	if !ok || e.res == nil || len(e.res.Signals) == 0 {
 		return
 	}
-	bars, _ := a.displayBars()
-	if len(bars) == 0 {
+	closedT, prevT, ok := a.closedBarTimes()
+	if !ok {
 		return
 	}
-	iv, _ := market.ParseInterval(a.interval)
-	closedT := bars[len(bars)-1].T
-	if len(bars) > 1 && time.Now().UnixMilli()+a.clock < closedT+iv.Ms() {
-		closedT = bars[len(bars)-2].T
-	}
-	at := a.autoState()
 	if at.SignalSeen == nil {
 		at.SignalSeen = map[string]bool{}
 	}
@@ -568,18 +656,13 @@ func (a *application) strategySignalHook() {
 	if closedT <= at.SignalT {
 		return
 	}
-	var fresh []pine.StrategySignal
-	for _, sig := range e.res.Signals {
-		if sig.Time > at.SignalT && sig.Time <= closedT {
-			fresh = append(fresh, sig)
-		}
-	}
+	fresh := newBarSignals(e.res.Signals, at.SignalT, closedT, prevT)
 	at.SignalT = closedT
 	if len(fresh) == 0 {
 		return
 	}
 	sig := fresh[len(fresh)-1]
-	key := a.autoSignalKey(sig)
+	key := autoSignalKey(sig)
 	if at.SignalSeen[key] {
 		return
 	}

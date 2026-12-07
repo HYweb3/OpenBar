@@ -161,7 +161,7 @@ type autoTradeSettings struct {
 	SizePct    float64 `json:",omitempty"` // fraction of equity, 0..1
 	Amount     string  `json:",omitempty"` // fixed base quantity
 	SL, TP     string  `json:",omitempty"` // absolute overrides, blank to use the strategy's
-	AllowShort bool    `json:",omitempty"` // mirror short entries too
+	AllowShort bool    `json:",omitempty"` // mirror short entries too; off unless the user turns it on
 	MaxOrders  int     `json:",omitempty"` // per session, 0 for unlimited
 
 	// SignalHook posts a TradingView-style JSON alert when the armed
@@ -209,7 +209,7 @@ func defaultSettings() settings {
 		RealBarX:     0.5,
 		RealBarY:     1,
 		AutoTrade: autoTradeSettings{
-			SizeMode: "percent", SizePct: 0.5, AllowShort: true,
+			SizeMode: "percent", SizePct: 0.5,
 		},
 	}
 }

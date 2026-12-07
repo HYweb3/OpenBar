@@ -11,11 +11,11 @@ func init() {
 		"真实下单止损":               "Entry stop loss",
 		"真实下单止盈":               "Entry take profit",
 		"真实账户仓位模式":             "Live position mode",
-		"账户杠杆 / 切换默认 API 账户":    "Account leverage / switch default API account",
-		"切换默认 API 账户":           "Switch default API account",
-		"尚未配置 API 账户":           "No API account configured",
-		"当前":                    "Current",
-		"提交中不能切换账户":             "Cannot switch accounts while an order is submitting",
+		"账户杠杆 / 切换默认 API 账户":   "Account leverage / switch default API account",
+		"切换默认 API 账户":          "Switch default API account",
+		"尚未配置 API 账户":          "No API account configured",
+		"当前":                   "Current",
+		"提交中不能切换账户":            "Cannot switch accounts while an order is submitting",
 		"已切换到账户 %s":            "Switched to account %s",
 		"真实交易统计":               "Live trading statistics",
 		"查看真实账户持仓、成交与盈亏":       "View live positions, orders and PnL",
@@ -140,6 +140,8 @@ func init() {
 		"初始 %s":        "Initial %s",
 		"未实现 %s":       "Unrealized %s",
 		"近100笔按先进先出配对": "FIFO-matched from last 100 fills",
+		"策略自动交易仅支持永续合约账户：现货无法按平仓信号卖出": "Strategy auto trading needs a perpetual account: spot cannot follow exit signals",
+		"%d 个信号等待账户就绪超时，已放弃":          "%d signal(s) dropped: the account was not ready in time",
 	} {
 		en[zh] = enText
 	}
