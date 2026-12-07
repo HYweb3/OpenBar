@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -33,12 +36,21 @@ import (
 type Backup struct {
 	HTTP  *http.Client
 	Every time.Duration // how often Stream and Watch ask again, 5 and 10s by default
+	// qfq caches Sina's 前复权 factors per US symbol. A pointer keeps copies
+	// of Backup (Yahoo hands one to every chart) sharing the same cache.
+	qfq *sinaQfqCache
 }
 
 var (
 	_ Feed        = Backup{}
 	_ yahooBackup = Backup{}
 )
+
+// NewBackup is the app's backup source, with the shared 前复权 factor cache
+// ready before Yahoo copies it into its charts.
+func NewBackup(h *http.Client) Backup {
+	return Backup{HTTP: h, qfq: newSinaQfqCache()}
+}
 
 // yahooBackup is the small part of Feed Yahoo leans on when its own endpoint
 // fails. Keeping it an interface lets the tests inject a fake backup.
@@ -193,6 +205,123 @@ func backupNum(s string) float64 {
 		return 0
 	}
 	return v
+}
+
+// Sina's US 前复权 factors: price_qfq = price * f + c, starting on the
+// row's date (an ex-dividend or split day). Rows come newest first; keep
+// them by time so a bar only sees adjustments that were in force then.
+type sinaQfqFactor struct {
+	t    int64
+	f, c float64
+}
+
+type sinaQfqEntry struct {
+	at      time.Time
+	factors []sinaQfqFactor
+	err     error
+}
+
+type sinaQfqCache struct {
+	mu     sync.Mutex
+	byCode map[string]sinaQfqEntry
+}
+
+func newSinaQfqCache() *sinaQfqCache {
+	return &sinaQfqCache{byCode: map[string]sinaQfqEntry{}}
+}
+
+func (b *Backup) qfqCache() *sinaQfqCache {
+	if b.qfq == nil {
+		b.qfq = newSinaQfqCache()
+	}
+	return b.qfq
+}
+
+func (c *sinaQfqCache) get(ctx context.Context, b Backup, code string) ([]sinaQfqFactor, error) {
+	c.mu.Lock()
+	e, ok := c.byCode[code]
+	ttl := 24 * time.Hour
+	if e.err != nil {
+		ttl = 10 * time.Minute
+	}
+	if ok && time.Since(e.at) < ttl {
+		c.mu.Unlock()
+		return e.factors, e.err
+	}
+	c.mu.Unlock()
+
+	factors, err := b.fetchSinaQfq(ctx, code)
+	c.mu.Lock()
+	c.byCode[code] = sinaQfqEntry{at: time.Now(), factors: factors, err: err}
+	c.mu.Unlock()
+	return factors, err
+}
+
+func (b Backup) fetchSinaQfq(ctx context.Context, code string) ([]sinaQfqFactor, error) {
+	u := sinaRef + "/us_stock/company/reinstatement/" + url.PathEscape(code) + "_qfq.js"
+	body, err := b.get(ctx, u, sinaRef)
+	if err != nil {
+		return nil, err
+	}
+	return parseSinaQfq(body)
+}
+
+// parseSinaQfq unwraps Sina's `var AAPL_qfq= {...};` into its rows.
+func parseSinaQfq(body []byte) ([]sinaQfqFactor, error) {
+	s := strings.TrimSpace(string(body))
+	i, j := strings.IndexByte(s, '{'), strings.LastIndexByte(s, '}')
+	if i < 0 || j <= i {
+		return nil, fmt.Errorf("bad qfq answer %.200s", body)
+	}
+	var r struct {
+		Data []struct {
+			D, F, C string
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(s[i:j+1]), &r); err != nil {
+		return nil, fmt.Errorf("bad qfq answer: %w", err)
+	}
+	var factors []sinaQfqFactor
+	for _, row := range r.Data {
+		t, err := time.ParseInLocation("2006-01-02", row.D, newYork)
+		if err != nil {
+			continue
+		}
+		f, c := backupNum(row.F), backupNum(row.C)
+		if f <= 0 || math.IsNaN(f) || math.IsInf(f, 0) || math.IsNaN(c) || math.IsInf(c, 0) {
+			continue
+		}
+		factors = append(factors, sinaQfqFactor{t: t.UnixMilli(), f: f, c: c})
+	}
+	if len(factors) == 0 {
+		return nil, fmt.Errorf("no qfq factors in %.200s", body)
+	}
+	slices.SortFunc(factors, func(a, b sinaQfqFactor) int { return cmp.Compare(a.t, b.t) })
+	return factors, nil
+}
+
+// sinaQfqAt is the factor in force at t: the newest row on or before it,
+// or the oldest row for dates before Sina's factor history begins.
+func sinaQfqAt(factors []sinaQfqFactor, t int64) (float64, float64) {
+	if len(factors) == 0 {
+		return 1, 0
+	}
+	i := sort.Search(len(factors), func(i int) bool { return factors[i].t > t }) - 1
+	if i < 0 {
+		i = 0
+	}
+	return factors[i].f, factors[i].c
+}
+
+func applySinaQfq(bars []Bar, factors []sinaQfqFactor) {
+	for i := range bars {
+		f, c := sinaQfqAt(factors, bars[i].T)
+		if f <= 0 || math.IsNaN(f) || math.IsInf(f, 0) || math.IsNaN(c) || math.IsInf(c, 0) {
+			continue
+		}
+		bars[i].O, bars[i].H, bars[i].L, bars[i].C =
+			bars[i].O*f+c, bars[i].H*f+c, bars[i].L*f+c, bars[i].C*f+c
+	}
 }
 
 // looseNum reads a number Naver writes either as 338.32 or as "1,245,000".
@@ -605,6 +734,10 @@ func (b Backup) sinaUSMinutes(ctx context.Context, m backupMarket, iv Interval) 
 	if err != nil {
 		return "", nil, err
 	}
+	// Recent minutes are put on the same 前复权 basis as the daily chart.
+	// If Sina's factor list is unavailable, keep its raw bars rather than
+	// leaving the chart empty.
+	factors, _ := b.qfqCache().get(ctx, b, m.code)
 	var bars []Bar
 	for _, r := range rows {
 		t, err := time.ParseInLocation("2006-01-02 15:04:05", r.D, newYork)
@@ -615,6 +748,7 @@ func (b Backup) sinaUSMinutes(ctx context.Context, m backupMarket, iv Interval) 
 			bars = append(bars, bar)
 		}
 	}
+	applySinaQfq(bars, factors)
 	return backupKey(ms), bars, nil
 }
 
@@ -625,7 +759,10 @@ func (b Backup) sinaUSDays(ctx context.Context, m backupMarket) ([]Bar, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sinaDaily(rows, newYork), nil
+	bars := sinaDaily(rows, newYork)
+	factors, _ := b.qfqCache().get(ctx, b, m.code) // 前复权, as Eastmoney's fqt=1 and Yahoo's adjclose
+	applySinaQfq(bars, factors)
+	return bars, nil
 }
 
 func (b Backup) sinaFutureMinutes(ctx context.Context, m backupMarket, iv Interval) (string, []Bar, error) {

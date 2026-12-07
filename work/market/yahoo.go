@@ -78,7 +78,7 @@ func (r *yahooRest) passed() {
 // NewYahoo is the app's Yahoo with the free backup sources installed. The
 // backup only ever runs after one of Yahoo's requests has failed.
 func NewYahoo(h *http.Client) Yahoo {
-	return Yahoo{HTTP: h, Backup: Backup{HTTP: h}, rest: &yahooRest{}}
+	return Yahoo{HTTP: h, Backup: NewBackup(h), rest: &yahooRest{}}
 }
 
 func (y Yahoo) onBackup() bool { return y.rest != nil && y.rest.resting() }
@@ -519,7 +519,13 @@ func groupBars(bars []Bar, n int, ms int64, sessionStart func(int64) int64, from
 // Yahoo gives the bar holding period1 no volume, whatever it traded, so it
 // is asked from a second earlier: that bar opens before from and is left out.
 func (y Yahoo) chart(ctx context.Context, in Instrument, yi yahooInterval, from, to int64, prepost bool) ([]Bar, error) {
-	q := url.Values{"interval": {yi.name}, "period1": {strconv.FormatInt(from-1, 10)}, "period2": {strconv.FormatInt(to, 10)}}
+	// Ask for the split/dividend events and Yahoo's adjusted close: stocks
+	// are drawn 前复权 by default, as Chinese apps show them. The ratio of
+	// adjclose to close scales a bar's whole OHLC onto the latest basis.
+	q := url.Values{
+		"interval": {yi.name}, "period1": {strconv.FormatInt(from-1, 10)}, "period2": {strconv.FormatInt(to, 10)},
+		"events": {"div,split"}, "includeAdjustedClose": {"true"},
+	}
 	if prepost {
 		q.Set("includePrePost", "true")
 	}
@@ -980,6 +986,9 @@ type chartResponse struct {
 					Close  []*float64 `json:"close"`
 					Volume []*float64 `json:"volume"`
 				} `json:"quote"`
+				Adjusted []struct {
+					AdjClose []*float64 `json:"adjclose"`
+				} `json:"adjclose"`
 			} `json:"indicators"`
 		} `json:"result"`
 		Error *struct {
@@ -1047,6 +1056,10 @@ func parseChart(body []byte, interval string) (Chart, error) {
 		return Chart{}, fmt.Errorf("unexpected chart shape: %.200s", body)
 	}
 	q := res.Indicators.Quote[0]
+	var adj []*float64
+	if len(res.Indicators.Adjusted) > 0 {
+		adj = res.Indicators.Adjusted[0].AdjClose
+	}
 	var sessions [][2]int64
 	for _, p := range tradingPeriods(res.Meta.Sessions) {
 		sessions = append(sessions, [2]int64{p.start, p.end})
@@ -1060,7 +1073,16 @@ func parseChart(body []byte, interval string) (Chart, error) {
 			c.Skipped++
 			continue
 		}
-		b := Bar{T: ts * 1000, O: *o, H: *h, L: *l, C: *cl}
+		// Yahoo's adjclose is the close of this same bar on the latest
+		// dividend/split basis. Scaling the whole OHLC by adjclose/close
+		// gives 前复权 prices without shifting with the chart's end date.
+		factor := 1.0
+		if a := at(adj, i); a != nil && *cl > 0 && *a > 0 {
+			if f := *a / *cl; f > 0 && !math.IsNaN(f) && !math.IsInf(f, 0) {
+				factor = f
+			}
+		}
+		b := Bar{T: ts * 1000, O: *o * factor, H: *h * factor, L: *l * factor, C: *cl * factor}
 		if v := at(q.Volume, i); v != nil {
 			b.V = *v
 		}

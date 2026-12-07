@@ -13,6 +13,8 @@ var en = map[string]string{
 	"正在等待交易结果，请勿重复提交":                 "Waiting for the trade result. Do not submit again",
 	"交易所交易":           "Exchange trading",
 	"交易所 API":         "Exchange API",
+	"交易":              "Trade",
+	"显示真实交易工具栏":       "Show the live trading toolbar",
 	"交易所":             "Exchange",
 	"关闭交易面板":          "Close exchange trading",
 	"账户配置":            "Account configuration",

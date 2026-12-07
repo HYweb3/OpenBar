@@ -20,6 +20,7 @@ var (
 
 const (
 	favButton = 38 // a tool's button on the bar
+	favTradeW = 54 // the 交易 button after the last drawing tool
 	favGrip   = 20
 )
 
@@ -45,7 +46,7 @@ func (a *application) toggleFav(kind string) {
 
 // favSize is the bar's width and height.
 func (a *application) favSize() (float32, float32) {
-	return 8 + favGrip + 2 + float32(len(a.set.FavTools))*(favButton+2) + 4, favButton + 8
+	return 8 + favGrip + 2 + float32(len(a.set.FavTools))*(favButton+2) + (favTradeW + 2) + 4, favButton + 8
 }
 
 // favRoom is how far across and down the charts the bar's top left can go:
@@ -165,6 +166,25 @@ func (a *application) favBar(c *ui.Context, t *ui.Theme, k palette) {
 			if b.Clicked() {
 				a.pickTool(kind)
 			}
+		}
+		// The trading shortcut sits after the last drawing tool (the
+		// 空头盈亏比 button in the default layout), on the same floating bar.
+		trade := ui.ButtonBase(c.Key("fav-real-trade")).Width(favTradeW).Height(favButton).Shrink(0).Center().Radius(5).
+			Cursor(ui.CursorPointer).Label(lang.T("交易")).Tooltip(lang.T("显示真实交易工具栏"))
+		ink := t.Text
+		switch {
+		case a.realTrade.On:
+			trade.Background(k.chosen)
+			ink = k.accent
+		case trade.Hovered():
+			trade.Background(k.hover)
+		}
+		trade.Children(func() {
+			ui.Icon(c, liveTradeIcon).Size(17, 17).TextColor(ink)
+			ui.Text(c, lang.T("交易")).FontSize(10).FontWeight(600).TextColor(ink).SingleLine()
+		})
+		if trade.Clicked() {
+			a.showRealTradingToolbar()
 		}
 	})
 }

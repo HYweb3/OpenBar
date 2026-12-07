@@ -233,7 +233,7 @@ func probeBackup(args []string) error {
 	limit := fs.Int("limit", 10, "how many bars to print")
 	fs.Parse(args)
 
-	b := market.Backup{HTTP: client(*proxy)}
+	b := market.NewBackup(client(*proxy))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	t0 := time.Now()

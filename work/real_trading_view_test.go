@@ -178,6 +178,36 @@ func TestRealTradingDefaultsToPercent50(t *testing.T) {
 	}
 }
 
+// The chart's 交易 shortcut lives at the end of the floating drawing bar,
+// just after 空头盈亏比, and only reveals the live bar — it never closes it.
+func TestChartTradeButtonOpensRealTradingBar(t *testing.T) {
+	a := testApp()
+	a.trading.Profiles = []trading.Config{{
+		ID: "test", Name: "test", Default: true,
+		Exchange: trading.Binance, Market: trading.Spot,
+		APIKey: "key", Secret: "secret",
+	}}
+	tt := newTester(a, true)
+	tt.SetSize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("交易") {
+		t.Fatalf("no 交易 button on the chart bar: %v", tt.Texts())
+	}
+	shot(t, tt, "chart-trade-button")
+	click(t, tt, "交易")
+	if !a.realTrade.On {
+		t.Fatalf("trade button did not open live trading: %q", a.realTrade.Message)
+	}
+	if _, ok := tt.Find("真实交易工具栏"); !ok {
+		t.Fatalf("live toolbar not shown: %v", tt.Texts())
+	}
+	click(t, tt, "交易")
+	if !a.realTrade.On {
+		t.Fatal("second click closed the live trading bar")
+	}
+}
+
 // A profitable short keeps its entry price visible on the red side pill.
 func TestRealPositionTagShortProfit(t *testing.T) {
 	a := testApp()

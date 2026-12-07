@@ -120,6 +120,9 @@ func TestBackupQuotesNaver(t *testing.T) {
 
 func TestBackupUSMinuteBars(t *testing.T) {
 	client := backupClient(t, func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.String(), "reinstatement/AAPL_qfq.js") {
+			return backupReply(200, []byte(`var AAPL_qfq= {"data":[{"d":"2026-11-12","f":"1","c":"0"}]};`)), nil
+		}
 		if !strings.Contains(r.URL.String(), "US_MinKService.getMinK") || r.URL.Query().Get("type") != "60" {
 			t.Fatalf("unexpected Sina URL %s", r.URL)
 		}
@@ -143,6 +146,39 @@ func TestBackupUSMinuteBars(t *testing.T) {
 	}
 	if bars[1].V != 100 {
 		t.Fatalf("volume %g, want 100", bars[1].V)
+	}
+}
+
+// Sina's daily lines are raw prices; the backup fetches its qfq factors and
+// puts the bars on the same 前复权 basis as Eastmoney and Yahoo's adjclose.
+func TestBackupUSDaysApplyQfq(t *testing.T) {
+	client := backupClient(t, func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.String(), "reinstatement/AAPL_qfq.js") {
+			return backupReply(200, []byte(`var AAPL_qfq= {"data":[`+
+				`{"d":"2026-11-12","f":"1","c":"0"},`+
+				`{"d":"2026-08-10","f":"1","c":"-0.27"}]};`)), nil
+		}
+		if !strings.Contains(r.URL.String(), "US_MinKService.getDailyK") {
+			t.Fatalf("unexpected Sina URL %s", r.URL)
+		}
+		body := `var _x=([` +
+			`{"d":"2026-08-01","o":"100","h":"110","l":"90","c":"105","v":"500"},` +
+			`{"d":"2026-12-04","o":"100","h":"110","l":"90","c":"105","v":"1000"}]);`
+		return backupReply(200, []byte(body)), nil
+	})
+	b := Backup{HTTP: client}
+	bars, err := b.Klines(context.Background(), "US:AAPL", "1d", 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bars) != 2 {
+		t.Fatalf("got %d bars: %+v", len(bars), bars)
+	}
+	if bars[0].C != 104.73 || bars[0].O != 99.73 || bars[0].H != 109.73 || bars[0].L != 89.73 {
+		t.Fatalf("old bar not 前复权: %+v", bars[0])
+	}
+	if bars[1].C != 105 || bars[1].V != 1000 {
+		t.Fatalf("latest bar changed: %+v", bars[1])
 	}
 }
 

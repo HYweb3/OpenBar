@@ -204,6 +204,17 @@ func (a *application) toggleRealTrading() {
 	a.startRealGuardian()
 }
 
+// showRealTradingToolbar is the chart button's action: reveal the live
+// trading bar, never hide it. Clicking twice should not close an account
+// panel someone is using.
+func (a *application) showRealTradingToolbar() {
+	if a.realTrade.On {
+		a.refreshRealTrading(true)
+		return
+	}
+	a.toggleRealTrading()
+}
+
 func (a *application) bindRealIdentity(id realIdentity) {
 	s := &a.realTrade
 	if s.queryStop != nil {
