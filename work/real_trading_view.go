@@ -449,7 +449,7 @@ func (a *application) realMoneyShort() string {
 // elsewhere offers 切过去 like the paper bar does.
 func (a *application) realHere() bool {
 	s := &a.realTrade
-	return !a.realHasPosition() || s.Symbol == a.symbol
+	return !a.realHasPosition() || s.Chart == a.symbol
 }
 
 // realAnyPosition returns the first open position of the account's symbol.
@@ -468,7 +468,7 @@ func (a *application) realHasPosition() bool {
 }
 
 func (a *application) realGoto() {
-	a.choose(a.realTrade.Symbol)
+	a.choose(a.realTrade.Chart)
 }
 
 // realOrderControls are the order's kind, price, size and 买入 / 卖出.
