@@ -475,6 +475,11 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 					a.stream = live
 					a.addBars([]market.Bar{bar})
 					liveBars = a.live()
+					// The watchlist's quote keeps up with the chart's newest bar.
+					if q, ok := a.quotes[sym]; ok && bar.T == liveBars[len(liveBars)-1].T && a.fresherThanQuote(bar) {
+						q.Last = bar.C
+						a.quotes[sym] = q
+					}
 				})
 				a.onPrice(sym, bar.C)
 				if len(liveBars) > 0 {
