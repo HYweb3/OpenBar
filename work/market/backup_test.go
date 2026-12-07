@@ -267,6 +267,28 @@ func TestYahooFallsBackAndRests(t *testing.T) {
 	}
 }
 
+// A request the app gave up on (a chart switched away, cancelling its
+// stream) is not Yahoo failing: it must not send every chart to the
+// backup for the cool-off.
+func TestYahooCancelIsNotAFailure(t *testing.T) {
+	y := Yahoo{
+		Base: "https://yahoo.test",
+		HTTP: backupClient(t, func(r *http.Request) (*http.Response, error) {
+			return nil, r.Context().Err()
+		}),
+		rest: &yahooRest{},
+	}
+	stub := &yahooStub{}
+	y.Backup = stub
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = y.Stream(ctx, "US:AAPL", "1d", func(Bar, bool, int64) {})
+	_, _ = y.Klines(ctx, "US:AAPL", "1d", 0, 1)
+	if y.onBackup() || stub.called != 0 {
+		t.Fatalf("a cancelled request switched to the backup: resting=%v backup calls=%d", y.onBackup(), stub.called)
+	}
+}
+
 func TestYahooUsesBackupSearchOnFailure(t *testing.T) {
 	asked := 0
 	y := Yahoo{
