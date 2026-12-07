@@ -80,12 +80,15 @@ func textSize(d *drawing) float64 {
 }
 
 // drawTool is a tool on the left of the chart: what it draws and how many
-// points that takes, 0 for a brush's as many as the pointer leaves.
+// points that takes, 0 for a brush's as many as the pointer leaves,
+// manyPoints for a path's as many as are clicked.
 type drawTool struct {
 	kind, label string
 	points      int
 	icon        *ui.SVG
 }
+
+const manyPoints = -1
 
 var drawTools = []drawTool{
 	{"trend", "趋势线", 2, svg("<path d='M4.4 11.6 11.6 4.4'/><circle cx='3.4' cy='12.6' r='1.4'/><circle cx='12.6' cy='3.4' r='1.4'/>")},
@@ -96,6 +99,8 @@ var drawTools = []drawTool{
 	{"channel", "平行通道", 3, svg("<path d='M2 9.5 9.5 2M6.5 14 14 6.5'/><path d='M4.5 11.5l7-7' stroke-dasharray='1.4 1.8'/>")},
 	{"rect", "矩形", 2, svg("<rect x='2.5' y='4' width='11' height='8' rx='1'/>")},
 	{"fib", "斐波那契回撤", 2, svg("<path d='M2 3h12M2 6h12M2 8.5h12M2 13h12'/>")},
+	{"fib_channel", "斐波那契通道", 3, svg("<path d='M2 7.5 7.5 2M2 11 11 2M2 14.5 14.5 2M5.5 14.5 14.5 5.5'/>")},
+	{"gann_box", "江恩箱", 2, svg("<rect x='2.5' y='2.5' width='11' height='11'/><path d='M2.5 13.5 13.5 2.5M2.5 2.5l11 11M8 2.5v11M2.5 8h11' stroke-width='.8'/>")},
 	{"avwap", "锚定 VWAP", 1, svg("<circle cx='3' cy='11.5' r='1.7' fill='currentColor'/><path d='M4.5 10.6C7 9.6 10 8 14 5.5'/><path d='M5 8.2C7.8 6.8 10.8 5 14 2.5' stroke-dasharray='1.6 1.8' stroke-width='1.1'/><path d='M5 13C7.8 12.2 10.8 10.8 14 8.6' stroke-dasharray='1.6 1.8' stroke-width='1.1'/>")},
 	{"range", "价格区间", 2, svg("<path d='M8 3.5v9M5.8 5.5 8 3.2l2.2 2.3M5.8 10.5 8 12.8l2.2-2.3M3 2.5h10M3 13.5h10'/>")},
 	{"text", "文字", 1, svg("<path d='M3 3.5h10M8 3.5v10M6 13.5h4'/>")},
@@ -105,6 +110,13 @@ var drawTools = []drawTool{
 	{"arrow_down", "向下箭头", 1, svg("<path d='M8 13.5 13 8h-3V2.5H6V8H3z'/>")},
 	{"callout", "标注", 2, svg("<path d='M3.5 2.5h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H8l-3 3v-3H3.5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z'/><path d='M5.5 5.5h5'/>")},
 	{"brush", "画笔", 0, svg("<path d='M13.5 2.5 7.8 8.2'/><path d='M7.2 8.8c-1.6-.3-3 .7-3.1 2.2-.1 1.3-.9 2-1.6 2.5 2.4.5 5.5-.3 5.9-2.8z'/>")},
+	{"path", "路径", manyPoints, svg("<path d='M2.5 13 6 7.5l3.5 3L13.5 3'/><path d='M10.2 3.4l3.3-.4-.4 3.3'/>")},
+}
+
+// angled reports whether kind's first two points make a line Shift holds
+// across, down or at 45°.
+func angled(kind string) bool {
+	return kind == "trend" || kind == "ray" || kind == "channel" || kind == "fib_channel"
 }
 
 // arrowKind reports whether kind is an arrow marker, and which way it points.
@@ -213,6 +225,27 @@ func (m mapper) snap(x, y float32, magnet bool) point {
 	return pt
 }
 
+// angleSnap is the anchor for x, y on a line from from held, as Shift
+// holds it, across, down or at 45° on the screen, whichever is nearest: on
+// the bar under x, at 45° as many DIPs up or down as that bar is across.
+func (m mapper) angleSnap(from point, x, y float32) point {
+	x0, y0 := m.xy(from)
+	dx, dy := math.Abs(float64(x-x0)), math.Abs(float64(y-y0))
+	tan := math.Tan(math.Pi / 8) // 22.5°, halfway to the next 45°
+	switch {
+	case dy <= dx*tan:
+		return point{T: m.snap(x, y, false).T, P: from.P}
+	case dx <= dy*tan:
+		return point{T: from.T, P: m.sc.at(y, m.ax)}
+	}
+	t := m.snap(x, y, false).T
+	rise := float32(math.Abs(float64(m.x(t) - x0)))
+	if y < y0 {
+		rise = -rise
+	}
+	return point{T: t, P: m.sc.at(y0+rise, m.ax)}
+}
+
 // free is the anchor at x, y as it is, between bars too, with no magnet:
 // a freehand stroke's, smooth however the chart is zoomed.
 func (m mapper) free(x, y float32) point {
@@ -283,7 +316,7 @@ func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 	case "text", "arrow_up", "arrow_down":
 		r, ok := a.textBox[d.ID]
 		return ok && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
-	case "brush":
+	case "brush", "path":
 		for i := 1; i < len(d.Pts); i++ {
 			x1, y1 := m.xy(d.Pts[i])
 			if near(x0, y0, x1, y1) {
@@ -341,8 +374,51 @@ func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 				return true
 			}
 		}
+	case "fib_channel":
+		// On a level's line, or between the outer two where the bands show.
+		off := channelOffset(m, d)
+		ax0, ay0, ax1, ay1 := extended(d, x0, y0, x1, y1)
+		lo, hi := float32(math.Inf(1)), float32(math.Inf(-1))
+		for _, lv := range shownLevels(d) {
+			o := levelShare(d, lv.V) * off
+			if near(ax0, ay0+o, ax1, ay1+o) {
+				return true
+			}
+			lo, hi = min(lo, o), max(hi, o)
+		}
+		if !backOn(d) || lo > hi || ax0 == ax1 || x < min(ax0, ax1) || x > max(ax0, ax1) {
+			return false
+		}
+		yl := ay0 + (ay1-ay0)*(x-ax0)/(ax1-ax0)
+		return y >= yl+lo && y <= yl+hi
+	case "gann_box":
+		// Inside it where its background shows, as a rectangle; else on its
+		// edges, its levels or its diagonals.
+		if backOn(d) {
+			return inside(x0, y0, x1, y1)
+		}
+		if near(x0, y0, x1, y0) || near(x0, y1, x1, y1) || near(x0, y0, x0, y1) || near(x1, y0, x1, y1) ||
+			near(x0, y0, x1, y1) || near(x0, y1, x1, y0) {
+			return true
+		}
+		for _, lv := range shownLevels(d) {
+			f := levelShare(d, lv.V)
+			gx, gy := x0+(x1-x0)*f, y0+(y1-y0)*f
+			if near(gx, y0, gx, y1) || near(x0, gy, x1, gy) {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+// levelShare is how far level v of a Fibonacci channel or a Gann box is
+// from its first line or corner toward the other: v, or reversed 1 - v.
+func levelShare(d *drawing, v float64) float32 {
+	if d.Reverse {
+		v = 1 - v
+	}
+	return float32(v)
 }
 
 // handleRadius is the radius, in DIPs, of the grips that move a drawing's
@@ -375,7 +451,7 @@ func brushGrips(d *drawing) []grip {
 
 func grips(d *drawing) []grip {
 	switch d.Kind {
-	case "rect":
+	case "rect", "gann_box":
 		return rectGrips
 	case "brush":
 		return brushGrips(d)
@@ -634,6 +710,17 @@ func (a *application) drawOne(p *ui.Painter, plot ui.Rect, m mapper, k palette, 
 		boxText(p, d, box, textColor(d, col))
 	case "fib":
 		a.drawFib(p, plot, m, d, x0, y0, x1, y1, col, w)
+	case "fib_channel":
+		a.drawFibChannel(p, plot, m, d, x0, y0, x1, y1, col, w)
+	case "gann_box":
+		a.drawGannBox(p, plot, m, d, x0, y0, x1, y1, col, w)
+	case "path":
+		for _, pt := range d.Pts[1:] {
+			x1, y1 = at(pt)
+			strokeLine(p, x0, y0, x1, y1, w, col, style)
+			x0, y0 = x1, y1
+		}
+		pathHead(p, d, at, w, col)
 	case "range":
 		a.drawRange(p, plot, m, k, d, x0, y0, x1, y1)
 	}
@@ -689,19 +776,8 @@ func fibSize(d *drawing) float32 {
 // the line between the points.
 func (a *application) drawFib(p *ui.Painter, plot ui.Rect, m mapper, d *drawing, x0, y0, x1, y1 float32, col ui.Color, w float32) {
 	l, r := spanX(d, plot.X, plot.X+plot.W, x0, x1)
-	var on []fibLevel
-	for _, lv := range fibLevels(d) {
-		if !lv.Off {
-			on = append(on, lv)
-		}
-	}
-	slices.SortStableFunc(on, func(a, b fibLevel) int { return cmp.Compare(a.V, b.V) })
-	colOf := func(lv fibLevel) ui.Color {
-		if oneColor(d) || !lv.C.set() {
-			return col
-		}
-		return ui.Color(lv.C)
-	}
+	on := shownLevels(d)
+	colOf := func(lv fibLevel) ui.Color { return levelColor(d, lv, col) }
 	yOf := func(lv fibLevel) float32 { return plot.Y + m.y(fibPrice(d, lv.V)) }
 	if backOn(d) {
 		for i := 1; i < len(on); i++ {
@@ -726,6 +802,133 @@ func (a *application) drawFib(p *ui.Painter, plot ui.Rect, m mapper, d *drawing,
 		} else {
 			label(p, l+4, ly-fibSize(d)*0.75, sp, alignStart)
 		}
+	}
+}
+
+// shownLevels are d's levels that show, from the lowest value up.
+func shownLevels(d *drawing) []fibLevel {
+	var on []fibLevel
+	for _, lv := range fibLevels(d) {
+		if !lv.Off {
+			on = append(on, lv)
+		}
+	}
+	slices.SortStableFunc(on, func(a, b fibLevel) int { return cmp.Compare(a.V, b.V) })
+	return on
+}
+
+// levelColor is the color of d's level lv: its own, or d's line's col.
+func levelColor(d *drawing, lv fibLevel, col ui.Color) ui.Color {
+	if oneColor(d) || !lv.C.set() {
+		return col
+	}
+	return ui.Color(lv.C)
+}
+
+// drawFibChannel draws a Fibonacci channel: its levels as lines parallel
+// to the one between its first two points, 0 on it and 1 through its third,
+// run on as it extends, the bands between them and their labels at the
+// left or right end.
+func (a *application) drawFibChannel(p *ui.Painter, plot ui.Rect, m mapper, d *drawing, x0, y0, x1, y1 float32, col ui.Color, w float32) {
+	off := channelOffset(m, d)
+	ax0, ay0, ax1, ay1 := extendedIn(d, plot.X, plot.X+plot.W, x0, y0, x1, y1)
+	on := shownLevels(d)
+	if backOn(d) {
+		for i := 1; i < len(on); i++ {
+			oa, ob := levelShare(d, on[i-1].V)*off, levelShare(d, on[i].V)*off
+			var band ui.Path
+			band.MoveTo(ax0, ay0+oa).LineTo(ax1, ay1+oa).LineTo(ax1, ay1+ob).LineTo(ax0, ay0+ob).Close()
+			p.FillPath(&band, levelColor(d, on[i], col).Alpha(fibOpacity(d)))
+		}
+	}
+	// The labels go by the left or right end of the line between its points.
+	lx, ly, align, dx := x0, y0, alignStart, float32(4)
+	if (x1 < x0) != (d.LabelSide == 1) {
+		lx, ly = x1, y1
+	}
+	if d.LabelSide == 1 {
+		align, dx = alignEnd, -4
+	}
+	dec := a.chartDecimals(d.Pts[0].P)
+	for _, lv := range on {
+		o, c := levelShare(d, lv.V)*off, levelColor(d, lv, col)
+		strokeLine(p, ax0, ay0+o, ax1, ay1+o, w, c, d.Style)
+		if text := fibText(d, lv, m.sc.at(ly+o-plot.Y, m.ax), dec); text != "" {
+			label(p, lx+dx, ly+o-fibSize(d)*0.75, span(text, fibSize(d), c, 0), align)
+		}
+	}
+}
+
+// gannLevels are a Gann box's divisions, as TradingView's, across its
+// prices and its times alike.
+func gannLevels() []fibLevel {
+	return []fibLevel{
+		{0, hx("#787b86"), false}, {0.25, hx("#ff9800"), false}, {0.382, hx("#00bcd4"), false},
+		{0.5, hx("#4caf50"), false}, {0.618, hx("#089981"), false}, {0.75, hx("#2962ff"), false},
+		{1, hx("#787b86"), false},
+	}
+}
+
+// drawGannBox draws a Gann box: the box between its corners, its
+// background, its levels across as prices and down as times, labeled by
+// the side and over the top, and its two diagonals.
+func (a *application) drawGannBox(p *ui.Painter, plot ui.Rect, m mapper, d *drawing, x0, y0, x1, y1 float32, col ui.Color, w float32) {
+	box := ui.Rect{X: min(x0, x1), Y: min(y0, y1), W: float32(math.Abs(float64(x1 - x0))), H: float32(math.Abs(float64(y1 - y0)))}
+	if backOn(d) {
+		p.Fill(box, backColor(d, col), 0)
+	}
+	lx, align, dx := box.X, alignEnd, float32(-4)
+	if d.LabelSide == 1 {
+		lx, align, dx = box.X+box.W, alignStart, 4
+	}
+	dec, size := a.chartDecimals(d.Pts[0].P), fibSize(d)
+	type timeLabel struct {
+		x  float32
+		sp ui.Span
+	}
+	var times []timeLabel
+	for _, lv := range shownLevels(d) {
+		f, c := levelShare(d, lv.V), levelColor(d, lv, col)
+		gx, gy := x0+(x1-x0)*f, y0+(y1-y0)*f
+		strokeLine(p, gx, box.Y, gx, box.Y+box.H, 1, c, d.Style)
+		strokeLine(p, box.X, gy, box.X+box.W, gy, 1, c, d.Style)
+		if text := fibText(d, lv, m.sc.at(gy-plot.Y, m.ax), dec); text != "" {
+			label(p, lx+dx, gy, span(text, size, c, 0), align)
+		}
+		if text := levelName(d, lv.V); text != "" {
+			times = append(times, timeLabel{gx, span(text, size, c, 0)})
+		}
+	}
+	// The times over the top, left to right, each that has room beside the last.
+	slices.SortFunc(times, func(a, b timeLabel) int { return cmp.Compare(a.x, b.x) })
+	end := float32(math.Inf(-1))
+	for _, tl := range times {
+		if w, _ := p.MeasureText(0, tl.sp); tl.x-w/2 >= end+4 {
+			label(p, tl.x, box.Y-size*0.75, tl.sp, alignCenter)
+			end = tl.x + w/2
+		}
+	}
+	strokeLine(p, x0, y0, x1, y1, 1, col.Alpha(0.7), d.Style)
+	strokeLine(p, x0, y1, x1, y0, 1, col.Alpha(0.7), d.Style)
+	strokeBox(p, box, w, col, d.Style)
+}
+
+// pathHead draws the arrowhead at a path's last point, pointing on from
+// the last point before it elsewhere.
+func pathHead(p *ui.Painter, d *drawing, at func(point) (float32, float32), w float32, col ui.Color) {
+	tx, ty := at(d.Pts[len(d.Pts)-1])
+	for i := len(d.Pts) - 2; i >= 0; i-- {
+		fx, fy := at(d.Pts[i])
+		l := float32(math.Hypot(float64(tx-fx), float64(ty-fy)))
+		if l < 1 {
+			continue
+		}
+		ux, uy, size := (tx-fx)/l, (ty-fy)/l, max(14, 4*w) // past the grip on its tip
+		// Back along the line and out to either side, 30° off it.
+		bx, by := tx-ux*size*0.87, ty-uy*size*0.87
+		strokeLine(p, bx-uy*size/2, by+ux*size/2, tx, ty, w, col, lineSolid)
+		strokeLine(p, bx+uy*size/2, by-ux*size/2, tx, ty, w, col, lineSolid)
+		return
 	}
 }
 

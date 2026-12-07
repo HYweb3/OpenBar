@@ -20,7 +20,7 @@ import (
 // Alt+O.
 
 func (a *application) openTree() {
-	a.treeOpen, a.textMenu = true, false
+	a.treeOpen, a.textMenu, a.brushMenu, a.fibMenu = true, false, false, false
 }
 
 func (a *application) treeDialog(c *ui.Context, t *ui.Theme, k palette) {

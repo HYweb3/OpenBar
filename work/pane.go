@@ -702,7 +702,18 @@ func (a *application) hoverBar(x, y float32, over bool) int {
 	if !over || n == 0 || x < 0 || x >= a.plotW || y < 0 || y >= a.boxH-timeH {
 		return n - 1
 	}
+	slot, _ := a.hoverSlot(x)
+	return min(max(slot, 0), n-1)
+}
+
+// hoverSlot is the bar slot under the pointer at x in the chart and its
+// time: a bar's, or past either end the one a bar would open at there. The
+// chart has bars.
+func (a *application) hoverSlot(x float32) (int, int64) {
+	bars, _ := a.displayBars()
+	n := len(bars)
 	v := a.view
 	v.clamp(a.plotW, n)
-	return min(max(int(math.Round(float64(v.index(x, a.plotW, n)))), 0), n-1)
+	slot := int(math.Round(float64(v.index(x, a.plotW, n))))
+	return slot, timeAt(bars, float32(slot), a.intervalMs())
 }

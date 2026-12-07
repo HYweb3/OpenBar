@@ -64,8 +64,8 @@ func (a *application) openDrawing(id int64) {
 	}
 	before := cloneDrawings(a.set.Drawings[a.symbol])
 	// What showed by default becomes what the dialog edits.
-	if d.Kind == "fib" && len(d.Levels) == 0 {
-		d.Levels, d.OneColor = legacyFib(), true
+	if hasLevels(d.Kind) && len(d.Levels) == 0 {
+		d.Levels, d.OneColor = slices.Clone(fibLevels(d)), true
 	}
 	if isPosition(d.Kind) {
 		d.Account = account(d)
@@ -162,8 +162,8 @@ func (a *application) drawDialogButtons(c *ui.Context, k palette, d *drawing, to
 			fresh := a.newDrawing(d.Kind, d.ID, 0)
 			fresh.Pts, fresh.Locked, fresh.Text = d.Pts, d.Locked, d.Text
 			*d = fresh
-			if d.Kind == "fib" && len(d.Levels) == 0 {
-				d.Levels = defaultFibLevels()
+			if hasLevels(d.Kind) && len(d.Levels) == 0 {
+				d.Levels = builtinDrawing(d.Kind).Levels
 			}
 		}
 		ui.Box(c).Grow(1)
@@ -275,8 +275,10 @@ func (a *application) drawStylePage(c *ui.Context, t *ui.Theme, k palette, d *dr
 		}
 		triCheck(c, key("读数"), "显示读数（价格、涨跌、盈亏、盈亏比）", &d.Stats, true)
 		return
-	case d.Kind == "fib":
-		triCheck(c, key("趋势线"), "趋势线（两点之间的虚线）", &d.Trend, true)
+	case hasLevels(d.Kind):
+		if d.Kind == "fib" {
+			triCheck(c, key("趋势线"), "趋势线（两点之间的虚线）", &d.Trend, true)
+		}
 		lineRow("档位线")
 	default:
 		lineRow("线条")
@@ -305,7 +307,7 @@ func (a *application) drawStylePage(c *ui.Context, t *ui.Theme, k palette, d *dr
 		on := backOn(d)
 		ui.Row(c).FillWidth().MinHeight(40).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Checkbox(c.Key(key("背景")), &on, lang.T("背景")).Label(lang.T("背景")).Width(150).Shrink(0)
-			if d.Kind == "fib" || d.Kind == "avwap" {
+			if d.Kind == "fib" || d.Kind == "fib_channel" || d.Kind == "avwap" {
 				o := strconv.FormatFloat(float64(fibOpacity(d)), 'f', -1, 32)
 				a.dropdown(c, "背景不透明度", opacities, o, func(v string) { d.Opacity, _ = strconv.ParseFloat(v, 64) }).Width(96).MinWidth(96).Tooltip(lang.T("不透明度"))
 			} else {
@@ -329,13 +331,13 @@ func (a *application) drawStylePage(c *ui.Context, t *ui.Theme, k palette, d *dr
 	if d.Kind == "trend" || d.Kind == "ray" {
 		triCheck(c, key("统计"), "显示统计（涨跌、K线数、时长、角度）", &d.Stats, false)
 	}
-	if d.Kind == "fib" {
+	if hasLevels(d.Kind) {
 		a.fibSettings(c, t, k, d, key, col)
 	}
 }
 
-// fibSettings are a retracement's: its levels, how they read, and which
-// way they run.
+// fibSettings are a retracement's, a Fibonacci channel's and a Gann box's:
+// their levels, how they read, and which way they run.
 func (a *application) fibSettings(c *ui.Context, t *ui.Theme, k palette, d *drawing, key func(string) string, col ui.Color) {
 	boolCheck(c, key("反转"), "反转（0 和 1 对调）", &d.Reverse)
 	triCheck(c, key("价格"), "显示价格", &d.Stats, true)
@@ -393,7 +395,7 @@ func (a *application) fibSettings(c *ui.Context, t *ui.Theme, k palette, d *draw
 		if ui.Button(c.Key(key("默认档位")), lang.T("恢复默认档位")).Tooltip(lang.T("TradingView 的档位和颜色")).Clicked() {
 			a.later = append(a.later, func() {
 				if dd := a.drawingByID(id); dd != nil {
-					dd.Levels, dd.OneColor = defaultFibLevels(), false
+					dd.Levels, dd.OneColor = builtinDrawing(dd.Kind).Levels, false
 				}
 			})
 		}

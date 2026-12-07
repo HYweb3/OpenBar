@@ -339,7 +339,7 @@ func TestSyncCrosshair(t *testing.T) {
 	}
 	for _, c := range a.cells[1:3] {
 		a.on(c, func() {
-			i, ok := a.syncedBar()
+			i, ok := a.syncedSlot()
 			if !ok || a.bars[i].T > a.cross.t || a.bars[i].T+a.intervalMs() <= a.cross.t {
 				t.Fatalf("%s %s: bar %d, %v", a.symbol, a.interval, i, ok)
 			}
@@ -354,7 +354,7 @@ func TestSyncCrosshair(t *testing.T) {
 	c := a.cells[1]
 	var lx float32
 	a.on(c, func() {
-		i, _ := a.syncedBar()
+		i, _ := a.syncedSlot()
 		v := a.view
 		v.clamp(a.plotW, len(a.bars))
 		lx = c.bounds.X + v.x(i, a.plotW, len(a.bars))
@@ -373,7 +373,7 @@ func TestSyncCrosshair(t *testing.T) {
 	}
 	a.set.Sync.Crosshair = false
 	a.on(a.cells[1], func() {
-		if _, ok := a.syncedBar(); ok {
+		if _, ok := a.syncedSlot(); ok {
 			t.Error("the crosshair synced unsynced")
 		}
 	})
@@ -381,6 +381,77 @@ func TestSyncCrosshair(t *testing.T) {
 	tt.Frame()
 	if a.cross.from != nil {
 		t.Error("a crosshair with the pointer off the charts")
+	}
+}
+
+// Past the newest bar the crosshair's line down and its time go on into the
+// space on the right, a bar's length a slot, as TradingView's, while the
+// legend reads the newest bar; a synced chart draws its line there too.
+func TestCrosshairPastNewestBar(t *testing.T) {
+	a := layoutApp("2v", [2]string{"BTCUSDT", "1h"})
+	tt := newTester(a, true)
+	tt.Frame()
+	column := func(c *cell, slot int) (x float32, hits int) {
+		img := tt.Image()
+		a.on(c, func() {
+			v := a.view
+			v.clamp(a.plotW, len(a.bars))
+			x = c.bounds.X + v.x(slot, a.plotW, len(a.bars))
+		})
+		cross := paletteFor(true).cross
+		for y := int(c.bounds.Y) + 20; y < int(c.bounds.Y+c.plotH); y++ {
+			if colorNear(img.At(int(x), y), cross) {
+				hits++
+			}
+		}
+		return x, hits
+	}
+	c := a.cells[0]
+	for _, c := range a.cells[:2] {
+		a.on(c, func() { a.view.offset = 40 }) // room for the time's box past the newest bar
+	}
+	tt.Frame()
+	n := len(c.bars)
+	x, _ := column(c, n+20)
+	y := c.bounds.Y + 120
+	tt.Move(x, y)
+	tt.Frame()
+	tt.Frame()
+	want := c.bars[n-1].T + 21*3_600_000
+	if a.cross.from != c || a.cross.t != want {
+		t.Fatalf("the crosshair is at %d, want 21 bars past the newest, %d", a.cross.t, want)
+	}
+	if _, hits := column(c, n+20); hits < 40 {
+		t.Errorf("%d crosshair pixels down 21 bars past the newest", hits)
+	}
+	// The time's box on the axis is centered under the line.
+	img, row, label := tt.Image(), int(c.bounds.Y+c.bounds.H-timeH+4), paletteFor(true).label
+	left, right := int(x), int(x)
+	for colorNear(img.At(left-1, row), label) {
+		left--
+	}
+	for colorNear(img.At(right+1, row), label) {
+		right++
+	}
+	if mid := float32(left+right) / 2; right-left < 40 || mid < x-2 || mid > x+2 {
+		t.Errorf("the time's box spans %d to %d, under a line at %v", left, right, x)
+	}
+	a.on(c, func() {
+		if got := a.legendBar(x-c.bounds.X, y-c.bounds.Y, true); got != n-1 {
+			t.Errorf("the legend reads bar %d, want the newest, %d", got, n-1)
+		}
+	})
+	other := a.cells[1]
+	a.on(other, func() {
+		if i, ok := a.syncedSlot(); !ok || i != len(a.bars)+20 {
+			t.Errorf("synced to slot %d, %v, want %d", i, ok, len(a.bars)+20)
+		}
+		if got := a.legendBar(0, 0, false); got != len(a.bars)-1 {
+			t.Errorf("synced, the legend reads bar %d", got)
+		}
+	})
+	if _, hits := column(other, len(other.bars)+20); hits < 40 {
+		t.Errorf("%d synced crosshair pixels 21 bars past the newest", hits)
 	}
 }
 
