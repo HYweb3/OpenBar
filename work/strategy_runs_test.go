@@ -145,6 +145,52 @@ func TestAutoDialogManagerTab(t *testing.T) {
 	shot(t, tt, "auto-manager-tab")
 }
 
+// The manager and the records tab must read the same source: a mirrored order
+// stays in the run status even after re-arming zeros the session counters.
+func TestAutoManagerStatusUsesOrderLogAfterRearm(t *testing.T) {
+	a, f := multiAuto(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.armAutoTrade()
+	if !a.autoTrade.On {
+		t.Fatalf("primary did not arm: %s", a.autoTrade.Error)
+	}
+	run := a.autoState()
+	bars := a.cells[0].live()
+	run.LastBarT = bars[len(bars)-2].T
+	sig := pine.StrategySignal{Time: bars[len(bars)-1].T, Kind: "entry", ID: "L", Side: 1,
+		Price: 100, SL: math.NaN(), TP: math.NaN()}
+	a.autoEntry(run, sig)
+	if len(f.places) != 1 || len(a.autoOrders) != 1 || run.Orders != 1 {
+		t.Fatalf("order not placed/logged: places=%d logs=%d runOrders=%d err=%q",
+			len(f.places), len(a.autoOrders), run.Orders, run.Error)
+	}
+
+	// Re-arming the same run clears only its live counters; the order log is
+	// untouched, so the manager must still show the historical order.
+	a.armAutoTrade()
+	if a.autoTrade.Orders != 0 {
+		t.Fatalf("re-armed orders = %d, want session reset to 0", a.autoTrade.Orders)
+	}
+	orders, lastAt, msg := a.autoRunActivity(&a.autoTrade)
+	if orders != 1 || lastAt.IsZero() || !strings.Contains(msg, "已按 L 信号买入") {
+		t.Fatalf("derived activity = %d %v %q", orders, lastAt, msg)
+	}
+
+	a.autoState().Dialog = true
+	a.autoTab = 1
+	tt := newTester(a, true)
+	tt.Frame()
+	if !tt.HasText("1 笔") {
+		t.Fatalf("manager status missing logged order count: %v", tt.Texts())
+	}
+	if !tt.HasText("已按 L 信号买入 BTCUSDT") {
+		t.Fatalf("manager status missing last order message: %v", tt.Texts())
+	}
+	if tt.HasText("已启动 · 0 笔") {
+		t.Fatalf("manager still shows the stale re-armed count: %v", tt.Texts())
+	}
+}
+
 // multiAuto builds two charts (BTC 1h and ETH 4h), each with its own strategy,
 // on one Binance perpetual account. Bars are cloned so each cell owns its own
 // series and can produce its own signals independently.

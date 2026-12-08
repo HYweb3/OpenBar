@@ -177,10 +177,11 @@ func (a *application) runSignals(run *autoTradeRuntime) []pine.StrategySignal {
 // autoOrderLog is one order a strategy mirrored onto the live account.
 // Records persist to disk so the manager shows them across restarts.
 type autoOrderLog struct {
-	Time     string  `json:"time"`     // RFC3339, when the signal was mirrored
-	Strategy string  `json:"strategy"` // strategy display name
-	Signal   string  `json:"signal"`   // entry / exit / close id
-	Action   string  `json:"action"`   // buy / sell / close
+	Time     string  `json:"time"`          // RFC3339, when the signal was mirrored
+	Key      string  `json:"key,omitempty"` // run key that mirrored it, when known
+	Strategy string  `json:"strategy"`      // strategy display name
+	Signal   string  `json:"signal"`        // entry / exit / close id
+	Action   string  `json:"action"`        // buy / sell / close
 	Symbol   string  `json:"symbol"`
 	Interval string  `json:"interval"`
 	Amount   float64 `json:"amount"`
@@ -312,6 +313,39 @@ func (a *application) restoreAutoRuns() {
 			a.autoRuns = append(a.autoRuns, run)
 		}
 	}
+}
+
+// autoLogBelongsToRun reports whether an order record was mirrored by run.
+// Records carry the run key from 0.16.5 on; older ones are matched by what
+// they do carry so their history is not lost.
+func autoLogBelongsToRun(o autoOrderLog, run *autoTradeRuntime) bool {
+	if run == nil {
+		return false
+	}
+	if o.Key != "" && run.Key != "" {
+		return o.Key == run.Key
+	}
+	return o.Strategy == run.Strategy && o.Interval == run.Interval &&
+		(o.Symbol == run.Native || o.Symbol == run.Symbol)
+}
+
+// autoRunActivity derives a run's displayed order count, last order time and
+// last order message from the persisted order log — the same source the
+// 自动交易记录 tab reads. The run's own counters are session-only and are
+// zeroed on arm/restart, so showing them here makes the two tabs disagree.
+func (a *application) autoRunActivity(run *autoTradeRuntime) (orders int, lastAt time.Time, message string) {
+	a.loadAutoOrders()
+	for _, o := range a.autoOrders {
+		if !autoLogBelongsToRun(o, run) {
+			continue
+		}
+		orders++
+		t, err := time.Parse(time.RFC3339, o.Time)
+		if err == nil && t.After(lastAt) {
+			lastAt, message = t, lang.F("已按 %s 信号%s %s", o.Signal, o.Action, o.Symbol)
+		}
+	}
+	return
 }
 
 // autoRunStatus is a short human label for a run's state, for the manager.
@@ -493,6 +527,10 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		for _, run := range rows {
 			run := run
+			// Read counts and last activity from the persisted order log, the
+			// same source as the records tab. Session counters on the run are
+			// reset on arm/restart and would otherwise show stale 0 笔 here.
+			logOrders, logAt, logMsg := a.autoRunActivity(run)
 			ui.Row(c.Key("auto-run-"+run.Key)).FillWidth().MinHeight(44).Padding(6, 8).Gap(8).
 				AlignItems(ui.Center).Background(k.field).Radius(6).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -501,8 +539,16 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 					if run.On {
 						ink = k.up
 					}
-					ui.Text(c, lang.F("%s · %s · %s", a.autoRunStatus(run),
-						lang.F("%d 笔", run.Orders), runTimeText(run.LastAt))).FontSize(10.5).TextColor(ink).SingleLine()
+					status := a.autoRunStatus(run)
+					if run.On && run.Error == "" && logMsg != "" {
+						status = logMsg
+					}
+					shownOrders, shownAt := run.Orders, run.LastAt
+					if logOrders > 0 {
+						shownOrders, shownAt = logOrders, logAt
+					}
+					ui.Text(c, lang.F("%s · %s · %s", status,
+						lang.F("%d 笔", shownOrders), runTimeText(shownAt))).FontSize(10.5).TextColor(ink).SingleLine()
 				})
 				if run.On {
 					if ui.Button(c.Key("auto-run-stop-"+run.Key), lang.T("停止")).Clicked() {

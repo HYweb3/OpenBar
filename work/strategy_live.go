@@ -387,7 +387,7 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 	}
 	at.LastMessage = lang.F("已按 %s 信号%s %s", sig.ID, action, id.Symbol)
 	a.appendAutoOrder(autoOrderLog{
-		Strategy: at.Strategy, Signal: sig.ID, Action: action,
+		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: action,
 		Symbol: id.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
 		Account: tradingProfileLabel(id.Config),
 	})
@@ -475,7 +475,7 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	entry, side := priceOf(pos.EntryPrice), pos.Side
 	pnl, hasPnL := autoOrderPnL(entry, logPrice, logAmt, side)
 	a.appendAutoOrder(autoOrderLog{
-		Strategy: at.Strategy, Signal: sig.ID, Action: lang.T("平仓"),
+		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: lang.T("平仓"),
 		Symbol: pos.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
 		Account: tradingProfileLabel(id.Config),
 		Entry:   entry, Side: side, PnL: pnl, HasPnL: hasPnL,
