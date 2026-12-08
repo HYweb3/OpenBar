@@ -681,7 +681,7 @@ func (a *application) scaleButtons(c *ui.Context, k palette, near bool) {
 	}
 }
 
-// The chart's bottom controls, as TradingView's: chips 20 square with 3 cut
+// The chart's bottom controls: chips 20 square with 3 cut
 // corners, two of them a pair 5 apart, the pairs 10 apart, 10 above the
 // time axis, centred on the plot.
 const (
@@ -695,10 +695,11 @@ const (
 	zoomBarSlack = 12
 )
 
-// zoomBar is the row of controls in the middle of the chart's bottom, as
-// TradingView's: zoom out and in around the middle of the plot, a scroll a
+// zoomBar is the row of controls in the middle of the chart's bottom:
+// zoom out and in around the middle of the plot, a scroll a
 // bar either way through the bars, and back to the newest at the default
-// zoom. It shows while the pointer is on it, and not otherwise.
+// zoom. It shows while the pointer is on it and the ring around it, and not
+// otherwise.
 func (a *application) zoomBar(c *ui.Context, k palette, hx, hy float32, over bool) {
 	bars, _ := a.displayBars()
 	n := len(bars)

@@ -502,9 +502,9 @@ func zoomBarAt(a *application, r ui.Rect) (x, y float32) {
 	return r.X + a.plotW/2, r.Y + a.boxH - zoomBarB - zoomChip/2
 }
 
-// The chart's bottom buttons, as TradingView's: zoom either way, scroll a
+// The chart's bottom buttons: zoom either way, scroll a
 // bar either way, and back to the newest at the default zoom. They show
-// while the pointer is on them, and not with it elsewhere on the chart.
+// while the pointer is on them or the ring around them, and not elsewhere.
 func TestZoomBar(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
