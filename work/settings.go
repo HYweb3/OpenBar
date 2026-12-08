@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -167,10 +168,11 @@ type autoTradeSettings struct {
 	AllowShort bool    `json:",omitempty"` // mirror short entries too; off unless the user turns it on
 	MaxOrders  int     `json:",omitempty"` // per session, 0 for unlimited
 
-	// SignalHook posts a TradingView-style JSON alert when the armed
-	// strategy produces a signal on a newly closed bar. The URL stays local.
+	// SignalHook posts a TradingView-style alert when the armed strategy
+	// produces a signal on a newly closed bar. The URL and message stay local.
 	SignalHook    bool   `json:",omitempty"`
 	SignalWebhook string `json:",omitempty"`
+	SignalMessage string `json:",omitempty"` // message template, {{placeholders}} filled on send
 }
 
 // chartSettings are a chart's: its market, its bars, its indicators and its comparisons.
@@ -213,6 +215,7 @@ func defaultSettings() settings {
 		RealBarY:     1,
 		AutoTrade: autoTradeSettings{
 			SizeMode: "percent", SizePct: 0.5,
+			SignalMessage: defaultSignalMessage,
 		},
 	}
 }
@@ -302,6 +305,9 @@ func parseSettings(data []byte) settings {
 	}
 	if s.LocalAPIPort != 0 && (s.LocalAPIPort < 1 || s.LocalAPIPort > 65535) {
 		s.LocalAPIPort = defaultLocalAPIPort
+	}
+	if strings.TrimSpace(s.AutoTrade.SignalMessage) == "" {
+		s.AutoTrade.SignalMessage = defaultSignalMessage
 	}
 	s.Paper.Acct.fix()
 	fixKept(&s)

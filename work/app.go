@@ -251,8 +251,12 @@ type application struct {
 
 	// Strategy → live auto trading: see strategy_live.go. The arm flag is
 	// per session only; seen holds the signal ids already mirrored.
-	autoTrade     autoTradeRuntime
-	tradeNotifyOn bool
+	autoTrade        autoTradeRuntime
+	autoRuns         []autoTradeRuntime // additional armed strategies (the primary is autoTrade)
+	autoOrders       []autoOrderLog     // persisted strategy-mirrored orders, newest first
+	autoOrdersLoaded bool
+	autoTab          int // active tab of the strategy auto-trade dialog
+	tradeNotifyOn    bool
 
 	// What leaves the window, main.go's: a desktop notification, a PNG
 	// put on the clipboard, and files saved where the user picks, name

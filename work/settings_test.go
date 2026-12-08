@@ -53,6 +53,9 @@ func TestLoadSettingsKeepsNewDefaults(t *testing.T) {
 	if s.Chart.Type != "line" || s.Chart.Up.or(ui.Color{}) != ui.Hex("#ff0000") || s.Chart.Volume || !s.Chart.Body || s.Chart.TextSize != defaultStyle().TextSize {
 		t.Fatalf("partial file: %+v", s.Chart)
 	}
+	if s.AutoTrade.SignalMessage != defaultSignalMessage {
+		t.Fatalf("old file missing signal message default: %q", s.AutoTrade.SignalMessage)
+	}
 }
 
 func openSettings(t *testing.T, tt *ui.Tester, page string) {

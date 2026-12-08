@@ -25,6 +25,8 @@ func TestRWAOrderSpecs(t *testing.T) {
 		{Bitget, "NVDAUSDT", 0.01, 0.01, 5},
 		{Bitget, "XPTUSDT", 0.001, 0.001, 5},
 		{Bitget, "SP500USDT", 0.0001, 0.0001, 5},
+		// Bitget quotes SNXX at a 0.00001 step, unlike the other equity perps.
+		{Bitget, "SNXXUSDT", 0.00001, 0.00001, 5},
 	}
 	for _, c := range cases {
 		sp, ok := OrderSpec(c.ex, c.symbol)

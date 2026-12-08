@@ -128,7 +128,7 @@ func init() {
 		"SECZ", "SGOV", "SHAZ", "SHEIN", "SHEINHKD", "SHOP",
 		"SIMO", "SITM", "SKDD", "SKHY", "SKHYNIX", "SKUU",
 		"SMCI", "SMH", "SMIC", "SMR", "SNOW", "SNPS",
-		"SNXX", "SOFI", "SOFTBANK", "SONY", "SOXL", "SOXS",
+		"SOFI", "SOFTBANK", "SONY", "SOXL", "SOXS",
 		"SOXX", "SPCH", "SPCX", "SPIR", "SPOT", "SPY",
 		"SQQQ", "SSPC", "STM", "STRC", "STXSTOCK", "SUMIELEC",
 		"TAIYOYUDEN", "TBT", "TCS", "TEAM", "TEM", "TENCENT",
@@ -150,6 +150,9 @@ func init() {
 		"BITO", "KLAC", "KR200", "MELI", "OPENAI", "PAXG",
 		"SAMSUNGEM", "SNDK", "SSBIOLOGICS", "XPD", "XPT",
 	})
+
+	// SNXX uses a 0.00001 step on Bitget, unlike the other equity perps.
+	addRWASpecs(Bitget, 0.00001, 0.00001, []string{"SNXX"})
 
 	addRWASpecs(Bitget, 0.1, 0.1, []string{
 		"AMDL", "COPPER", "CYPH", "EURUSD", "GBPUSD", "ITC",

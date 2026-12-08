@@ -361,8 +361,34 @@ func (a *application) refreshRealTrading(history bool) {
 	a.spawn(func() {
 		defer cancel()
 		balances, be := client.Balances(ctx)
-		positions, pe := client.Positions(ctx, id.Symbol)
+		// Perpetual positions are read across the whole account: strategy runs
+		// on other charts must see their own market's position to close it on
+		// an exit signal. The views filter by the active symbol already.
+		querySymbol := id.Symbol
+		if id.Config.Market == trading.Perpetual {
+			querySymbol = ""
+		}
+		positions, pe := client.Positions(ctx, querySymbol)
 		orders, oe := client.Orders(ctx, id.Symbol, false)
+		// A strategy run may trade a different market on this same account.
+		// Its protective orders must be visible to autoExit so a close can
+		// cancel them. Query each distinct running market too; the UI filters
+		// s.Orders by the active symbol, so merging them is display-safe.
+		if oe == nil && id.Config.Market == trading.Perpetual {
+			seenSym := map[string]bool{id.Symbol: true}
+			for _, run := range a.runningAutoRuns() {
+				runID, e := a.autoIdentityFor(run)
+				if e != nil || runID.Symbol == "" || seenSym[runID.Symbol] {
+					continue
+				}
+				seenSym[runID.Symbol] = true
+				more, e := client.Orders(ctx, runID.Symbol, false)
+				if e != nil {
+					continue
+				}
+				orders = append(orders, more...)
+			}
+		}
 		var leverages []trading.LeverageSetting
 		var le error
 		var positionMode string
@@ -430,11 +456,21 @@ func realError(err error) string {
 
 func (a *application) realCanWrite() bool {
 	s := &a.realTrade
-	if !s.On || s.Writing || s.GuardBusy || s.JournalErr != "" || s.MappingErr != "" || s.BalanceErr != "" || s.PositionErr != "" || s.OrderErr != "" || s.Updated.IsZero() || time.Since(s.Updated) > 12*time.Second {
+	if !a.realAccountReady() || s.MappingErr != "" {
 		return false
 	}
 	id, err := a.realIdentity()
 	return err == nil && id == s.identity
+}
+
+// realAccountReady reports whether the connected account itself can accept
+// orders, independent of which chart is active. Background strategy runs use
+// it: they trade their own market on the one connected account while the
+// toolbar's manual orders keep realCanWrite's chart check. The account's
+// Writing/Pending lock still serializes every order, auto or manual.
+func (a *application) realAccountReady() bool {
+	s := &a.realTrade
+	return s.On && !s.Writing && !s.GuardBusy && s.JournalErr == "" && s.BalanceErr == "" && s.PositionErr == "" && s.OrderErr == "" && !s.Updated.IsZero() && time.Since(s.Updated) <= 12*time.Second
 }
 
 // realEntryPositionSide returns the positionSide the exchange accepts for a
@@ -582,12 +618,25 @@ func realClientID() string {
 
 func (a *application) confirmRealTrade() {
 	s := &a.realTrade
-	if s.Pending == nil || !a.realCanWrite() {
+	if s.Pending == nil {
 		return
 	}
 	action := *s.Pending
-	if action.Identity != s.identity {
-		return
+	// Consume the reviewed action up front. Every failure path below returns
+	// with Pending cleared, so one rejected order cannot stall all later
+	// manual orders and every strategy run behind it.
+	s.Pending = nil
+	// Manual orders must match the active chart's identity. Strategy orders
+	// carry the run's own identity: same account config, different market.
+	// Both still require the account itself to be ready and idle.
+	if action.Auto {
+		if !a.realAccountReady() || trading.ProfileID(action.Identity.Config) != trading.ProfileID(s.Config) {
+			return
+		}
+	} else {
+		if !a.realCanWrite() || action.Identity != s.identity {
+			return
+		}
 	}
 	client, err := a.tradingClient(action.Identity.Config)
 	if err != nil {
@@ -616,7 +665,6 @@ func (a *application) confirmRealTrade() {
 			}
 		}
 	}
-	s.Pending = nil
 	if action.Kind == "cancel-protection" {
 		for i := range s.Journal.Intents {
 			in := &s.Journal.Intents[i]

@@ -588,7 +588,7 @@ func (a *application) tradePage(c *ui.Context, t *ui.Theme, k palette) {
 	checkRow(c, &a.confirmCancel, "撤单确认", nil)
 
 	section(c, t, "策略信号通知")
-	ui.Text(c, lang.T("启用的策略在新收盘 K 线出现信号时，向指定地址发送一条 TradingView 风格的 JSON 警报。")).
+	ui.Text(c, lang.T("启用的策略在新收盘 K 线出现信号时，按下面的信号内容模板向指定地址发送一条警报。")).
 		FontSize(12).TextColor(t.TextMuted).MaxWidth(520).Padding(0, 0, 8, 0)
 	checkRow(c, &a.set.AutoTrade.SignalHook, "启用策略信号 Webhook", nil)
 	row(c, "信号 Webhook", func() {
@@ -596,6 +596,14 @@ func (a *application) tradePage(c *ui.Context, t *ui.Theme, k palette) {
 			Grow(1).Height(32).FontSize(13).Background(k.field).
 			Placeholder("https://").Label(lang.T("信号 Webhook"))
 	})
-	ui.Text(c, lang.T("格式：ticker、action、price、time、strategy 等字段；发送失败不影响下单。")).
-		FontSize(11.5).TextColor(t.TextMuted).MaxWidth(520).Padding(0, 4, 0, 150)
+	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, lang.T("信号内容")).FontSize(13).Width(150).Shrink(0)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.TextArea(c.Key("signal-message"), &a.set.AutoTrade.SignalMessage).Grow(1).MinWidth(0).Height(78).FontSize(12).Background(k.field).
+				Placeholder(defaultSignalMessage).Label(lang.T("信号内容"))
+			ui.Text(c, lang.F("可用参数：%s", signalPlaceholders)).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
+		})
+	})
+	ui.Text(c, lang.T("发送时按模板自动替换参数；留空则使用默认 JSON。发送失败不影响下单。")).
+		FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4, 0, 162)
 }
