@@ -82,7 +82,7 @@ func TestReadmeShots(t *testing.T) {
 		t.Helper()
 		tt := ui.NewTester(a.render, 1460, 880)
 		tt.SetScale(2)
-		tt.SetTitleBar(ui.TitleBar{Height: titleBarHeight, Right: 138})
+		tt.SetTitleBar(ui.TitleBar{Height: tabBarHeight, Right: 138})
 		tt.SetDark(dark)
 		tt.Frame()
 		tt.Frame()

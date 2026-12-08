@@ -310,7 +310,7 @@ func (a *application) deleteScript(key string) error {
 		}
 	}
 	customs = next
-	for _, c := range a.cells { // off every chart, those the layout hides too
+	for _, c := range a.allCells() { // off every chart, those the layout and the tabs hide too
 		a.on(c, func() {
 			for _, ind := range slices.Clone(a.indicators) {
 				if ind.Kind == key {

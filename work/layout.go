@@ -360,11 +360,14 @@ func (a *application) splitSizes(sp *split) []float64 {
 }
 
 // layoutID is the layout's name, "s" for one chart.
-func (a *application) layoutID() string {
-	if a.set.Layout == "" {
+func (a *application) layoutID() string { return layoutIDOf(a.set.Layout) }
+
+// layoutIDOf is the layout named id, "s" for the one chart.
+func layoutIDOf(id string) string {
+	if id == "" {
 		return "s"
 	}
-	return a.set.Layout
+	return id
 }
 
 // splitter is the line between parts i and i+1 of sp, room DIPs long
@@ -641,6 +644,7 @@ func (a *application) layoutChoices(c *ui.Context, t *ui.Theme, k palette) {
 				}
 			}
 		})
+		a.tabsMenu(c, t, k)
 		a.workspaces(c, t, k)
 	})
 }

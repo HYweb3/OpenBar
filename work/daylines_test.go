@@ -57,7 +57,7 @@ func TestDayBreaks(t *testing.T) {
 // lineColumns are the x of the columns of the plot at least half of whose
 // height is c.
 func lineColumns(img *image.RGBA, a *application, c ui.Color) (xs []int) {
-	left, top := int(chartLeft(a)), titleBarHeight
+	left, top := int(chartLeft(a)), topChrome
 	for x := left; x < left+int(a.plotW); x++ {
 		n := 0
 		for y := top; y < top+int(a.plotH); y++ {

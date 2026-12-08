@@ -187,7 +187,7 @@ func TestWatchDecks(t *testing.T) {
 	}
 
 	// The search adds to the first section; the quotes follow the list.
-	tt.ClickAt(1320-watchW/2, titleBarHeight+28)
+	tt.ClickAt(1320-watchW/2, topChrome+28)
 	tt.Type("pepe")
 	tt.Frame()
 	tt.Frame()
@@ -243,7 +243,7 @@ func TestWatchKeys(t *testing.T) {
 	}
 	a.fold("crypto")
 
-	tt.ClickAt(1320-watchW/2, titleBarHeight+28)
+	tt.ClickAt(1320-watchW/2, topChrome+28)
 	tt.Frame()
 	tt.TypeKey(0, ui.KeySpace, " ")
 	tt.Key(0, ui.KeyDown)

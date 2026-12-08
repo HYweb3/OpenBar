@@ -13,15 +13,15 @@ func TestTakeBundleWatchesItsQuotes(t *testing.T) {
 	a.spawn = func(func()) { spawned++ }
 	a.set.Watch, a.set.WatchDecks, a.set.Alerts = nil, nil, nil
 	a.watchQuotes() // as start does
-	if len(a.quotedSymbols()) != 0 || spawned != 0 {
-		t.Fatalf("an empty watchlist followed %v", a.quotedSymbols())
+	if got := a.quotedSymbols(); !slices.Equal(got, a.tabSymbols()) || spawned != len(byFeed(got)) {
+		t.Fatalf("an empty watchlist followed %v, %d followers", got, spawned)
 	}
 	s := defaultSettings()
 	s.Watch = []string{"US:NVDA", "CME:GC", "SSE:600519"}
 	if err := a.takeBundle(configBundle{}, s); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(a.quotedSymbols(), s.Watch) || spawned < len(byFeed(s.Watch)) {
-		t.Fatalf("%d followers spawned for %v", spawned, a.quotedSymbols())
+	if want := append(slices.Clone(s.Watch), a.tabSymbols()...); !slices.Equal(a.quotedSymbols(), want) || spawned < len(byFeed(want)) {
+		t.Fatalf("%d followers spawned for %v, want %v", spawned, a.quotedSymbols(), want)
 	}
 }

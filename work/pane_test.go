@@ -430,7 +430,7 @@ func TestIndicatorLabelClearsTheLastPrice(t *testing.T) {
 	tt := newTester(a, true)
 	axisX := int(chartLeft(a) + a.plotW)
 	img := tt.Image()
-	n := count(img, image.Rect(axisX+1, titleBarHeight, axisX+axisW, titleBarHeight+int(a.plotH)), color.RGBA{255, 0, 255, 255})
+	n := count(img, image.Rect(axisX+1, topChrome, axisX+axisW, topChrome+int(a.plotH)), color.RGBA{255, 0, 255, 255})
 	if want := 20 * (axisW - 2) * 6 / 10; n < want { // the label, less its text
 		t.Fatalf("%d of the MA label's pixels show, want %d", n, want)
 	}

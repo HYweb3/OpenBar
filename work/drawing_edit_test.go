@@ -62,7 +62,7 @@ func TestUndoRedo(t *testing.T) {
 			t.Fatalf("step %d: %+v, want %d drawings at %v", i, ds, s.n, s.price)
 		}
 	}
-	tt.ClickAt(1320-watchW/2, titleBarHeight+28)
+	tt.ClickAt(1320-watchW/2, topChrome+28)
 	tt.Type("b")
 	tt.Frame()
 	tt.Frame()
@@ -238,7 +238,7 @@ func TestBarShots(t *testing.T) {
 		if c.then != "" {
 			click(t, tt, c.then)
 		}
-		img := tt.Image().SubImage(image.Rect(int(chartLeft(a)), titleBarHeight, int(chartLeft(a)+a.plotW+axisW), titleBarHeight+260))
+		img := tt.Image().SubImage(image.Rect(int(chartLeft(a)), topChrome, int(chartLeft(a)+a.plotW+axisW), topChrome+260))
 		f, err := os.Create(filepath.Join(dir, c.name+".png"))
 		if err != nil {
 			t.Fatal(err)

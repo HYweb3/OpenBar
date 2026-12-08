@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	titleBarHeight = 44
+	titleBarHeight = 44 // the toolbar's, under the tabs
+	topChrome      = tabBarHeight + titleBarHeight
 	watchW         = 380 // the watchlist's column on the right, as it starts
 	watchMinW      = 280 // and as narrow and wide as it drags
 	watchMaxW      = 640
@@ -69,6 +70,7 @@ func (a *application) render(c *ui.Context) {
 	// symbol search closed, or the watchlist hidden, does not.
 	a.qb.focused = false
 	ui.Column(c).FillWidth().FillHeight().Background(k.bg).Children(func() {
+		a.tabBar(c, t, k)
 		a.toolbar(c, t, k)
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			if a.set.DrawTools {
@@ -94,7 +96,7 @@ func (a *application) render(c *ui.Context) {
 		})
 		// The moves of the watchlist's markets and the headline's, the list
 		// shown or not.
-		a.askDayOpens(append(a.watchedSymbols(), a.symbol))
+		a.askDayOpens(append(append(a.watchedSymbols(), a.symbol), a.tabSymbols()...))
 		a.askExtended(a.symbol)
 		a.symbolSearch(c, t, k)
 		a.intervalQuick(c, t, k)
@@ -157,16 +159,13 @@ func (b *barFit) fit(room float32) {
 	}
 }
 
-// toolbar sits in the title bar: the market, the bar sizes and the stream's state.
+// toolbar sits under the tabs, the title bar: the market, the bar sizes and
+// the stream's state.
 func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
-	bar := c.TitleBar()
-	lead := max(bar.Left-4, 0)
-	a.bar.fit(a.winW - lead - bar.Right)
+	a.bar.fit(a.winW)
 	var left, right ui.Element
 	ui.Row(c).FillWidth().Height(titleBarHeight).Shrink(0).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-		// No name or logo: the room goes to the market. On macOS the window's
-		// buttons are left of it.
-		ui.Box(c).Width(lead).FillHeight().Shrink(0).DragWindow()
+		// No name or logo: the room goes to the market.
 		left = ui.Row(c.Key("bar-left")).FillHeight().Shrink(0).AlignItems(ui.Center)
 		left.Children(func() { a.toolbarLeft(c, t, k) })
 		// The room to drag the window by: fit keeps dragRoom of it.
@@ -179,7 +178,6 @@ func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
 			a.gearButton(c, t, k)
 			a.status(c, t, k)
 		})
-		ui.Box(c).Width(bar.Right).Shrink(0)
 	})
 	// The widths are the last frame's, built folded as it was then.
 	if l, r := left.Bounds(), right.Bounds(); l.W > 0 && r.W > 0 {
@@ -226,7 +224,7 @@ func (a *application) uiZoom() float64 { return cmp.Or(a.set.Chart.Zoom, 1) }
 // zoom zooms the window a step in, for dir 1, out for -1, or back to its
 // size for 0, as ⌘= ⌘- and ⌘0 do in a browser.
 func (a *application) zoom(dir int) {
-	for _, c := range a.cells { // their glides' points are in the DIPs of the zoom before
+	for _, c := range a.allCells() { // their glides' points are in the DIPs of the zoom before
 		c.glide = glide{}
 	}
 	a.set.Chart.Zoom = zoomed(a.set.Chart.Zoom, dir)
@@ -1042,7 +1040,7 @@ func (a *application) watchBandView(c *ui.Context, t *ui.Theme, k palette) {
 			Justify(ui.Center).Children(func() { a.watchFoldButton(c, t, k, true, true) })
 		return
 	}
-	top := max(wh-titleBarHeight-chartMinH, watchMinH)
+	top := max(wh-topChrome-chartMinH, watchMinH)
 	h := min(float32(st.WatchH), top)
 	band := ui.Column(c.Key("watch-band")).FillWidth().Height(h).Shrink(0)
 	a.watchBand = band.Bounds()
