@@ -132,13 +132,11 @@ func (a *application) render(c *ui.Context) {
 // The top bar's folds, each taking more off it so that it fits with
 // dragRoom left empty: the words of 指标, 警报 and 回放, then the stream's
 // state but its dot, the drawings' undo and redo, and a future's ETH and
-// RTH but the one chosen; then the market's name after its code, which
-// the chart's legend shows too; last the starred bar sizes, when pinned to
-// it: what the user asked to have there goes after the rest.
+// RTH but the one chosen; last the row of starred bar sizes: what the user
+// asked to have there goes after the rest.
 const (
 	foldWords = 1 + iota
 	foldMore
-	foldName
 	foldStarred
 )
 
@@ -436,15 +434,6 @@ func (a *application) chartArea(c *ui.Context, t *ui.Theme, k palette) {
 		// notices of the indicators folder.
 		a.favBar(c, t, k)
 		a.noticeBar(c, t, k)
-		// The » bringing the drawing tools back, in the corner the folded
-		// column leaves: the range bar's row, or the band's, under that.
-		if !a.set.DrawTools {
-			band := float32(0)
-			if a.set.Chart.Watchlist == "bottom" {
-				band = float32(a.set.Chart.WatchH)
-			}
-			a.toolsToggle(c, t, k).Absolute().Left(0).Bottom(band).Width(toolsFoldW)
-		}
 	})
 }
 

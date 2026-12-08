@@ -62,6 +62,9 @@ func (a *application) bottomBar(c *ui.Context, t *ui.Theme, k palette) {
 	// the line and the calendar after them, and the clock.
 	room := row.Bounds().W - 6 - padL - 15 - 28 - (clockW + 18)
 	row.Children(func() {
+		if !a.set.DrawTools {
+			a.toolsToggle(c, t, k).Absolute().Left(0).Top(0).Width(toolsFoldW)
+		}
 		for _, p := range rangePresets {
 			w, _ := c.MeasureText(0, ui.Span{Text: lang.T(p.label), Size: 12.5, Weight: 500})
 			if room -= w + 18; row.Bounds().W > 0 && room < 0 {

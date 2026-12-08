@@ -19,6 +19,12 @@ func TestDrawToolsFoldAway(t *testing.T) {
 	tt.Move(1319, 819)
 	tt.Frame()
 	shot(t, tt, "tools-folded-light")
+	// Folded, the » brings the tools back from the ranges' row, left of them.
+	fold, _ := tt.Find("画图工具栏：展开")
+	day, _ := tt.Find("1天")
+	if mid := (fold.Y + fold.H/2) - (day.Y + day.H/2); mid < -1 || mid > 1 || fold.X+fold.W > day.X {
+		t.Fatalf("the » at %+v, not on the ranges' row left of 1天 at %+v", fold, day)
+	}
 
 	click(t, tt, "常用 水平线")
 	clickPlot(tt, a, 300, 300)
