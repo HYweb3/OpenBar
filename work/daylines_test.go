@@ -128,11 +128,11 @@ func TestDayLineSettings(t *testing.T) {
 	a := testApp()
 	a.set.Chart.Zone = "Asia/Shanghai"
 	tt := newTester(a, true)
-	openSettings(t, tt, "版面")
+	openSettings(t, tt, "图表")
 	click(t, tt, "交易日分隔线")
 	click(t, tt, "1 像素")
 	click(t, tt, "3 像素")
-	click(t, tt, "商品")
+	click(t, tt, "坐标")
 	click(t, tt, "图表时区 0 点")
 	click(t, tt, "UTC 0 点（图表时间 08:00，币安日线开盘）")
 	click(t, tt, "确认")

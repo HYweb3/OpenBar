@@ -70,8 +70,9 @@ func TestSettingsCancelAndConfirm(t *testing.T) {
 	a.set.Chart.Buttons = "never" // its 对数 would shadow the drop-down's
 	tt := newTester(a, true)
 
-	openSettings(t, tt, "版面")
+	openSettings(t, tt, "图表")
 	click(t, tt, "水印")
+	click(t, tt, "外观")
 	click(t, tt, "跟随系统")
 	click(t, tt, "深色")
 	if !a.set.Chart.Watermark || a.set.Chart.Theme != "dark" || len(themes) != 1 || themes[0] != "dark" {
@@ -82,7 +83,7 @@ func TestSettingsCancelAndConfirm(t *testing.T) {
 		t.Fatalf("after 取消: watermark %v, theme %q, open %v, applied %v", a.set.Chart.Watermark, a.set.Chart.Theme, a.dialog, themes)
 	}
 
-	openSettings(t, tt, "状态行")
+	openSettings(t, tt, "图表")
 	click(t, tt, "开高低收")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -106,7 +107,7 @@ func TestSettingsReset(t *testing.T) {
 	a := testApp()
 	a.set.Chart.Type, a.set.Chart.Theme, a.set.Chart.Up = "bars", "light", hexColor(ui.Hex("#123456"))
 	tt := newTester(a, true)
-	openSettings(t, tt, "商品")
+	openSettings(t, tt, "K线")
 	click(t, tt, "恢复默认")
 	want := defaultStyle()
 	want.Theme = "light"
@@ -326,7 +327,7 @@ func TestMonoColors(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		a := testApp()
 		tt := newTester(a, dark)
-		openSettings(t, tt, "商品")
+		openSettings(t, tt, "K线")
 		click(t, tt, "白涨黑跌")
 		st, k := a.set.Chart, themePalette(dark)
 		edge := hexColor(k.text)
@@ -410,7 +411,7 @@ func TestZoom(t *testing.T) {
 		saved("a key", k.want)
 	}
 
-	openSettings(t, tt, "版面")
+	openSettings(t, tt, "外观")
 	click(t, tt, "100%")
 	click(t, tt, "125%")
 	zoomed("125% picked", 1.25)
@@ -418,7 +419,7 @@ func TestZoom(t *testing.T) {
 	zoomed("取消", 1)
 	saved("取消", 1)
 
-	openSettings(t, tt, "版面")
+	openSettings(t, tt, "外观")
 	click(t, tt, "100%")
 	click(t, tt, "150%")
 	click(t, tt, "确认")
@@ -665,8 +666,28 @@ func TestSettingsConfirmsFollowTheirSwitch(t *testing.T) {
 			t.Errorf("恢复默认 on %s, which has none of the chart's style", page)
 		}
 	}
-	click(t, tt, "商品")
+	click(t, tt, "K线")
 	if !tt.HasText("恢复默认") {
-		t.Error("no 恢复默认 on 商品")
+		t.Error("no 恢复默认 on K线")
+	}
+}
+
+// What goes together is on one page: the window's look on 外观, the time the
+// axes tell on 坐标, the legend with the chart's lines on 图表.
+func TestSettingsPagesGroupTheirSettings(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	for page, want := range map[string][]string{
+		"外观": {"主题", "语言", "界面缩放", "自选列表"},
+		"坐标": {"时区", "一天的起点", "日期格式", "时间格式", "坐标文字"},
+		"图表": {"背景", "十字光标", "商品名称和周期", "开高低收"},
+	} {
+		openSettings(t, tt, page)
+		for _, label := range want {
+			if !tt.HasText(label) {
+				t.Errorf("%s has no %s", page, label)
+			}
+		}
+		click(t, tt, "取消")
 	}
 }

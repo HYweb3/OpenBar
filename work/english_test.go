@@ -54,7 +54,8 @@ func TestEnglishShowsNoChinese(t *testing.T) {
 	tt.CloseMenu()
 
 	click(t, tt, "Chart settings")
-	for _, page := range []string{"Symbol", "Status line", "Scales", "Canvas", "Data source", "Trade", "Sync", "About"} {
+	for _, pg := range settingsPages { // every page, a new one too
+		page := lang.T(pg.label)
 		click(t, tt, page)
 		look("settings › " + page)
 	}
