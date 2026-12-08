@@ -449,8 +449,7 @@ func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 						in := byCategory[cat]
 						switch {
 						case cat == "自定义" && len(in) == 0 && !searching:
-							ui.Text(c, lang.T("还没有自己的指标。可以新建、把 TradingView 上指标的代码复制后从剪贴板导入，或者让 Agent 把 .pine 文件写进指标文件夹（文件夹里的 README 写了怎么写）。")).
-								FontSize(12).TextColor(t.TextMuted).Padding(12, 12, 4, 12).FillWidth()
+							// The buttons above already offer creating, importing and opening the folder.
 						case len(in) > 0:
 							section(c, t, cat)
 						}

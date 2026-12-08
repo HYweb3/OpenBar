@@ -819,15 +819,20 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 				ui.Text(c, lang.T("满足警报条件")).FontSize(13).TextColor(t.Text).Shrink(0)
 				ui.Box(c).Grow(1)
 			} else {
-				cond := slices.IndexFunc(alertConds, func(o option) bool { return o.key == f.cond })
-				ui.Segmented(c.Key("alert-cond"), &cond, lang.T("穿过"), lang.T("上穿"), lang.T("下穿")).Label(lang.T("条件"))
-				f.cond = alertConds[max(cond, 0)].key
+				conds := []tradeOption{{"cross", lang.T("穿过")}, {"up", lang.T("上穿")}, {"down", lang.T("下穿")}}
+				if picked, ok := tradeSegments(c, t, k, "alert-cond", conds, f.cond, false); ok {
+					f.cond = picked
+				}
 				ui.Box(c).Width(8)
 			}
 			formLabel(c, t, "触发")
-			mode := map[bool]int{false: 0, true: 1}[f.repeat]
-			ui.Segmented(c.Key("alert-mode"), &mode, lang.T("仅一次"), lang.T("每次")).Label(lang.T("触发"))
-			f.repeat = mode == 1
+			curMode := "once"
+			if f.repeat {
+				curMode = "every"
+			}
+			if picked, ok := tradeSegments(c, t, k, "alert-mode", []tradeOption{{"once", lang.T("仅一次")}, {"every", lang.T("每次")}}, curMode, false); ok {
+				f.repeat = picked == "every"
+			}
 		})
 		ui.Row(c).FillWidth().Height(32).Gap(10).AlignItems(ui.Center).Children(func() {
 			if !isCond {
@@ -853,8 +858,8 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 			}
 			a.dropdown(c, "alert-expiry", expiries, f.expiry, func(v string) { f.expiry = v }).Width(180).Label(lang.T("过期时间"))
 		})
-		ui.Row(c).FillWidth().Gap(10).Children(func() {
-			formLabel(c, t, "消息")
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+			ui.Box(c).Padding(7, 0, 0, 0).Shrink(0).Children(func() { formLabel(c, t, "消息") })
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				msg := ui.TextArea(c.Key("alert-note"), &f.note).FillWidth().Height(56).FontSize(13).Background(k.field).
 					Placeholder(lang.T("留空则用默认的警报文字")).Label(lang.T("消息"))
@@ -1004,10 +1009,12 @@ func (a *application) alertList(c *ui.Context, t *ui.Theme, k palette, f *alertF
 		}
 	}
 	ui.Row(c).FillWidth().Height(44).Shrink(0).Padding(0, 20).Gap(10).AlignItems(ui.Center).Children(func() {
-		which := map[bool]int{false: 0, true: 1}[a.set.AlertsEvery]
-		ui.Segmented(c.Key("alert-filter"), &which, lang.T("当前品种"), lang.T("全部")).Label(lang.T("显示哪些警报"))
-		if every := which == 1; every != a.set.AlertsEvery {
-			a.set.AlertsEvery = every
+		curFilter := "here"
+		if a.set.AlertsEvery {
+			curFilter = "all"
+		}
+		if picked, ok := tradeSegments(c, t, k, "alert-filter", []tradeOption{{"here", lang.T("当前品种")}, {"all", lang.T("全部")}}, curFilter, false); ok {
+			a.set.AlertsEvery = picked == "all"
 			a.save()
 		}
 		ui.Box(c).Grow(1)

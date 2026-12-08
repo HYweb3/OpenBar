@@ -112,11 +112,13 @@ func (a *application) drawingDialog(c *ui.Context, t *ui.Theme, k palette) {
 	_, wh := c.Size()
 	dialogBase(c.Key("drawing-dialog"), &a.drawDialog, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(540).Height(min(640, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
+		const headerH, tabsH, footerH = 56, 40, 64
+		height := min(600, wh-48)
+		panel.Width(540).MaxHeight(height).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.F("%s 设置", lang.T(tool.label)))
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
+		ui.Column(c).FillWidth().Children(func() {
 			dialogHeader(c, t, k, tool.label, "关闭画线设置", func() { a.closeDrawing(false) })
-			ui.Row(c).FillWidth().Shrink(0).Padding(0, 24, 6, 24).Children(func() {
+			ui.Row(c).FillWidth().Height(tabsH).Shrink(0).Padding(0, 24, 6, 24).Children(func() {
 				shown := make([]string, len(tabs))
 				for i, tab := range tabs {
 					shown[i] = lang.T(tab)
@@ -124,7 +126,7 @@ func (a *application) drawingDialog(c *ui.Context, t *ui.Theme, k palette) {
 				ui.Tabs(c.Key("drawing-tabs"), &a.drawTab, shown...)
 			})
 			tab := tabs[a.drawTab]
-			ui.Scroll(c.Key("drawing-tab-" + tab)).Grow(1).FillWidth().MinHeight(0).Children(func() {
+			ui.Scroll(c.Key("drawing-tab-" + tab)).Grow(1).FillWidth().MinHeight(0).MaxHeight(max(0, height-headerH-tabsH-footerH-2)).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 28, 20, 24).Children(func() {
 					switch tab {
 					case "样式":
@@ -561,18 +563,29 @@ func (a *application) timeInput(c *ui.Context, d *drawing, i int, name string) {
 }
 
 func (a *application) drawVisibilityPage(c *ui.Context, t *ui.Theme, d *drawing) {
-	ui.Text(c, lang.T("在这些周期上显示：")).FontSize(13).Padding(8, 0)
-	for _, iv := range a.allIntervals() {
-		on := !hiddenOn(d, iv.key)
-		ui.Row(c).FillWidth().MinHeight(34).AlignItems(ui.Center).Children(func() {
-			ui.Checkbox(c.Key("画线可见 "+iv.key), &on, iv.name()).Label(lang.F("%s 显示", iv.name()))
+	ui.Text(c, lang.T("在这些周期上显示：")).FontSize(13).FontWeight(600).Padding(8, 0, 10, 0)
+	ivs := a.allIntervals()
+	const cols = 3
+	for start := 0; start < len(ivs); start += cols {
+		ui.Row(c).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Children(func() {
+			for j := range cols {
+				if start+j >= len(ivs) {
+					ui.Box(c).Grow(1)
+					continue
+				}
+				iv := ivs[start+j]
+				on := !hiddenOn(d, iv.key)
+				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+					ui.Checkbox(c.Key("画线可见 "+iv.key), &on, iv.name()).Label(lang.F("%s 显示", iv.name()))
+				})
+				switch {
+				case on && hiddenOn(d, iv.key):
+					d.HideOn = slices.DeleteFunc(d.HideOn, func(s string) bool { return s == iv.key })
+				case !on && !hiddenOn(d, iv.key):
+					d.HideOn = append(d.HideOn, iv.key)
+				}
+			}
 		})
-		switch {
-		case on && hiddenOn(d, iv.key):
-			d.HideOn = slices.DeleteFunc(d.HideOn, func(s string) bool { return s == iv.key })
-		case !on && !hiddenOn(d, iv.key):
-			d.HideOn = append(d.HideOn, iv.key)
-		}
 	}
 	if len(d.HideOn) == 0 {
 		d.HideOn = nil

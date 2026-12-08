@@ -194,8 +194,8 @@ func (a *application) defaultTemplateName() string {
 // templates, at the top of the list of indicators, are those kept: a
 // click puts one on the chart; 存为模板 names the chart's to keep.
 func (a *application) templates(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Row(c).FillWidth().MinHeight(28).Padding(20, 12, 6, 0).Gap(6).AlignItems(ui.Center).Children(func() { // as section's
-		ui.Text(c, lang.T("指标模板")).FontSize(12).TextColor(t.TextMuted).Grow(1)
+	ui.Row(c).FillWidth().MinHeight(28).Padding(16, 12, 6, 0).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, lang.T("指标模板")).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1)
 		if !a.tplNaming && len(a.indicators) > 0 && ui.Button(c, lang.T("存为模板")).Label(lang.T("把图上的指标存为模板")).Clicked() {
 			a.tplNaming, a.tplName, a.tplFocus = true, a.defaultTemplateName(), true
 		}

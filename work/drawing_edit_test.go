@@ -595,3 +595,23 @@ func TestGannBox(t *testing.T) {
 		t.Fatalf("kept %+v", kept)
 	}
 }
+
+// The visibility tab lays out intervals in rows of three rather than a tall
+// single column, and the dialog sizes to its content instead of leaving half
+// the modal blank.
+func TestDrawingVisibilityGridAndFitHeight(t *testing.T) {
+	a := testApp()
+	a.set.Drawings = map[string][]drawing{"BTCUSDT": {{ID: 1, Kind: "trend", Pts: []point{{T: a.bars[500].T, P: 79000}, {T: a.bars[550].T, P: 81000}}}}}
+	a.openDrawing(1)
+	tt := newTester(a, false)
+	panel := findBounds(t, tt, "趋势线 设置")
+	if panel.H > 460 {
+		t.Fatalf("trendline style dialog stretched to %v high", panel.H)
+	}
+	click(t, tt, "可见性")
+	r1 := findBounds(t, tt, "1分 显示")
+	r2 := findBounds(t, tt, "3分 显示")
+	if r1.Y != r2.Y || r2.X <= r1.X {
+		t.Fatalf("1分 %v and 3分 %v are not on the same row", r1, r2)
+	}
+}

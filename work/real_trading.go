@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -1102,15 +1101,10 @@ func (a *application) advanceRealProtection() {
 }
 
 func realProfileLabel(cfg trading.Config) string {
-	name := cfg.Name
-	if name == "" {
-		name = string(cfg.Exchange)
+	if cfg.Exchange == "" && strings.TrimSpace(cfg.Name) == "" {
+		return ""
 	}
-	env := lang.T("实盘")
-	if cfg.Demo {
-		env = lang.T("模拟盘")
-	}
-	return fmt.Sprintf("%s · %s · %s", name, cfg.Market, env)
+	return tradingProfileLabel(cfg)
 }
 
 func realProtectionAccepted(status string) bool {

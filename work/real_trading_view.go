@@ -1084,19 +1084,28 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 			dialogHeader(c, t, k, "真实交易统计", "关闭真实交易统计", func() { s.ReportOpen = false })
 			ui.Scroll(c.Key("real-report-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(0, 22, 20, 22).Gap(12).Children(func() {
-					ui.Text(c, realProfileLabel(s.Config)+" · "+s.Symbol).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, a.realStatus()).FontSize(11).TextColor(t.TextMuted)
+					var meta []string
+					if p := realProfileLabel(s.Config); p != "" {
+						meta = append(meta, p)
+					}
+					if sym := strings.TrimSpace(s.Symbol); sym != "" {
+						meta = append(meta, sym)
+					}
+					if len(meta) > 0 {
+						ui.Text(c, strings.Join(meta, " · ")).FontSize(12).TextColor(t.TextMuted)
+					}
+					ui.Text(c, a.realStatus()).FontSize(11.5).TextColor(t.TextMuted)
 					balance, _, pnl := a.realBalance()
 					st := computeRealStats(s.Config.Exchange, s.History, balance, pnl)
 					// Balance / available / unrealized tiles are hidden here;
 					// those figures stay available in the trading bar and the
 					// asset balances list below.
 					a.realReportStats(c, t, k, st)
-					ui.Text(c, lang.T("当前持仓")).FontSize(14).FontWeight(600)
+					ui.Text(c, lang.T("当前持仓")).FontSize(13).FontWeight(600).Padding(6, 0, 0, 0)
 					if s.Config.Market == trading.Spot {
-						ui.Text(c, lang.T("现货资产请查看下方余额，未计算成本盈亏")).FontSize(12)
+						ui.Text(c, lang.T("现货资产请查看下方余额，未计算成本盈亏")).FontSize(12).TextColor(t.TextMuted)
 					} else if len(s.Positions) == 0 {
-						ui.Text(c, lang.T("没有持仓")).FontSize(12)
+						ui.Text(c, lang.T("没有持仓")).FontSize(12).TextColor(t.TextMuted)
 					}
 					for i, p := range s.Positions {
 						ui.Column(c.Key(fmt.Sprintf("real-report-position-%d", i))).FillWidth().Padding(12).Gap(6).Background(k.field).Radius(6).Children(func() {
@@ -1112,9 +1121,12 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 							})
 						})
 					}
-					ui.Text(c, lang.T("资产余额")).FontSize(14).FontWeight(600)
+					ui.Text(c, lang.T("资产余额")).FontSize(13).FontWeight(600).Padding(6, 0, 0, 0)
+					if len(s.Balances) == 0 {
+						ui.Text(c, lang.T("没有非零余额")).FontSize(12).TextColor(t.TextMuted)
+					}
 					for _, b := range s.Balances {
-						ui.Text(c, lang.F("%s · 可用 %s · 冻结 %s · 总额 %s", b.Asset, b.Free, b.Locked, b.Total)).FontSize(12)
+						ui.Text(c, lang.F("%s · 可用 %s · 冻结 %s · 总额 %s", b.Asset, b.Free, b.Locked, b.Total)).FontSize(12).FontFeatures("tnum")
 					}
 					// Order tables mirror the paper account's 成交记录: a labeled
 					// header with divider, then rows with a tinted direction chip.
@@ -1212,7 +1224,7 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 					}
 				})
 			})
-			ui.Row(c).FillWidth().Height(54).Shrink(0).Padding(8, 22).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Height(54).Shrink(0).Padding(8, 22).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
 				if ui.Button(c, lang.T("刷新账户与记录")).Disabled(s.Querying || s.Writing).Clicked() {
 					a.afterBuild(func() { a.refreshRealTrading(true) })
 				}

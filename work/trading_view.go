@@ -701,32 +701,6 @@ func tradeTextInput(c *ui.Context, k palette, key, label string, value *string, 
 	return in
 }
 
-// tradeSegment is one option of a segmented control: the chosen item is
-// highlighted, the rest stay quiet. It keeps the same label so tests and
-// screen readers see the option text regardless of selection state.
-func tradeSegment(c *ui.Context, t *ui.Theme, k palette, key, label string, chosen, off bool) bool {
-	b := ui.ButtonBase(c.Key(key)).Height(30).PaddingX(13).Shrink(0).Center().Radius(6).Label(lang.T(label))
-	ink := t.Text
-	switch {
-	case off:
-		b.Disabled(true)
-		ink = t.TextMuted.Alpha(0.5)
-	case chosen:
-		b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
-		ink = k.accent
-	case b.Hovered():
-		b.Background(k.hover).Border(1, k.line)
-	default:
-		b.Background(k.field).Border(1, k.line)
-	}
-	if !off {
-		b.Cursor(ui.CursorPointer)
-	}
-	return b.Children(func() {
-		fixedText(c, ui.Span{Text: lang.T(label), Size: 12.5, Weight: 600, Color: ink})
-	}).Clicked() && !off
-}
-
 func tradeInput(c *ui.Context, k palette, key, label string, value *string, password, readOnly bool) {
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, lang.T(label)).Width(140).Shrink(0).FontSize(12)

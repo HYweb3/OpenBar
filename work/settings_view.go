@@ -241,14 +241,13 @@ func sectionNote(c *ui.Context, t *ui.Theme, title string) {
 	ui.Text(c, lang.T(title)).FontSize(12).TextColor(t.TextMuted).MaxWidth(noteW).Padding(0, 0, 8, 0)
 }
 
-// checkW is how far a check box's name sits from its box: a row's name sits
-// as far in, so that every name on a page starts at one edge.
+// checkW is how far a dependent check box sits under the one that controls it.
 const checkW = 24
 
 // row is a setting: its name, and the controls beside it.
 func row(c *ui.Context, name string, controls func()) {
 	ui.Row(c).FillWidth().MinHeight(40).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, lang.T(name)).FontSize(13).Width(150).Shrink(0).Padding(0, 0, 0, checkW)
+		ui.Text(c, lang.T(name)).FontSize(13).Width(150).Shrink(0)
 		ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(controls)
 	})
 }

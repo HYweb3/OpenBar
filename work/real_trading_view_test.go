@@ -915,3 +915,20 @@ func TestRealStopTagsStickToLines(t *testing.T) {
 		}
 	}
 }
+
+// realProfileLabel stays blank when no account is set, so the report never
+// shows orphan bullets, and formats configured accounts in words.
+func TestRealReportEmptyProfileNoOrphanBullets(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.trading.Open = false
+	a.realTrade.ReportOpen = true
+	tt := newTester(a, false)
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, "· ·") || strings.HasPrefix(strings.TrimSpace(txt), "·") {
+			t.Fatalf("report showed orphan bullet text: %q", txt)
+		}
+	}
+	if got := realProfileLabel(trading.Config{Exchange: trading.Binance, Market: trading.Spot, Demo: true}); strings.Contains(got, "binance") || strings.Contains(got, "spot") {
+		t.Fatalf("realProfileLabel exposed raw keys: %q", got)
+	}
+}
