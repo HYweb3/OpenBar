@@ -275,6 +275,7 @@ type application struct {
 	copyImage     func(png []byte) error
 	saveImage     func(name string, png []byte) (string, error)
 	saveCSV       func(name string, data []byte) (string, error)
+	saveXLSX      func(name string, data []byte) (string, error)
 	syncer        syncer
 }
 
@@ -307,6 +308,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		copyImage:      func([]byte) error { return errors.New("no clipboard") },
 		saveImage:      func(string, []byte) (string, error) { return "", nil },
 		saveCSV:        func(string, []byte) (string, error) { return "", nil },
+		saveXLSX:       func(string, []byte) (string, error) { return "", nil },
 		icons:          newIcons("", bin.Icons, bin.Icon),
 		lang:           ownLanguage(),
 		menuPrice:      math.NaN(),
