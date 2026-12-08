@@ -520,6 +520,27 @@ func TestZoomBar(t *testing.T) {
 	tt.Move(zoomBarAt(a, a.bounds))
 	tt.Frame()
 	tt.Frame()
+	if _, ok := tt.Find("放大图表"); !ok {
+		t.Fatal("the chart's buttons hide with the pointer on them")
+	}
+	// A little around them still counts: the pointer comes at them from
+	// above, over the chart.
+	x, y := zoomBarAt(a, a.bounds)
+	tt.Move(x, y-zoomChip/2-8)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("放大图表"); !ok {
+		t.Fatal("the chart's buttons hide with the pointer just above them")
+	}
+	tt.Move(x, y-zoomChip/2-40)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("放大图表"); ok {
+		t.Fatal("the chart's buttons show with the pointer well above them")
+	}
+	tt.Move(zoomBarAt(a, a.bounds))
+	tt.Frame()
+	tt.Frame()
 	press := func(label string) {
 		t.Helper()
 		r, ok := tt.Find(label)

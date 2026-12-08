@@ -690,6 +690,9 @@ const (
 	zoomGap  = 10
 	zoomBarW = 5*zoomChip + 2*zoomPair + 2*zoomGap
 	zoomBarB = timeH + 10 // the bar's bottom, over the chart's
+	// How far around the whole bar the pointer still brings it out: a
+	// rectangle a ring or so wider than the bar itself.
+	zoomBarSlack = 12
 )
 
 // zoomBar is the row of controls in the middle of the chart's bottom, as
@@ -717,9 +720,11 @@ func (a *application) zoomBar(c *ui.Context, k palette, hx, hy float32, over boo
 		})
 		reset = a.zoomBarButton(c, k, "reset", "重置图表", resetIcon)
 	})
-	// Only the bar itself brings it out, not the chart around it.
+	// Only the bar and the ring around it brings it out, not the chart.
 	top, bottom := a.boxH-zoomBarB-zoomChip, a.boxH-zoomBarB
-	onBar := over && hx >= left-2 && hx <= left+zoomBarW+2 && hy >= top-2 && hy <= bottom+2
+	onBar := over &&
+		hx >= left-zoomBarSlack && hx <= left+zoomBarW+zoomBarSlack &&
+		hy >= top-zoomBarSlack && hy <= bottom+zoomBarSlack
 	if !onBar && !out.Hovered() && !in.Hovered() && !back.Hovered() && !on.Hovered() && !reset.Hovered() {
 		bar.Hidden(true)
 		return
