@@ -402,14 +402,17 @@ func nonEmpty(parts ...string) string {
 // with start/stop controls, and the persisted strategy order records.
 func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 	a.loadAutoOrders()
-	ui.Column(c).FillWidth().Padding(16, 20).Gap(10).Children(func() {
-		// --- Running strategies ---
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, lang.T("运行中的策略")).FontSize(13).FontWeight(600).Grow(1)
-			ui.Text(c, lang.F("%d 个", len(a.runningAutoRuns()))).FontSize(11.5).TextColor(t.TextMuted)
+	// Same page rhythm as Settings: a section title, then a note under it.
+	heading := func(title, count string) {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(22, 0, 6, 0).Children(func() {
+			ui.Text(c, lang.T(title)).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1)
+			ui.Text(c, count).FontSize(11.5).TextColor(t.TextMuted)
 		})
-		ui.Text(c, lang.T("每个策略独立启停，共用当前实盘账户；下单由账户串行处理，互不冲突。")).
-			FontSize(11.5).TextColor(t.TextMuted)
+	}
+	ui.Column(c).FillWidth().Padding(0, 28, 24, 16).Children(func() {
+		// --- Running strategies ---
+		heading("运行中的策略", lang.F("%d 个", len(a.runningAutoRuns())))
+		sectionNote(c, t, "每个策略独立启停，共用当前实盘账户；下单由账户串行处理，互不冲突。")
 
 		rows := a.allAutoRuns()
 		if len(rows) == 0 {
@@ -442,8 +445,8 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 		}
 
 		// --- Add a strategy from any chart ---
-		ui.Text(c, lang.T("添加策略：可为任意图表的策略启动一个独立运行，共用这一个实盘账户。")).
-			FontSize(11.5).TextColor(t.TextMuted).Padding(4, 0, 0, 0)
+		section(c, t, "添加策略")
+		sectionNote(c, t, "可为任意图表的策略启动一个独立运行，共用这一个实盘账户。")
 		candidates := a.autoCandidates()
 		if len(candidates) == 0 {
 			ui.Text(c, lang.T("各图表都没有可运行的策略。先在图表上添加策略脚本。")).
@@ -468,13 +471,8 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 		}
 
 		// --- Order records ---
-		replayDivider(c, k, false)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, lang.T("策略自动交易订单记录")).FontSize(13).FontWeight(600).Grow(1)
-			ui.Text(c, lang.F("%d 条", len(a.autoOrders))).FontSize(11.5).TextColor(t.TextMuted)
-		})
-		ui.Text(c, lang.T("仅记录策略自动镜像的订单，按时间倒序；重启程序后仍保留。")).
-			FontSize(11.5).TextColor(t.TextMuted)
+		heading("策略自动交易订单记录", lang.F("%d 条", len(a.autoOrders)))
+		sectionNote(c, t, "仅记录策略自动镜像的订单，按时间倒序；重启程序后仍保留。")
 		if len(a.autoOrders) == 0 {
 			ui.Text(c, lang.T("暂无自动交易订单。")).FontSize(12).TextColor(t.TextMuted).Padding(6, 0, 4, 0)
 		}
