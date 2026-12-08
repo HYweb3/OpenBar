@@ -464,3 +464,32 @@ func TestFailedTradingProfileSaveKeepsDraftIdentity(t *testing.T) {
 		t.Fatal("failed credential save not visible")
 	}
 }
+
+// The order form's choices are segments that show the one chosen, in words,
+// and the tables write sides and types in words, not the exchanges' keys.
+func TestExchangeTradingShowsChoicesInWords(t *testing.T) {
+	a, f := tradingTestApp()
+	a.trading.Tab = "place"
+	tt := newTester(a, false)
+	click(t, tt, "卖出")
+	click(t, tt, "限价")
+	if a.trading.Side != "sell" || a.trading.Kind != "limit" {
+		t.Fatalf("picked 卖出 限价: %s %s", a.trading.Side, a.trading.Kind)
+	}
+	if _, ok := tt.Find("委托价格"); !ok {
+		t.Fatal("a limit order asks no price")
+	}
+	for _, raw := range []string{"sell / limit", "binance", "spot"} {
+		if tt.HasText(raw) {
+			t.Errorf("the form shows the key %q", raw)
+		}
+	}
+	f.orders = []trading.Order{{ID: "1", Symbol: "BTCUSDT", Side: "buy", Type: "limit", Amount: "0.01", Price: "60000", Status: "NEW"}}
+	click(t, tt, "订单")
+	click(t, tt, "刷新查询")
+	for _, want := range []string{"买入", "限价", "—"} {
+		if !tt.HasText(want) {
+			t.Errorf("the order's row has no %q: %v", want, tt.Texts())
+		}
+	}
+}
