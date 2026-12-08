@@ -713,7 +713,7 @@ func (a *application) hoverSlot(x float32) (int, int64) {
 	bars, _ := a.displayBars()
 	n := len(bars)
 	v := a.view
-	v.clamp(a.plotW, n)
+	a.clampView(&v, a.plotW, n)
 	slot := int(math.Round(float64(v.index(x, a.plotW, n))))
 	return slot, timeAt(bars, float32(slot), a.intervalMs())
 }

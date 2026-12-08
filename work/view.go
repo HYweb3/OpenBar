@@ -738,7 +738,7 @@ func (a *application) zoomBar(c *ui.Context, k palette, hx, hy float32, over boo
 		c.Invalidate()
 		return
 	}
-	a.view.clamp(a.plotW, n)
+	a.clampView(&a.view, a.plotW, n)
 	a.syncTime()
 	c.Invalidate()
 }
@@ -958,7 +958,7 @@ func (a *application) chartInput(ev ui.InputEvent) bool {
 	default:
 		return false
 	}
-	a.view.clamp(a.plotW, n)
+	a.clampView(&a.view, a.plotW, n)
 	return true
 }
 
@@ -997,7 +997,7 @@ func (a *application) glideStep(now time.Time, still bool) bool {
 		a.view.zoom(float32(math.Exp(dz)), g.x, a.plotW, n)
 	}
 	a.view.pan(dp)
-	a.view.clamp(a.plotW, n)
+	a.clampView(&a.view, a.plotW, n)
 	a.syncTime()
 	if done {
 		*g = glide{}

@@ -602,3 +602,74 @@ func TestZoomBarOnOneOfTwoCharts(t *testing.T) {
 		t.Fatalf("the first chart's spacing %v after its 放大图表", got)
 	}
 }
+
+// With the edges locked, a drag either way stops at the first and last bars,
+// and zooming out stops once every bar is in sight; a market with too few
+// bars to fill the chart keeps its first bar at the left edge. Unlocked, a
+// drag still goes past them.
+func TestLockedEdges(t *testing.T) {
+	drag := func(tt *ui.Tester, a *application, dx float32) {
+		x := chartLeft(a) + 400
+		tt.Press(x, 300)
+		for i := 1; i <= 10; i++ {
+			tt.Move(x+dx*float32(i)/10, 300)
+		}
+		tt.Release(x+dx, 300)
+		tt.Frame()
+	}
+	// shown is the view as the chart draws it.
+	shown := func(a *application) view {
+		v := a.view
+		a.clampView(&v, a.plotW, len(a.bars))
+		return v
+	}
+	// leftGap is the empty room left of the oldest bar, in DIPs.
+	leftGap := func(a *application) float32 {
+		v := shown(a)
+		return v.x(0, a.plotW, len(a.bars)) - v.spacing/2
+	}
+
+	a := testApp()
+	tt := newTester(a, true)
+	drag(tt, a, 8000) // past the first bar
+	if leftGap(a) <= 0 {
+		t.Fatalf("unlocked, a drag stopped at the first bar: gap %v", leftGap(a))
+	}
+
+	a = testApp()
+	a.set.Chart.LockEdges = true
+	tt = newTester(a, true)
+	drag(tt, a, -3000) // far into the future
+	if shown(a).offset > a.home()+1e-3 {
+		t.Fatalf("the newest bar went %v bars from the right edge, past the %v kept", shown(a).offset, a.home())
+	}
+	drag(tt, a, 8000)
+	if g := leftGap(a); g > 0.01 {
+		t.Fatalf("%v DIPs left empty before the first bar", g)
+	}
+	tt.Move(zoomBarAt(a, a.bounds))
+	tt.Frame()
+	tt.Frame()
+	for range 40 {
+		r, ok := tt.Find("缩小图表")
+		if !ok {
+			t.Fatal("no 缩小图表")
+		}
+		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.Frame()
+	}
+	if want := a.plotW / (float32(len(a.bars)) + a.home()); !near(a.view.spacing, want) || leftGap(a) > 0.01 || shown(a).offset > a.home()+1e-3 {
+		t.Fatalf("zoomed out to spacing %v (all bars at %v), gap %v, offset %v", shown(a).spacing, want, leftGap(a), shown(a).offset)
+	}
+
+	// Just listed: 30 bars stay their default width from the left edge.
+	a = testApp()
+	a.set.Chart.LockEdges = true
+	a.bars = a.bars[len(a.bars)-30:]
+	tt = newTester(a, true)
+	drag(tt, a, 2000)
+	drag(tt, a, -2000)
+	if g := leftGap(a); g > 0.01 || g < -0.01 || shown(a).spacing < defaultView().spacing-1e-3 {
+		t.Fatalf("30 bars: gap %v left of the first, spacing %v", g, shown(a).spacing)
+	}
+}

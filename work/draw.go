@@ -446,7 +446,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		return
 	}
 	v := a.view
-	v.clamp(plot.W, n)
+	a.clampView(&v, plot.W, n)
 	from, to := v.span(plot.W, n)
 	if to < from {
 		return

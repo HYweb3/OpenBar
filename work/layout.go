@@ -268,7 +268,7 @@ func (a *application) syncTime() {
 		return
 	}
 	src, v := a.cell, a.view
-	v.clamp(a.plotW, n)
+	a.clampView(&v, a.plotW, n)
 	_, to := v.span(a.plotW, n)
 	newest := to >= n-1
 	edge := timeAt(srcBars, v.right(n), a.intervalMs())
@@ -295,7 +295,7 @@ func (a *application) syncTime() {
 			default:
 				a.view.offset = indexAt(bars, edge, a.intervalMs()) - float32(m-1)
 			}
-			a.view.clamp(a.plotW, m)
+			a.clampView(&a.view, a.plotW, m)
 		})
 	}
 }

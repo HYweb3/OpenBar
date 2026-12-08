@@ -210,6 +210,20 @@ func (v *view) clamp(w float32, n int) {
 	v.offset = min(max(v.offset, lo), max(hi, lo))
 }
 
+// lock keeps the bars within the plot's edges: the newest no further left
+// than right bars from the right edge and, start (the market's first bar
+// loaded), nothing left empty on the left, the bars no narrower than fill
+// the plot. Too few bars to fill it at the default width, as a market just
+// listed has, the oldest stays at the left edge and the room is on the right.
+func (v *view) lock(w float32, n int, right float32, start bool) {
+	if !start {
+		v.offset = min(v.offset, right)
+		return
+	}
+	v.spacing = max(v.spacing, min(w/(float32(n)+right), defaultView().spacing))
+	v.offset = max(min(v.offset, right), w/v.spacing-float32(n))
+}
+
 // A glide eases a mouse wheel's notches in: the zoom still to come, as its
 // logarithm, around x, and the DIPs still to pan, each frame taking
 // 1-e^(-dt/glideTau) of them, the rest at once when too little is left to

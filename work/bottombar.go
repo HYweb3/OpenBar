@@ -151,7 +151,7 @@ func (a *application) fitRange(p rangePreset) {
 	}
 	a.view.spacing = min(max(a.plotW/(float32(n-i0)+a.home()), minSpacing), maxSpacing)
 	a.view.offset = a.home()
-	a.view.clamp(a.plotW, n)
+	a.clampView(&a.view, a.plotW, n)
 	a.scale = prices{}
 	a.syncTime()
 }
@@ -204,7 +204,7 @@ func (a *application) centerOn(i int) {
 	}
 	right := float32(i) + (a.plotW/2-a.view.spacing/2)/a.view.spacing
 	a.view.offset = right - float32(n-1)
-	a.view.clamp(a.plotW, n)
+	a.clampView(&a.view, a.plotW, n)
 }
 
 // The layouts 转到日期 reads, with a time for bars under a day.
@@ -217,7 +217,7 @@ func (a *application) openGoto() {
 	if bars, _ := a.displayBars(); len(bars) > 0 && a.plotW > 0 {
 		n := len(bars)
 		v := a.view
-		v.clamp(a.plotW, n)
+		a.clampView(&v, a.plotW, n)
 		i := min(max(int(v.index(a.plotW/2, a.plotW, n)+0.5), 0), n-1)
 		at = time.UnixMilli(bars[i].T)
 	}

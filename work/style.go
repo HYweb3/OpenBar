@@ -67,6 +67,9 @@ type style struct {
 	TextColor               hexColor
 	TopMargin, BottomMargin float64 // percent of the plot left above and below the candles
 	RightBars               float64 // room right of the newest bar, in bars
+	// LockEdges keeps scrolling and zooming within the first and last bars:
+	// see view.lock.
+	LockEdges bool `json:",omitempty"`
 	// Watchlist is where the search and the watchlist go: "" in a column
 	// right of the charts, "bottom" in a band under them WatchH high,
 	// "hidden" nowhere.

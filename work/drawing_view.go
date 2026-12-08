@@ -74,7 +74,7 @@ var drawTextSizes = []option{{"12", "12"}, {"14", "14"}, {"16", "16"}, {"20", "2
 func (a *application) mapper() mapper {
 	bars, _ := a.displayBars()
 	v := a.view
-	v.clamp(a.plotW, len(bars))
+	a.clampView(&v, a.plotW, len(bars))
 	return mapper{v: v, w: a.plotW, h: a.plotH, bars: bars, iv: a.intervalMs(), sc: a.shown, ax: a.axis}
 }
 

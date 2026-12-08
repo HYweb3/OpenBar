@@ -212,7 +212,7 @@ func (a *application) visibleSpan() (from, to int, ok bool) {
 		return 0, n - 1, true
 	}
 	v := a.view
-	v.clamp(w, n)
+	a.clampView(&v, w, n)
 	from, to = v.span(w, n)
 	if to < from {
 		return 0, -1, false

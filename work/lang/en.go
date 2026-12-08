@@ -504,6 +504,7 @@ var en = map[string]string{
 	"%s 偏移":              "%s offset",
 	"偏移 %s":              "offset %s",
 	"根K线":                "bars",
+	"拖动和缩放不越过首尾K线":       "Keep scrolling and zooming within the first and last bars",
 	"颜色随脚本":              "Script colors",
 	"零轴上方":               "Above zero",
 	"零轴下方":               "Below zero",

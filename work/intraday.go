@@ -63,7 +63,7 @@ func (a *application) openIntraday(x, y float32, keep time.Time) bool {
 		return false
 	}
 	v := a.view
-	v.clamp(a.plotW, n)
+	a.clampView(&v, a.plotW, n)
 	i := int(math.Round(float64(v.index(x, a.plotW, n))))
 	if i < 0 || i >= n {
 		return false
