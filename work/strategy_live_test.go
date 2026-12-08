@@ -49,6 +49,9 @@ func armedAuto(t *testing.T) (*application, *pine.StrategyResult) {
 	a.bindRealIdentity(id)
 	s.Updated = time.Now()
 	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
+	st := a.autoAccountStateFor(id.Config)
+	st.Balances = s.Balances
+	st.MarginMode = "cross"
 	// The series is fake: inject a result by replacing the vm's strategy.
 	at := a.autoState()
 	at.On = true
@@ -119,7 +122,12 @@ func liveAuto(t *testing.T) (*application, *pine.StrategyResult, *autoFakeAPI) {
 	a.spawn = func(fn func()) { fn() }
 	a.realTrade.schedule = func(context.Context, func()) {}
 	a.set.AutoTrade.SizeMode, a.set.AutoTrade.Amount = "fixed", "0.002"
-	a.autoState().Cfg = a.snapshotAutoRunCfg()
+	run := a.autoState()
+	run.Cfg = a.snapshotAutoRunCfg()
+	st := a.autoAccountStateFor(run.Cfg.Account)
+	st.Balances, st.Positions, st.Orders = f.balances, f.positions, f.orders
+	st.AccountLeverages, st.PositionMode, st.MarginMode = f.leverages, f.positionMode, "cross"
+	st.Updated = time.Now()
 	return a, res, f
 }
 
@@ -219,11 +227,14 @@ func TestAutoTradeArmingGuards(t *testing.T) {
 	}
 	a.disarmAutoTrade()
 
+	// The toolbar may be bound to another market: the auto account is chosen
+	// in the strategy settings and is derived from the armed chart instead.
 	bind(trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}, "ETHUSDT.P")
 	a.armAutoTrade()
-	if a.autoState().On {
-		t.Fatal("armed across a different live symbol")
+	if !a.autoState().On {
+		t.Fatalf("different toolbar market blocked the auto account: %q", a.autoState().Error)
 	}
+	a.disarmAutoTrade()
 
 	a.open("BTCUSDT", "1h")
 	bind(trading.Config{Exchange: trading.Binance, Market: trading.Spot}, "BTCUSDT")
@@ -242,6 +253,7 @@ func TestAutoTradeReversalClosesFirst(t *testing.T) {
 		a.autoState().Cfg.AllowShort = allowShort // a run trades with its frozen config
 		long := trading.Position{Symbol: "BTCUSDT", Side: "long", Amount: "0.002", MarkPrice: "80000", MarginMode: "cross", PositionSide: "net"}
 		a.realTrade.Positions, f.positions = []trading.Position{long}, []trading.Position{long}
+		a.invalidateAutoAccount(a.autoState().Cfg.Account)
 		last := closeLastBar(a)
 		bars, _ := a.displayBars()
 		a.autoState().LastBarT = bars[len(bars)-2].T
@@ -305,6 +317,96 @@ func TestAutoTradeKeepsManualToolbar(t *testing.T) {
 	}
 	if s.SizeMode != "percent" || s.Amount != "" || s.SL != "" || s.TP != "" {
 		t.Fatalf("toolbar changed to mode=%q amount=%q sl=%q tp=%q", s.SizeMode, s.Amount, s.SL, s.TP)
+	}
+}
+
+// The auto account is selected in the strategy settings, frozen into a run,
+// and unaffected by switching the trading toolbar to another API account.
+func TestAutoAccountIgnoresToolbarSwitch(t *testing.T) {
+	a, _, f := liveAuto(t)
+	cfgA := a.trading.Profiles[0]
+	cfgB := cfgA
+	cfgB.ID, cfgB.Name, cfgB.APIKey = "acct-b", "acct-b", "key-b"
+	a.trading.Profiles = append(a.trading.Profiles, cfgB)
+	a.realTrade.Config = cfgB // the toolbar now points at B
+
+	var used trading.Config
+	a.trading.makeClient = func(cfg trading.Config, _ *http.Client) (tradingAPI, error) {
+		used = cfg
+		return f, nil
+	}
+	st := a.autoAccountStateFor(cfgA)
+	st.Balances = []trading.Balance{{Asset: "USDT", Free: "900", Total: "900"}}
+	st.Updated = time.Now()
+	at := a.autoState()
+	last := closeLastBar(a)
+	a.autoEntry(at, pine.StrategySignal{Time: last.T, Kind: "entry", ID: "L", Side: 1, Price: 1000})
+	if used.APIKey != cfgA.APIKey {
+		t.Fatalf("order went to %q, want the auto account %q", used.APIKey, cfgA.APIKey)
+	}
+	if at.Cfg.Account.APIKey != cfgA.APIKey || at.Entries != 1 || at.Orders != 1 {
+		t.Fatalf("run identity/count changed: key=%q entries=%d orders=%d", at.Cfg.Account.APIKey, at.Entries, at.Orders)
+	}
+}
+
+// A close matches the position from the auto account's own cache, not a
+// same-symbol position cached by the trading toolbar for another account.
+func TestAutoExitUsesAutoAccountPositions(t *testing.T) {
+	a, _, f := liveAuto(t)
+	st := a.autoAccountStateFor(a.autoState().Cfg.Account)
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.002", MarkPrice: "80000", MarginMode: "cross"}}
+	st.Updated = time.Now()
+	a.realTrade.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "9", MarkPrice: "80000"}}
+	at := a.autoState()
+	last := closeLastBar(a)
+	a.autoExit(at, pine.StrategySignal{Time: last.T, Kind: "exit", ID: "S", Side: 1, Price: 80000})
+	if len(f.closes) != 1 || f.closes[0].Amount != "0.002" {
+		t.Fatalf("closed %+v, want the auto account's 0.002 position", f.closes)
+	}
+	if at.Orders != 1 || at.Entries != 0 {
+		t.Fatalf("exit counted as an entry: orders=%d entries=%d", at.Orders, at.Entries)
+	}
+}
+
+// The entry cap drops new entries but keeps queued exits so an open position
+// can always be flattened; reaching the cap does not disarm the run.
+func TestAutoEntryCapKeepsExits(t *testing.T) {
+	a, res, f := liveAuto(t)
+	long := trading.Position{Symbol: "BTCUSDT", Side: "long", Amount: "0.002", MarkPrice: "80000", MarginMode: "cross"}
+	f.positions = []trading.Position{long}
+	st := a.autoAccountStateFor(a.autoState().Cfg.Account)
+	st.Positions = []trading.Position{long}
+	st.Updated = time.Now()
+	at := a.autoState()
+	at.Cfg.MaxOrders, at.Entries, at.Orders = 1, 1, 1
+	last := closeLastBar(a)
+	at.LastBarT, at.PolledAt, at.QueueUntil = last.T, time.Now(), time.Now().Add(time.Minute)
+	at.Queue = []pine.StrategySignal{
+		{Time: last.T, Kind: "exit", ID: "S", Side: 1, Price: last.O},
+		{Time: last.T, Kind: "entry", ID: "L", Side: -1, Price: last.O},
+	}
+	injectAutoResult(t, a, res)
+	a.pollAutoTrade()
+	if !at.On {
+		t.Fatalf("entry cap disarmed the run: %q", at.Error)
+	}
+	if strings.Join(f.sent, "; ") != "close long" {
+		t.Fatalf("sent %q, want only the exit (error %q)", f.sent, at.Error)
+	}
+	if len(at.Queue) != 0 {
+		t.Fatalf("queue after exit = %+v, want empty", at.Queue)
+	}
+}
+
+func TestAutoAccountIDPersists(t *testing.T) {
+	set := defaultSettings()
+	set.AutoTrade.AccountID = "acct-b"
+	b, err := json.Marshal(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parseSettings(b).AutoTrade.AccountID; got != "acct-b" {
+		t.Fatalf("account id = %q, want acct-b", got)
 	}
 }
 

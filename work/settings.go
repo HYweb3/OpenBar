@@ -166,6 +166,7 @@ type notifySettings struct {
 // start placing real orders on its own after a restart.
 type autoTradeSettings struct {
 	IndID      int64   `json:",omitempty"` // the strategy's chart indicator id
+	AccountID  string  `json:",omitempty"` // saved API profile used by auto runs; blank follows the toolbar only at arm time
 	SizeMode   string  `json:",omitempty"` // "percent" or "fixed"
 	SizePct    float64 `json:",omitempty"` // fraction of equity, 0..1
 	Amount     string  `json:",omitempty"` // fixed base quantity

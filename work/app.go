@@ -128,6 +128,7 @@ type application struct {
 	paper                            paperForm            // the live paper trading bar's order being made
 	trading                          tradingState
 	realTrade                        realTradingState
+	autoAccounts                     map[string]*autoAccountState // strategy accounts, keyed by profile ID
 
 	searchIdx         int
 	searchReveal      bool

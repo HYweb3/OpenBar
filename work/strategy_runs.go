@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -54,10 +55,11 @@ func (a *application) autoIdentityFor(run *autoTradeRuntime) (realIdentity, erro
 // and later edits to the dialog cannot reach it.
 func (a *application) snapshotAutoRunCfg() autoRunCfg {
 	src := &a.set.AutoTrade
+	account, _ := a.autoAccountConfig()
 	cfg := autoRunCfg{
 		SizeMode: src.SizeMode, SizePct: src.SizePct, Amount: src.Amount,
 		SL: src.SL, TP: src.TP, AllowShort: src.AllowShort,
-		MaxOrders: src.MaxOrders, Account: a.realTrade.Config,
+		MaxOrders: src.MaxOrders, Account: account,
 	}
 	if cfg.SizeMode != "fixed" {
 		cfg.SizeMode = "percent"
@@ -101,6 +103,295 @@ func autoPosition(positions []trading.Position, id realIdentity, side int) *trad
 		}
 	}
 	return nil
+}
+
+// autoAccountState is the account data used only by strategy runs. It is kept
+// apart from the toolbar's realTradingState: switching the toolbar to another
+// API account must never change the balance, leverage, position mode or
+// positions a run uses to size and close its orders.
+type autoAccountState struct {
+	Config           trading.Config
+	Balances         []trading.Balance
+	Positions        []trading.Position
+	Orders           []trading.Order
+	AccountLeverages []trading.LeverageSetting
+	PositionMode     string
+	MarginMode       string
+	BalanceErr       string
+	PositionErr      string
+	OrderErr         string
+	Updated          time.Time
+	Querying         bool
+	gen              int
+	queryStop        context.CancelFunc
+}
+
+// autoAccountConfig resolves the API account picked in the strategy settings.
+// A blank selection keeps the old behaviour for a first arm: it freezes the
+// toolbar account at that instant, and later toolbar switches do not change
+// the run.
+func (a *application) autoAccountConfig() (trading.Config, error) {
+	id := strings.TrimSpace(a.set.AutoTrade.AccountID)
+	if id == "" {
+		cfg := a.realTrade.Config
+		if err := cfg.Validate(); err != nil {
+			return trading.Config{}, err
+		}
+		return cfg, nil
+	}
+	for _, p := range a.realAccountProfiles() {
+		if trading.ProfileID(p) != id {
+			continue
+		}
+		if err := p.Validate(); err != nil {
+			return trading.Config{}, err
+		}
+		return p, nil
+	}
+	return trading.Config{}, errors.New(lang.T("自动交易的 API 账户已移除，请在策略自动交易设置中重新选择"))
+}
+
+func (a *application) autoAccountLabel() string {
+	id := strings.TrimSpace(a.set.AutoTrade.AccountID)
+	if id == "" {
+		return lang.T("跟随交易工具栏（启动时冻结）")
+	}
+	for _, p := range a.realAccountProfiles() {
+		if trading.ProfileID(p) == id {
+			return tradingProfileLabel(p)
+		}
+	}
+	return lang.F("账户已移除（%s）", id)
+}
+
+func (a *application) autoAccountStateFor(cfg trading.Config) *autoAccountState {
+	if a.autoAccounts == nil {
+		a.autoAccounts = map[string]*autoAccountState{}
+	}
+	key := trading.ProfileID(cfg)
+	st := a.autoAccounts[key]
+	if st == nil {
+		st = &autoAccountState{}
+		// First use may reuse an already-ready toolbar snapshot for the same
+		// account. From then on this map owns the data; switching the toolbar
+		// writes to a different key and cannot change a run's decisions.
+		if a.realTrade.On && trading.ProfileID(a.realTrade.Config) == key && !a.realTrade.Updated.IsZero() {
+			st.Balances = append([]trading.Balance(nil), a.realTrade.Balances...)
+			st.Positions = append([]trading.Position(nil), a.realTrade.Positions...)
+			st.Orders = append([]trading.Order(nil), a.realTrade.Orders...)
+			st.AccountLeverages = append([]trading.LeverageSetting(nil), a.realTrade.AccountLeverages...)
+			st.PositionMode = a.realTrade.PositionMode
+			st.MarginMode = a.realTrade.MarginMode
+			st.BalanceErr, st.PositionErr, st.OrderErr = a.realTrade.BalanceErr, a.realTrade.PositionErr, a.realTrade.OrderErr
+			st.Updated = a.realTrade.Updated
+		}
+		a.autoAccounts[key] = st
+	}
+	st.Config = cfg
+	if st.MarginMode == "" {
+		switch strings.ToLower(cfg.AccountMode) {
+		case "cross", "isolated":
+			st.MarginMode = cfg.AccountMode
+		default:
+			st.MarginMode = "cross"
+		}
+	}
+	return st
+}
+
+func (a *application) invalidateAutoAccount(cfg trading.Config) {
+	if st := a.autoAccounts[trading.ProfileID(cfg)]; st != nil {
+		st.Updated = time.Time{}
+	}
+}
+
+// autoAccountReady is the run-side equivalent of realAccountReady. It checks
+// the selected account's own cache, never the toolbar's balance or mapping.
+// The shared Writing/Pending lock still serializes every live order.
+func (a *application) autoAccountReady(cfg trading.Config) bool {
+	st := a.autoAccounts[trading.ProfileID(cfg)]
+	if st == nil {
+		return false
+	}
+	s := &a.realTrade
+	return s.On && !s.Writing && !s.GuardBusy && s.JournalErr == "" &&
+		st.BalanceErr == "" && st.PositionErr == "" && st.OrderErr == "" &&
+		!st.Updated.IsZero() && time.Since(st.Updated) <= 12*time.Second
+}
+
+// refreshAutoAccounts refreshes one cache per account used by running runs.
+// Positions are read across the whole perpetual account so a background run
+// can see its own market while the toolbar shows another one.
+func (a *application) refreshAutoAccounts() {
+	if len(a.runningAutoRuns()) == 0 {
+		return
+	}
+	byAccount := map[string][]realIdentity{}
+	for _, run := range a.runningAutoRuns() {
+		id, err := a.autoIdentityFor(run)
+		if err != nil {
+			continue
+		}
+		key := trading.ProfileID(id.Config)
+		byAccount[key] = append(byAccount[key], id)
+	}
+	for _, ids := range byAccount {
+		st := a.autoAccountStateFor(ids[0].Config)
+		if st.Querying || (!st.Updated.IsZero() && time.Since(st.Updated) < 2*time.Second &&
+			st.BalanceErr == "" && st.PositionErr == "" && st.OrderErr == "") {
+			continue
+		}
+		a.refreshAutoAccount(st, ids)
+	}
+}
+
+func (a *application) refreshAutoAccount(st *autoAccountState, ids []realIdentity) {
+	client, err := a.tradingClient(st.Config)
+	if err != nil {
+		st.BalanceErr, st.PositionErr, st.OrderErr = err.Error(), err.Error(), err.Error()
+		st.Updated = time.Time{}
+		return
+	}
+	var symbols []string
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if id.Symbol == "" || seen[id.Symbol] {
+			continue
+		}
+		seen[id.Symbol] = true
+		symbols = append(symbols, id.Symbol)
+	}
+	gen, cfg := st.gen, st.Config
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	st.Querying, st.queryStop = true, cancel
+	a.spawn(func() {
+		defer cancel()
+		balances, be := client.Balances(ctx)
+		positions, pe := client.Positions(ctx, "")
+		var orders []trading.Order
+		var oe error
+		for _, sym := range symbols {
+			more, e := client.Orders(ctx, sym, false)
+			if e != nil {
+				if oe == nil {
+					oe = e
+				}
+				continue
+			}
+			orders = append(orders, more...)
+		}
+		var leverages []trading.LeverageSetting
+		var le error
+		for _, sym := range symbols {
+			more, e := client.AccountLeverages(ctx, sym)
+			if e != nil {
+				if le == nil {
+					le = e
+				}
+				continue
+			}
+			leverages = append(leverages, more...)
+		}
+		mode, me := "", error(nil)
+		if len(symbols) > 0 {
+			mode, me = client.PositionMode(ctx)
+		}
+		a.post(func() {
+			if gen != st.gen || trading.ProfileID(st.Config) != trading.ProfileID(cfg) {
+				return
+			}
+			st.Querying, st.queryStop = false, nil
+			st.BalanceErr, st.PositionErr, st.OrderErr = realError(be), realError(pe), realError(oe)
+			if be == nil {
+				st.Balances = balances
+			}
+			if pe == nil {
+				st.Positions = positions
+			}
+			if oe == nil {
+				st.Orders = orders
+			}
+			// Leverage failures are informational, as on the manual toolbar.
+			if le == nil {
+				st.AccountLeverages = leverages
+			}
+			if me == nil && mode != "" {
+				st.PositionMode = mode
+			}
+			if be == nil && pe == nil && oe == nil {
+				st.Updated = time.Now()
+			}
+		})
+	})
+}
+
+func (a *application) autoBalance(st *autoAccountState) (float64, float64, float64) {
+	var total, free, pnl float64
+	for _, b := range st.Balances {
+		if strings.EqualFold(b.Asset, "USDT") {
+			total += realValue(b.Total)
+			free += realValue(b.Free)
+		}
+	}
+	for _, p := range st.Positions {
+		pnl += realValue(p.UnrealizedPnL)
+	}
+	return total, free, pnl
+}
+
+func (a *application) autoLeverage(st *autoAccountState, symbol string) float64 {
+	for _, p := range st.Positions {
+		if p.Symbol != symbol {
+			continue
+		}
+		if v := realValue(p.Leverage); v > 0 {
+			return v
+		}
+	}
+	for _, l := range st.AccountLeverages {
+		if !strings.EqualFold(l.Symbol, symbol) {
+			continue
+		}
+		if st.MarginMode != "" && l.MarginMode != "" && !strings.EqualFold(st.MarginMode, l.MarginMode) {
+			continue
+		}
+		if l.Value > 0 {
+			return l.Value
+		}
+	}
+	if st.Config.Market == trading.Perpetual {
+		return defaultRealLeverage
+	}
+	return 0
+}
+
+func autoMarginMode(st *autoAccountState, symbol string) string {
+	for _, p := range st.Positions {
+		if p.Symbol == symbol && p.MarginMode != "" {
+			return p.MarginMode
+		}
+	}
+	if st.MarginMode != "" {
+		return st.MarginMode
+	}
+	return "cross"
+}
+
+// autoEntryPositionSide follows the selected account's own position mode.
+func autoEntryPositionSide(st *autoAccountState, side string, reduceOnly bool) string {
+	if st.PositionMode != "hedge" {
+		return "net"
+	}
+	if reduceOnly {
+		if side == "buy" {
+			return "short"
+		}
+		return "long"
+	}
+	if side == "buy" {
+		return "long"
+	}
+	return "short"
 }
 
 // runResultSignals is the signal source for a run. The primary run follows the
@@ -537,7 +828,7 @@ func (a *application) autoParamsText(cfg *autoRunCfg) string {
 	if cfg.MaxOrders > 0 {
 		max = strconv.Itoa(cfg.MaxOrders)
 	}
-	return lang.F("%s · 止损 %s · 止盈 %s · 跟随空头 %s · 上限 %s", size, sl, tp, short, max)
+	return lang.F("%s · 止损 %s · 止盈 %s · 跟随空头 %s · 开仓上限 %s", size, sl, tp, short, max)
 }
 
 // autoRunStatus is a short human label for a run's state, for the manager.

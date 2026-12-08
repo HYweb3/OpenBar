@@ -296,6 +296,7 @@ func TestAutoMultiSymbolOrdersAndHistory(t *testing.T) {
 		t.Fatalf("BTC order = %+v (error %q)", f.places, btcRun.Error)
 	}
 
+	a.refreshAutoAccounts() // the account cache is refreshed between orders
 	ethBars := a.cells[1].live()
 	ethRun.LastBarT = ethBars[len(ethBars)-2].T
 	sig2 := pine.StrategySignal{Time: ethBars[len(ethBars)-1].T, Kind: "entry", ID: "L2", Side: 1, Price: 200, SL: math.NaN(), TP: math.NaN()}
@@ -321,6 +322,8 @@ func TestAutoMultiSymbolOrdersAndHistory(t *testing.T) {
 	pos := trading.Position{Symbol: "ETHUSDT", Side: "long", Amount: "0.002", MarkPrice: "200", PositionSide: "net", MarginMode: "cross"}
 	a.realTrade.Positions = []trading.Position{pos}
 	f.positions = []trading.Position{pos}
+	a.invalidateAutoAccount(ethRun.Cfg.Account)
+	a.refreshAutoAccounts()
 	exit := pine.StrategySignal{Time: ethBars[len(ethBars)-1].T, Kind: "exit", ID: "S2", Side: 1, Price: 210}
 	a.autoExit(ethRun, exit)
 	if len(f.closes) != 1 || f.closes[0].Symbol != "ETHUSDT" {
@@ -375,6 +378,7 @@ func TestAutoRunsUseTheirOwnConfig(t *testing.T) {
 
 	btcBars := a.cells[0].live()
 	a.autoEntry(btc, pine.StrategySignal{Time: btcBars[len(btcBars)-1].T, Kind: "entry", ID: "L", Side: 1, Price: 100, SL: math.NaN(), TP: math.NaN()})
+	a.refreshAutoAccounts() // the shared account cache refreshes between runs
 	ethBars := a.cells[1].live()
 	a.autoEntry(eth, pine.StrategySignal{Time: ethBars[len(ethBars)-1].T, Kind: "entry", ID: "L", Side: 1, Price: 200, SL: math.NaN(), TP: math.NaN()})
 

@@ -644,8 +644,8 @@ func (a *application) confirmRealTrade() {
 	// carry the run's own frozen account; switching the toolbar account must
 	// not retarget them. Require the account itself ready and still valid.
 	if action.Auto {
-		if !a.realAccountReady() || !a.autoAccountStillValid(action.Identity.Config) {
-			fail(lang.T("账户未就绪或启动时的账户已变更，订单未提交"))
+		if !a.autoAccountReady(action.Identity.Config) || !a.autoAccountStillValid(action.Identity.Config) {
+			fail(lang.T("自动交易账户未就绪或启动时的账户已变更，订单未提交"))
 			return
 		}
 	} else {
@@ -724,6 +724,9 @@ func (a *application) confirmRealTrade() {
 		a.post(func() {
 			s.Writing = false
 			s.Updated = time.Time{}
+			if action.Auto {
+				a.invalidateAutoAccount(action.Identity.Config)
+			}
 			s.Levels = nil
 			ids := []string{}
 			for _, o := range orders {
