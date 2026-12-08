@@ -37,6 +37,9 @@ type settings struct {
 	// StocksETH shows US stocks' intraday bars with the pre-market and the
 	// after-hours (ETH), not the regular hours only (RTH).
 	StocksETH bool `json:",omitempty"`
+	// Unadjusted shows A shares' and Hong Kong's days, weeks and months as
+	// traded (不复权), not adjusted from the newest back (前复权).
+	Unadjusted bool `json:",omitempty"`
 	// TqUser and TqPass are the 快期 account China's futures come with,
 	// kept as they are typed, as the rest of the file.
 	TqUser, TqPass string `json:",omitempty"`

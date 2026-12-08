@@ -250,11 +250,15 @@ func (e Eastmoney) eastKlines(ctx context.Context, in Instrument, p eastPlan, en
 
 // klines asks for lmt of in's bars of klt dated up to day (YYYYMMDD),
 // adjusted for dividends and splits from the newest back (前复权), as Chinese
-// apps show them.
+// apps show them, unless Raw.
 func (e Eastmoney) klines(ctx context.Context, in Instrument, klt int, day string, lmt int) ([]Bar, error) {
+	fqt := "1"
+	if e.Raw {
+		fqt = "0"
+	}
 	q := url.Values{
 		"secid": {in.Ticker}, "fields1": {"f1,f2,f3"}, "fields2": {"f51,f52,f53,f54,f55,f56"},
-		"klt": {strconv.Itoa(klt)}, "fqt": {"1"}, "end": {day}, "lmt": {strconv.Itoa(lmt)},
+		"klt": {strconv.Itoa(klt)}, "fqt": {fqt}, "end": {day}, "lmt": {strconv.Itoa(lmt)},
 	}
 	body, err := e.fetch(ctx, e.his(), "/api/qt/stock/kline/get?"+q.Encode())
 	if err != nil {

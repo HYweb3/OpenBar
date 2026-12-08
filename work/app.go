@@ -1075,6 +1075,11 @@ func (a *application) barFeed(sym string) market.Feed {
 		y.RTH, y.ETH = a.set.FuturesRTH, a.set.StocksETH
 		return y
 	}
+	if market.IsEastmoney(sym) {
+		e := a.east
+		e.Raw = a.set.Unadjusted
+		return e
+	}
 	return a.feedOf(sym)
 }
 

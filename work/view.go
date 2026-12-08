@@ -202,8 +202,11 @@ func (a *application) toolbarLeft(c *ui.Context, t *ui.Theme, k palette) {
 	divider(c, k)
 	a.chartTypeButton(c, t, k)
 	divider(c, k)
-	if strings.HasPrefix(a.symbol, "CME:") || market.IsUSStock(a.symbol) { // ETH or RTH
+	if hasSessions(a.symbol) { // ETH or RTH
 		a.sessionButtons(c, t, k)
+		divider(c, k)
+	} else if in, _ := market.InstrumentOf(a.symbol); market.IsEastmoney(a.symbol) && !in.Index { // 前复权 or 不复权
+		a.adjustButtons(c, t, k)
 		divider(c, k)
 	}
 	a.indicatorsButton(c, t, k)
@@ -340,51 +343,80 @@ func (a *application) sessionButtons(c *ui.Context, t *ui.Theme, k palette) {
 		ethTip = lang.T("延长时段：加上纽约时间 4:00–9:30 的盘前和 16:00–20:00 的盘后，盘前盘后底色不同（雅虎没有 20:00 到 4:00 的夜盘）")
 		rthTip = lang.F("常规时段：纽约时间 9:30–16:00（你这里 %s）", local(6*time.Hour+30*time.Minute))
 	}
-	// Folded, the one chosen only, a click switching to the other.
+	opts := [2]pairOption{{"ETH", ethTip, false}, {"RTH", rthTip, true}}
+	if a.pairButtons(c, t, k, *rth, opts, daily, lang.T("日线和周线不分时段，两种都一样")) {
+		if stock {
+			a.set.StocksETH = !a.set.StocksETH
+		} else {
+			a.set.FuturesRTH = !a.set.FuturesRTH
+		}
+		a.save()
+		a.reopen(hasSessions)
+	}
+}
+
+// adjustButtons choose how an A share's or a Hong Kong stock's days, weeks
+// and months are priced: adjusted for dividends and splits from the newest
+// back (前复权), as Chinese apps show them, or as traded. Minutes are as
+// traded either way, and an index is never adjusted.
+func (a *application) adjustButtons(c *ui.Context, t *ui.Theme, k palette) {
+	opts := [2]pairOption{
+		{lang.T("前复权"), lang.T("前复权：按分红送转从最新一根往前调整日线、周线和月线，国内行情软件默认如此"), false},
+		{lang.T("不复权"), lang.T("不复权：日线、周线和月线是当时实际成交的价格"), true},
+	}
+	if a.pairButtons(c, t, k, a.set.Unadjusted, opts, a.intervalMs() < 86_400_000, lang.T("分钟和小时 K 线本来就不复权，两种都一样")) {
+		a.set.Unadjusted = !a.set.Unadjusted
+		a.save()
+		a.reopen(market.IsEastmoney)
+	}
+}
+
+// pairOption is one of the two values pairButtons switches a setting
+// between: its label and tip, shown as they are.
+type pairOption struct {
+	label, tip string
+	on         bool
+}
+
+// pairButtons are two buttons on the top bar switching a setting, now cur,
+// between opts, as ETH and RTH do: folded, the one chosen only, a click
+// switching to the other; off, both greyed, offTip saying why. It says
+// whether a click switched it.
+func (a *application) pairButtons(c *ui.Context, t *ui.Theme, k palette, cur bool, opts [2]pairOption, off bool, offTip string) (switched bool) {
 	folded := a.bar.fold >= foldMore
 	ui.Row(c).Shrink(0).Gap(2).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-		for _, o := range []struct {
-			label, tip string
-			rth        bool
-		}{
-			{"ETH", ethTip, false},
-			{"RTH", rthTip, true},
-		} {
-			chosen := *rth == o.rth
+		for _, o := range opts {
+			chosen := cur == o.on
 			if folded && !chosen {
 				continue
 			}
 			b := ui.ButtonBase(c.Key("session-" + o.label)).Height(28).PaddingX(8).Center().Radius(4).Label(o.label)
-			if daily {
-				b.Disabled(true).Tooltip(lang.T("日线和周线不分时段，两种都一样"))
+			if off {
+				b.Disabled(true).Tooltip(offTip)
 			} else {
 				b.Cursor(ui.CursorPointer).Tooltip(o.tip)
 			}
 			col := t.TextMuted
 			switch {
-			case chosen && !daily:
+			case chosen && !off:
 				b.Background(k.chosen)
 				col = k.accent
-			case b.Hovered() && !daily:
+			case b.Hovered() && !off:
 				b.Background(k.hover)
 			}
-			if daily {
+			if off {
 				col = col.Alpha(0.5)
 			}
+			w, _ := c.MeasureText(0, ui.Span{Text: o.label, Size: 12, Weight: 600})
 			b.Children(func() {
-				ui.Text(c, o.label).FontSize(12).FontWeight(600).TextColor(col).SingleLine().Width(28).TextAlign(ui.Center)
+				ui.Text(c, o.label).FontSize(12).FontWeight(600).TextColor(col).SingleLine().Width(max(28, float32(math.Ceil(float64(w)))+1)).TextAlign(ui.Center)
 			})
-			if b.Clicked() && (!chosen || folded) && !daily {
-				if stock {
-					a.set.StocksETH = !a.set.StocksETH
-				} else {
-					a.set.FuturesRTH = !a.set.FuturesRTH
-				}
-				a.save()
-				a.reopenSessions()
+			if b.Clicked() && (!chosen || folded) && !off {
+				switched = true
 			}
 		}
 	})
+	return switched
 }
 
 func (a *application) status(c *ui.Context, t *ui.Theme, k palette) {

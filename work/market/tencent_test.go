@@ -81,7 +81,7 @@ func (f *fakeTencent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		key := "qfq" + unit
-		if code == "sh000001" || code == "hkHSI" { // an index's are not adjusted
+		if code == "sh000001" || code == "hkHSI" || p[5] != "qfq" { // an index's are not adjusted
 			key = unit
 		}
 		reply(code, map[string]any{key: rows, "qt": map[string]any{code: []string{"1", "国电电力", code[2:], "5.42", "5.46"}, "market": "x"}})
@@ -210,5 +210,34 @@ func TestTencentAnswersForEastmoney(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) || len(streamed) != 4 || streamed[3].C != 5.42 {
 		t.Errorf("stream, twice: %v, %d bars", err, len(streamed))
+	}
+}
+
+// Raw asks for an A share's days as traded (不复权), from Eastmoney and,
+// while it hangs up, from Tencent; adjusted (前复权) otherwise.
+func TestRawDays(t *testing.T) {
+	ctx := context.Background()
+	f, e := newFakeEast(t)
+	for _, raw := range []bool{false, true} {
+		e.Raw = raw
+		if _, err := e.Klines(ctx, "SSE:600795", "1d", 0, 3); err != nil {
+			t.Fatal(err)
+		}
+		if a, want := f.last(), map[bool]string{false: "fqt=1", true: "fqt=0"}[raw]; !strings.Contains(a, want) {
+			t.Errorf("raw %v asked Eastmoney %s, want %s", raw, a, want)
+		}
+	}
+
+	tc := &fakeTencent{}
+	srv := httptest.NewServer(tc)
+	defer srv.Close()
+	east := hangUp(t)
+	te := Eastmoney{HTTP: srv.Client(), His: east.URL, Push: east.URL, Tencent: srv.URL, Raw: true}
+	days, err := te.Klines(ctx, "SSE:600795", "1d", 0, 3)
+	if err != nil || len(days) != 3 || days[2].C != 5.1 {
+		t.Fatalf("raw days from Tencent: %+v %v", days, err)
+	}
+	if a := tc.asked[len(tc.asked)-1]; !strings.HasSuffix(a, ",") {
+		t.Errorf("raw asked Tencent %s, want no qfq", a)
 	}
 }

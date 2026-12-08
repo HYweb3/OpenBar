@@ -30,6 +30,9 @@ type Eastmoney struct {
 	// when Eastmoney does not answer; "" Tencent's own while His and Push are
 	// Eastmoney's, and none when they are not.
 	Tencent string
+	// Raw asks for days, weeks and months as traded (不复权), not adjusted
+	// for dividends and splits from the newest back (前复权).
+	Raw bool
 }
 
 const (

@@ -185,14 +185,18 @@ func (e Eastmoney) tencentDays(ctx context.Context, in Instrument, unit string, 
 	if end > 0 {
 		day = time.UnixMilli(end).In(in.Loc).Format("2006-01-02")
 	}
+	fq := "qfq"
+	if e.Raw {
+		fq = ""
+	}
 	var out []Bar
 	for len(out) <= limit {
 		n := min(limit+1-len(out), 640)
-		f, err := e.tencentGet(ctx, fmt.Sprintf("%s?param=%s,%s,,%s,%d,qfq", path, code, unit, day, n), code)
+		f, err := e.tencentGet(ctx, fmt.Sprintf("%s?param=%s,%s,,%s,%d,%s", path, code, unit, day, n, fq), code)
 		if err != nil {
 			return nil, err
 		}
-		raw := f["qfq"+unit] // a stock's; an index's are not adjusted
+		raw := f[fq+unit] // a stock's adjusted; an index's never are
 		if raw == nil {
 			raw = f[unit]
 		}

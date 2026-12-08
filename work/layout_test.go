@@ -619,7 +619,7 @@ func TestRTHReopensFutures(t *testing.T) {
 	gens := []int{a.cells[0].gen, a.cells[1].gen, a.cells[2].gen}
 	before := a.cells[1].share
 	a.set.FuturesRTH = true
-	a.reopenSessions()
+	a.reopen(hasSessions)
 	if a.cells[0].gen != gens[0] || a.cells[1].gen == gens[1] || a.cells[2].gen == gens[2] {
 		t.Fatal("not the futures reloaded")
 	}

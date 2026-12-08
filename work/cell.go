@@ -191,6 +191,9 @@ func (a *application) feedKey(sym, iv string) string {
 	if market.IsUSStock(sym) && a.set.StocksETH {
 		key += " eth"
 	}
+	if market.IsEastmoney(sym) && a.set.Unadjusted {
+		key += " raw"
+	}
 	return key
 }
 
