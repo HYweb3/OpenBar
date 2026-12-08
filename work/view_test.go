@@ -86,7 +86,7 @@ func chartLeft(a *application) float32 { return 1320 - watchW - axisW - a.plotW 
 
 func newTester(a *application, dark bool) *ui.Tester {
 	tt := ui.NewTester(a.render, 1320, 820)
-	tt.SetTitleBar(ui.TitleBar{Height: titleBarHeight, Right: 138})
+	tt.SetTitleBar(ui.TitleBar{Height: tabBarHeight, Right: 138})
 	tt.SetDark(dark)
 	tt.Frame()
 	tt.Frame()
@@ -261,7 +261,7 @@ func TestIntervalAndWatchlist(t *testing.T) {
 func TestSearchPicks(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	tt.ClickAt(1320-watchW/2, titleBarHeight+28)
+	tt.ClickAt(1320-watchW/2, topChrome+28)
 	tt.Type("pepe")
 	tt.Frame()
 	tt.Frame()

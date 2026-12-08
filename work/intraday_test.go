@@ -195,7 +195,7 @@ func TestIntradayOnAClick(t *testing.T) {
 		t.Fatal("a click opened the minutes with the setting off")
 	}
 
-	openSettings(t, tt, "商品")
+	openSettings(t, tt, "K线")
 	tt.Scroll(700, 500, 0, 600) // the last on the page
 	tt.Frame()
 	click(t, tt, "单击 K 线打开分时")

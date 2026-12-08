@@ -61,7 +61,7 @@ func TestStockSessionButtons(t *testing.T) {
 	img := tt.Image()
 	scale := float32(img.Bounds().Dx()) / 1320
 	at := func(i int) [3]int {
-		x, y := int(barX(a, i)*scale), int((chartTop(a)+6)*scale)
+		x, y := int(barX(a, i)*scale), int((chartTop(a)+2)*scale)
 		r, g, b, _ := img.At(x, y).RGBA()
 		return [3]int{int(r >> 8), int(g >> 8), int(b >> 8)}
 	}

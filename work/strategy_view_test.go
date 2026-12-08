@@ -43,15 +43,18 @@ func TestTradingDialogsScrollAtSmallHeight(t *testing.T) {
 				panelLabel, tradeLabel, footerLabel = "回放交易统计", a.commaPrice(a.symbol, 12345), "重置模拟账户"
 			}
 			tt := newTester(a, true)
-			tt.SetSize(1320, 440)
+			tt.SetSize(1320, 472) // 440, and the strip of tabs above
 			tt.Frame()
 			tt.Frame()
 			panel := findBounds(t, tt, panelLabel)
 			footer := findBounds(t, tt, footerLabel)
-			if panel.H > 392 || !containsBounds(panel, footer) {
+			if panel.H > 424 || !containsBounds(panel, footer) {
 				t.Errorf("footer %v is outside the 440px window's capped panel %v", footer, panel)
 			}
-			tt.Wheel(panel.X+panel.W/2, panel.Y+140, 0, 230)
+			// As far as the first trade is below the pointer: the fonts set
+			// how far that is, a few DIPs more on Windows than on macOS.
+			below := findBounds(t, tt, tradeLabel)
+			tt.Wheel(panel.X+panel.W/2, panel.Y+140, 0, below.Y-(panel.Y+140))
 			tt.Advance(time.Second)
 			if trade, ok := tt.Find(tradeLabel); !ok || !containsBounds(panel, trade) || trade.Y+trade.H > footer.Y {
 				t.Errorf("wheel did not reveal the first trade above the footer: %v", trade)

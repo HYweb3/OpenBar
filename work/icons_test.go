@@ -215,10 +215,10 @@ func TestIconsShow(t *testing.T) {
 	}
 	tt := newTester(a, true)
 	disc := 200 // of a 20 DIP disc's 314 pixels, at least
-	top := image.Rect(0, 0, 500, titleBarHeight)
+	top := image.Rect(0, 0, 500, topChrome)
 	left := int(chartLeft(a))
-	legend := image.Rect(left, titleBarHeight, left+300, titleBarHeight+40)
-	watch := image.Rect(1320-watchW, titleBarHeight, 1320, 820)
+	legend := image.Rect(left, topChrome, left+300, topChrome+40)
+	watch := image.Rect(1320-watchW, topChrome, 1320, 820)
 	img := tt.Image()
 	if n := count(img, top, magenta); n < disc {
 		t.Fatalf("%d icon pixels in the top bar", n)

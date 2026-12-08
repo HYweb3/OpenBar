@@ -243,7 +243,7 @@ func (a *application) joinFeed(key string) bool {
 // everyIndicator calls fn with every chart's indicators, those of the
 // charts the layout hides too.
 func (a *application) everyIndicator(fn func(ind *indicator)) {
-	for _, c := range a.cells {
+	for _, c := range a.allCells() {
 		for i := range c.indicators {
 			fn(&c.indicators[i])
 		}

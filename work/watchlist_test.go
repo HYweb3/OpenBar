@@ -239,7 +239,8 @@ func TestWatchColumn(t *testing.T) {
 	}
 	drag := func(dx float32) {
 		t.Helper()
-		x, y := edge.X+edge.W/2, edge.Y+edge.H/2
+		// By the middle below the fold button, which takes the middle itself.
+		x, y := edge.X+edge.W/2, edge.Y+edge.H*3/4
 		tt.Press(x, y)
 		for i := 1; i <= 4; i++ {
 			tt.Move(x+dx*float32(i)/4, y)

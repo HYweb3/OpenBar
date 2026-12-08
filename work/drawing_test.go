@@ -186,7 +186,7 @@ func TestDrawingMagnetModifier(t *testing.T) {
 	m := a.mapper()
 	i := len(m.bars) - 25
 	x := m.v.x(i, m.w, len(m.bars))
-	y := m.y(m.bars[i].H) - 4
+	y := max(m.y(m.bars[i].H)-4, 100)
 	wantSnap, wantFree := m.snap(x, y, true), m.snap(x, y, false)
 	if wantSnap == wantFree {
 		t.Fatal("test point must distinguish snapping from free placement")

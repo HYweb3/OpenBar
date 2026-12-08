@@ -462,14 +462,14 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 					ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 9, 24).Gap(6).Children(func() {
 						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, lang.T("回测区间")).FontSize(12).FontWeight(600).Width(60).Shrink(0).SingleLine()
-							for _, p := range []struct{ id, label string }{
-								{"30d", "最近30天"}, {"60d", "最近60天"}, {"180d", "最近180天"}, {"1y", "最近1年"},
-							} {
-								if tradeSegment(c, t, k, "strat-range-"+p.id, p.label, a.stratRange.Preset == p.id, false) {
-									a.stratRange.Preset = p.id
-									a.stratRange.From, a.stratRange.To = "", ""
-									a.stratRange.seenFrom, a.stratRange.seenTo = "", ""
-								}
+							presets := []tradeOption{
+								{"30d", lang.T("最近30天")}, {"60d", lang.T("最近60天")},
+								{"180d", lang.T("最近180天")}, {"1y", lang.T("最近1年")},
+							}
+							if p, ok := tradeSegments(c, t, k, "strat-range", presets, a.stratRange.Preset, false); ok {
+								a.stratRange.Preset = p
+								a.stratRange.From, a.stratRange.To = "", ""
+								a.stratRange.seenFrom, a.stratRange.seenTo = "", ""
 							}
 							ui.Text(c, lang.T("开始日期")).FontSize(11.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
 							ui.TextInput(c.Key("strat-range-from"), &a.stratRange.From).Width(106).Height(30).FontSize(12).

@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	titleBarHeight = 44
+	titleBarHeight = 44 // the toolbar's, under the tabs
+	topChrome      = tabBarHeight + titleBarHeight
 	watchW         = 380 // the watchlist's column on the right, as it starts
 	watchMinW      = 280 // and as narrow and wide as it drags
 	watchMaxW      = 640
@@ -26,6 +27,7 @@ const (
 	detailMaxH     = 320
 	watchMinH      = 120 // its band under the charts at the lowest
 	watchCellW     = 300 // a market's row in the band at the narrowest
+	watchFoldW     = 14  // the strip a folded column leaves, and the button on its edge
 	chartMinH      = 200 // the charts over the band at the lowest
 	notch          = 99  // DIPs a wheel notch scrolls on Windows: 3 lines of 33
 	zoomPerNotch   = 1.12
@@ -69,6 +71,7 @@ func (a *application) render(c *ui.Context) {
 	// symbol search closed, or the watchlist hidden, does not.
 	a.qb.focused = false
 	ui.Column(c).FillWidth().FillHeight().Background(k.bg).Children(func() {
+		a.tabBar(c, t, k)
 		a.toolbar(c, t, k)
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			if a.set.DrawTools {
@@ -87,11 +90,14 @@ func (a *application) render(c *ui.Context) {
 			}
 			if a.set.Chart.Watchlist == "" {
 				a.watchlist(c, t, k)
+				if !a.set.Chart.WatchFolded {
+					a.watchEdgeButton(c, t, k)
+				}
 			}
 		})
 		// The moves of the watchlist's markets and the headline's, the list
 		// shown or not.
-		a.askDayOpens(append(a.watchedSymbols(), a.symbol))
+		a.askDayOpens(append(append(a.watchedSymbols(), a.symbol), a.tabSymbols()...))
 		a.askExtended(a.symbol)
 		a.symbolSearch(c, t, k)
 		a.intervalQuick(c, t, k)
@@ -154,16 +160,13 @@ func (b *barFit) fit(room float32) {
 	}
 }
 
-// toolbar sits in the title bar: the market, the bar sizes and the stream's state.
+// toolbar sits under the tabs, the title bar: the market, the bar sizes and
+// the stream's state.
 func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
-	bar := c.TitleBar()
-	lead := max(bar.Left-4, 0)
-	a.bar.fit(a.winW - lead - bar.Right)
+	a.bar.fit(a.winW)
 	var left, right ui.Element
 	ui.Row(c).FillWidth().Height(titleBarHeight).Shrink(0).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-		// No name or logo: the room goes to the market. On macOS the window's
-		// buttons are left of it.
-		ui.Box(c).Width(lead).FillHeight().Shrink(0).DragWindow()
+		// No name or logo: the room goes to the market.
 		left = ui.Row(c.Key("bar-left")).FillHeight().Shrink(0).AlignItems(ui.Center)
 		left.Children(func() { a.toolbarLeft(c, t, k) })
 		// The room to drag the window by: fit keeps dragRoom of it.
@@ -176,7 +179,6 @@ func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
 			a.gearButton(c, t, k)
 			a.status(c, t, k)
 		})
-		ui.Box(c).Width(bar.Right).Shrink(0)
 	})
 	// The widths are the last frame's, built folded as it was then.
 	if l, r := left.Bounds(), right.Bounds(); l.W > 0 && r.W > 0 {
@@ -223,7 +225,7 @@ func (a *application) uiZoom() float64 { return cmp.Or(a.set.Chart.Zoom, 1) }
 // zoom zooms the window a step in, for dir 1, out for -1, or back to its
 // size for 0, as ⌘= ⌘- and ⌘0 do in a browser.
 func (a *application) zoom(dir int) {
-	for _, c := range a.cells { // their glides' points are in the DIPs of the zoom before
+	for _, c := range a.allCells() { // their glides' points are in the DIPs of the zoom before
 		c.glide = glide{}
 	}
 	a.set.Chart.Zoom = zoomed(a.set.Chart.Zoom, dir)
@@ -551,7 +553,7 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 				a.open(a.symbol, a.interval)
 			}
 			if market.IsCnFuture(a.symbol) && ui.Button(c, lang.T("填写快期账号")).Clicked() {
-				a.openDataSettings()
+				a.openSettingsPage("数据源")
 			}
 		})
 	case len(a.bars) == 0:
@@ -928,6 +930,10 @@ func (a *application) glideStep(now time.Time, still bool) bool {
 // watchlist is the column on the right: the search, and the watched markets
 // or what the search finds.
 func (a *application) watchlist(c *ui.Context, t *ui.Theme, k palette) {
+	if a.set.Chart.WatchFolded {
+		a.watchFoldStrip(c, t, k)
+		return
+	}
 	w := a.watchWidth()
 	ui.Column(c.Key("watch-column")).Width(w).FillHeight().Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(k.line).Children(func() {
 		ui.Box(c).FillWidth().Shrink(0).Padding(12, 12, 4, 12).Children(func() { a.columnSearch(c, t, k) })
@@ -942,6 +948,43 @@ func (a *application) watchlist(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		a.watchSplitter(c, k, w)
 	})
+}
+
+// watchFoldStrip is the column folded away: a strip on its edge to open it
+// again, the charts taking the room.
+func (a *application) watchFoldStrip(c *ui.Context, t *ui.Theme, k palette) {
+	ui.Column(c.Key("watch-folded")).Width(watchFoldW).FillHeight().Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(k.line).
+		AlignItems(ui.Center).Justify(ui.Center).Children(func() { a.watchFoldButton(c, t, k, true, false) })
+}
+
+// watchFoldButton folds the watchlist away, or opens it: a chevron in the
+// middle of its edge, pointing at the edge it folds into, or back at the
+// charts, and down for the band, or up.
+func (a *application) watchFoldButton(c *ui.Context, t *ui.Theme, k palette, folded, band bool) {
+	label, angle := "折叠自选列表", float32(0) // the chevron points right, the way the column folds
+	if folded {
+		label, angle = "打开自选列表", 180
+	}
+	if band { // the band folds down, and opens up
+		label, angle = "折叠自选列表", 90
+		if folded {
+			label, angle = "打开自选列表", -90
+		}
+	}
+	w, h := float32(watchFoldW), float32(40)
+	if band {
+		w, h = 40, watchFoldW
+	}
+	b := ui.ButtonBase(c.Key("watch-fold")).Size(w, h).Center().Radius(4).Cursor(ui.CursorPointer).Label(lang.T(label))
+	if b.Hovered() {
+		b.Background(k.hover)
+	}
+	b.Children(func() { ui.Icon(c, chevronIcon).Size(10, 10).TextColor(t.TextMuted).Rotate(angle) })
+	if b.Clicked() {
+		a.set.Chart.WatchFolded = !folded
+		a.save()
+		c.Invalidate()
+	}
 }
 
 // watchWidth is the watchlist's column as wide as the settings have it, but
@@ -962,7 +1005,7 @@ func (a *application) watchMaxWidth() float32 {
 }
 
 // watchSplitter is the column's left edge, dragged to make it wider or
-// narrower, as TradingView's.
+// narrower, as TradingView's. The fold button sits in the middle of it.
 func (a *application) watchSplitter(c *ui.Context, k palette, w float32) {
 	grip := ui.Box(c.Key("watch-splitter")).Absolute().Left(0).Top(0).Bottom(0).Width(5).Cursor(ui.CursorResizeColumn).
 		Label(lang.T("拖动调整自选列表的宽度"))
@@ -978,6 +1021,14 @@ func (a *application) watchSplitter(c *ui.Context, k palette, w float32) {
 	}
 }
 
+// watchEdgeButton is the fold button in the middle of the column's edge, over
+// the splitter that drags it: built after the column so that it takes the
+// clicks.
+func (a *application) watchEdgeButton(c *ui.Context, t *ui.Theme, k palette) {
+	ui.Column(c).Absolute().Right(a.watchWidth() - watchFoldW/2).Top(0).Bottom(0).Width(watchFoldW).Justify(ui.Center).PassThrough().
+		Children(func() { a.watchFoldButton(c, t, k, false, false) })
+}
+
 // watchBandView is the watchlist in a band under the charts, as wide as
 // they are, its top edge dragged to make it higher or lower: the search
 // over it, the watched markets in as many columns as fit, and what the
@@ -985,7 +1036,12 @@ func (a *application) watchSplitter(c *ui.Context, k palette, w float32) {
 func (a *application) watchBandView(c *ui.Context, t *ui.Theme, k palette) {
 	st := &a.set.Chart
 	_, wh := c.Size()
-	top := max(wh-titleBarHeight-chartMinH, watchMinH)
+	if st.WatchFolded {
+		ui.Row(c.Key("watch-folded")).FillWidth().Height(watchFoldW).Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(k.line).
+			Justify(ui.Center).Children(func() { a.watchFoldButton(c, t, k, true, true) })
+		return
+	}
+	top := max(wh-topChrome-chartMinH, watchMinH)
 	h := min(float32(st.WatchH), top)
 	band := ui.Column(c.Key("watch-band")).FillWidth().Height(h).Shrink(0)
 	a.watchBand = band.Bounds()
@@ -1005,6 +1061,10 @@ func (a *application) watchBandView(c *ui.Context, t *ui.Theme, k palette) {
 		if _, _, ended := grip.DragEnded(); ended {
 			a.save()
 		}
+		// The fold button in the middle of the band's top edge, half over the
+		// charts.
+		ui.Row(c).Absolute().Left(0).Right(0).Top(-watchFoldW / 2).Height(watchFoldW).Justify(ui.Center).PassThrough().
+			Children(func() { a.watchFoldButton(c, t, k, false, true) })
 		sw := a.watchWidth()
 		ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Width(sw).Shrink(0).Padding(2, 12, 8, 12).Children(func() { a.columnSearch(c, t, k) })
@@ -1070,6 +1130,7 @@ func (a *application) watchButton(c *ui.Context, t *ui.Theme, k palette) {
 				if item.Clicked() {
 					a.watchMenu = false
 					st.Watchlist = o.key
+					st.WatchFolded = false
 					a.save()
 				}
 			}

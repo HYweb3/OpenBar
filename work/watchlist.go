@@ -872,7 +872,7 @@ func (a *application) rowMenu(m *ui.Menu, sym string) {
 func (a *application) watchDetail(c *ui.Context, t *ui.Theme, k palette) {
 	st := &a.set.Chart
 	_, wh := c.Size()
-	room := wh - titleBarHeight - 48 - watchBarH - 28 - 120 // the search, the lists' bar, the columns' names and a few rows above it
+	room := wh - topChrome - 48 - watchBarH - 28 - 120 // the search, the lists' bar, the columns' names and a few rows above it
 	h, least := min(float32(st.WatchDetailH), room), float32(detailMinH)
 	if !st.WatchDetail {
 		h, least = 44, 44

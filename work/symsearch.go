@@ -177,7 +177,7 @@ func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 	if !a.symSearch {
 		if a.symShown { // closed by Escape or a click beside it
 			a.symShown = false
-			a.symSearchCompare = false
+			a.symSearchCompare, a.symTab = false, -1
 			a.clearSearch()
 		}
 		return
@@ -195,7 +195,7 @@ func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 		panel.Width(620).Height(min(600, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(panelLabel)
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			closeDialog := func() { a.symSearch, a.symSearchCompare = false, false }
+			closeDialog := func() { a.symSearch, a.symSearchCompare, a.symTab = false, false, -1 }
 			if compare {
 				dialogHeader(c, t, k, "对比品种", "关闭对比", closeDialog)
 			} else {
@@ -247,6 +247,7 @@ func (a *application) navShortcuts(c *ui.Context) {
 		return
 	}
 	c.OnWindowShortcut(ui.Cmd, ui.KeyK, func() { a.openSymSearch("") })
+	c.OnWindowShortcut(ui.Cmd, ui.KeyT, func() { a.afterBuild(func() { a.tabMenu = true }) })
 	c.OnWindowShortcut(ui.Alt, ui.KeyA, func() { a.openAlerts(0) })
 	c.OnWindowShortcut(ui.Alt, ui.KeyB, func() { a.openStrategyTester(0) })
 	c.OnWindowShortcut(ui.Alt, ui.KeyD, a.toggleOrderBook)

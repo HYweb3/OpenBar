@@ -575,11 +575,11 @@ func TestNotesCSVAndSettingsUI(t *testing.T) {
 	port := freeLoopbackPort(t)
 	click(t, tt, "工具")
 	click(t, tt, "本地 AI / API")
-	if !a.dialog || settingsPages[a.page].label != "数据源" {
-		t.Fatalf("本地 AI / API did not open Settings › Data source: dialog=%v page=%q", a.dialog, settingsPages[a.page].label)
+	if !a.dialog || settingsPages[a.page].label != "本地接口" {
+		t.Fatalf("本地 AI / API did not open Settings › Local API: dialog=%v page=%q", a.dialog, settingsPages[a.page].label)
 	}
 	if !tt.HasText("本地 AI / Agent 接口") || !tt.HasText("未启用") {
-		t.Fatalf("Data source page missing Local API section: %v", tt.Texts())
+		t.Fatalf("Local API page missing Local API section: %v", tt.Texts())
 	}
 	a.apiPortInput = strconv.Itoa(port)
 	click(t, tt, "启用本地 HTTP API（仅限 127.0.0.1）")
@@ -655,14 +655,14 @@ func TestNotesCSVAndSettingsUI(t *testing.T) {
 
 	click(t, ttEn, "Tools")
 	click(t, ttEn, "Local AI / API")
-	noChinese("Settings › Data source")
+	noChinese("Settings › Local API")
 	for _, want := range []string{
 		"Data source", "Local AI / Agent API",
 		"Enable local HTTP API (127.0.0.1 only)",
 		"API port", "Running: http://127.0.0.1:" + strconv.Itoa(enPort), "Endpoints",
 	} {
 		if !ttEn.HasText(want) {
-			t.Errorf("English Settings › Data source missing %q in %v", want, ttEn.Texts())
+			t.Errorf("English Settings › Local API missing %q in %v", want, ttEn.Texts())
 		}
 	}
 	ttEn.Move(1319, 819)
@@ -672,7 +672,7 @@ func TestNotesCSVAndSettingsUI(t *testing.T) {
 
 	// Invalid API port shows inline validation error in English and preserves previous port on OK.
 	aEn.apiPortInput = "80"
-	noChinese("Settings › Data source (invalid port)")
+	noChinese("Settings › Local API (invalid port)")
 	if !ttEn.HasText("Port must be 1024–65535 (blank uses 19836)") {
 		t.Fatalf("missing inline port validation error in %v", ttEn.Texts())
 	}

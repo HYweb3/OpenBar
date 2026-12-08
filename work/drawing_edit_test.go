@@ -62,7 +62,7 @@ func TestUndoRedo(t *testing.T) {
 			t.Fatalf("step %d: %+v, want %d drawings at %v", i, ds, s.n, s.price)
 		}
 	}
-	tt.ClickAt(1320-watchW/2, titleBarHeight+28)
+	tt.ClickAt(1320-watchW/2, topChrome+28)
 	tt.Type("b")
 	tt.Frame()
 	tt.Frame()
@@ -199,7 +199,7 @@ func TestInkSetting(t *testing.T) {
 	}
 	st.Ink, st.InkUp = "", hexColor{}
 	tt := newTester(a, false)
-	openSettings(t, tt, "商品")
+	openSettings(t, tt, "K线")
 	if _, ok := tt.Find("文字上涨颜色"); ok {
 		t.Fatal("colors to pick while automatic")
 	}
@@ -238,7 +238,7 @@ func TestBarShots(t *testing.T) {
 		if c.then != "" {
 			click(t, tt, c.then)
 		}
-		img := tt.Image().SubImage(image.Rect(int(chartLeft(a)), titleBarHeight, int(chartLeft(a)+a.plotW+axisW), titleBarHeight+260))
+		img := tt.Image().SubImage(image.Rect(int(chartLeft(a)), topChrome, int(chartLeft(a)+a.plotW+axisW), topChrome+260))
 		f, err := os.Create(filepath.Join(dir, c.name+".png"))
 		if err != nil {
 			t.Fatal(err)
@@ -593,5 +593,25 @@ func TestGannBox(t *testing.T) {
 	}
 	if kept := loadSettings(a.file).Drawings["BTCUSDT"]; len(kept) != 1 || kept[0].Kind != "gann_box" || !equalPts(kept[0].Pts, got.Pts) {
 		t.Fatalf("kept %+v", kept)
+	}
+}
+
+// The visibility tab lays out intervals in rows of three rather than a tall
+// single column, and the dialog sizes to its content instead of leaving half
+// the modal blank.
+func TestDrawingVisibilityGridAndFitHeight(t *testing.T) {
+	a := testApp()
+	a.set.Drawings = map[string][]drawing{"BTCUSDT": {{ID: 1, Kind: "trend", Pts: []point{{T: a.bars[500].T, P: 79000}, {T: a.bars[550].T, P: 81000}}}}}
+	a.openDrawing(1)
+	tt := newTester(a, false)
+	panel := findBounds(t, tt, "趋势线 设置")
+	if panel.H > 460 {
+		t.Fatalf("trendline style dialog stretched to %v high", panel.H)
+	}
+	click(t, tt, "可见性")
+	r1 := findBounds(t, tt, "1分 显示")
+	r2 := findBounds(t, tt, "3分 显示")
+	if r1.Y != r2.Y || r2.X <= r1.X {
+		t.Fatalf("1分 %v and 3分 %v are not on the same row", r1, r2)
 	}
 }

@@ -265,7 +265,7 @@ func TestNewChartTypesUI(t *testing.T) {
 	// 5. Settings › Symbol selects Renko and shows Box size input, persisted on 确认.
 	a.set.Chart.Type = "baseline"
 	tt.Frame()
-	openSettings(t, tt, "商品")
+	openSettings(t, tt, "K线")
 	click(t, tt, "基线")
 	click(t, tt, "砖形图")
 	if !tt.HasText("砖块大小") || !tt.HasText("0 为自动 (ATR)") {
@@ -337,7 +337,7 @@ func TestNewChartTypesUI(t *testing.T) {
 	tt.Frame()
 
 	click(t, tt, "Chart settings")
-	click(t, tt, "Symbol")
+	click(t, tt, "Candles")
 	if !tt.HasText("Box size") || !tt.HasText("0 for Auto (ATR)") {
 		t.Fatalf("English Settings › Symbol lacks Box size controls: %v", tt.Texts())
 	}
