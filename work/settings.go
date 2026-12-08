@@ -96,14 +96,11 @@ type settings struct {
 	Templates  []indTemplate `json:",omitempty"`
 	Workspaces []workspace   `json:",omitempty"`
 	Workspace  string        `json:",omitempty"` // the one opened or saved last
-	// FavIntervals are the bar sizes starred as 常用, first in the top
-	// bar's menu of them, in its order; CustomIntervals those of the
+	// FavIntervals are the bar sizes starred in the menu, the ones the top
+	// bar keeps a click away, in its order; CustomIntervals those of the
 	// user's own, typed over the chart, which the menu has too.
 	FavIntervals    []string
 	CustomIntervals []string `json:",omitempty"`
-	// IntervalsOnBar shows the starred bar sizes as buttons on the top bar,
-	// as TradingView's favorites, while the window has room for them.
-	IntervalsOnBar bool `json:",omitempty"`
 	// Alerts are the price alerts, of every market: see alerts.go.
 	Alerts []priceAlert `json:",omitempty"`
 	// Notes are the per-symbol trade journal notes: see notes.go.
@@ -325,9 +322,9 @@ func parseSettings(data []byte) settings {
 	return s
 }
 
-// favIntervals is keys as the menu's 常用 shows them: bar sizes of
-// intervals or custom, once each, in the menu's order; none starred, the
-// default ones.
+// favIntervals is keys as the top bar shows them: bar sizes of intervals
+// or custom, once each, in the menu's order; none starred, the default
+// ones.
 func favIntervals(keys, custom []string) []string {
 	var out []string
 	for _, iv := range intervalsWith(custom) {

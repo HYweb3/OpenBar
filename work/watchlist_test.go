@@ -66,9 +66,10 @@ func TestCurrentSymbolWatchToggle(t *testing.T) {
 		t.Fatal("Alt+W did not add BTC and confirm the change")
 	}
 	name := findBounds(t, tt, "切换品种")
+	plus := findBounds(t, tt, "对比")
 	star := findBounds(t, tt, "将当前品种移出自选")
-	if star.X < name.X+name.W || star.X-name.X-name.W > 16 || star.Y < name.Y || star.Y+star.H > name.Y+name.H {
-		t.Fatalf("watchlist star %v is not next to the current symbol %v", star, name)
+	if star.X < plus.X+plus.W || star.X-plus.X-plus.W > 12 || star.Y < name.Y || star.Y+star.H > name.Y+name.H {
+		t.Fatalf("watch star %v is not beside the compare button %v", star, plus)
 	}
 	click(t, tt, "将当前品种移出自选")
 	if a.watched("BTCUSDT") || a.symSearch || a.symbol != "BTCUSDT" {

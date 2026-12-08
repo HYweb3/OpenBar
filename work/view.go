@@ -192,12 +192,10 @@ func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
 // toolbarLeft is the top bar from the market to the undo and redo.
 func (a *application) toolbarLeft(c *ui.Context, t *ui.Theme, k palette) {
 	a.headline(c, t, k)
-	a.drawToolsButton(c, t, k)
 	divider(c, k)
 	a.intervalBar(c, t, k)
 	divider(c, k)
 	a.chartTypeButton(c, t, k)
-	a.compareButton(c, t, k)
 	divider(c, k)
 	if strings.HasPrefix(a.symbol, "CME:") || market.IsUSStock(a.symbol) { // ETH or RTH
 		a.sessionButtons(c, t, k)
@@ -276,51 +274,41 @@ func (a *application) fresherThanQuote(b market.Bar) bool {
 	return a.intervalMs() >= 86_400_000 || market.USSession(b.T) == market.SessionRegular
 }
 
-// headline is the market's name, its last price and its move over 24 hours.
-// The numbers keep a fixed width: MyGo lays a frame out with the widths of
-// the one before, and a number growing would be squeezed for a frame.
+// headline is the market's code on the top bar: a click
+// opens the symbol search, the ⊕ beside it adds a market to compare with.
+// What it is, where it trades and its last price are in the chart's legend,
+// which says them once.
 func (a *application) headline(c *ui.Context, t *ui.Theme, k palette) {
 	base, _ := a.names(a.symbol)
-	gap, padR, padL := float32(6), float32(10), float32(8)
-	priceW, pctW := float32(110), float32(64)
-	if a.bar.fold >= foldName {
-		gap, padR, padL = 4, 6, 6
-		priceW, pctW = 100, 56
-	}
-	ui.Row(c).Shrink(0).Gap(gap).Padding(0, padR, 0, padL).AlignItems(ui.Center).Children(func() {
-		// The market's name opens the symbol search, as TradingView's does.
-		name := ui.Row(c.Key("headline-symbol")).Shrink(0).Height(32).PaddingX(6).Gap(8).Radius(6).AlignItems(ui.Center).
+	ui.Row(c).Shrink(0).Gap(6).Padding(0, 14, 0, 6).AlignItems(ui.Center).Children(func() {
+		name := ui.Row(c.Key("headline-symbol")).Shrink(0).Height(28).PaddingX(6).Gap(5).Radius(6).AlignItems(ui.Center).
 			Cursor(ui.CursorPointer).Label(lang.T("切换品种")).Tooltip(lang.F("切换品种（%sK）", cmdKey))
 		if name.Hovered() {
 			name.Background(k.hover)
 		}
 		name.Children(func() {
-			a.symIcon(c, a.symbol, 24)
-			if a.bar.fold >= foldName {
-				ui.Text(c, base).FontSize(16).FontWeight(700).SingleLine().Shrink(0)
-				return
-			}
-			ui.RichText(c, ui.Span{Text: base, Size: 16, Weight: 700}, ui.Span{Text: a.after(a.symbol), Size: 13, Color: t.TextMuted}).SingleLine().Shrink(0)
-			if tag := exchangeTag(a.symbol); tag != "" {
-				ui.Text(c, tag).FontSize(12).TextColor(t.TextMuted).Shrink(0).SingleLine()
-			}
+			ui.Text(c, base).FontSize(15).FontWeight(700).SingleLine().Shrink(0)
+			ui.Icon(c, chevronIcon).Size(9, 9).Shrink(0).Rotate(90).TextColor(t.TextMuted)
 		})
 		if name.Clicked() {
 			a.openSymSearch("")
 		}
+		plus := ui.ButtonBase(c.Key("headline-compare")).Size(24, 24).Shrink(0).Center().Radius(4).
+			Cursor(ui.CursorPointer).Label(lang.T("对比")).Tooltip(lang.T("对比或叠加品种"))
+		ink := t.TextMuted
+		switch {
+		case a.symSearch && a.symSearchCompare || len(a.compares) > 0:
+			plus.Background(k.chosen)
+			ink = k.accent
+		case plus.Hovered():
+			plus.Background(k.hover)
+			ink = t.Text
+		}
+		plus.Children(func() { ui.Icon(c, compareIcon).Size(16, 16).TextColor(ink) })
+		if plus.Clicked() {
+			a.openCompareSearch()
+		}
 		a.currentWatchButton(c, t, k)
-		last, _, chg, ok, moved := a.lastPrice()
-		if !ok {
-			return
-		}
-		col := t.Text
-		if moved {
-			col = k.move(chg)
-		}
-		ui.Text(c, a.commaPrice(a.symbol, last)).FontSize(15.5).FontWeight(600).FontFeatures("tnum").TextColor(col).Width(priceW).Shrink(0).SingleLine()
-		if moved {
-			ui.Text(c, fmt.Sprintf("%+.2f%%", chg*100)).FontSize(13).FontFeatures("tnum").TextColor(col).Width(pctW).Shrink(0)
-		}
 	})
 }
 
@@ -448,6 +436,15 @@ func (a *application) chartArea(c *ui.Context, t *ui.Theme, k palette) {
 		// notices of the indicators folder.
 		a.favBar(c, t, k)
 		a.noticeBar(c, t, k)
+		// The » bringing the drawing tools back, in the corner the folded
+		// column leaves: the range bar's row, or the band's, under that.
+		if !a.set.DrawTools {
+			band := float32(0)
+			if a.set.Chart.Watchlist == "bottom" {
+				band = float32(a.set.Chart.WatchH)
+			}
+			a.toolsToggle(c, t, k).Absolute().Left(0).Bottom(band).Width(toolsFoldW)
+		}
 	})
 }
 

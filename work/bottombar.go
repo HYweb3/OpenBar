@@ -48,13 +48,19 @@ var calendarIcon = svg("<rect x='2' y='3' width='12' height='11' rx='1.5'/><path
 // bottomBar is the bar under the charts. Narrow, it shows as many of the
 // ranges as fit beside the clock, which stays whole.
 func (a *application) bottomBar(c *ui.Context, t *ui.Theme, k palette) {
-	row := ui.Row(c.Key("bottom-bar")).FillWidth().Height(bottomBarH).Shrink(0).Padding(0, 6).Gap(2).AlignItems(ui.Center).
+	// Folded away, the tools leave a corner at the window's left for the
+	// button bringing them back; the ranges start after it.
+	padL := float32(6)
+	if !a.set.DrawTools {
+		padL = toolsFoldW + 6
+	}
+	row := ui.Row(c.Key("bottom-bar")).FillWidth().Height(bottomBarH).Shrink(0).Padding(0, 6, 0, padL).Gap(2).AlignItems(ui.Center).
 		BorderWidth(1, 0, 0, 0).BorderColor(k.line)
 	clock := a.clockLabel(time.Now())
 	clockW, _ := c.MeasureText(0, ui.Span{Text: clock, Size: 12.5, Weight: 500, Features: "tnum"})
 	// The room the last frame had for the ranges: the bar but its padding,
 	// the line and the calendar after them, and the clock.
-	room := row.Bounds().W - 12 - 15 - 28 - (clockW + 18)
+	room := row.Bounds().W - 6 - padL - 15 - 28 - (clockW + 18)
 	row.Children(func() {
 		for _, p := range rangePresets {
 			w, _ := c.MeasureText(0, ui.Span{Text: lang.T(p.label), Size: 12.5, Weight: 500})

@@ -31,7 +31,7 @@ func TestDrawToolsFoldAway(t *testing.T) {
 		t.Fatalf("Delete left %+v", ds)
 	}
 
-	click(t, tt, "画图")
+	click(t, tt, "画图工具栏：展开")
 	if _, ok := tt.Find("趋势线"); !ok || !a.set.DrawTools || chartLeft(a) != toolsW {
 		t.Fatalf("画图 did not show the column: kept %v, the chart from x %v", a.set.DrawTools, chartLeft(a))
 	}
@@ -41,7 +41,7 @@ func TestDrawToolsFoldAway(t *testing.T) {
 	tt.Move(1319, 819)
 	tt.Frame()
 	shot(t, tt, "tools-open-dark")
-	click(t, tt, "画图")
+	click(t, tt, "画图工具栏：收起")
 	if _, ok := tt.Find("趋势线"); ok || a.set.DrawTools {
 		t.Fatal("画图 again left the column")
 	}
