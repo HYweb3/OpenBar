@@ -134,6 +134,7 @@ func (a *application) armAutoTrade() {
 		}
 	}
 	at.On, at.Error, at.Orders = true, "", 0
+	at.LastMessage = lang.T("已启动")
 	at.Seen = map[string]bool{}
 	at.Queue = nil
 	// Start from the last CLOSED bar as it is now. Signals are recorded at
@@ -159,6 +160,7 @@ func (a *application) disarmAutoTrade() {
 	at.Queue = nil
 	at.LastMessage = lang.T("已停止")
 	a.notify(lang.T("策略自动交易已停止"), "")
+	a.save()
 }
 
 // autoPollGap is how long the 2s poll may go quiet before the bridge stops
@@ -255,7 +257,14 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 	}
 	closedT, prevT, ok := a.runBarTimes(at)
 	if !ok {
+		// The run stays armed, but without a matching chart cell there are no
+		// bars to signal on. Surface that in the manager instead of claiming
+		// the strategy is still running.
+		at.Error = lang.T("绑定图表周期不可用，已暂停下单")
 		return
+	}
+	if at.Error == lang.T("绑定图表周期不可用，已暂停下单") {
+		at.Error = ""
 	}
 	if at.resync {
 		at.LastBarT, at.Queue, at.resync = max(at.LastBarT, closedT), nil, false

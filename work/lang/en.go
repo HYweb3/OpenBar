@@ -1716,6 +1716,8 @@ var en = map[string]string{
 	"停止自动交易":              "Stop auto trading",
 	"启动自动交易":              "Start auto trading",
 	"已停止":                 "Stopped",
+	"已启动":                 "Started",
+	"绑定图表周期不可用，已暂停下单":              "Bound chart interval unavailable, trading paused",
 	"策略自动交易已启动：只对新收盘的信号下单":         "Strategy auto trading started: only newly closed signals place orders",
 	"策略自动交易已停止":                    "Strategy auto trading stopped",
 	"请先在图表上添加策略，并打开真实交易工具栏":        "Add a strategy to the chart and open the live trading bar first",

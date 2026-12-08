@@ -250,6 +250,7 @@ func (a *application) appendAutoOrder(log autoOrderLog) {
 		a.autoOrders = a.autoOrders[:1000]
 	}
 	a.saveAutoOrders()
+	a.save() // keep run orders/last-seen state in settings for restarts
 }
 
 func (a *application) saveAutoOrders() {
@@ -265,6 +266,52 @@ func (a *application) saveAutoOrders() {
 		return
 	}
 	_ = os.WriteFile(path, b, 0o600)
+}
+
+// captureAutoRuns stores the manager's runs into settings for the next start.
+// It keeps the binding, the armed flag and what the UI shows, but drops the
+// cursor, queue, seen signals and account identity: a restored run must not
+// replay old signals, and credentials are re-bound by opening real trading.
+func (a *application) captureAutoRuns() {
+	runs := make([]autoRunState, 0, len(a.autoRuns)+1)
+	if a.autoTrade.Key != "" || a.autoTrade.Strategy != "" || a.autoTrade.On {
+		at := a.autoTrade
+		runs = append(runs, autoRunState{
+			Key: at.Key, IndID: at.IndID, Symbol: at.Symbol, Interval: at.Interval,
+			Strategy: at.Strategy, Native: at.Native, On: at.On, Orders: at.Orders,
+			LastAt: at.LastAt, LastMessage: at.LastMessage, Primary: true,
+		})
+	}
+	for _, r := range a.autoRuns {
+		runs = append(runs, autoRunState{
+			Key: r.Key, IndID: r.IndID, Symbol: r.Symbol, Interval: r.Interval,
+			Strategy: r.Strategy, Native: r.Native, On: r.On,
+			Orders: r.Orders, LastAt: r.LastAt, LastMessage: r.LastMessage,
+		})
+	}
+	a.set.AutoTrade.Runs = runs
+}
+
+// restoreAutoRuns rebuilds the manager's runs from settings. Runs come back
+// marked as they were, but with a fresh cursor and resync set: polling only
+// starts after real trading is opened, and the first poll skips to the newest
+// closed bar instead of mirroring signals from before the restart.
+func (a *application) restoreAutoRuns() {
+	a.autoTrade = autoTradeRuntime{}
+	a.autoRuns = nil
+	for _, st := range a.set.AutoTrade.Runs {
+		run := autoTradeRuntime{
+			Key: st.Key, IndID: st.IndID, Symbol: st.Symbol, Interval: st.Interval,
+			Strategy: st.Strategy, Native: st.Native, On: st.On, Orders: st.Orders,
+			LastAt: st.LastAt, LastMessage: st.LastMessage,
+			Seen: map[string]bool{}, resync: true,
+		}
+		if st.Primary {
+			a.autoTrade = run
+		} else {
+			a.autoRuns = append(a.autoRuns, run)
+		}
+	}
 }
 
 // autoRunStatus is a short human label for a run's state, for the manager.
@@ -386,6 +433,7 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	}
 	run.Native, run.Identity = id.Symbol, id
 	run.On, run.Error, run.Orders = true, "", 0
+	run.LastMessage = lang.T("已启动")
 	run.Seen = map[string]bool{}
 	run.Queue = nil
 	closed, _, ok := a.runBarTimes(run)
@@ -654,6 +702,7 @@ func (a *application) startRun(run *autoTradeRuntime) {
 	}
 	if a.armRun(run) {
 		a.notify(lang.F("策略自动交易已启动：%s", nonEmpty(run.Strategy, run.Symbol)), "")
+		a.save()
 	}
 }
 
@@ -679,6 +728,7 @@ func (a *application) stopRun(run *autoTradeRuntime) {
 		run.LastMessage = lang.T("已停止")
 	}
 	a.notify(lang.T("策略自动交易已停止"), "")
+	a.save()
 }
 
 // fmtFloat renders a log number compactly for display.

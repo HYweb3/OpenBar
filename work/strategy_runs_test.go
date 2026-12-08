@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -399,4 +400,200 @@ func TestAutoDialogTradeLogTab(t *testing.T) {
 		}
 	}
 	shot(t, tt, "auto-trade-log-tab")
+}
+
+// Restarting a run must replace the stale "已停止" label with "已启动", for
+// both the primary run and an extra run.
+func TestAutoRunStatusRestart(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.armAutoTrade()
+	if got := a.autoRunStatus(&a.autoTrade); got != "已启动" {
+		t.Fatalf("primary status after arm = %q, want 已启动", got)
+	}
+	a.disarmAutoTrade()
+	if got := a.autoRunStatus(&a.autoTrade); got != "已停止" {
+		t.Fatalf("primary status after stop = %q, want 已停止", got)
+	}
+	a.armAutoTrade()
+	if got := a.autoRunStatus(&a.autoTrade); got != "已启动" {
+		t.Fatalf("primary status after restart = %q, want 已启动", got)
+	}
+
+	run := a.newAutoRun(a.set.AutoTrade.IndID, "MA")
+	a.registerRun(run)
+	stored := a.findAutoRun(run.Key)
+	a.startRun(stored)
+	if got := a.autoRunStatus(stored); got != "已启动" {
+		t.Fatalf("extra status after start = %q, want 已启动", got)
+	}
+	a.stopRun(stored)
+	if got := a.autoRunStatus(stored); got != "已停止" {
+		t.Fatalf("extra status after stop = %q, want 已停止", got)
+	}
+	a.startRun(stored)
+	if got := a.autoRunStatus(stored); got != "已启动" {
+		t.Fatalf("extra status after restart = %q, want 已启动", got)
+	}
+}
+
+// The manager's start/stop buttons must toggle the run and its status text.
+func TestAutoManagerStartStopButtons(t *testing.T) {
+	a, _ := armedAuto(t)
+	// Keep only one run in the manager so the buttons are unambiguous.
+	a.autoTrade.On, a.autoTrade.Key, a.autoTrade.Strategy = false, "", ""
+	run := a.newAutoRun(a.set.AutoTrade.IndID, "MA")
+	a.registerRun(run)
+	stored := a.findAutoRun(run.Key)
+	a.stopRun(stored)
+	a.autoState().Dialog = true
+	a.autoTab = 1
+	tt := newTester(a, true)
+	tt.Frame()
+	if !tt.HasText("启动") {
+		t.Fatalf("start button missing: %v", tt.Texts())
+	}
+	click(t, tt, "启动")
+	if !stored.On {
+		t.Fatal("start button did not arm the run")
+	}
+	if !tt.HasText("已启动") {
+		t.Fatalf("status after start = %v, want 已启动", tt.Texts())
+	}
+	shot(t, tt, "auto-manager-started")
+	if !tt.HasText("停止") {
+		t.Fatalf("stop button missing: %v", tt.Texts())
+	}
+	click(t, tt, "停止")
+	if stored.On {
+		t.Fatal("stop button did not disarm the run")
+	}
+	if !tt.HasText("已停止") {
+		t.Fatalf("status after stop = %v, want 已停止", tt.Texts())
+	}
+	shot(t, tt, "auto-manager-stopped")
+}
+
+// When the bound chart's interval disappears, the manager must say the run is
+// paused rather than showing a healthy "已启动" that never trades.
+func TestAutoRunStatusReflectsIntervalSwitch(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.open("BTCUSDT.P", "1m")
+	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(600, 60_000), true, live
+	run := a.newAutoRun(a.set.AutoTrade.IndID, "MA")
+	a.registerRun(run)
+	stored := a.findAutoRun(run.Key)
+	a.startRun(stored)
+	if got := a.autoRunStatus(stored); got != "已启动" {
+		t.Fatalf("status on 1m chart = %q, want 已启动", got)
+	}
+
+	// Same chart cell switched to 1h: the 1m bars are gone.
+	a.open("BTCUSDT.P", "1h")
+	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(600, 3_600_000), true, live
+	a.pollOneAuto(stored)
+	if got := a.autoRunStatus(stored); got != "绑定图表周期不可用，已暂停下单" {
+		t.Fatalf("status after interval switch = %q, want paused label", got)
+	}
+
+	// Switching back restores trading and clears the paused label.
+	a.open("BTCUSDT.P", "1m")
+	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(600, 60_000), true, live
+	a.pollOneAuto(stored)
+	if got := a.autoRunStatus(stored); got != "已启动" {
+		t.Fatalf("status after switching back = %q, want 已启动", got)
+	}
+}
+
+// Run states survive a settings round trip: both the primary and the extra
+// come back with their binding and armed flag, but with no live poll state.
+func TestAutoRunStateRoundTrip(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.armAutoTrade()
+	a.autoTrade.Orders = 3
+	a.autoTrade.LastMessage = "已按 Long 信号买入"
+
+	a.addIndicator(kindOfMust(t, "strat_ma_cross")) // a distinct strategy id
+	extraID := a.indicators[len(a.indicators)-1].ID
+	extra := a.newAutoRun(extraID, "RSI")
+	a.registerRun(extra)
+	a.startRun(a.findAutoRun(extra.Key))
+
+	set := a.current()
+	b := newApplication(set, "", a.bin, func(f func()) { f() })
+	if !b.autoTrade.On || b.autoTrade.Orders != 3 {
+		t.Fatalf("primary not restored: on=%v orders=%d", b.autoTrade.On, b.autoTrade.Orders)
+	}
+	if b.autoTrade.Key != a.autoTrade.Key || b.autoTrade.Symbol != a.autoTrade.Symbol ||
+		b.autoTrade.Interval != a.autoTrade.Interval {
+		t.Fatalf("primary binding lost: %+v", b.autoTrade)
+	}
+	if len(b.autoRuns) != 1 {
+		t.Fatalf("extra runs = %d, want 1", len(b.autoRuns))
+	}
+	er := &b.autoRuns[0]
+	if !er.On || er.Key != extra.Key || er.Symbol != extra.Symbol {
+		t.Fatalf("extra not restored: %+v", er)
+	}
+	// A restored run must resync instead of replaying: no cursor, queue,
+	// seen signals or account identity survive the restart.
+	for _, r := range []*autoTradeRuntime{&b.autoTrade, er} {
+		if !r.resync || r.LastBarT != 0 || len(r.Queue) != 0 || len(r.Seen) != 0 {
+			t.Fatalf("live poll state leaked into restored run: %+v", r)
+		}
+		if r.Identity.Config.APIKey != "" || r.Identity.Config.Secret != "" {
+			t.Fatal("credentials must not be persisted in run state")
+		}
+	}
+}
+
+// Restoring an armed run does not start trading: the real-trading master
+// switch is off after a restart, so the first poll pauses and places nothing.
+func TestRestoredRunWaitsForRealTrading(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.armAutoTrade()
+	b := newApplication(a.current(), "", a.bin, func(f func()) { f() })
+	b.realTrade.On = false
+	b.pollAutoTrade()
+	if b.autoTrade.Error != "真实交易已关闭，自动交易暂停" {
+		t.Fatalf("restored run error = %q, want paused label", b.autoTrade.Error)
+	}
+	if b.autoTrade.Orders != 0 {
+		t.Fatal("restored run placed an order before real trading was opened")
+	}
+}
+
+// Run states survive writing and reading the actual settings file, without
+// leaking credentials into it.
+func TestAutoRunStateFileRoundTrip(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.armAutoTrade()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.trading.Profiles = []trading.Config{{
+		ID: "acct", Name: "acct", Exchange: trading.Binance, Market: trading.Perpetual,
+		APIKey: "super-secret-key", Secret: "super-secret-value",
+	}}
+	a.save()
+	data, err := os.ReadFile(a.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "super-secret-key") || strings.Contains(string(data), "super-secret-value") {
+		t.Fatal("settings file leaked account credentials")
+	}
+	set := loadSettings(a.file)
+	if len(set.AutoTrade.Runs) != 1 || !set.AutoTrade.Runs[0].On {
+		t.Fatalf("run state not in settings file: %+v", set.AutoTrade.Runs)
+	}
+	b := newApplication(set, a.file, a.bin, func(f func()) { f() })
+	if !b.autoTrade.On || b.autoTrade.Symbol != a.autoTrade.Symbol {
+		t.Fatal("run not restored from settings file")
+	}
+	// The manager shows the restored state.
+	b.autoState().Dialog = true
+	b.autoTab = 1
+	tt := newTester(b, true)
+	tt.Frame()
+	if !tt.HasText("已启动") {
+		t.Fatalf("manager does not show restored status: %v", tt.Texts())
+	}
 }
