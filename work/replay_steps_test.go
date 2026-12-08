@@ -133,7 +133,9 @@ func TestReplayStepsSmallerBars(t *testing.T) {
 	if a.replayStep(-1) || r.subCut != slices.IndexFunc(r.sub, func(b market.Bar) bool { return b.T == q[1].T }) {
 		t.Fatal("stepped back before the buy")
 	}
-	r.sim.place(orderLimit, -1, 1, sell, q[1].C, a.replayAt())
+	if !r.sim.place(orderLimit, -1, 1, sell, q[1].C, a.replayAt()) {
+		t.Fatal("no sell limit against the long")
+	}
 	click(t, tt, "步进")
 	if len(r.sim.Trades) != 0 {
 		t.Fatalf("sold before reaching %v: %+v", sell, r.sim.Trades)

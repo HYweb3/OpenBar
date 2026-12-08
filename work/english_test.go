@@ -3,11 +3,13 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/trading"
 )
 
 // An English reader sees no Chinese: not on the chart, its menu, the
@@ -52,7 +54,7 @@ func TestEnglishShowsNoChinese(t *testing.T) {
 	tt.CloseMenu()
 
 	click(t, tt, "Chart settings")
-	for _, page := range []string{"Symbol", "Status line", "Scales", "Canvas", "Data source", "Sync", "About"} {
+	for _, page := range []string{"Symbol", "Status line", "Scales", "Canvas", "Data source", "Trade", "Sync", "About"} {
 		click(t, tt, page)
 		look("settings › " + page)
 	}
@@ -90,6 +92,41 @@ func TestEnglishShowsNoChinese(t *testing.T) {
 	look("script editor")
 	a.closeEditor(true)
 	tt.Key(0, ui.KeyEscape)
+
+	// Live trading: the exchange API dialog, the chart's bar with a
+	// position, an order and a protection order, its report, the
+	// strategy tester and the auto-trade dialog.
+	a.openTrading()
+	look("exchange API")
+	a.closeTrading()
+	s := &a.realTrade
+	s.On = true
+	s.Symbol, s.Chart = "BTCUSDT", a.symbol
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Kind, s.SizeMode, s.SizePct, s.MarginMode, s.PositionSide = "market", "percent", 0.5, "cross", "net"
+	s.Updated = time.Now()
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
+	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.01", EntryPrice: "79000", MarkPrice: "80000", UnrealizedPnL: "10", MarginMode: "cross", PositionSide: "net", Leverage: "10"}}
+	s.Orders = []trading.Order{
+		{ID: "1", Symbol: "BTCUSDT", Side: "buy", Type: "limit", Amount: "0.01", Price: "70000", Status: "new"},
+		{ID: "2", Symbol: "BTCUSDT", Side: "sell", Type: "stop_market", Amount: "0.01", TriggerPrice: "75000", StopLoss: "75000", Algo: true, ReduceOnly: true, PositionSide: "net"},
+	}
+	s.History = []trading.Order{{ID: "3", Symbol: "BTCUSDT", Side: "buy", Type: "market", Amount: "0.01", Filled: "0.01", AvgPrice: "79000", Status: "filled", Time: "1733475845000"}}
+	look("live bar")
+	s.ReportOpen = true
+	look("live report")
+	s.ReportOpen = false
+	for _, ind := range a.indicators {
+		if k, ok := kindOf(ind.Kind); ok && k.script != nil && k.script.IsStrategy {
+			a.stratOpen, a.stratID = true, ind.ID
+			look("strategy tester")
+			a.stratOpen = false
+			a.set.AutoTrade.IndID = ind.ID
+			break
+		}
+	}
+	a.autoState().Dialog = true
+	look("auto trading")
 }
 
 func han(s string) bool {

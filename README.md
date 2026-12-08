@@ -118,7 +118,7 @@ OpenBar combines **10 global asset classes** in one instant symbol search (<kbd>
 
 ### 7. Binance, OKX, and Bitget account trading
 
-Open **Tools > Exchange trading** to configure an exchange API key and secret. OKX and Bitget also require the API passphrase. Select spot or USDT perpetual and the live or demo environment before saving credentials.
+Open **Tools > Exchange API** to configure an exchange API key and secret. OKX and Bitget also require the API passphrase. Select spot or USDT perpetual and the live or demo environment before saving credentials.
 
 Save multiple named API accounts, including multiple keys on one exchange. Select a saved account and click **Use as default trading account**. Chart trading requires an explicit default when several accounts are configured.
 
@@ -129,7 +129,7 @@ Binance perpetual entry protection is submitted separately after fills. Pending 
 - Query balances, open orders, recent order history, and perpetual positions.
 - Place market or limit orders, cancel open orders, close a selected perpetual position, and submit position take-profit and stop-loss orders.
 - Enter the exchange's native symbol: `BTCUSDT` on Binance and Bitget, `BTC-USDT` for OKX spot, or `BTC-USDT-SWAP` for OKX perpetuals. OKX perpetual quantities are contracts. Bitget spot market buys use quote-currency quantities when quote sizing is selected.
-- Enable trading for the current session, then review and confirm each trade. A failed network request can have an unknown execution outcome. Refresh orders before submitting again.
+- Enable trading for the current session, then review and confirm each trade; **Settings > Trade** can skip confirmation per action. A failed network request can have an unknown execution outcome. Refresh orders before submitting again.
 
 Credentials are stored separately from chart settings in `trading/accounts.json` beside `settings.json`. The directory uses mode `0700` and the file uses `0600` where supported by the operating system. The file contains plaintext credentials and is excluded from OpenBar's configuration export and sync. Query results refresh on request; they are not a private-account WebSocket feed. The trading symbol is independent of the chart symbol.
 
@@ -137,7 +137,7 @@ The exchange validates tick size, quantity precision, minimum notional, permissi
 
 ## OpenBar vs. TradingView Desktop
 
-| Criterion | OpenBar (v0.13.1) | TradingView Desktop (Free tier) |
+| Criterion | OpenBar (v0.14.0) | TradingView Desktop (Free tier) |
 |---|---|---|
 | **Runtime & package size** | Native Go + MyGo binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP) | Electron / Chromium wrapper with larger footprint |
 | **Account & pricing** | MIT open-source, free, no login or API key for charting, no ads | Account required; paid plans unlock core charting limits |
@@ -169,10 +169,10 @@ The exchange validates tick size, quantity precision, minimum notional, permissi
 
 ## Download & Quick Start
 
-Download `v0.13.1` from [GitHub Releases](https://github.com/margbug01/OpenBar/releases/latest):
+Download `v0.14.0` from [GitHub Releases](https://github.com/margbug01/OpenBar/releases/latest):
 
-- **macOS 12+ (Apple Silicon)**: Download `OpenBar-v0.13.1-macos-arm64.dmg` and drag `OpenBar.app` into **Applications** before opening.
-- **Windows 10 / 11 (x64)**: Download `OpenBar-v0.13.1-windows-x64.zip`, extract to a user-writable folder (avoid `Program Files` so in-app updates can replace the binary), and launch `OpenBar.exe`.
+- **macOS 12+ (Apple Silicon)**: Download `OpenBar-v0.14.0-macos-arm64.dmg` and drag `OpenBar.app` into **Applications** before opening.
+- **Windows 10 / 11 (x64)**: Download `OpenBar-v0.14.0-windows-x64.zip`, extract to a user-writable folder (avoid `Program Files` so in-app updates can replace the binary), and launch `OpenBar.exe`.
 - **Language & self-updates**: Follows OS locale automatically (English or Simplified Chinese; switchable under **Settings › Canvas › Language**). Checks GitHub on startup and every 12 hours, applying Ed25519-verified binary delta patches via **Settings › About**.
 
 ### Build from Source

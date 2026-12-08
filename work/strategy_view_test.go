@@ -371,6 +371,24 @@ func TestStrategyRangeRerunsBacktest(t *testing.T) {
 	}
 }
 
+// A typed date means the local day the trade table shows, not the UTC one:
+// in UTC+8, 2026-12-01 starts at 16:00 UTC the day before.
+func TestStrategyRangeUsesLocalDays(t *testing.T) {
+	saved := time.Local
+	time.Local = time.FixedZone("UTC+8", 8*3600)
+	t.Cleanup(func() { time.Local = saved })
+	a := testApp()
+	a.stratRange = strategyRangeState{Preset: "custom", From: "2026-12-01", To: "2026-12-01"}
+	from, to, ok := a.strategyRangeBounds(a.bars)
+	if !ok {
+		t.Fatalf("custom range refused: %q", a.stratRange.invalid)
+	}
+	start := time.Date(2026, 11, 30, 16, 0, 0, 0, time.UTC)
+	if !from.Equal(start) || !to.Equal(start.Add(24*time.Hour-time.Millisecond)) {
+		t.Fatalf("range = %v .. %v, want the local day from %v", from.UTC(), to.UTC(), start)
+	}
+}
+
 // The backtest window's picker lists every strategy even when the chart is
 // empty; choosing one adds it, reruns the report and can apply it to live.
 func TestStrategyPickerBacktestAndApply(t *testing.T) {

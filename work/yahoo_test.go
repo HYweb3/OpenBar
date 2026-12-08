@@ -282,3 +282,100 @@ func TestSessionButtons(t *testing.T) {
 		t.Fatal("RTH on a coin's chart")
 	}
 }
+
+// usHours are a US stock's 4-hour bars of Friday 2026-12-04, opening at
+// opens (New York time), the last closing at last.
+func usHours(t *testing.T, last float64, opens ...int) []market.Bar {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bars []market.Bar
+	for _, hm := range opens {
+		at := time.Date(2026, 12, 4, hm/100, hm%100, 0, 0, ny).UnixMilli()
+		bars = append(bars, market.Bar{T: at, O: 320, H: 321, L: 315, C: 318, V: 1})
+	}
+	bars[len(bars)-1].C = last
+	return bars
+}
+
+// After the regular session a US stock's price is its close, the one the
+// watchlist and the after-hours line count from: not its last hour's,
+// which leaves out the closing auction, nor an after-hours bar's. During
+// the session the chart's newest bar is fresher than the quote.
+func TestUSStockPriceAfterTheClose(t *testing.T) {
+	a := yahooApp("US:AVGO", "4h", 4*3_600_000)
+	a.set.Chart.WatchDetail = true
+	a.quotes["US:AVGO"] = market.Ticker{Symbol: "US:AVGO", Open: 344.08, Last: 317.18}
+	post := extState{q: market.ExtQuote{Session: market.SessionPost, Price: 312.20, Base: 317.18}, ok: true, asked: time.Now()}
+	for _, c := range []struct {
+		name string
+		eth  bool
+		ext  extState
+		bars []market.Bar
+		want float64
+	}{
+		{"after hours", false, post, usHours(t, 316.91, 930, 1330), 317.18},
+		{"after hours with ETH", true, post, usHours(t, 312.20, 400, 800, 1200, 1600), 317.18},
+		{"an after-hours bar, its quote not yet asked", true, extState{asked: time.Now()}, usHours(t, 312.20, 400, 800, 1200, 1600), 317.18},
+		{"the regular session", false, extState{asked: time.Now()}, usHours(t, 316.91, 930, 1330), 316.91},
+	} {
+		a.set.StocksETH, a.ext["US:AVGO"], a.bars = c.eth, c.ext, c.bars
+		if last, _, _, ok, _ := a.lastPrice(); !ok || last != c.want {
+			t.Errorf("%s: %v, want %v", c.name, last, c.want)
+		}
+	}
+	a.set.StocksETH, a.ext["US:AVGO"], a.bars = false, post, usHours(t, 316.91, 930, 1330)
+	tt := newTester(a, true)
+	if !tt.HasText("317.18") || !tt.HasText("盘后") {
+		t.Fatalf("the detail after hours: %v", tt.Texts())
+	}
+}
+
+// tickFeed has bars for Klines, then streams ticks and ends the feed.
+type tickFeed struct {
+	market.Feed
+	bars, ticks []market.Bar
+	stop        context.CancelFunc
+}
+
+func (f tickFeed) Klines(context.Context, string, string, int64, int) ([]market.Bar, error) {
+	return slices.Clone(f.bars), nil
+}
+
+func (f tickFeed) Stream(ctx context.Context, _, _ string, fn func(market.Bar, bool, int64)) error {
+	for _, b := range f.ticks {
+		fn(b, false, 0)
+	}
+	f.stop()
+	return ctx.Err()
+}
+
+// The chart's stream keeps the watchlist's quote of its market in step
+// during the regular session; after hours the quote keeps the close.
+func TestStreamKeepsTheQuote(t *testing.T) {
+	a := yahooApp("US:AVGO", "4h", 4*3_600_000)
+	stream := func(ticks ...market.Bar) {
+		ctx, cancel := context.WithCancel(context.Background())
+		a.feed(ctx, a.share, tickFeed{bars: usHours(t, 318, 930), ticks: ticks, stop: cancel}, "US:AVGO", "4h", false)
+	}
+	a.quotes["US:AVGO"] = market.Ticker{Symbol: "US:AVGO", Open: 344.08, Last: 319}
+	a.ext["US:AVGO"] = extState{asked: time.Now()}
+	old, now := usHours(t, 318.5, 930, 1330)[0], usHours(t, 320.25, 930, 1330)[1]
+	stream(old, now)
+	if q := a.quotes["US:AVGO"]; q.Last != 320.25 || q.Open != 344.08 {
+		t.Fatalf("during the session: %+v", q)
+	}
+	if last, _, _, _, _ := a.lastPrice(); last != 320.25 {
+		t.Fatalf("the chart's price %v, the watchlist's 320.25", last)
+	}
+
+	a.quotes["US:AVGO"] = market.Ticker{Symbol: "US:AVGO", Open: 344.08, Last: 317.18}
+	a.ext["US:AVGO"] = extState{q: market.ExtQuote{Session: market.SessionPost, Price: 312.20, Base: 317.18}, ok: true, asked: time.Now()}
+	stream(usHours(t, 316.91, 930, 1330)[1])
+	a.set.StocksETH = true
+	stream(usHours(t, 312.20, 400, 800, 1200, 1600)[3])
+	if q := a.quotes["US:AVGO"]; q.Last != 317.18 {
+		t.Fatalf("after hours the quote became %v", q.Last)
+	}
+}

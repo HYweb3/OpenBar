@@ -139,7 +139,8 @@ type application struct {
 	clip    *drawing // what Ctrl+C copied, and on which market
 	clipSym string
 	// The column's text tools under 文字: their menu.
-	textMenu bool
+	textMenu           bool
+	brushMenu, fibMenu bool // and those under 画笔 and 斐波那契回撤
 	// The object tree: open.
 	treeOpen bool
 
@@ -514,6 +515,11 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 					a.stream = live
 					a.addBars([]market.Bar{bar})
 					liveBars = a.live()
+					// The watchlist's quote keeps up with the chart's newest bar.
+					if q, ok := a.quotes[sym]; ok && bar.T == liveBars[len(liveBars)-1].T && a.fresherThanQuote(bar) {
+						q.Last = bar.C
+						a.quotes[sym] = q
+					}
 				})
 				a.onPrice(sym, bar.C)
 				if len(liveBars) > 0 {
@@ -675,12 +681,12 @@ func (a *application) watchQuotes() {
 	if a.stopWatch != nil {
 		a.stopWatch()
 	}
+	ctx, stop := context.WithCancel(context.Background())
+	a.stopWatch = stop
 	list := a.quotedSymbols()
 	if len(list) == 0 {
 		return
 	}
-	ctx, stop := context.WithCancel(context.Background())
-	a.stopWatch = stop
 	var missing []string
 	for _, s := range list {
 		if _, ok := a.infos[s]; !ok {

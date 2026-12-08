@@ -59,16 +59,16 @@ func TestCryptoPercentAmountForCommonCoins(t *testing.T) {
 	for _, c := range []struct {
 		ex       Exchange
 		symbol   string
-		price    string
+		price    float64
 		want     string
 		notional float64
 	}{
-		{Binance, "SOLUSDT", "180", "2.77", 498.6},
-		{Binance, "BNBUSDT", "600", "0.83", 498},
-		{Bitget, "SOLUSDT", "180", "2.7", 486},
-		{Bitget, "BNBUSDT", "600", "0.83", 498},
-		{OKX, "SOL-USDT-SWAP", "180", "2.77", 498.6},
-		{OKX, "BNB-USDT-SWAP", "600", "83", 498},
+		{Binance, "SOLUSDT", 180, "2.77", 498.6},
+		{Binance, "BNBUSDT", 600, "0.83", 498},
+		{Bitget, "SOLUSDT", 180, "2.7", 486},
+		{Bitget, "BNBUSDT", 600, "0.83", 498},
+		{OKX, "SOL-USDT-SWAP", 180, "2.77", 498.6},
+		{OKX, "BNB-USDT-SWAP", 600, "83", 498},
 	} {
 		amount, _, notional, err := PercentAmount(c.ex, c.symbol, c.price, 1000, 0.5, 1)
 		if err != nil {

@@ -59,7 +59,7 @@ func TestRWASpecsDoNotOverrideCrypto(t *testing.T) {
 func TestRWAPercentAmount(t *testing.T) {
 	// 1000 USDT free, 50% at 1x and ~647 per QQQ -> 0.77 QQQ at step 0.01.
 	for _, ex := range []Exchange{Binance, Bitget} {
-		amount, unit, notional, err := PercentAmount(ex, "QQQUSDT", "647", 1000, 0.5, 1)
+		amount, unit, notional, err := PercentAmount(ex, "QQQUSDT", 647, 1000, 0.5, 1)
 		if err != nil {
 			t.Fatalf("%s QQQ percent sizing: %v", ex, err)
 		}
@@ -68,7 +68,7 @@ func TestRWAPercentAmount(t *testing.T) {
 		}
 		// 1 USDT of SPY clears the 0.01 minimum quantity but not the 5 USDT
 		// notional floor, so the refusal must name the notional rule.
-		if _, _, _, err := PercentAmount(ex, "SPYUSDT", "100", 100, 0.01, 1); !errors.Is(err, ErrBelowNotional) {
+		if _, _, _, err := PercentAmount(ex, "SPYUSDT", 100, 100, 0.01, 1); !errors.Is(err, ErrBelowNotional) {
 			t.Errorf("%s SPY tiny order: want ErrBelowNotional, got %v", ex, err)
 		}
 	}

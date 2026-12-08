@@ -193,6 +193,28 @@ func TestRealTradingBarWithPosition(t *testing.T) {
 	// The chart tag shows the live PnL of the open position.
 }
 
+// On a perpetual chart the exchange spells the symbol differently
+// (BTC-USDT-SWAP at OKX); an open position there is still this chart's, so
+// the bar keeps its order controls instead of offering to switch away.
+func TestRealTradingBarPerpetualPositionIsHere(t *testing.T) {
+	a := testApp()
+	a.open("BTCUSDT.P", "1h")
+	a.loading, a.bars = false, fakeBars(600, 3_600_000)
+	a.set.DrawTools = false
+	s := &a.realTrade
+	s.On = true
+	s.Symbol, s.Chart = "BTC-USDT-SWAP", "BTCUSDT.P"
+	s.Config = trading.Config{Exchange: trading.OKX, Market: trading.Perpetual}
+	s.Kind, s.Amount, s.MarginMode = "market", "1", "cross"
+	s.Updated = time.Now()
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
+	s.Positions = []trading.Position{{Symbol: "BTC-USDT-SWAP", Side: "long", Amount: "1", EntryPrice: "80000", MarkPrice: "80500", MarginMode: "cross", PositionSide: "net"}}
+	tt := newTester(a, true)
+	if !tt.HasText("买入") || tt.HasText("切过去") {
+		t.Fatalf("perpetual position hid the order controls: %v", tt.Texts())
+	}
+}
+
 // The eye toggle after 止盈止损 hides the chart's order/PnL pills, keeps the
 // price lines, and can bring the pills back.
 func TestRealTagsToggleHidesChartPills(t *testing.T) {
@@ -526,7 +548,7 @@ func TestRealOrderSpecBook(t *testing.T) {
 		{trading.Bitget, "XRPUSDT", 1, 1, false},
 	}
 	for _, c := range cases {
-		sp, ok := realOrderSpec(c.ex, c.symbol)
+		sp, ok := trading.OrderSpec(c.ex, c.symbol)
 		if !ok {
 			t.Fatalf("no spec for %s %s", c.ex, c.symbol)
 		}
@@ -574,6 +596,20 @@ func TestRealOrderAmountPercentRounding(t *testing.T) {
 	check(trading.OKX, "XRP-USDT-SWAP", "2", "4.50", 900)
 	// OKX BNB: face 0.01, step 1 -> 900/600/0.01 = 150 contracts.
 	check(trading.OKX, "BNB-USDT-SWAP", "600", "150", 900)
+}
+
+// A spot size rounds down at six decimals: rounding up asks for more quote
+// than the account has and the exchange rejects it.
+func TestRealOrderAmountSpotRoundsDown(t *testing.T) {
+	a := testApp()
+	s := &a.realTrade
+	s.Config = trading.Config{Exchange: trading.Bitget, Market: trading.Spot}
+	s.Symbol, s.QuantityUnit = "BTCUSDT", "quote"
+	s.Balances = []trading.Balance{{Asset: "USDT", Free: "10.0000009"}}
+	s.SizeMode, s.SizePct = "percent", 1
+	if got, note := a.realOrderAmount("buy", ""); got != "10.000000" {
+		t.Fatalf("spot quote amount = %q, want 10.000000 (note %q)", got, note)
+	}
 }
 
 // A tiny percentage that funds less than the minimum notional must be refused

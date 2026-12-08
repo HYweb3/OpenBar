@@ -40,8 +40,7 @@ func (a *application) strategyRangeBounds(bars []market.Bar) (time.Time, time.Ti
 	if len(bars) == 0 {
 		return time.Time{}, time.Time{}, false
 	}
-	endDay := time.UnixMilli(bars[len(bars)-1].T).UTC().Truncate(24 * time.Hour)
-	first := time.UnixMilli(bars[0].T).UTC().Truncate(24 * time.Hour)
+	endDay, first := localDay(bars[len(bars)-1].T), localDay(bars[0].T)
 	if r.Preset == "" {
 		r.Preset = "1y"
 	}
@@ -56,14 +55,21 @@ func (a *application) strategyRangeBounds(bars []market.Bar) (time.Time, time.Ti
 		r.invalid = ""
 		return start, endDay.AddDate(0, 0, 1).Add(-time.Millisecond), true
 	}
-	from, e1 := time.ParseInLocation(strategyDateLayout, r.From, time.UTC)
-	to, e2 := time.ParseInLocation(strategyDateLayout, r.To, time.UTC)
+	from, e1 := time.ParseInLocation(strategyDateLayout, r.From, time.Local)
+	to, e2 := time.ParseInLocation(strategyDateLayout, r.To, time.Local)
 	if e1 != nil || e2 != nil || from.After(to) {
 		r.invalid = lang.T("日期格式应为 YYYY-MM-DD，且开始日期不晚于结束日期")
 		return time.Time{}, time.Time{}, false
 	}
 	r.invalid = ""
 	return from, to.AddDate(0, 0, 1).Add(-time.Millisecond), true
+}
+
+// localDay is the local midnight that starts the day of ms: the range's
+// dates are the days the trade table's local times fall on.
+func localDay(ms int64) time.Time {
+	t := time.UnixMilli(ms).Local()
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.Local)
 }
 
 // strategyRangedResult reruns the strategy on just the bars in the selected

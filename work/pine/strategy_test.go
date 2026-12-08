@@ -126,6 +126,28 @@ plot(strategy.closedtrades)
 	checkPlot(t, m, 2, 0, 0, 0, 0, 1, 1, 2)
 }
 
+// strategy.entry called on every bar opens once without pyramiding; the
+// refused repeats must not show up as signals, or live trading would buy
+// again on every bar.
+func TestStrategyRefusedEntryEmitsNoSignal(t *testing.T) {
+	var bars []market.Bar
+	for i := range 8 {
+		bars = append(bars, bar(i, 100, 101, 99, 100))
+	}
+	_, m := run(t, `//@version=6
+strategy("Repeat", overlay = true, default_qty_type = strategy.fixed, default_qty_value = 1)
+strategy.entry("L", strategy.long)
+plot(strategy.position_size)
+`, bars)
+	res := m.Strategy
+	if res.PosSize != 1 {
+		t.Fatalf("position = %v, want 1", res.PosSize)
+	}
+	if len(res.Signals) != 1 || res.Signals[0].Kind != "entry" || res.Signals[0].Bar != 1 {
+		t.Fatalf("signals = %+v, want one entry on bar 1", res.Signals)
+	}
+}
+
 func TestStrategyCloseAndCancel(t *testing.T) {
 	bars := []market.Bar{
 		bar(0, 100, 101, 99, 100),

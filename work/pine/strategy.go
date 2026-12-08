@@ -355,17 +355,19 @@ func (st *strategyState) pruneExitsForEntry(entryID string) {
 	st.exits = kept
 }
 
-func (st *strategyState) openPosition(side int, qty, price float64, barIdx int, barTime int64, id string) {
+// openPosition adds a lot and reports whether it did: an entry past the
+// pyramiding limit, or against an open position, changes nothing.
+func (st *strategyState) openPosition(side int, qty, price float64, barIdx int, barTime int64, id string) bool {
 	if (side != 1 && side != -1) || !validPrice(price) || qty <= 0 || math.IsNaN(qty) || math.IsInf(qty, 0) {
-		return
+		return false
 	}
 	if st.posSide != 0 && st.posSide != side {
-		return
+		return false
 	}
 	if st.posSide == side {
 		maxEntries := max(st.cfg.Pyramiding, 1)
 		if len(st.lots) >= maxEntries {
-			return
+			return false
 		}
 	}
 	st.posSide = side
@@ -378,6 +380,7 @@ func (st *strategyState) openPosition(side int, qty, price float64, barIdx int, 
 		entryTime:  barTime,
 	})
 	st.syncPos()
+	return true
 }
 
 func (st *strategyState) closeLots(entryID string, closeQty, exitPrice float64, barIdx int, barTime int64, exitID string) bool {
@@ -651,7 +654,11 @@ func (st *strategyState) fillEntryOrder(ord pendingOrder, fillPrice float64, bar
 	if math.IsNaN(qty) || qty <= 0 {
 		qty = st.defaultQty(price)
 	}
-	st.openPosition(ord.side, qty, price, barIdx, barTime, ord.id)
+	// Live trading mirrors these signals, so an entry the backtest refused
+	// must not become one.
+	if !st.openPosition(ord.side, qty, price, barIdx, barTime, ord.id) {
+		return
+	}
 	sl, tp := st.entryProtection(ord.id, price, tick)
 	st.signals = append(st.signals, StrategySignal{
 		Bar: barIdx, Time: barTime, Kind: "entry", ID: ord.id, Side: ord.side,

@@ -51,12 +51,15 @@ type settings struct {
 	Screener                   screenerPrefs `json:",omitzero"`
 	// The choices kept from one run to the next, as last made: the
 	// watchlist's sort and flag filter ("" all, "any" or a flag's key),
-	// drawings hidden, the text tool the column shows, the order book open,
-	// the notes and the alerts of every market, the replay's speed.
+	// drawings hidden, the text, brush and Fibonacci tools the column shows,
+	// the order book open, the notes and the alerts of every market, the
+	// replay's speed.
 	WatchSort    sortBy  `json:",omitzero"`
 	FlagFilter   string  `json:",omitempty"`
 	HideDrawings bool    `json:",omitempty"`
 	TextTool     string  `json:",omitempty"`
+	BrushTool    string  `json:",omitempty"`
+	FibTool      string  `json:",omitempty"`
 	OrderBook    bool    `json:",omitempty"`
 	NotesAll     bool    `json:",omitempty"`
 	AlertsEvery  bool    `json:",omitempty"`
@@ -161,7 +164,7 @@ type autoTradeSettings struct {
 	SizePct    float64 `json:",omitempty"` // fraction of equity, 0..1
 	Amount     string  `json:",omitempty"` // fixed base quantity
 	SL, TP     string  `json:",omitempty"` // absolute overrides, blank to use the strategy's
-	AllowShort bool    `json:",omitempty"` // mirror short entries too
+	AllowShort bool    `json:",omitempty"` // mirror short entries too; off unless the user turns it on
 	MaxOrders  int     `json:",omitempty"` // per session, 0 for unlimited
 
 	// SignalHook posts a TradingView-style JSON alert when the armed
@@ -209,7 +212,7 @@ func defaultSettings() settings {
 		RealBarX:     0.5,
 		RealBarY:     1,
 		AutoTrade: autoTradeSettings{
-			SizeMode: "percent", SizePct: 0.5, AllowShort: true,
+			SizeMode: "percent", SizePct: 0.5,
 		},
 	}
 }
@@ -266,7 +269,7 @@ func parseSettings(data []byte) settings {
 	for sym, ds := range s.Drawings { // what a damaged file holds that cannot be drawn
 		s.Drawings[sym] = slices.DeleteFunc(ds, func(d drawing) bool {
 			t, ok := toolOf(d.Kind)
-			if t.points == 0 { // a brush's stroke: two samples at least
+			if t.points <= 0 { // a brush's stroke, a path: two points at least
 				return !ok || len(d.Pts) < 2
 			}
 			return !ok || len(d.Pts) != t.points

@@ -354,6 +354,10 @@ func (a *application) refreshRealTrading(history bool) {
 	s.Querying = true
 	s.queryStop = cancel
 	needHistory := history || s.ReportOpen && time.Since(s.HistoryAt) > 15*time.Second
+	// Leverage settings change only when the user edits them at the
+	// exchange. Refresh them on an explicit refresh or once a minute so
+	// the 2s account poll does not waste rate limit.
+	loadLeverage := id.Config.Market == trading.Perpetual && (history || s.LeverageAt.IsZero() || time.Since(s.LeverageAt) > time.Minute)
 	a.spawn(func() {
 		defer cancel()
 		balances, be := client.Balances(ctx)
@@ -361,10 +365,6 @@ func (a *application) refreshRealTrading(history bool) {
 		orders, oe := client.Orders(ctx, id.Symbol, false)
 		var leverages []trading.LeverageSetting
 		var le error
-		// Leverage settings change only when the user edits them at the
-		// exchange. Refresh them on an explicit refresh or once a minute so
-		// the 2s account poll does not waste rate limit.
-		loadLeverage := id.Config.Market == trading.Perpetual && (history || s.LeverageAt.IsZero() || time.Since(s.LeverageAt) > time.Minute)
 		var positionMode string
 		var me error
 		if loadLeverage {

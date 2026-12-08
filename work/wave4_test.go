@@ -668,7 +668,7 @@ func TestWave4TopBarFits(t *testing.T) {
 func TestToolColumnFits(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, false)
-	for _, label := range []string{"光标", "趋势线", "画笔", "空头盈亏比", "文字", "测量", "常用工具栏", "磁吸", "保持绘图模式", "锁定全部画线", "隐藏画线", "对象树", "删除全部画线"} {
+	for _, label := range []string{"光标", "趋势线", "画笔", "斐波那契回撤", "空头盈亏比", "文字", "测量", "常用工具栏", "磁吸", "保持绘图模式", "锁定全部画线", "隐藏画线", "对象树", "删除全部画线"} {
 		if r, ok := tt.Find(label); !ok || r.H < toolBtn || r.Y+r.H > 820 || r.X > toolsW { // a box clipped by the column is short
 			t.Errorf("%s at %+v", label, r)
 		}
@@ -803,11 +803,13 @@ func TestWave4English(t *testing.T) {
 		}
 	}
 	look("chart")
-	click(t, tt, "More text tools")
-	look("text tools")
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	a.textMenu = false
+	for _, menu := range []string{"More text tools", "More brush tools", "More Fibonacci tools"} {
+		click(t, tt, menu)
+		look(menu)
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		a.textMenu, a.brushMenu, a.fibMenu = false, false, false
+	}
 	for _, kind := range []string{"arrow_up", "arrow_down", "callout", "brush"} {
 		d := a.newDrawing(kind, a.newID(), 2)
 		m := a.mapper()

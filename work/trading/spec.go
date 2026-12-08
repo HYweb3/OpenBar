@@ -116,45 +116,48 @@ func FormatQty(q, step float64) string {
 }
 
 // PercentAmount converts a percentage of available quote with leverage into
-// an exchange-ready order quantity. It returns the order unit ("base" or
-// "contracts"), the resulting notional and an error if below exchange
-// minimums. This is shared by the UI and by live validation.
-func PercentAmount(ex Exchange, symbol, price string, free, pct, leverage float64) (amount, unit string, notional float64, err error) {
-	px, _ := strconv.ParseFloat(price, 64)
-	if px <= 0 {
-		return "", "", 0, ErrNoPrice
-	}
+// a perpetual order quantity on the exchange's lot size, rounded down. It
+// returns the order unit ("base" or "contracts") and the resulting notional;
+// below the exchange minimums it still returns the rounded amount, with
+// ErrBelowMinQty or ErrBelowNotional, so the caller can show it.
+func PercentAmount(ex Exchange, symbol string, px, free, pct, leverage float64) (amount, unit string, notional float64, err error) {
 	sp, ok := OrderSpec(ex, symbol)
 	if !ok {
 		return "", "", 0, ErrNoSpec
 	}
 	base := free * pct * leverage / px
-	minNotional := sp.MinNotional
 	unit = "base"
 	if sp.Contracts {
 		base /= sp.Face
-		minNotional = sp.MinQty * sp.Face * px
 		unit = "contracts"
 	}
 	qty := FloorToStep(base, sp.Step)
 	amount = FormatQty(qty, sp.Step)
 	q, _ := strconv.ParseFloat(amount, 64)
 	if q <= 0 || q+1e-9 < sp.MinQty {
-		return "", unit, 0, ErrBelowMinQty
+		return amount, unit, 0, ErrBelowMinQty
 	}
 	notional = q
 	if sp.Contracts {
 		notional *= sp.Face
 	}
 	notional *= px
-	if notional+1e-9 < minNotional {
-		return "", unit, notional, ErrBelowNotional
+	if notional+1e-9 < sp.MinValue(px) {
+		return amount, unit, notional, ErrBelowNotional
 	}
 	return amount, unit, notional, nil
 }
 
+// MinValue is the smallest quote value an order may have at price: the
+// exchange's minimum notional, or one minimum lot of contracts on OKX.
+func (sp LotSpec) MinValue(price float64) float64 {
+	if sp.Contracts {
+		return sp.MinQty * sp.Face * price
+	}
+	return sp.MinNotional
+}
+
 var (
-	ErrNoPrice       = errors.New("no price available")
 	ErrNoSpec        = errors.New("order-size rules unknown for this symbol")
 	ErrBelowMinQty   = errors.New("quantity below exchange minimum")
 	ErrBelowNotional = errors.New("notional below exchange minimum")

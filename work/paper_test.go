@@ -156,6 +156,29 @@ func TestPaperOrders(t *testing.T) {
 	}
 }
 
+// With all the buying power in a position, an order against it still
+// places, sized to close it, and closes it when reached.
+func TestPaperCloseOrderAtFullSize(t *testing.T) {
+	for _, kind := range []orderKind{orderLimit, orderStop} {
+		acct := newPaperAccount(10000, 1)
+		acct.market(1, 1, 100, 1)
+		if acct.buyingPower(100) != 0 {
+			t.Fatalf("buying power left: %g", acct.buyingPower(100))
+		}
+		at := 105.0
+		bar := market.Bar{T: 3, O: 104, H: 106, L: 103, C: 105}
+		if kind == orderStop {
+			at, bar = 95, market.Bar{T: 3, O: 96, H: 97, L: 94, C: 95}
+		}
+		if !acct.place(kind, -1, 1, at, 100, 2) || acct.Orders[0].Qty != acct.Pos.Qty {
+			t.Fatalf("kind %d: closing order %+v against %+v", kind, acct.Orders, acct.Pos)
+		}
+		if !acct.onBar(bar) || acct.Pos.Side != 0 || len(acct.Trades) != 1 || acct.Trades[0].Exit != at {
+			t.Fatalf("kind %d: %+v %+v", kind, acct.Pos, acct.Trades)
+		}
+	}
+}
+
 // Reverse closes and opens the other way; the account's newest act locks
 // the replay from stepping back past it.
 func TestPaperReverseAndLock(t *testing.T) {

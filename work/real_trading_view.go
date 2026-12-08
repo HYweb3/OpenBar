@@ -172,7 +172,7 @@ func (a *application) realOrderAmount(side, price string) (string, string) {
 		}
 	}
 	if spotQuote {
-		amount := strconv.FormatFloat(free*pct, 'f', 6, 64)
+		amount := floorText(free * pct)
 		return amount, lang.F("按可用余额 %s × %s 估算的计价币金额", sizeText(pct), leverageText(lev))
 	}
 	px := realValue(price)
@@ -196,36 +196,27 @@ func (a *application) realOrderAmount(side, price string) (string, string) {
 	// spec book keeps fixed and percent modes consistent with what the
 	// exchange will actually accept.
 	if s.Config.Market == trading.Perpetual {
-		sp, ok := realOrderSpec(s.Config.Exchange, s.Symbol)
-		if !ok {
+		amount, unitKey, notional, err := trading.PercentAmount(s.Config.Exchange, s.Symbol, px, free, pct, lev)
+		unit := lang.T(map[string]string{"base": "基础币", "contracts": "张"}[unitKey])
+		sp, _ := trading.OrderSpec(s.Config.Exchange, s.Symbol)
+		switch err {
+		case trading.ErrNoSpec:
 			return "", lang.T("此品种的下单规格未知，请切换到固定数量手动输入")
-		}
-		base := free * pct * lev / px
-		unit := lang.T("基础币")
-		minNotional := sp.MinNotional
-		if sp.Contracts {
-			base /= sp.Face
-			unit = lang.T("张")
-			minNotional = sp.MinQty * sp.Face * px
-		}
-		qty := realFloorToStep(base, sp.Step)
-		amount := realFormatQty(qty, sp.Step)
-		if qty <= 0 || qty+1e-9 < sp.MinQty {
-			return "", lang.F("按百分比估算的数量 %s %s 低于交易所最小下单数量 %s %s，请提高百分比或改用固定数量", amount, unit, realFormatQty(sp.MinQty, sp.Step), unit)
-		}
-		notional := qty
-		if sp.Contracts {
-			notional *= sp.Face
-		}
-		notional *= px
-		if notional+1e-9 < minNotional {
-			return "", lang.F("按百分比估算的名义金额 %s USDT 低于交易所最低 %s USDT，请提高百分比或改用固定数量", a.realMoney(notional), a.realMoney(minNotional))
+		case trading.ErrBelowMinQty:
+			return "", lang.F("按百分比估算的数量 %s %s 低于交易所最小下单数量 %s %s，请提高百分比或改用固定数量", amount, unit, trading.FormatQty(sp.MinQty, sp.Step), unit)
+		case trading.ErrBelowNotional:
+			return "", lang.F("按百分比估算的名义金额 %s USDT 低于交易所最低 %s USDT，请提高百分比或改用固定数量", a.realMoney(notional), a.realMoney(sp.MinValue(px)))
 		}
 		return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s（约 %s）", lang.T("按"), a.realMoney(free), sizeText(pct), leverageText(lev), amount, unit, a.realMoney(notional))
 	}
-	base := free * pct * lev / px
-	amount := strconv.FormatFloat(base, 'f', 6, 64)
+	amount := floorText(free * pct * lev / px)
 	return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s", lang.T("按"), a.realMoney(free), sizeText(pct), leverageText(lev), amount, lang.T("基础币"))
+}
+
+// floorText is a spot size at six decimals, rounded down so it never asks
+// for more than the funds it was sized from.
+func floorText(v float64) string {
+	return strconv.FormatFloat(trading.FloorToStep(v, 1e-6), 'f', 6, 64)
 }
 
 func (a *application) realVisibleHere() bool {
@@ -474,7 +465,7 @@ func (a *application) realMoneyShort() string {
 // elsewhere offers 切过去 like the paper bar does.
 func (a *application) realHere() bool {
 	s := &a.realTrade
-	return !a.realHasPosition() || s.Symbol == a.symbol
+	return !a.realHasPosition() || s.Chart == a.symbol
 }
 
 // realAnyPosition returns the first open position of the account's symbol.
@@ -493,7 +484,7 @@ func (a *application) realHasPosition() bool {
 }
 
 func (a *application) realGoto() {
-	a.choose(a.realTrade.Symbol)
+	a.choose(a.realTrade.Chart)
 }
 
 // realOrderControls are the order's kind, price, size and 买入 / 卖出.

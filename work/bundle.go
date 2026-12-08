@@ -149,6 +149,9 @@ func (a *application) takeBundle(b configBundle, s settings) error {
 	for _, c := range a.cells[:a.shownCells()] {
 		a.on(c, func() { a.open(c.symbol, c.interval) })
 	}
+	if a.stopWatch != nil { // following quotes: now the bundle's watchlist's and alerts'
+		a.watchQuotes()
+	}
 	return nil
 }
 
