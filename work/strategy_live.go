@@ -463,10 +463,13 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	at.Orders++
 	at.LastAt = time.Now()
 	at.LastMessage = lang.F("已按 %s 信号平仓 %s", sig.ID, pos.Symbol)
+	entry, side := priceOf(pos.EntryPrice), pos.Side
+	pnl, hasPnL := autoOrderPnL(entry, logPrice, logAmt, side)
 	a.appendAutoOrder(autoOrderLog{
 		Strategy: at.Strategy, Signal: sig.ID, Action: lang.T("平仓"),
 		Symbol: pos.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
 		Account: tradingProfileLabel(id.Config),
+		Entry:   entry, Side: side, PnL: pnl, HasPnL: hasPnL,
 	})
 }
 
@@ -536,7 +539,7 @@ func (a *application) autoDialog(c *ui.Context, t *ui.Theme, k palette) {
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
 			dialogHeader(c, t, k, "策略自动交易", "关闭", func() { at.Dialog, at.StrategyMenu = false, false; a.save() })
 			ui.Row(c).FillWidth().Shrink(0).Padding(0, 22, 6, 22).Children(func() {
-				ui.Tabs(c.Key("auto-tabs"), &a.autoTab, lang.T("设置"), lang.T("运行管理"))
+				ui.Tabs(c.Key("auto-tabs"), &a.autoTab, lang.T("设置"), lang.T("运行管理"), lang.T("自动交易记录"))
 			})
 			if a.autoTab == 0 {
 				ui.Row(c).FillWidth().Height(44).Shrink(0).Padding(0, 22).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
@@ -557,6 +560,10 @@ func (a *application) autoDialog(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Scroll(c.Key("auto-settings-scroll")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 				if a.autoTab == 1 {
 					a.autoManagerView(c, t, k)
+					return
+				}
+				if a.autoTab == 2 {
+					a.autoOrdersView(c, t, k)
 					return
 				}
 				ui.Column(c).FillWidth().Padding(14, 22, 18, 22).Gap(10).Children(func() {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -186,6 +187,23 @@ type autoOrderLog struct {
 	Price    float64 `json:"price"`
 	Account  string  `json:"account,omitempty"`
 	Status   string  `json:"status,omitempty"` // failure reason, empty on success
+	Entry    float64 `json:"entry,omitempty"`  // position's average entry price, on close records
+	Side     string  `json:"side,omitempty"`   // long / short of the closed position
+	PnL      float64 `json:"pnl,omitempty"`    // realized PnL on close records
+	HasPnL   bool    `json:"has_pnl,omitempty"`
+}
+
+// autoOrderPnL is the realized PnL of a strategy close: (close-entry)*qty,
+// negated for shorts. ok is false for entries or when prices are missing.
+func autoOrderPnL(entry, close, qty float64, side string) (float64, bool) {
+	if entry <= 0 || close <= 0 || qty <= 0 {
+		return 0, false
+	}
+	pnl := (close - entry) * qty
+	if strings.Contains(strings.ToLower(side), "short") {
+		pnl = -pnl
+	}
+	return pnl, true
 }
 
 func (a *application) autoOrdersPath() string {
@@ -405,16 +423,19 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 	// Same page rhythm as the Settings tab: a thin rule above each heading,
 	// a section title, then a note under it.
 	rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
-	heading := func(title, count string) {
+	heading := func(title, count string, extra func()) {
 		rule()
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(0, 0, 6, 0).Children(func() {
 			ui.Text(c, lang.T(title)).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1)
 			ui.Text(c, count).FontSize(11.5).TextColor(t.TextMuted)
+			if extra != nil {
+				extra()
+			}
 		})
 	}
 	ui.Column(c).FillWidth().Padding(0, 28, 24, 16).Children(func() {
 		// --- Running strategies ---
-		heading("运行中的策略", lang.F("%d 个", len(a.runningAutoRuns())))
+		heading("运行中的策略", lang.F("%d 个", len(a.runningAutoRuns())), nil)
 		sectionNote(c, t, "每个策略独立启停，共用当前实盘账户；下单由账户串行处理，互不冲突。")
 
 		rows := a.allAutoRuns()
@@ -448,7 +469,7 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 		}
 
 		// --- Add a strategy from any chart ---
-		heading("添加策略", "")
+		heading("添加策略", "", nil)
 		sectionNote(c, t, "可为任意图表的策略启动一个独立运行，共用这一个实盘账户。")
 		candidates := a.autoCandidates()
 		if len(candidates) == 0 {
@@ -473,35 +494,136 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 			})
 		}
 
+	})
+}
+
+// autoOrdersView is the "自动交易记录" tab: every mirrored strategy order in a
+// table with a CSV export, independent of the run manager.
+func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
+	a.loadAutoOrders()
+	rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
+	heading := func(title, count string, extra func()) {
+		rule()
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(0, 0, 6, 0).Children(func() {
+			ui.Text(c, lang.T(title)).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1)
+			ui.Text(c, count).FontSize(11.5).TextColor(t.TextMuted)
+			if extra != nil {
+				extra()
+			}
+		})
+	}
+	ui.Column(c).FillWidth().Padding(0, 28, 24, 16).Children(func() {
 		// --- Order records ---
-		heading("策略自动交易订单记录", lang.F("%d 条", len(a.autoOrders)))
+		heading("策略自动交易订单记录", lang.F("%d 条", len(a.autoOrders)), func() {
+			if ui.Button(c.Key("auto-order-export"), lang.T("导出 CSV")).FontSize(11).Label(lang.T("把全部策略订单记录导出为 CSV 文件")).Clicked() {
+				a.later = append(a.later, func() { a.exportAutoOrdersCSV() })
+			}
+		})
 		sectionNote(c, t, "仅记录策略自动镜像的订单，按时间倒序；重启程序后仍保留。")
 		if len(a.autoOrders) == 0 {
 			ui.Text(c, lang.T("暂无自动交易订单。")).FontSize(12).TextColor(t.TextMuted).Padding(6, 0, 4, 0)
-		}
-		for i, o := range a.autoOrders {
-			if i >= 100 {
-				break
-			}
-			o := o
-			ui.Column(c.Key("auto-order-"+strconv.Itoa(i))).FillWidth().Padding(5, 2).Gap(2).Children(func() {
-				ink := t.TextMuted
-				if strings.Contains(o.Action, lang.T("买入")) {
-					ink = k.up
-				} else if strings.Contains(o.Action, lang.T("平仓")) || strings.Contains(o.Action, lang.T("卖出")) {
-					ink = k.down
+		} else {
+			// Table header, aligned with the data rows below.
+			ui.Row(c).FillWidth().Height(26).Gap(6).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
+				ui.Text(c, lang.T("时间")).FontSize(11).TextColor(t.TextMuted).Width(92).Shrink(0).SingleLine()
+				ui.Text(c, lang.T("标的 / 策略")).FontSize(11).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, lang.T("方向")).FontSize(11).TextColor(t.TextMuted).Width(46).Shrink(0).SingleLine()
+				ui.Text(c, lang.T("数量")).FontSize(11).TextColor(t.TextMuted).Width(62).Shrink(0).TextAlign(ui.End).SingleLine()
+				ui.Text(c, lang.T("价格")).FontSize(11).TextColor(t.TextMuted).Width(66).Shrink(0).TextAlign(ui.End).SingleLine()
+				ui.Text(c, lang.T("盈亏")).FontSize(11).TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
+			})
+			ui.Column(c).FillWidth().Padding(2, 0, 6, 0).Children(func() {
+				for i, o := range a.autoOrders {
+					if i >= 100 {
+						break
+					}
+					o := o
+					sideText, sideTint, sideInk := o.Action, k.field, t.Text
+					if strings.Contains(o.Action, lang.T("买入")) {
+						sideTint, sideInk = k.up.Alpha(0.16), k.upInk
+					} else if strings.Contains(o.Action, lang.T("平仓")) || strings.Contains(o.Action, lang.T("卖出")) {
+						sideTint, sideInk = k.down.Alpha(0.16), k.downInk
+					}
+					ui.Row(c.Key("auto-order-"+strconv.Itoa(i))).FillWidth().MinHeight(34).Gap(6).AlignItems(ui.Center).
+						BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).Children(func() {
+						ui.Text(c, autoOrderTime(o.Time)).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted).Width(92).Shrink(0).SingleLine()
+						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+							ui.Text(c, o.Symbol+" · "+o.Interval).FontSize(11).FontFeatures("tnum").SingleLine()
+							sub := o.Strategy
+							if o.Signal != "" {
+								sub += " · " + o.Signal
+							}
+							if o.Account != "" {
+								sub += " · " + o.Account
+							}
+							if o.Status != "" {
+								sub += " · " + o.Status
+							}
+							ui.Text(c, sub).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+						})
+						ui.Row(c).Width(46).Shrink(0).AlignItems(ui.Center).Children(func() {
+							ui.Box(c).Padding(2, 4).Radius(4).Background(sideTint).Children(func() {
+								ui.Text(c, sideText).FontSize(10).FontWeight(600).TextColor(sideInk).SingleLine()
+							})
+						})
+						ui.Text(c, fmtFloat(o.Amount)).FontSize(10.5).FontFeatures("tnum").Width(62).Shrink(0).TextAlign(ui.End).SingleLine()
+						ui.Text(c, fmtFloat(o.Price)).FontSize(10.5).FontFeatures("tnum").Width(66).Shrink(0).TextAlign(ui.End).SingleLine()
+						if o.HasPnL {
+							ui.Text(c, a.realSignedMoney(o.PnL)).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(k.move(o.PnL)).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
+						} else {
+							ui.Text(c, "").Width(72).Shrink(0)
+						}
+					})
 				}
-				status := ""
-				if o.Status != "" {
-					status = " · " + o.Status
-				}
-				ui.Text(c, lang.F("%s · %s · %s %s %s", o.Time, o.Strategy, o.Action, o.Symbol, o.Signal)).
-					FontSize(11.5).TextColor(ink).SingleLine()
-				ui.Text(c, lang.F("数量 %s · 价格 %s · %s%s", fmtFloat(o.Amount), fmtFloat(o.Price), o.Account, status)).
-					FontSize(10.5).TextColor(t.TextMuted).SingleLine()
 			})
 		}
 	})
+}
+
+// exportAutoOrdersCSV writes every persisted strategy order to a CSV file.
+// It mirrors the columns shown in the manager table and never opens a trade.
+func (a *application) exportAutoOrdersCSV() {
+	a.loadAutoOrders()
+	if len(a.autoOrders) == 0 {
+		a.notify(lang.T("暂无自动交易订单。"), "")
+		return
+	}
+	quote := a.realQuote()
+	var buf bytes.Buffer
+	buf.WriteString("time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status\n")
+	for _, o := range a.autoOrders {
+		pnl, currency := "", ""
+		if o.HasPnL {
+			pnl = strconv.FormatFloat(o.PnL, 'f', 8, 64)
+			currency = quote
+		}
+		row := []string{
+			o.Time, o.Symbol, o.Interval, o.Strategy, o.Signal, o.Action, o.Side,
+			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, o.Account, o.Status,
+		}
+		buf.WriteString(strings.Join(quoteCSVFields(row), ","))
+		buf.WriteByte('\n')
+	}
+	name := "auto-orders-" + time.Now().Format("20060102-150405") + ".csv"
+	switch path, err := a.saveCSV(name, buf.Bytes()); {
+	case err != nil:
+		a.notify(lang.F("CSV 没导出上：%s", err), "")
+	case path != "":
+		a.notify(lang.F("已导出 CSV：%s", path), "")
+	}
+}
+
+// quoteCSVFields wraps a field in quotes when it has a comma, quote or newline.
+func quoteCSVFields(fields []string) []string {
+	out := make([]string, len(fields))
+	for i, v := range fields {
+		if strings.ContainsAny(v, ",\"\n\r") {
+			out[i] = "\"" + strings.ReplaceAll(v, "\"", "\"\"") + "\""
+		} else {
+			out[i] = v
+		}
+	}
+	return out
 }
 
 // allAutoRuns returns every run known this session, primary first, then the
@@ -565,4 +687,12 @@ func fmtFloat(v float64) string {
 		return "0"
 	}
 	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// autoOrderTime is the compact local time shown in the order table.
+func autoOrderTime(raw string) string {
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.Local().Format("01-02 15:04:05")
+	}
+	return raw
 }

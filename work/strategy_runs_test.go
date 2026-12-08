@@ -133,10 +133,13 @@ func TestAutoDialogManagerTab(t *testing.T) {
 	a.autoOrders = []autoOrderLog{{Time: "2026-01-01T00:00:00Z", Strategy: "MA", Action: "买入", Symbol: "BTCUSDT.P", Signal: "Long"}}
 	tt := newTester(a, true)
 	tt.Frame()
-	for _, want := range []string{"运行管理", "运行中的策略", "策略自动交易订单记录"} {
+	for _, want := range []string{"运行管理", "自动交易记录", "运行中的策略"} {
 		if !tt.HasText(want) {
 			t.Fatalf("manager tab missing %q: %v", want, tt.Texts())
 		}
+	}
+	if tt.HasText("导出 CSV") {
+		t.Fatal("manager tab must not show the order table")
 	}
 	shot(t, tt, "auto-manager-tab")
 }
@@ -320,4 +323,80 @@ func TestAutoCandidatesAcrossCharts(t *testing.T) {
 	if len(a.autoCandidates()) != 1 {
 		t.Fatalf("added candidate still listed: %+v", a.autoCandidates())
 	}
+}
+
+// autoOrderPnL signs realized PnL by the position side and rejects missing prices.
+func TestAutoOrderPnL(t *testing.T) {
+	if pnl, ok := autoOrderPnL(100, 110, 2, "long"); !ok || math.Abs(pnl-20) > 1e-9 {
+		t.Fatalf("long PnL = %v, ok=%v, want 20", pnl, ok)
+	}
+	if pnl, ok := autoOrderPnL(100, 90, 2, "short"); !ok || math.Abs(pnl-20) > 1e-9 {
+		t.Fatalf("short PnL = %v, ok=%v, want 20", pnl, ok)
+	}
+	if pnl, ok := autoOrderPnL(100, 110, 2, "net"); !ok || math.Abs(pnl-20) > 1e-9 {
+		t.Fatalf("net PnL = %v, ok=%v, want 20", pnl, ok)
+	}
+	if _, ok := autoOrderPnL(0, 110, 2, "long"); ok {
+		t.Fatal("missing entry must not produce PnL")
+	}
+	if _, ok := autoOrderPnL(100, 110, 0, "long"); ok {
+		t.Fatal("zero quantity must not produce PnL")
+	}
+}
+
+// exportAutoOrdersCSV writes a header and every record, with PnL only on closes.
+func TestExportAutoOrdersCSV(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.autoOrders = []autoOrderLog{
+		{Time: "2026-01-01T00:00:00Z", Strategy: "MA", Signal: "Long", Action: "买入", Symbol: "BTCUSDT", Interval: "1h", Amount: 0.002, Price: 100, Account: "Binance"},
+		{Time: "2026-01-02T00:00:00Z", Strategy: "MA", Signal: "Exit", Action: "平仓", Symbol: "BTCUSDT", Interval: "1h", Amount: 0.002, Price: 110, Entry: 100, Side: "long", PnL: 0.02, HasPnL: true, Account: "Binance"},
+	}
+	var savedName string
+	var saved []byte
+	a.saveCSV = func(name string, data []byte) (string, error) {
+		savedName, saved = name, data
+		return "/tmp/" + name, nil
+	}
+	a.exportAutoOrdersCSV()
+	if !strings.HasPrefix(savedName, "auto-orders-") || !strings.HasSuffix(savedName, ".csv") {
+		t.Fatalf("bad CSV name %q", savedName)
+	}
+	text := string(saved)
+	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status\n") {
+		t.Fatalf("bad CSV header: %q", text)
+	}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("CSV lines = %d, want header + 2: %q", len(lines), text)
+	}
+	if !strings.Contains(lines[1], "BTCUSDT,1h,MA,Long") {
+		t.Fatalf("entry row missing fields: %q", lines[1])
+	}
+	// Entry row has empty pnl; close row has a numeric pnl and a currency.
+	if strings.Contains(lines[1], ",USDT,") {
+		t.Fatalf("entry row must not carry PnL currency: %q", lines[1])
+	}
+	if !strings.Contains(lines[2], ",0.02000000,USDT,") {
+		t.Fatalf("close row missing PnL: %q", lines[2])
+	}
+}
+
+// The trade-log tab renders a table header and a close row's PnL value.
+func TestAutoDialogTradeLogTab(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.autoTab = 2
+	a.autoOrders = []autoOrderLog{
+		{Time: "2026-01-01T00:00:00Z", Strategy: "MA", Signal: "Long", Action: "买入", Symbol: "BTCUSDT", Interval: "1h", Amount: 0.002, Price: 100},
+		{Time: "2026-01-02T00:00:00Z", Strategy: "MA", Signal: "Exit", Action: "平仓", Symbol: "BTCUSDT", Interval: "1h", Amount: 0.002, Price: 110, Entry: 100, Side: "long", PnL: 0.02, HasPnL: true},
+	}
+	tt := newTester(a, true)
+	tt.Frame()
+	for _, want := range []string{"导出 CSV", "标的 / 策略", "盈亏", "BTCUSDT · 1h", "+0.02 USDT"} {
+		if !tt.HasText(want) {
+			t.Fatalf("trade-log tab missing %q: %v", want, tt.Texts())
+		}
+	}
+	shot(t, tt, "auto-trade-log-tab")
 }

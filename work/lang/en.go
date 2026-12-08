@@ -1532,6 +1532,10 @@ var en = map[string]string{
 
 	// One-click OHLCV CSV export, Chart Notes / Trade Journal, and Local AI / Agent API.
 	"工具：盘口深度、技术扫描器、策略回测、交易笔记": "Tools: Order book, Technical screener, Strategy tester, Chart notes",
+	"导出 CSV": "Export CSV",
+	"把全部策略订单记录导出为 CSV 文件": "Export all strategy order records to a CSV file",
+	"标的 / 策略":      "Symbol / Strategy",
+	"盈亏":           "PnL",
 	"导出 CSV 数据":    "Export CSV data",
 	"导出 CSV 数据…":   "Export CSV data…",
 	"没有可导出的 K 线数据": "No bars to export",
@@ -1777,6 +1781,7 @@ var en = map[string]string{
 	"模拟信号已发送到信号地址，请到接收端核对": "Test signal posted to the signal URL; check the receiver",
 	"模拟信号已发送":              "Test signal sent",
 	"运行管理":                 "Runs",
+	"自动交易记录":               "Trade log",
 	"添加策略":                 "Add strategy",
 	"可为任意图表的策略启动一个独立运行，共用这一个实盘账户。": "Start an independent run for a strategy on any chart; they all share this one live account.",
 	"运行中的策略": "Running strategies",
