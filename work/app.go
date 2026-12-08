@@ -115,15 +115,19 @@ type application struct {
 	usLoading  bool
 	usFailed   time.Time // when the list last did not come
 	usFetch    func(context.Context) ([]byte, error)
-	searchGen  int // grows as what the search looks through changes
-	watchList  ui.ListState
-	found      foundCache
-	priced     map[string]time.Time // when the results' prices were asked for
-	dayOpens   map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
-	ext        map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
-	paper      paperForm            // the live paper trading bar's order being made
-	trading    tradingState
-	realTrade  realTradingState
+	// Slow instrument lists, cached on disk for marketCacheAge. The fetchers
+	// are fields so the cache can be tested without a network.
+	allFetch, perpFetch, othersFetch func(context.Context) ([]market.Ticker, error)
+	othersLoading, othersDone        bool
+	searchGen                        int // grows as what the search looks through changes
+	watchList                        ui.ListState
+	found                            foundCache
+	priced                           map[string]time.Time // when the results' prices were asked for
+	dayOpens                         map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
+	ext                              map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
+	paper                            paperForm            // the live paper trading bar's order being made
+	trading                          tradingState
+	realTrade                        realTradingState
 
 	searchIdx         int
 	searchReveal      bool

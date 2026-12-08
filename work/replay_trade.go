@@ -348,7 +348,7 @@ func (a *application) drawPaper(p *ui.Painter, plot ui.Rect, bars []market.Bar, 
 	rightW := rw + 14
 	totalW := leftW + rightW
 	const pillH = float32(22)
-	rx := max(plot.X+8, plot.X+plot.W-totalW-10)
+	rx := plot.X + 8 // the live position's PnL pill sits on the chart's left
 	ry := min(max(ey-pillH/2, plot.Y+4), plot.Y+plot.H-pillH-4)
 
 	outer := ui.Rect{X: rx, Y: ry, W: totalW, H: pillH}
