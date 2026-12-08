@@ -106,7 +106,6 @@
 ## 0.14.2
 
 - 策略信号模板新增两个仓位大小占位符，补齐 OKX 信号机器人警报规范所需字段：`{{strategy.market_position_size}}`（订单执行后的仓位绝对数量，进场为下单量、平仓为 0）与 `{{strategy.prev_market_position_size}}`（订单执行前的仓位绝对数量，进场前为 0、平仓前为被平掉的数量）。OKX 与 Bitget 官方文档给出的消息模板现均可直接使用，所有占位符都会被替换，不再出现未替换的 `{{...}}`。
->>>>>>> eadff0d (feat(strategy): harden multi-run auto trading with per-run config)
 
 ## 0.14.1
 
