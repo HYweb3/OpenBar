@@ -257,8 +257,15 @@ type application struct {
 
 	// Strategy → live auto trading: see strategy_live.go. The arm flag is
 	// per session only; seen holds the signal ids already mirrored.
-	autoTrade     autoTradeRuntime
-	tradeNotifyOn bool
+	autoTrade        autoTradeRuntime
+	autoRuns         []autoTradeRuntime // additional armed strategies (the primary is autoTrade)
+	autoOrders       []autoOrderLog     // persisted strategy-mirrored orders, newest first
+	autoOrdersLoaded bool
+	autoHooks        []autoHookLog // persisted webhook pushes, newest first
+	autoHooksLoaded  bool
+	autoHookSeen     map[string]bool // signals already posted, deduped across frame and poll
+	autoTab          int             // active tab of the strategy auto-trade dialog
+	tradeNotifyOn    bool
 
 	// What leaves the window, main.go's: a desktop notification, a PNG
 	// put on the clipboard, and files saved where the user picks, name
@@ -317,6 +324,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	a.symTab = -1
 	a.active, a.maxed = min(max(set.Active, 0), len(a.cells)-1), -1
 	a.cell = a.activeCell()
+	a.restoreAutoRuns()
 	return a
 }
 
@@ -409,6 +417,7 @@ func (a *application) current() settings {
 	}
 	a.set.Active = a.active
 	a.captureTab()
+	a.captureAutoRuns()
 	s := a.set
 	if a.editing {
 		s.Chart = a.before

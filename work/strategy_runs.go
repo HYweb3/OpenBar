@@ -1,0 +1,1089 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/market"
+	"candle/pine"
+	"candle/trading"
+)
+
+// A strategy auto-trade run is one armed strategy. Several can run at once,
+// all mirroring onto the single connected live account; the account's own
+// Writing/Pending lock serializes their orders so one signal never overlaps
+// another. A run is session-only (a restart never re-arms it), but its placed
+// orders are journaled to disk so the manager can show them afterwards.
+
+// autoRunKey identifies a run: one strategy on one chart market and interval.
+func autoRunKey(indID int64, symbol, interval string) string {
+	return strconv.FormatInt(indID, 10) + "|" + symbol + "|" + interval
+}
+
+// autoIdentityFor maps a run's chart market onto the account it was armed
+// with: the run's own frozen credentials, not the toolbar's current account.
+// A run whose config was never captured (a candidate shown in the manager)
+// falls back to the connected account for display only.
+func (a *application) autoIdentityFor(run *autoTradeRuntime) (realIdentity, error) {
+	cfg := run.Cfg.Account
+	if cfg.ID == "" {
+		cfg = a.realTrade.Config
+	}
+	if cfg.Market != trading.Perpetual {
+		return realIdentity{}, errors.New(lang.T("策略自动交易仅支持永续合约账户：现货无法按平仓信号卖出"))
+	}
+	native, err := realChartSymbol(cfg, run.Symbol)
+	if err != nil {
+		return realIdentity{}, err
+	}
+	return realIdentity{Config: cfg, Symbol: native, Chart: run.Symbol}, nil
+}
+
+// snapshotAutoRunCfg freezes the current auto-trade settings and the connected
+// account into a run. Normalizing here means a run always has a usable config,
+// and later edits to the dialog cannot reach it.
+func (a *application) snapshotAutoRunCfg() autoRunCfg {
+	src := &a.set.AutoTrade
+	cfg := autoRunCfg{
+		SizeMode: src.SizeMode, SizePct: src.SizePct, Amount: src.Amount,
+		SL: src.SL, TP: src.TP, AllowShort: src.AllowShort,
+		MaxOrders: src.MaxOrders, Account: a.realTrade.Config,
+	}
+	if cfg.SizeMode != "fixed" {
+		cfg.SizeMode = "percent"
+	}
+	if cfg.SizePct <= 0 || cfg.SizePct > 1 {
+		cfg.SizePct = 0.5
+	}
+	if cfg.MaxOrders < 0 {
+		cfg.MaxOrders = 0
+	}
+	return cfg
+}
+
+// autoAccountStillValid refuses an order if the account the run was armed
+// with had its credentials or exchange changed while the run was live. The
+// toolbar's selected account is irrelevant: several runs may use different
+// accounts, and switching the toolbar must not retarget any of them.
+func (a *application) autoAccountStillValid(cfg trading.Config) bool {
+	for _, p := range a.trading.Profiles {
+		if p.ID != cfg.ID {
+			continue
+		}
+		return p.Exchange == cfg.Exchange && p.Market == cfg.Market &&
+			p.APIKey == cfg.APIKey && p.Secret == cfg.Secret &&
+			p.Passphrase == cfg.Passphrase && p.Demo == cfg.Demo
+	}
+	return false
+}
+
+// autoPosition finds the run's position in the account's position list. One
+// account holds positions for every market it trades, so a background run
+// closes its own market rather than whichever chart is active.
+func autoPosition(positions []trading.Position, id realIdentity, side int) *trading.Position {
+	for i := range positions {
+		p := &positions[i]
+		if p.Symbol != id.Symbol {
+			continue
+		}
+		if side == 0 || side > 0 && p.Side == "long" || side < 0 && p.Side == "short" {
+			return p
+		}
+	}
+	return nil
+}
+
+// runResultSignals is the signal source for a run. The primary run follows the
+// active chart's live strategy result (the vm the chart maintains), so it
+// stays in sync frame by frame. Additional runs recompute their own chart's
+// Pine result on demand.
+func (a *application) runResultSignals(run *autoTradeRuntime) []pine.StrategySignal {
+	if run == &a.autoTrade {
+		if e, ok := a.autoStrategy(); ok && e.res != nil {
+			return e.res.Signals
+		}
+	}
+	return a.runSignals(run)
+}
+
+// qtyOf / priceOf turn an order request's string field into a number for the
+// order log; blank or malformed values become 0.
+func qtyOf(s string) float64 {
+	v, _ := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	return v
+}
+
+func priceOf(s string) float64 {
+	return qtyOf(s)
+}
+
+// runBarTimes is closedBarTimes for a run's own cell. The active chart is
+// read through the embedded cell; another chart is looked up by market and
+// interval.
+func (a *application) runBarTimes(run *autoTradeRuntime) (closed, prev int64, ok bool) {
+	if a.symbol == run.Symbol && a.interval == run.Interval {
+		return a.closedBarTimes()
+	}
+	for _, cl := range a.cells {
+		if cl.symbol != run.Symbol || cl.interval != run.Interval {
+			continue
+		}
+		bars := cl.live()
+		n := len(bars)
+		if n == 0 {
+			return 0, 0, false
+		}
+		iv, _ := market.ParseInterval(run.Interval)
+		if time.Now().UnixMilli()+a.clock < bars[n-1].T+iv.Ms() {
+			n--
+		}
+		if n == 0 {
+			return 0, 0, false
+		}
+		if n > 1 {
+			prev = bars[n-2].T
+		}
+		return bars[n-1].T, prev, true
+	}
+	return 0, 0, false
+}
+
+// runPineEnv builds the script environment for a run's own market and
+// interval. Scripts that read syminfo.ticker, timeframe.period or session
+// times must see their own chart's values even while another chart is active.
+func (a *application) runPineEnv(run *autoTradeRuntime, bars []market.Bar) pine.Env {
+	iv, _ := market.ParseInterval(run.Interval)
+	ms := iv.Ms()
+	env := pine.Env{Tick: a.tick(run.Symbol), Ticker: run.Symbol, IntervalMs: ms,
+		Period: tvPeriod(ms), Loc: time.UTC, DayOf: midnights(time.UTC)}
+	if in, ok := market.InstrumentOf(run.Symbol); ok {
+		env.DayOf, env.Loc = in.SessionStart, newYork
+		switch {
+		case in.Loc != nil:
+			env.Loc = in.Loc
+		case in.Future:
+			env.Loc = chicago
+		}
+	}
+	if n := len(bars); n > 0 && ms > 0 {
+		env.LastClosed = time.Now().UnixMilli()+a.clock >= bars[n-1].T+ms
+	}
+	return env
+}
+
+// runSignals computes the newest signals for a run. A strategy lives on the
+// chart cell of its market and interval, so the bars and Pine result come
+// from that cell, not from whichever chart is active. Signals are the full
+// backtest's; the run's cursor picks only the newly closed ones.
+func (a *application) runSignals(run *autoTradeRuntime) []pine.StrategySignal {
+	var bars []market.Bar
+	var script *pine.Script
+	var params []float64
+	for _, cl := range a.cells {
+		if cl.symbol != run.Symbol || cl.interval != run.Interval {
+			continue
+		}
+		bars = cl.live()
+		for i := range cl.indicators {
+			ind := &cl.indicators[i]
+			if ind.ID != run.IndID {
+				continue
+			}
+			if k, ok := kindOf(ind.Kind); ok && k.script != nil {
+				script, params = k.script, ind.Params
+			}
+		}
+		break
+	}
+	if len(bars) == 0 || script == nil {
+		return nil
+	}
+	env := a.runPineEnv(run, bars)
+	res := script.Run(nil, bars, params, 0, env).Strategy
+	if res == nil {
+		return nil
+	}
+	return res.Signals
+}
+
+// autoOrderLog is one order a strategy mirrored onto the live account.
+// Records persist to disk so the manager shows them across restarts.
+type autoOrderLog struct {
+	Time     string  `json:"time"`          // RFC3339, when the signal was mirrored
+	Key      string  `json:"key,omitempty"` // run key that mirrored it, when known
+	Strategy string  `json:"strategy"`      // strategy display name
+	Signal   string  `json:"signal"`        // entry / exit / close id
+	Action   string  `json:"action"`        // buy / sell / close
+	Symbol   string  `json:"symbol"`
+	Interval string  `json:"interval"`
+	Amount   float64 `json:"amount"`
+	Price    float64 `json:"price"`
+	Account  string  `json:"account,omitempty"`
+	Status   string  `json:"status,omitempty"` // failure reason, empty on success
+	Entry    float64 `json:"entry,omitempty"`  // position's average entry price, on close records
+	Side     string  `json:"side,omitempty"`   // long / short of the closed position
+	PnL      float64 `json:"pnl,omitempty"`    // realized PnL on close records
+	HasPnL   bool    `json:"has_pnl,omitempty"`
+	Params   string  `json:"params,omitempty"`  // settings snapshot used for this order
+	HookOn   bool    `json:"hook_on,omitempty"` // signal webhook enabled when mirrored
+	HookID   string  `json:"hook_id,omitempty"` // the signal push recorded for this order
+}
+
+// autoOrderPnL is the realized PnL of a strategy close: (close-entry)*qty,
+// negated for shorts. ok is false for entries or when prices are missing.
+func autoOrderPnL(entry, close, qty float64, side string) (float64, bool) {
+	if entry <= 0 || close <= 0 || qty <= 0 {
+		return 0, false
+	}
+	pnl := (close - entry) * qty
+	if strings.Contains(strings.ToLower(side), "short") {
+		pnl = -pnl
+	}
+	return pnl, true
+}
+
+func (a *application) autoOrdersPath() string {
+	if a.file == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(a.file), "trading", "auto-orders.json")
+}
+
+func (a *application) loadAutoOrders() {
+	if a.autoOrdersLoaded {
+		return
+	}
+	a.autoOrdersLoaded = true
+	path := a.autoOrdersPath()
+	if path == "" {
+		return
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > 2*1024*1024 {
+		return
+	}
+	var logs []autoOrderLog
+	if json.Unmarshal(b, &logs) != nil {
+		return
+	}
+	a.autoOrders = logs
+	a.sortAutoOrders()
+}
+
+// sortAutoOrders puts the newest order first.
+func (a *application) sortAutoOrders() {
+	sort.SliceStable(a.autoOrders, func(i, j int) bool {
+		return a.autoOrders[i].Time > a.autoOrders[j].Time
+	})
+}
+
+func (a *application) appendAutoOrder(log autoOrderLog) {
+	if log.Time == "" {
+		log.Time = time.Now().UTC().Format(time.RFC3339)
+	}
+	a.autoOrders = append([]autoOrderLog{log}, a.autoOrders...)
+	if len(a.autoOrders) > 1000 {
+		a.autoOrders = a.autoOrders[:1000]
+	}
+	a.saveAutoOrders()
+	a.save() // keep run orders/last-seen state in settings for restarts
+}
+
+func (a *application) saveAutoOrders() {
+	path := a.autoOrdersPath()
+	if path == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	b, err := json.MarshalIndent(a.autoOrders, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(path, b, 0o600)
+}
+
+// autoHookLog is one webhook POST caused by a strategy run: either the signal
+// alert or the live-order notification. Status is empty when the POST worked.
+type autoHookLog struct {
+	ID       string `json:"id"`
+	Time     string `json:"time"` // RFC3339
+	Key      string `json:"key,omitempty"`
+	Kind     string `json:"kind"` // "signal" or "order"
+	Done     bool   `json:"done"` // the POST has finished
+	Event    string `json:"event,omitempty"`
+	Strategy string `json:"strategy,omitempty"`
+	Symbol   string `json:"symbol,omitempty"`
+	Interval string `json:"interval,omitempty"`
+	Payload  string `json:"payload"`
+	URL      string `json:"url,omitempty"`
+	Status   string `json:"status,omitempty"`
+}
+
+func (a *application) autoHooksPath() string {
+	if a.file == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(a.file), "trading", "auto-webhooks.json")
+}
+
+func (a *application) loadAutoHooks() {
+	if a.autoHooksLoaded {
+		return
+	}
+	a.autoHooksLoaded = true
+	path := a.autoHooksPath()
+	if path == "" {
+		return
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > 2*1024*1024 {
+		return
+	}
+	var logs []autoHookLog
+	if json.Unmarshal(b, &logs) != nil {
+		return
+	}
+	a.autoHooks = logs
+	sort.SliceStable(a.autoHooks, func(i, j int) bool {
+		return a.autoHooks[i].Time > a.autoHooks[j].Time
+	})
+}
+
+func (a *application) appendAutoHook(log autoHookLog) {
+	if log.Time == "" {
+		log.Time = time.Now().UTC().Format(time.RFC3339)
+	}
+	if log.ID == "" {
+		log.ID = strconv.FormatInt(time.Now().UnixNano(), 10) + "|" + log.Key
+	}
+	a.autoHooks = append([]autoHookLog{log}, a.autoHooks...)
+	if len(a.autoHooks) > 200 {
+		a.autoHooks = a.autoHooks[:200]
+	}
+	path := a.autoHooksPath()
+	if path == "" || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	b, err := json.MarshalIndent(a.autoHooks, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(path, b, 0o600)
+}
+
+// findAutoHook looks up a recorded push by its signal id.
+func (a *application) findAutoHook(id string) *autoHookLog {
+	a.loadAutoHooks()
+	for i := range a.autoHooks {
+		if a.autoHooks[i].ID == id {
+			return &a.autoHooks[i]
+		}
+	}
+	return nil
+}
+
+// finishAutoHook stores the POST result back into the log, so each order can
+// show whether its signal actually reached the webhook.
+func (a *application) finishAutoHook(id string, err error) {
+	h := a.findAutoHook(id)
+	if h == nil {
+		return
+	}
+	h.Done = true
+	h.Status = ""
+	if err != nil {
+		h.Status = err.Error()
+	}
+	if h.Kind == "signal" {
+		if run := a.findAutoRun(h.Key); run != nil {
+			if err != nil {
+				run.SignalMsg = lang.F("信号 Webhook 发送失败：%s", err)
+			} else {
+				run.SignalMsg = lang.F("信号 Webhook 已推送：%s", h.Event)
+			}
+		}
+	}
+	path := a.autoHooksPath()
+	if path == "" {
+		return
+	}
+	b, e := json.MarshalIndent(a.autoHooks, "", "  ")
+	if e == nil {
+		_ = os.WriteFile(path, b, 0o600)
+	}
+}
+
+// lastAutoHook returns the newest recorded push for a run, for the log page.
+func (a *application) lastAutoHook(key string) *autoHookLog {
+	a.loadAutoHooks()
+	for i := range a.autoHooks {
+		if a.autoHooks[i].Key == key {
+			return &a.autoHooks[i]
+		}
+	}
+	return nil
+}
+
+// captureAutoRuns stores the manager's bindings into settings for the next
+// start. The armed flag, credentials and per-run parameters are never stored:
+// a restart must not place real orders on its own, and the user re-arms each
+// run with the account and settings they want at that time.
+func (a *application) captureAutoRuns() {
+	runs := make([]autoRunState, 0, len(a.autoRuns)+1)
+	if a.autoTrade.Key != "" || a.autoTrade.Strategy != "" || a.autoTrade.On {
+		at := a.autoTrade
+		runs = append(runs, autoRunState{
+			Key: at.Key, IndID: at.IndID, Symbol: at.Symbol, Interval: at.Interval,
+			Strategy: at.Strategy, Native: at.Native, Orders: at.Orders,
+			LastAt: at.LastAt, LastMessage: at.LastMessage, Primary: true,
+		})
+	}
+	for _, r := range a.autoRuns {
+		runs = append(runs, autoRunState{
+			Key: r.Key, IndID: r.IndID, Symbol: r.Symbol, Interval: r.Interval,
+			Strategy: r.Strategy, Native: r.Native,
+			Orders: r.Orders, LastAt: r.LastAt, LastMessage: r.LastMessage,
+		})
+	}
+	a.set.AutoTrade.Runs = runs
+}
+
+// restoreAutoRuns rebuilds the manager's bindings from settings. Every run
+// comes back stopped, with no account or parameters: startRun arms it again
+// using the current settings, and only then can it mirror an order.
+func (a *application) restoreAutoRuns() {
+	a.autoTrade = autoTradeRuntime{}
+	a.autoRuns = nil
+	for _, st := range a.set.AutoTrade.Runs {
+		run := autoTradeRuntime{
+			Key: st.Key, IndID: st.IndID, Symbol: st.Symbol, Interval: st.Interval,
+			Strategy: st.Strategy, Native: st.Native, Orders: st.Orders,
+			LastAt: st.LastAt, LastMessage: lang.T("已停止"),
+			Seen: map[string]bool{}, resync: true,
+		}
+		if st.Primary {
+			a.autoTrade = run
+		} else {
+			a.autoRuns = append(a.autoRuns, run)
+		}
+	}
+}
+
+// autoLogBelongsToRun reports whether an order record was mirrored by run.
+// Records carry the run key from 0.16.5 on; older ones are matched by what
+// they do carry so their history is not lost.
+func autoLogBelongsToRun(o autoOrderLog, run *autoTradeRuntime) bool {
+	if run == nil {
+		return false
+	}
+	if o.Key != "" && run.Key != "" {
+		return o.Key == run.Key
+	}
+	return o.Strategy == run.Strategy && o.Interval == run.Interval &&
+		(o.Symbol == run.Native || o.Symbol == run.Symbol)
+}
+
+// autoRunActivity derives a run's displayed order count, last order time and
+// last order message from the persisted order log — the same source the
+// 自动交易记录 tab reads. The run's own counters are session-only and are
+// zeroed on arm/restart, so showing them here makes the two tabs disagree.
+func (a *application) autoRunActivity(run *autoTradeRuntime) (orders int, lastAt time.Time, message string) {
+	a.loadAutoOrders()
+	for _, o := range a.autoOrders {
+		if !autoLogBelongsToRun(o, run) {
+			continue
+		}
+		orders++
+		t, err := time.Parse(time.RFC3339, o.Time)
+		if err == nil && t.After(lastAt) {
+			lastAt, message = t, lang.F("已按 %s 信号%s %s", o.Signal, o.Action, o.Symbol)
+		}
+	}
+	return
+}
+
+// autoParamsText renders the parameters a run was armed with. Each run keeps
+// its own snapshot, so this is what the order actually traded with even after
+// the settings dialog has been changed.
+func (a *application) autoParamsText(cfg *autoRunCfg) string {
+	size := lang.F("数量 %s", cfg.Amount)
+	if cfg.SizeMode == "percent" {
+		size = lang.F("仓位 %s", sizeText(cfg.SizePct))
+	}
+	sl, tp := cfg.SL, cfg.TP
+	if sl == "" {
+		sl = lang.T("自动")
+	}
+	if tp == "" {
+		tp = lang.T("自动")
+	}
+	short := lang.T("关")
+	if cfg.AllowShort {
+		short = lang.T("开")
+	}
+	max := lang.T("不限")
+	if cfg.MaxOrders > 0 {
+		max = strconv.Itoa(cfg.MaxOrders)
+	}
+	return lang.F("%s · 止损 %s · 止盈 %s · 跟随空头 %s · 上限 %s", size, sl, tp, short, max)
+}
+
+// autoRunStatus is a short human label for a run's state, for the manager.
+func (a *application) autoRunStatus(run *autoTradeRuntime) string {
+	if !run.On {
+		return lang.T("已停止")
+	}
+	if run.Error != "" {
+		return run.Error
+	}
+	if len(run.Queue) > 0 {
+		return lang.T("信号待处理")
+	}
+	if run.LastMessage != "" {
+		return run.LastMessage
+	}
+	return lang.T("运行中")
+}
+
+// findAutoRun returns the run with key k. The primary run (a.autoTrade) is
+// also searchable so the manager can address every run uniformly.
+func (a *application) findAutoRun(k string) *autoTradeRuntime {
+	if a.autoTrade.Key == k && a.autoTrade.Key != "" {
+		return &a.autoTrade
+	}
+	for i := range a.autoRuns {
+		if a.autoRuns[i].Key == k {
+			return &a.autoRuns[i]
+		}
+	}
+	return nil
+}
+
+// registerRun keeps a run in the registry. The primary is a.autoTrade itself
+// and is not duplicated; extra runs live in a.autoRuns.
+func (a *application) registerRun(run *autoTradeRuntime) {
+	if run == &a.autoTrade {
+		return
+	}
+	if a.findAutoRun(run.Key) != nil {
+		return
+	}
+	a.autoRuns = append(a.autoRuns, *run)
+}
+
+// runningAutoRuns lists the armed runs (the primary a.autoTrade first).
+func (a *application) runningAutoRuns() []*autoTradeRuntime {
+	var out []*autoTradeRuntime
+	if a.autoTrade.On {
+		out = append(out, &a.autoTrade)
+	}
+	for i := range a.autoRuns {
+		run := &a.autoRuns[i]
+		if run.On && run.Key != a.autoTrade.Key {
+			out = append(out, run)
+		}
+	}
+	return out
+}
+
+// newAutoRunOn builds a run bound to a strategy on any chart cell. This lets
+// one account run several strategies at once, each on its own market and
+// interval, without switching the active chart.
+func (a *application) newAutoRunOn(indID int64, name, symbol, interval string) *autoTradeRuntime {
+	return &autoTradeRuntime{
+		Key:   autoRunKey(indID, symbol, interval),
+		IndID: indID, Symbol: symbol, Interval: interval,
+		Strategy: name, Seen: map[string]bool{},
+	}
+}
+
+// autoCandidates lists every usable strategy on every chart, including the
+// charts hidden by the layout, for the manager's "add a strategy" section.
+func (a *application) autoCandidates() []autoTradeRuntime {
+	var out []autoTradeRuntime
+	seen := map[string]bool{}
+	for _, cl := range a.cells {
+		for i := range cl.indicators {
+			ind := &cl.indicators[i]
+			k, ok := kindOf(ind.Kind)
+			if !ok || !strategyKindUsable(k) {
+				continue
+			}
+			key := autoRunKey(ind.ID, cl.symbol, cl.interval)
+			if seen[key] || a.findAutoRun(key) != nil {
+				continue
+			}
+			seen[key] = true
+			out = append(out, *a.newAutoRunOn(ind.ID, lang.T(k.name), cl.symbol, cl.interval))
+		}
+	}
+	return out
+}
+
+// armRun arms a run from the newest closed bar. Every run trades its own chart
+// market on the one connected account: the chart need not be the toolbar's
+// active one, as long as it maps to a native symbol on this exchange.
+func (a *application) armRun(run *autoTradeRuntime) bool {
+	if !a.realTrade.On {
+		run.Error = lang.T("真实交易工具栏未打开，无法启动")
+		return false
+	}
+	// One run per market: two strategies on the same symbol would fight over
+	// a single position, and either close would flatten the other's portion.
+	for _, other := range a.allAutoRuns() {
+		if other == run || !other.On || other.Symbol != run.Symbol {
+			continue
+		}
+		run.Error = lang.F("同一品种 %s 已有运行中的策略，请先停止后再启动", run.Symbol)
+		return false
+	}
+	run.Cfg = a.snapshotAutoRunCfg()
+	id, err := a.autoIdentityFor(run)
+	if err != nil {
+		run.Error = err.Error()
+		return false
+	}
+	run.Native, run.Identity = id.Symbol, id
+	run.On, run.Error, run.Orders = true, "", 0
+	run.LastMessage = lang.T("已启动")
+	run.Seen = map[string]bool{}
+	run.Queue = nil
+	closed, _, ok := a.runBarTimes(run)
+	if !ok {
+		closed = 0
+	}
+	run.LastBarT = closed
+	run.PolledAt, run.resync = time.Now(), false
+	return true
+}
+
+// runTimeText renders a run's last order time, or a dash.
+func runTimeText(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return t.Local().Format("01-02 15:04")
+}
+
+// nonEmpty joins the account label pieces, ignoring blanks.
+func nonEmpty(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if strings.TrimSpace(p) != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// autoManagerView is the "运行管理" tab: the strategies armed this session
+// with start/stop controls, and the persisted strategy order records.
+func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
+	a.loadAutoOrders()
+	// Same page rhythm as the Settings tab: a thin rule above each heading,
+	// a section title, then a note under it.
+	rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
+	heading := func(title, count string, extra func()) {
+		rule()
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(0, 0, 6, 0).Children(func() {
+			ui.Text(c, lang.T(title)).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1)
+			ui.Text(c, count).FontSize(11.5).TextColor(t.TextMuted)
+			if extra != nil {
+				extra()
+			}
+		})
+	}
+	ui.Column(c).FillWidth().Padding(0, 28, 24, 16).Children(func() {
+		// --- Running strategies ---
+		heading("运行中的策略", lang.F("%d 个", len(a.runningAutoRuns())), nil)
+		sectionNote(c, t, "每个策略独立启停，使用各自启动时的仓位、止盈止损与账户；同一品种只允许一个运行。")
+
+		rows := a.allAutoRuns()
+		if len(rows) == 0 {
+			ui.Text(c, lang.T("暂无运行记录。在「设置」页选择策略并启动后，会显示在这里。")).
+				FontSize(12).TextColor(t.TextMuted).Padding(8, 0, 4, 0)
+		}
+		for _, run := range rows {
+			run := run
+			// Read counts and last activity from the persisted order log, the
+			// same source as the records tab. Session counters on the run are
+			// reset on arm/restart and would otherwise show stale 0 笔 here.
+			logOrders, logAt, logMsg := a.autoRunActivity(run)
+			ui.Row(c.Key("auto-run-"+run.Key)).FillWidth().MinHeight(44).Padding(6, 8).Gap(8).
+				AlignItems(ui.Center).Background(k.field).Radius(6).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, nonEmpty(run.Strategy, run.Symbol, run.Interval)).FontSize(12.5).SingleLine()
+					ink := t.TextMuted
+					if run.On {
+						ink = k.up
+					}
+					status := a.autoRunStatus(run)
+					if run.On && run.Error == "" && logMsg != "" {
+						status = logMsg
+					}
+					shownOrders, shownAt := run.Orders, run.LastAt
+					if logOrders > 0 {
+						shownOrders, shownAt = logOrders, logAt
+					}
+					ui.Text(c, lang.F("%s · %s · %s", status,
+						lang.F("%d 笔", shownOrders), runTimeText(shownAt))).FontSize(10.5).TextColor(ink).SingleLine()
+				})
+				if run.On {
+					if ui.Button(c.Key("auto-run-stop-"+run.Key), lang.T("停止")).Clicked() {
+						a.afterBuild(func() { a.stopRun(run) })
+					}
+				} else {
+					if ui.PrimaryButton(c.Key("auto-run-start-"+run.Key), lang.T("启动")).Clicked() {
+						a.afterBuild(func() { a.startRun(run) })
+					}
+				}
+			})
+		}
+
+		// --- Add a strategy from any chart ---
+		heading("添加策略", "", nil)
+		sectionNote(c, t, "可为任意图表的策略启动独立运行；同一品种只能有一个运行中的策略。")
+		candidates := a.autoCandidates()
+		if len(candidates) == 0 {
+			ui.Text(c, lang.T("各图表都没有可运行的策略。先在图表上添加策略脚本。")).
+				FontSize(11.5).TextColor(t.TextMuted)
+		}
+		for _, cand := range candidates {
+			cand := cand
+			ui.Row(c.Key("auto-cand-"+cand.Key)).FillWidth().MinHeight(38).Padding(4, 8).Gap(8).
+				AlignItems(ui.Center).Background(k.field).Radius(6).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+					ui.Text(c, nonEmpty(cand.Strategy, cand.Symbol, cand.Interval)).FontSize(12).SingleLine()
+					native := ""
+					if id, err := a.autoIdentityFor(&cand); err == nil {
+						native = id.Symbol
+					}
+					ui.Text(c, lang.F("交易所品种 %s", native)).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+				})
+				if ui.PrimaryButton(c.Key("auto-cand-add-"+cand.Key), lang.T("添加")).Clicked() {
+					a.afterBuild(func() { a.addCandidate(cand) })
+				}
+			})
+		}
+
+	})
+}
+
+// autoOrdersView is the "自动交易记录" tab: every mirrored strategy order in a
+// table with a CSV export, independent of the run manager.
+func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
+	a.loadAutoOrders()
+	rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
+	heading := func(title, count string, extra func()) {
+		rule()
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(0, 0, 6, 0).Children(func() {
+			ui.Text(c, lang.T(title)).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1)
+			ui.Text(c, count).FontSize(11.5).TextColor(t.TextMuted)
+			if extra != nil {
+				extra()
+			}
+		})
+	}
+	ui.Column(c).FillWidth().Padding(0, 28, 24, 16).Children(func() {
+		// --- Order records ---
+		heading("策略自动交易订单记录", lang.F("%d 条", len(a.autoOrders)), func() {
+			if ui.Button(c.Key("auto-order-export"), lang.T("导出 CSV")).FontSize(11).Label(lang.T("把全部策略订单记录导出为 CSV 文件")).Clicked() {
+				a.later = append(a.later, func() { a.exportAutoOrdersCSV() })
+			}
+		})
+		sectionNote(c, t, "仅记录策略自动镜像的订单，按时间倒序；重启程序后仍保留。")
+		if len(a.autoOrders) == 0 {
+			ui.Text(c, lang.T("暂无自动交易订单。")).FontSize(12).TextColor(t.TextMuted).Padding(6, 0, 4, 0)
+		} else {
+			// Table header, aligned with the data rows below.
+			ui.Row(c).FillWidth().Height(26).Gap(6).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
+				ui.Text(c, lang.T("时间")).FontSize(11).TextColor(t.TextMuted).Width(92).Shrink(0).SingleLine()
+				ui.Text(c, lang.T("标的 / 策略")).FontSize(11).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, lang.T("方向")).FontSize(11).TextColor(t.TextMuted).Width(46).Shrink(0).SingleLine()
+				ui.Text(c, lang.T("数量")).FontSize(11).TextColor(t.TextMuted).Width(62).Shrink(0).TextAlign(ui.End).SingleLine()
+				ui.Text(c, lang.T("价格")).FontSize(11).TextColor(t.TextMuted).Width(66).Shrink(0).TextAlign(ui.End).SingleLine()
+				ui.Text(c, lang.T("盈亏")).FontSize(11).TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
+			})
+			ui.Column(c).FillWidth().Padding(2, 0, 6, 0).Children(func() {
+				for i, o := range a.autoOrders {
+					if i >= 100 {
+						break
+					}
+					o := o
+					sideText, sideTint, sideInk := o.Action, k.field, t.Text
+					if strings.Contains(o.Action, lang.T("买入")) {
+						sideTint, sideInk = k.up.Alpha(0.16), k.upInk
+					} else if strings.Contains(o.Action, lang.T("平仓")) || strings.Contains(o.Action, lang.T("卖出")) {
+						sideTint, sideInk = k.down.Alpha(0.16), k.downInk
+					}
+					ui.Row(c.Key("auto-order-"+strconv.Itoa(i))).FillWidth().MinHeight(64).Gap(6).AlignItems(ui.Center).
+						BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).Children(func() {
+						ui.Text(c, autoOrderTime(o.Time)).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted).Width(92).Shrink(0).SingleLine()
+						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+							ui.Text(c, o.Symbol+" · "+o.Interval).FontSize(11).FontFeatures("tnum").SingleLine()
+							sub := o.Strategy
+							if o.Signal != "" {
+								sub += " · " + o.Signal
+							}
+							if o.Account != "" {
+								sub += " · " + o.Account
+							}
+							if o.Status != "" {
+								sub += " · " + o.Status
+							}
+							ui.Text(c, sub).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							if o.Params != "" {
+								ui.Text(c, lang.F("参数：%s", o.Params)).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							}
+							if !o.HookOn {
+								ui.Text(c, lang.T("Webhook 未启用")).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							} else if h := a.findAutoHook(o.HookID); h == nil {
+								ui.Text(c, lang.T("Webhook 未推送")).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							} else {
+								text, ink := lang.T("Webhook 已推送"), k.up
+								if !h.Done {
+									text, ink = lang.T("Webhook 推送中"), t.TextMuted
+								} else if h.Status != "" {
+									text, ink = lang.F("Webhook 推送失败：%s", h.Status), k.down
+								}
+								ui.Text(c, text).FontSize(9.5).TextColor(ink).SingleLine()
+								ui.Text(c, lang.F("推送内容：%s", shortText(h.Payload, 200))).FontSize(9.5).
+									TextColor(t.TextMuted).SingleLine()
+							}
+						})
+						ui.Row(c).Width(46).Shrink(0).AlignItems(ui.Center).Children(func() {
+							ui.Box(c).Padding(2, 4).Radius(4).Background(sideTint).Children(func() {
+								ui.Text(c, sideText).FontSize(10).FontWeight(600).TextColor(sideInk).SingleLine()
+							})
+						})
+						ui.Text(c, fmtFloat(o.Amount)).FontSize(10.5).FontFeatures("tnum").Width(62).Shrink(0).TextAlign(ui.End).SingleLine()
+						ui.Text(c, fmtFloat(o.Price)).FontSize(10.5).FontFeatures("tnum").Width(66).Shrink(0).TextAlign(ui.End).SingleLine()
+						if o.HasPnL {
+							ui.Text(c, a.realSignedMoney(o.PnL)).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(k.move(o.PnL)).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
+						} else {
+							ui.Text(c, "").Width(72).Shrink(0)
+						}
+					})
+				}
+			})
+		}
+
+		// --- Effective settings and webhook pushes, per running strategy ---
+		cfg, notify := &a.set.AutoTrade, &a.set.TradeNotify
+		a.loadAutoHooks()
+		runs := a.allAutoRuns()
+		heading("运行参数与推送状态", lang.F("%d 个运行", len(runs)), nil)
+		sectionNote(c, t, "参数为各运行启动时的快照，互不影响；推送记录显示各策略最近一次信号警报或成交通知的实际内容与结果。")
+		if len(runs) == 0 {
+			ui.Text(c, lang.T("暂无运行中的策略。")).FontSize(12).TextColor(t.TextMuted).Padding(6, 0, 4, 0)
+		}
+		for _, run := range runs {
+			run := run
+			ui.Column(c.Key("auto-info-"+run.Key)).FillWidth().Padding(8, 10).Gap(3).Background(k.field).Radius(6).Children(func() {
+				ui.Text(c, nonEmpty(run.Strategy, run.Symbol, run.Interval)).FontSize(12).FontWeight(600)
+				ui.Text(c, lang.F("状态：%s · 运行标识：%s", a.autoRunStatus(run), run.Key)).FontSize(10.5).
+					TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, lang.F("设置参数：%s", a.autoParamsText(&run.Cfg))).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+				hook := lang.T("未启用")
+				if cfg.SignalHook && strings.TrimSpace(cfg.SignalWebhook) != "" {
+					hook = lang.F("已启用 · %s", cfg.SignalWebhook)
+				}
+				ui.Text(c, lang.F("信号 Webhook：%s", hook)).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+				message := strings.TrimSpace(cfg.SignalMessage)
+				if message == "" {
+					message = defaultSignalMessage
+				}
+				ui.Text(c, lang.F("信号内容：%s", shortText(message, 400))).FontSize(10).TextColor(t.TextMuted).MinWidth(0)
+				desktop := lang.T("关")
+				if notify.On {
+					desktop = lang.T("开")
+				}
+				webhook := strings.TrimSpace(notify.Webhook)
+				if webhook == "" {
+					webhook = lang.T("未填写")
+				}
+				ui.Text(c, lang.F("成交通知：桌面 %s · Webhook %s", desktop, webhook)).FontSize(10.5).
+					TextColor(t.TextMuted).SingleLine()
+				if h := a.lastAutoHook(run.Key); h != nil {
+					result, ink := lang.T("已推送"), k.up
+					if !h.Done {
+						result, ink = lang.T("推送中"), t.TextMuted
+					} else if h.Status != "" {
+						result, ink = lang.F("推送失败：%s", h.Status), k.down
+					}
+					ui.Text(c, lang.F("最近推送（%s · %s）：%s", hookKindText(h.Kind), autoOrderTime(h.Time), result)).
+						FontSize(10.5).TextColor(ink).SingleLine()
+					ui.Text(c, lang.F("推送内容：%s", shortText(h.Payload, 400))).FontSize(10).TextColor(t.TextMuted).MinWidth(0)
+				} else {
+					ui.Text(c, lang.T("最近推送：暂无记录（未启用或还没有信号/成交）")).FontSize(10.5).
+						TextColor(t.TextMuted).SingleLine()
+				}
+			})
+		}
+	})
+}
+
+// exportAutoOrdersCSV writes every persisted strategy order to a CSV file.
+// It mirrors the columns shown in the manager table and never opens a trade.
+func (a *application) exportAutoOrdersCSV() {
+	a.loadAutoOrders()
+	a.loadAutoHooks()
+	if len(a.autoOrders) == 0 {
+		a.notify(lang.T("暂无自动交易订单。"), "")
+		return
+	}
+	quote := a.realQuote()
+	var buf bytes.Buffer
+	buf.WriteString("time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,hook_on,hook_status,hook_payload\n")
+	for _, o := range a.autoOrders {
+		pnl, currency := "", ""
+		if o.HasPnL {
+			pnl = strconv.FormatFloat(o.PnL, 'f', 8, 64)
+			currency = quote
+		}
+		hookOn, hookStatus, hookPayload := "false", "", ""
+		if o.HookOn {
+			hookOn, hookStatus = "true", "missing"
+			if h := a.findAutoHook(o.HookID); h != nil {
+				hookPayload = h.Payload
+				switch {
+				case !h.Done:
+					hookStatus = "pending"
+				case h.Status != "":
+					hookStatus = h.Status
+				default:
+					hookStatus = "sent"
+				}
+			}
+		}
+		row := []string{
+			o.Time, o.Symbol, o.Interval, o.Strategy, o.Signal, o.Action, o.Side,
+			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, o.Account, o.Status, o.Params,
+			hookOn, hookStatus, hookPayload,
+		}
+		buf.WriteString(strings.Join(quoteCSVFields(row), ","))
+		buf.WriteByte('\n')
+	}
+	name := "auto-orders-" + time.Now().Format("20060102-150405") + ".csv"
+	switch path, err := a.saveCSV(name, buf.Bytes()); {
+	case err != nil:
+		a.notify(lang.F("CSV 没导出上：%s", err), "")
+	case path != "":
+		a.notify(lang.F("已导出 CSV：%s", path), "")
+	}
+}
+
+// quoteCSVFields wraps a field in quotes when it has a comma, quote or newline.
+func quoteCSVFields(fields []string) []string {
+	out := make([]string, len(fields))
+	for i, v := range fields {
+		if strings.ContainsAny(v, ",\"\n\r") {
+			out[i] = "\"" + strings.ReplaceAll(v, "\"", "\"\"") + "\""
+		} else {
+			out[i] = v
+		}
+	}
+	return out
+}
+
+// allAutoRuns returns every run known this session, primary first, then the
+// additional ones. The primary may share a key with a stored extra run; the
+// extra is skipped then.
+func (a *application) allAutoRuns() []*autoTradeRuntime {
+	out := []*autoTradeRuntime{}
+	if a.autoTrade.Key != "" || a.autoTrade.Strategy != "" || a.autoTrade.On {
+		out = append(out, &a.autoTrade)
+	}
+	for i := range a.autoRuns {
+		r := &a.autoRuns[i]
+		if r.Key == a.autoTrade.Key && a.autoTrade.Key != "" {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// startRun / stopRun toggle a run without touching the shared settings. A run
+// on a strategy other than the selected one cannot use autoStrategy() for its
+// result, but runSignals finds it on its own chart cell.
+func (a *application) startRun(run *autoTradeRuntime) {
+	if run.Key == a.autoTrade.Key && a.autoTrade.Key != "" {
+		a.armAutoTrade()
+		return
+	}
+	if a.armRun(run) {
+		a.notify(lang.F("策略自动交易已启动：%s", nonEmpty(run.Strategy, run.Symbol)), "")
+		a.save()
+	}
+}
+
+// addCandidate registers and arms a run found on any chart. The run is stored
+// by value, so arm the stored copy and keep its state in the registry.
+func (a *application) addCandidate(cand autoTradeRuntime) {
+	a.registerRun(&cand)
+	stored := a.findAutoRun(cand.Key)
+	if stored == nil {
+		return
+	}
+	a.startRun(stored)
+}
+
+func (a *application) stopRun(run *autoTradeRuntime) {
+	if run == &a.autoTrade || (run.Key == a.autoTrade.Key && a.autoTrade.Key != "") {
+		a.autoTrade.On = false
+		a.autoTrade.Queue = nil
+		a.autoTrade.LastMessage = lang.T("已停止")
+	} else {
+		run.On = false
+		run.Queue = nil
+		run.LastMessage = lang.T("已停止")
+	}
+	a.notify(lang.T("策略自动交易已停止"), "")
+	a.save()
+}
+
+// fmtFloat renders a log number compactly for display.
+func fmtFloat(v float64) string {
+	if v == 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// hookKindText names the two webhook sources in the log footer.
+func hookKindText(kind string) string {
+	if kind == "signal" {
+		return lang.T("信号警报")
+	}
+	return lang.T("成交通知")
+}
+
+// shortText keeps a long webhook payload readable in the log footer.
+func shortText(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+// autoOrderTime is the compact local time shown in the order table.
+func autoOrderTime(raw string) string {
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.Local().Format("01-02 15:04:05")
+	}
+	return raw
+}

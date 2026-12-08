@@ -53,6 +53,8 @@ func armedAuto(t *testing.T) (*application, *pine.StrategyResult) {
 	at := a.autoState()
 	at.On = true
 	at.Symbol, at.Interval = a.symbol, a.interval
+	at.Cfg = a.snapshotAutoRunCfg()
+	at.Identity = id
 	at.PolledAt = time.Now()
 	return a, res
 }
@@ -72,15 +74,30 @@ func closeLastBar(a *application) market.Bar {
 // autoFakeAPI records what the bridge sends, and drops the position it closes.
 type autoFakeAPI struct {
 	fakeTradingAPI
-	sent []string
+	sent   []string
+	places []trading.OrderRequest
+	closes []trading.Position
 }
 
 func (f *autoFakeAPI) PlaceEntry(_ context.Context, r trading.OrderRequest, sl, tp string) (trading.EntryResult, error) {
 	f.sent = append(f.sent, "entry "+r.Side+" "+r.Amount+" sl="+sl)
+	f.places = append(f.places, r)
 	return trading.EntryResult{Order: trading.Order{ID: "entry-1", ClientID: r.ClientID}}, nil
+}
+
+// rejectingAutoAPI models an exchange that refuses an order: the run must not
+// count it as placed, and the journal must carry the reason.
+type rejectingAutoAPI struct {
+	autoFakeAPI
+	err error
+}
+
+func (f *rejectingAutoAPI) PlaceEntry(context.Context, trading.OrderRequest, string, string) (trading.EntryResult, error) {
+	return trading.EntryResult{}, f.err
 }
 func (f *autoFakeAPI) Close(_ context.Context, p trading.Position) (trading.Order, error) {
 	f.sent = append(f.sent, "close "+p.Side)
+	f.closes = append(f.closes, p)
 	f.positions = nil
 	return trading.Order{ID: "close-1"}, nil
 }
@@ -102,7 +119,31 @@ func liveAuto(t *testing.T) (*application, *pine.StrategyResult, *autoFakeAPI) {
 	a.spawn = func(fn func()) { fn() }
 	a.realTrade.schedule = func(context.Context, func()) {}
 	a.set.AutoTrade.SizeMode, a.set.AutoTrade.Amount = "fixed", "0.002"
+	a.autoState().Cfg = a.snapshotAutoRunCfg()
 	return a, res, f
+}
+
+// A rejected order is journaled with its status but never counted as placed:
+// the run may retry on the next signal instead of hitting its order limit.
+func TestAutoRejectedOrderIsNotCounted(t *testing.T) {
+	a, _, _ := liveAuto(t)
+	f := &rejectingAutoAPI{err: errors.New("exchange rejected the order")}
+	f.balances = a.realTrade.Balances
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	run := a.autoState()
+	last := closeLastBar(a)
+	sig := pine.StrategySignal{Time: last.T, Kind: "entry", ID: "L", Side: 1,
+		Price: last.O, SL: math.NaN(), TP: math.NaN()}
+	a.autoEntry(run, sig)
+	if run.Orders != 0 || !run.LastAt.IsZero() {
+		t.Fatalf("rejected order counted: orders=%d lastAt=%v", run.Orders, run.LastAt)
+	}
+	if len(a.autoOrders) != 1 || !strings.Contains(a.autoOrders[0].Status, "exchange rejected the order") {
+		t.Fatalf("rejection not journaled with status: %+v", a.autoOrders)
+	}
+	if !strings.Contains(run.Error, "exchange rejected the order") {
+		t.Fatalf("run error = %q, want the rejection reason", run.Error)
+	}
 }
 
 // A forming bar must never fire an order: only the last CLOSED bar counts,
@@ -198,6 +239,7 @@ func TestAutoTradeReversalClosesFirst(t *testing.T) {
 	for _, allowShort := range []bool{true, false} {
 		a, res, f := liveAuto(t)
 		a.set.AutoTrade.AllowShort = allowShort
+		a.autoState().Cfg.AllowShort = allowShort // a run trades with its frozen config
 		long := trading.Position{Symbol: "BTCUSDT", Side: "long", Amount: "0.002", MarkPrice: "80000", MarginMode: "cross", PositionSide: "net"}
 		a.realTrade.Positions, f.positions = []trading.Position{long}, []trading.Position{long}
 		last := closeLastBar(a)
@@ -251,6 +293,7 @@ func TestAutoTradeKeepsManualToolbar(t *testing.T) {
 	s := &a.realTrade
 	s.SizeMode, s.Amount, s.SL, s.TP = "percent", "", "", ""
 	a.set.AutoTrade.SL = "70000"
+	a.autoState().Cfg.SL = "70000" // the order uses the run's frozen stop
 	last := closeLastBar(a)
 	bars, _ := a.displayBars()
 	a.autoState().LastBarT = bars[len(bars)-2].T
@@ -289,6 +332,7 @@ func TestAutoTradeShortGuard(t *testing.T) {
 	a, res := armedAuto(t)
 	at := a.autoState()
 	a.set.AutoTrade.AllowShort = false
+	at.Cfg.AllowShort = false // the run reads its own setting
 	last := closeLastBar(a)
 	bars, _ := a.displayBars()
 	at.LastBarT = bars[len(bars)-2].T
@@ -324,6 +368,24 @@ func TestStrategyReportApplyOpensAutoDialog(t *testing.T) {
 		t.Fatalf("no auto dialog text: %v", tt.Texts())
 	}
 	shot(t, tt, "auto-trade-dialog")
+}
+
+// The auto-trade dialog offers an editable signal message with the list of
+// usable placeholders below it.
+func TestAutoDialogSignalMessage(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	tt := newTester(a, true)
+	tt.Frame()
+	for _, want := range []string{
+		"策略信号警报", "信号地址", "信号内容",
+		"可用参数：" + signalPlaceholders,
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("auto dialog missing %q: %v", want, tt.Texts())
+		}
+	}
+	shot(t, tt, "auto-signal-message")
 }
 
 // The auto-trade dialog lists all strategies, not just those on the chart,
@@ -511,23 +573,223 @@ func TestStrategySignalWebhook(t *testing.T) {
 		t.Fatalf("posts = %d, want 1; msg=%q", posts, at.SignalMsg)
 	}
 	var alert struct {
-		Ticker, Action, Signal, ID, Strategy string
-		Price                                float64
-		Timestamp                            int64
+		Symbol, Action, Time, Price                                 string
+		PositionSize, PrevMarketPosition, Contracts, MarketPosition string
 	}
 	if err := json.Unmarshal(body, &alert); err != nil {
 		t.Fatalf("webhook body is not JSON: %s (%v)", body, err)
 	}
-	if alert.Ticker != "BTCUSDT.P" || alert.Action != "buy" || alert.Signal != "entry" || alert.ID != "Long" {
+	if alert.Symbol != "BTCUSDT.P" || alert.Action != "buy" || alert.Time == "" {
 		t.Fatalf("unexpected alert fields: %+v", alert)
 	}
-	if alert.Price <= 0 || alert.Timestamp != last.T {
-		t.Fatalf("unexpected price/time: %+v", alert)
+	if alert.Price == "" || alert.MarketPosition != "long" || alert.PrevMarketPosition != "flat" {
+		t.Fatalf("unexpected price/position: %+v", alert)
 	}
 	a.strategySignalHook()
 	if posts != 1 {
 		t.Fatalf("same bar posted again: %d", posts)
 	}
+}
+
+// A custom message template has every {{placeholder}} filled from the signal;
+// the shape is whatever the user wrote, JSON or plain text.
+func TestSignalMessageTemplate(t *testing.T) {
+	a, res := armedAuto(t)
+	posts := 0
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts++
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+	}))
+	defer srv.Close()
+	a.webhookHTTP = srv.Client()
+	a.spawn = func(f func()) { f() }
+	a.set.AutoTrade.SignalHook = true
+	a.set.AutoTrade.SignalWebhook = srv.URL
+	a.set.AutoTrade.SignalMessage = "{{ticker}} {{strategy.order.action}} {{strategy.market_position}} qty={{strategy.order.contracts}} size={{strategy.position_size}} sig={{signal}} id={{id}} price={{close}}"
+
+	last := closeLastBar(a)
+	bars, _ := a.displayBars()
+	at := a.autoState()
+	at.SignalT = bars[len(bars)-2].T
+	res.Signals = []pine.StrategySignal{{Bar: len(bars) - 1, Time: last.T, Kind: "entry", ID: "Long", Side: 1, Price: 100, Qty: 2}}
+	injectAutoResult(t, a, res)
+	a.strategySignalHook()
+	if posts != 1 {
+		t.Fatalf("posts = %d, want 1", posts)
+	}
+	want := "BTCUSDT.P buy long qty=2 size=2 sig=entry id=Long price=100"
+	if body != want {
+		t.Fatalf("template body = %q, want %q", body, want)
+	}
+}
+
+// The documented Bitget and OKX alert templates must render with every
+// placeholder filled; a leftover {{...}} would be rejected by the exchange.
+func TestSignalMessageExchangeTemplates(t *testing.T) {
+	const okx = `{"action":"{{strategy.order.action}}","instrument":"{{ticker}}","signalToken":"TOKEN","timestamp":"{{timenow}}","maxLag":"300","investmentType":"base","amount":"{{strategy.order.contracts}}","id":"{{strategy.order.id}}","marketPositionSize":"{{strategy.market_position_size}}","marketPosition":"{{strategy.market_position}}","prevMarketPosition":"{{strategy.prev_market_position}}","prevMarketPositionSize":"{{strategy.prev_market_position_size}}"}`
+	const bitget = `{"action":"{{strategy.order.action}}","symbol":"{{ticker}}","time":"{{timenow}}","price":"{{close}}","positionSize":"{{strategy.position_size}}","prevMarketPosition":"{{strategy.prev_market_position}}","contracts":"{{strategy.order.contracts}}","marketPosition":"{{strategy.market_position}}"}`
+	for _, tc := range []struct {
+		name, msg, kind string
+		side            int
+	}{
+		{"okx-entry", okx, "entry", 1},
+		{"okx-exit", okx, "exit", 1},
+		{"bitget-entry", bitget, "entry", 1},
+		{"bitget-exit", bitget, "exit", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _ := armedAuto(t)
+			a.set.AutoTrade.SignalMessage = tc.msg
+			sig := pine.StrategySignal{Kind: tc.kind, ID: "Long", Side: tc.side, Price: 100, Qty: 2}
+			got := a.signalAlertMessage(sig, strategyEntry{}, time.Now().UnixMilli())
+			if strings.Contains(got, "{{") || strings.Contains(got, "}}") {
+				t.Fatalf("unreplaced placeholder: %s", got)
+			}
+			if !json.Valid([]byte(got)) {
+				t.Fatalf("not valid JSON: %s", got)
+			}
+			var m map[string]any
+			_ = json.Unmarshal([]byte(got), &m)
+			if tc.name == "okx-entry" {
+				if m["marketPositionSize"] != "2" || m["marketPosition"] != "long" || m["prevMarketPositionSize"] != "0" || m["prevMarketPosition"] != "flat" {
+					t.Fatalf("unexpected OKX position fields: %v", m)
+				}
+			}
+			if tc.name == "okx-exit" {
+				if m["marketPositionSize"] != "0" || m["marketPosition"] != "flat" || m["prevMarketPositionSize"] != "2" || m["prevMarketPosition"] != "long" {
+					t.Fatalf("unexpected OKX exit position fields: %v", m)
+				}
+			}
+		})
+	}
+}
+
+// A blank message falls back to the default JSON template.
+func TestSignalMessageBlankUsesDefault(t *testing.T) {
+	a, res := armedAuto(t)
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+	}))
+	defer srv.Close()
+	a.webhookHTTP = srv.Client()
+	a.spawn = func(f func()) { f() }
+	a.set.AutoTrade.SignalHook = true
+	a.set.AutoTrade.SignalWebhook = srv.URL
+	a.set.AutoTrade.SignalMessage = "   "
+
+	last := closeLastBar(a)
+	bars, _ := a.displayBars()
+	at := a.autoState()
+	at.SignalT = bars[len(bars)-2].T
+	res.Signals = []pine.StrategySignal{{Bar: len(bars) - 1, Time: last.T, Kind: "entry", ID: "Long", Side: 1, Price: 100}}
+	injectAutoResult(t, a, res)
+	a.strategySignalHook()
+	if !json.Valid(body) || !strings.Contains(string(body), `"marketPosition"`) {
+		t.Fatalf("blank message did not fall back to default JSON: %s", body)
+	}
+}
+
+// The signal-alert test builds entry and exit alerts from the chart's
+// strategy, market and configured size, then POSTs the preview to the URL.
+func TestSimSignalPreviewAndSend(t *testing.T) {
+	a, res := armedAuto(t)
+	res.Signals = []pine.StrategySignal{
+		{Kind: "entry", ID: "Long", Side: 1, Price: 100},
+		{Kind: "exit", ID: "Long", Side: 1, Price: 110},
+	}
+	injectAutoResult(t, a, res)
+	a.set.AutoTrade.SizeMode, a.set.AutoTrade.Amount = "fixed", "0.002"
+	a.set.AutoTrade.SignalMessage = "{{ticker}} {{strategy.order.action}} {{signal}} {{id}} qty={{strategy.order.contracts}} pos={{strategy.position_size}} mp={{strategy.market_position}} prev={{strategy.prev_market_position}} prevSize={{strategy.prev_market_position_size}}"
+	at := a.autoState()
+
+	at.SimKind, at.SimPreview = "entry", ""
+	a.buildSimSignalPreview()
+	want := "BTCUSDT.P buy entry Long qty=0.002 pos=0.002 mp=long prev=flat prevSize=0"
+	if at.SimPreview != want {
+		t.Fatalf("entry preview = %q, want %q", at.SimPreview, want)
+	}
+	at.SimKind = "exit"
+	a.buildSimSignalPreview()
+	want = "BTCUSDT.P sell exit Long qty=0.002 pos=0 mp=flat prev=long prevSize=0.002"
+	if at.SimPreview != want {
+		t.Fatalf("exit preview = %q, want %q", at.SimPreview, want)
+	}
+
+	var got []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = io.ReadAll(r.Body)
+	}))
+	defer srv.Close()
+	a.webhookHTTP, a.spawn = srv.Client(), func(f func()) { f() }
+	a.set.AutoTrade.SignalWebhook = srv.URL
+	a.sendSimSignal()
+	if string(got) != at.SimPreview {
+		t.Fatalf("posted %q, want preview %q", got, at.SimPreview)
+	}
+	if !strings.Contains(at.SimStatus, "已发送") {
+		t.Fatalf("send status = %q", at.SimStatus)
+	}
+	// An edited preview is what gets sent, and an empty URL is reported.
+	at.SimPreview = "edited-test-message"
+	a.sendSimSignal()
+	if string(got) != "edited-test-message" {
+		t.Fatalf("edited preview not posted: %q", got)
+	}
+	a.set.AutoTrade.SignalWebhook = ""
+	a.sendSimSignal()
+	if !strings.Contains(at.SimStatus, "请先填写信号地址") {
+		t.Fatalf("missing URL status = %q", at.SimStatus)
+	}
+}
+
+// Percent sizing in the preview follows the live account when connected and
+// the strategy's equity when it is not, so the test works before arming.
+func TestSimSignalPercentSizing(t *testing.T) {
+	a, res := armedAuto(t)
+	res.InitialCapital, res.Equity = 2000, 4000
+	injectAutoResult(t, a, res)
+	a.set.AutoTrade.SizeMode, a.set.AutoTrade.SizePct = "percent", 0.5
+	a.realTrade.Balances = nil
+	e, ok := a.webhookStrategyEntry()
+	if !ok {
+		t.Fatal("test setup: no strategy")
+	}
+	qty := a.simSignalQty(50000, e)
+	if qty <= 0 || qty > 4000*0.5*defaultRealLeverage/50000 {
+		t.Fatalf("percent qty = %v", qty)
+	}
+	a.realTrade.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "600"}}
+	if withBalance := a.simSignalQty(50000, e); withBalance >= qty {
+		t.Fatalf("live balance ignored: qty=%v withBalance=%v", qty, withBalance)
+	}
+}
+
+// The auto-trade dialog exposes the test controls next to the signal template.
+func TestAutoDialogSimSignal(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.addIndicator(kindOfMust(t, "strat_ma_cross"))
+	a.set.AutoTrade.IndID = a.indicators[0].ID
+	tt := newTester(a, true)
+	tt.SetSize(1320, 1500)
+	tt.Frame()
+	for _, want := range []string{"模拟发送测试", "生成预览", "模拟发送"} {
+		if !tt.HasText(want) {
+			t.Fatalf("auto dialog missing %q: %v", want, tt.Texts())
+		}
+	}
+	preview, ok := tt.Find("生成预览")
+	send, ok2 := tt.Find("模拟发送")
+	if !ok || !ok2 {
+		t.Fatal("buttons not found")
+	}
+	if send.X <= preview.X || math.Abs(float64(send.Y+send.H/2-(preview.Y+preview.H/2))) > 4 {
+		t.Fatalf("send button must sit right of preview on the same row: preview=%+v send=%+v", preview, send)
+	}
+	shot(t, tt, "auto-sim-signal")
 }
 
 func TestTradeSettingsOrderConfirm(t *testing.T) {
