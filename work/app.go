@@ -307,6 +307,13 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		lang:           ownLanguage(),
 		menuPrice:      math.NaN(),
 	}
+	// Read the clients at call time: tests and proxies can replace them after
+	// the application is built.
+	a.allFetch = func(ctx context.Context) ([]market.Ticker, error) { return a.bin.Tickers(ctx) }
+	a.perpFetch = func(ctx context.Context) ([]market.Ticker, error) {
+		return market.Exchanges[0].Perp(a.bin.HTTP).Tickers(ctx)
+	}
+	a.othersFetch = func(ctx context.Context) ([]market.Ticker, error) { return fetchOtherTickers(ctx, a.bin.HTTP) }
 	for _, ts := range set.Tabs {
 		t := &tab{tabSettings: ts}
 		if len(ts.Charts) == 0 { // a tab the file left empty
