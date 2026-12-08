@@ -1,0 +1,140 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"strings"
+	"testing"
+
+	"candle/trading"
+)
+
+func TestRealTradeSheets(t *testing.T) {
+	orders := []trading.Order{{
+		ID: "o1", Symbol: "BTCUSDT", Side: "buy", Type: "market",
+		Amount: "0.001", Filled: "0.001", AvgPrice: "80000", Status: "filled",
+		Time: "1733475845000",
+	}}
+	st := realStats{
+		Initial: 1000, Equity: 1020, RealizedPnL: 20, TotalTrades: 1, Wins: 1,
+		Closed: []realClosedTrade{{OrderID: "o1", Symbol: "BTCUSDT", Side: "long", Qty: 0.001, OpenPrice: 80000, ClosePrice: 82000, PnL: 2, ReturnPct: 2.5, CloseTime: 1733475845000}},
+	}
+	pos := []trading.Position{{Symbol: "ETHUSDT", Side: "long", Amount: "1", EntryPrice: "3000", MarkPrice: "3100"}}
+	sheets := realTradeSheets(orders, st, pos, "USDT")
+	if len(sheets) != 4 {
+		t.Fatalf("sheets = %d, want 4", len(sheets))
+	}
+	if sheets[1].Name != "订单记录" || len(sheets[1].Rows) != 2 {
+		t.Fatalf("order sheet wrong: %+v", sheets[1])
+	}
+	if !strings.Contains(strings.Join(sheets[1].Rows[1], "|"), "BTCUSDT") {
+		t.Fatalf("order row missing symbol: %v", sheets[1].Rows[1])
+	}
+	if sheets[2].Name != "成交盈亏" || len(sheets[2].Rows) != 2 || !strings.Contains(strings.Join(sheets[2].Rows[1], "|"), "82000") {
+		t.Fatalf("closed sheet wrong: %+v", sheets[2])
+	}
+	if sheets[3].Name != "当前持仓" || len(sheets[3].Rows) != 2 {
+		t.Fatalf("position sheet wrong: %+v", sheets[3])
+	}
+	if _, err := buildXLSX(sheets); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPaperTradeSheets(t *testing.T) {
+	sim := &paperAccount{
+		Initial: 10000, Cash: 10020,
+		Trades: []paperTrade{{ID: 1, Side: 1, Qty: 0.1, Entry: 100, Exit: 120, Fee: 0.04, PnL: 1.96, ReturnPct: 20, EntryTime: 1700000000000, ExitTime: 1700003600000}},
+		Orders: []paperOrder{{ID: 2, Kind: orderLimit, Side: 1, Qty: 0.1, Price: 110, Placed: 1700007200000}},
+		Pos:    paperPosition{Side: 1, Qty: 0.1, Entry: 100, Fee: 0.04, Time: 1700000000000},
+		Curve:  []float64{10000, 10010, 10020},
+	}
+	st := sim.stats(120)
+	sheets := paperTradeSheets(sim, "BTCUSDT", st)
+	if len(sheets) != 5 {
+		t.Fatalf("sheets = %d, want 5", len(sheets))
+	}
+	if sheets[1].Name != "成交明细" || len(sheets[1].Rows) != 2 || !strings.Contains(strings.Join(sheets[1].Rows[1], "|"), "多") {
+		t.Fatalf("trade sheet wrong: %+v", sheets[1])
+	}
+	if sheets[2].Name != "当前挂单" || len(sheets[2].Rows) != 2 {
+		t.Fatalf("order sheet wrong: %+v", sheets[2])
+	}
+	if sheets[3].Name != "当前持仓" || len(sheets[3].Rows) != 2 {
+		t.Fatalf("position sheet wrong: %+v", sheets[3])
+	}
+	if sheets[4].Name != "权益曲线" || len(sheets[4].Rows) != 4 {
+		t.Fatalf("curve sheet wrong: %+v", sheets[4])
+	}
+	data, err := buildXLSX(sheets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil || len(zr.File) != 10 {
+		t.Fatalf("bad workbook: files=%d err=%v", len(zr.File), err)
+	}
+}
+
+// The live trading report's export button saves a real workbook.
+func TestRealReportExportExcelButton(t *testing.T) {
+	a := testApp()
+	s := &a.realTrade
+	s.On = true
+	s.ReportOpen = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "102.00", Free: "100.00"}}
+	s.History = []trading.Order{{ID: "1", Symbol: "BTCUSDT", Side: "buy", Filled: "1", AvgPrice: "100", Status: "filled", Time: "1700000000000"}}
+	var savedName string
+	var saved []byte
+	a.saveXLSX = func(name string, data []byte) (string, error) {
+		savedName, saved = name, data
+		return "/tmp/" + name, nil
+	}
+	tt := newTester(a, true)
+	tt.SetSize(1320, 900)
+	tt.Frame()
+	if !tt.HasText("导出 Excel") {
+		t.Fatalf("export button missing: %v", tt.Texts())
+	}
+	shot(t, tt, "real-report-excel-button")
+	click(t, tt, "导出 Excel")
+	tt.Frame()
+	if !strings.HasPrefix(savedName, "real-trades-") || !strings.HasSuffix(savedName, ".xlsx") {
+		t.Fatalf("bad workbook name %q", savedName)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(saved), int64(len(saved)))
+	if err != nil || len(zr.File) != 9 {
+		t.Fatalf("bad workbook: files=%d err=%v", len(zr.File), err)
+	}
+}
+
+// The paper report's export button saves the simulated account's workbook.
+func TestPaperReportExportExcelButton(t *testing.T) {
+	a := testApp()
+	sim := &a.set.Paper.Acct
+	sim.ReportOpen = true
+	sim.Trades = []paperTrade{{ID: 1, Side: 1, Qty: 0.1, Entry: 100, Exit: 120, PnL: 2, EntryTime: 1700000000000, ExitTime: 1700003600000}}
+	var savedName string
+	var saved []byte
+	a.saveXLSX = func(name string, data []byte) (string, error) {
+		savedName, saved = name, data
+		return "/tmp/" + name, nil
+	}
+	tt := newTester(a, true)
+	tt.Frame()
+	if !tt.HasText("导出 Excel") {
+		t.Fatalf("export button missing: %v", tt.Texts())
+	}
+	shot(t, tt, "paper-report-excel-button")
+	click(t, tt, "导出 Excel")
+	tt.Frame()
+	if !strings.HasPrefix(savedName, "paper-trades-") || !strings.HasSuffix(savedName, ".xlsx") {
+		t.Fatalf("bad workbook name %q", savedName)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(saved), int64(len(saved)))
+	if err != nil || len(zr.File) != 10 {
+		t.Fatalf("bad workbook: files=%d err=%v", len(zr.File), err)
+	}
+}

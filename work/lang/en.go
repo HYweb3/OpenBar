@@ -1532,6 +1532,8 @@ var en = map[string]string{
 
 	// One-click OHLCV CSV export, Chart Notes / Trade Journal, and Local AI / Agent API.
 	"工具：盘口深度、技术扫描器、策略回测、交易笔记": "Tools: Order book, Technical screener, Strategy tester, Chart notes",
+	"把真实交易记录导出为 Excel 文件":     "Export the live trading record to an Excel file",
+	"把模拟交易记录导出为 Excel 文件":     "Export the simulated trading record to an Excel file",
 	"导出 Excel":    "Export Excel",
 	"导出 Excel 文件": "Export Excel file",
 	"把当前回测报告导出为 Excel 文件": "Export the current backtest report to an Excel file",
