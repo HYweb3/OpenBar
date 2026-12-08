@@ -402,9 +402,12 @@ func nonEmpty(parts ...string) string {
 // with start/stop controls, and the persisted strategy order records.
 func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 	a.loadAutoOrders()
-	// Same page rhythm as Settings: a section title, then a note under it.
+	// Same page rhythm as the Settings tab: a thin rule above each heading,
+	// a section title, then a note under it.
+	rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
 	heading := func(title, count string) {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(22, 0, 6, 0).Children(func() {
+		rule()
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(0, 0, 6, 0).Children(func() {
 			ui.Text(c, lang.T(title)).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1)
 			ui.Text(c, count).FontSize(11.5).TextColor(t.TextMuted)
 		})
@@ -445,7 +448,7 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 		}
 
 		// --- Add a strategy from any chart ---
-		section(c, t, "添加策略")
+		heading("添加策略", "")
 		sectionNote(c, t, "可为任意图表的策略启动一个独立运行，共用这一个实盘账户。")
 		candidates := a.autoCandidates()
 		if len(candidates) == 0 {
