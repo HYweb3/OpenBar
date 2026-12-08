@@ -43,8 +43,8 @@ func TestFavoriteIntervals(t *testing.T) {
 			t.Fatalf("the menu lacks %s", s)
 		}
 	}
-	click(t, tt, "把3分加到常用")
-	click(t, tt, "把1分从常用移除")
+	click(t, tt, "把3分放到顶栏")
+	click(t, tt, "把1分从顶栏移除")
 	if want := []string{"3m", "5m", "15m", "1h", "4h", "1d", "1w"}; !slices.Equal(a.set.FavIntervals, want) || !a.ivMenu {
 		t.Fatalf("after the stars: %v, menu open %v", a.set.FavIntervals, a.ivMenu)
 	}
@@ -64,7 +64,7 @@ func TestFavoriteIntervals(t *testing.T) {
 		if a.interval != key || a.ivMenu {
 			t.Fatalf("picked %s: showing %s, menu open %v", iv.label, a.interval, a.ivMenu)
 		}
-		if _, ok := tt.Find(iv.label); !ok {
+		if _, ok := tt.Find(lang.F("顶栏周期 %s", iv.label)); !ok {
 			t.Fatalf("%s chosen, not on the top bar", iv.label)
 		}
 	}
@@ -120,7 +120,7 @@ func TestMenuMakesIntervals(t *testing.T) {
 		t.Fatalf("3 months: showing %s, kept %v", a.interval, a.set.CustomIntervals)
 	}
 	click(t, tt, "切换周期")
-	click(t, tt, "把5日线加到常用")
+	click(t, tt, "把5日线放到顶栏")
 	click(t, tt, "删除自定义周期15日线")
 	if !slices.Contains(a.set.FavIntervals, "5d") || slices.Contains(a.set.CustomIntervals, "15d") || !a.ivMenu {
 		t.Fatalf("starred %v, kept %v", a.set.FavIntervals, a.set.CustomIntervals)
@@ -679,7 +679,7 @@ func TestTopBarFitsNarrowWindows(t *testing.T) {
 		tt.SetSize(width, 820)
 		tt.Frame()
 		tt.Frame()
-		for _, label := range []string{"图表设置", "自选列表的位置", "图表截图", "警报", "指标", "切换周期", "1小时", "时区", "转到日期"} {
+		for _, label := range []string{"图表设置", "自选列表的位置", "图表截图", "警报", "指标", "切换周期", onBarName("1小时"), "时区", "转到日期"} {
 			if r, ok := tt.Find(label); !ok || r.X+r.W > float32(width) {
 				t.Errorf("%d wide: %s at %+v", width, label, r)
 			}
