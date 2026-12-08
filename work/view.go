@@ -947,7 +947,7 @@ func (a *application) watchlist(c *ui.Context, t *ui.Theme, k palette) {
 			a.watchlistRows(c, t, k, 1, nums)
 			a.watchDetail(c, t, k)
 		}
-		a.watchSplitter(c, t, k, w)
+		a.watchSplitter(c, k, w)
 	})
 }
 
@@ -1006,9 +1006,8 @@ func (a *application) watchMaxWidth() float32 {
 }
 
 // watchSplitter is the column's left edge, dragged to make it wider or
-// narrower, as TradingView's.
-// The fold button sits in the middle of it.
-func (a *application) watchSplitter(c *ui.Context, t *ui.Theme, k palette, w float32) {
+// narrower, as TradingView's. The fold button sits in the middle of it.
+func (a *application) watchSplitter(c *ui.Context, k palette, w float32) {
 	grip := ui.Box(c.Key("watch-splitter")).Absolute().Left(0).Top(0).Bottom(0).Width(5).Cursor(ui.CursorResizeColumn).
 		Label(lang.T("拖动调整自选列表的宽度"))
 	if grip.Hovered() || grip.Dragging() {
