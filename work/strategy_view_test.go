@@ -43,12 +43,12 @@ func TestTradingDialogsScrollAtSmallHeight(t *testing.T) {
 				panelLabel, tradeLabel, footerLabel = "回放交易统计", a.commaPrice(a.symbol, 12345), "重置模拟账户"
 			}
 			tt := newTester(a, true)
-			tt.SetSize(1320, 440)
+			tt.SetSize(1320, 472) // 440, and the strip of tabs above
 			tt.Frame()
 			tt.Frame()
 			panel := findBounds(t, tt, panelLabel)
 			footer := findBounds(t, tt, footerLabel)
-			if panel.H > 392 || !containsBounds(panel, footer) {
+			if panel.H > 424 || !containsBounds(panel, footer) {
 				t.Errorf("footer %v is outside the 440px window's capped panel %v", footer, panel)
 			}
 			tt.Wheel(panel.X+panel.W/2, panel.Y+140, 0, 230)

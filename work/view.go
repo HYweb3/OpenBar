@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	titleBarHeight = 44
+	titleBarHeight = 44 // the toolbar's, under the tabs
+	topChrome      = tabBarHeight + titleBarHeight
 	watchW         = 380 // the watchlist's column on the right, as it starts
 	watchMinW      = 280 // and as narrow and wide as it drags
 	watchMaxW      = 640
@@ -68,6 +69,7 @@ func (a *application) render(c *ui.Context) {
 	// symbol search closed, or the watchlist hidden, does not.
 	a.qb.focused = false
 	ui.Column(c).FillWidth().FillHeight().Background(k.bg).Children(func() {
+		a.tabBar(c, t, k)
 		a.toolbar(c, t, k)
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			if a.set.DrawTools {
@@ -90,7 +92,7 @@ func (a *application) render(c *ui.Context) {
 		})
 		// The moves of the watchlist's markets and the headline's, the list
 		// shown or not.
-		a.askDayOpens(append(a.watchedSymbols(), a.symbol))
+		a.askDayOpens(append(append(a.watchedSymbols(), a.symbol), a.tabSymbols()...))
 		a.askExtended(a.symbol)
 		a.symbolSearch(c, t, k)
 		a.intervalQuick(c, t, k)
@@ -984,7 +986,7 @@ func (a *application) watchSplitter(c *ui.Context, k palette, w float32) {
 func (a *application) watchBandView(c *ui.Context, t *ui.Theme, k palette) {
 	st := &a.set.Chart
 	_, wh := c.Size()
-	top := max(wh-titleBarHeight-chartMinH, watchMinH)
+	top := max(wh-topChrome-chartMinH, watchMinH)
 	h := min(float32(st.WatchH), top)
 	band := ui.Column(c.Key("watch-band")).FillWidth().Height(h).Shrink(0)
 	a.watchBand = band.Bounds()

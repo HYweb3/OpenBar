@@ -134,11 +134,15 @@ func (a *application) takeBundle(b configBundle, s settings) error {
 		a.on(c, a.park)
 	}
 	a.set = machineOwn(s, a.set)
+	// A bundle holds the one chart area: its charts are the one tab.
+	a.set.Tab, a.set.Tabs = 0, nil
+	a.set.Tabs = tabsOf(a.set)
 	applyTheme(a.set.Chart.Theme)
 	a.cells = nil
 	for _, cs := range a.set.Charts {
 		a.cells = append(a.cells, newCell(cs, a.set.Chart))
 	}
+	a.tabs = []*tab{{tabSettings: a.set.Tabs[0], cells: a.cells}}
 	a.active, a.maxed, a.sel, a.creating, a.paper = a.set.Active, -1, 0, nil, paperForm{}
 	a.cell = a.activeCell()
 	a.nextID, a.alertID, a.noteID = maxDrawingID(a.set.Drawings), maxAlertID(a.set.Alerts), maxNoteID(a.set.Notes)

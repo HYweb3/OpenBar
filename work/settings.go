@@ -20,7 +20,12 @@ type settings struct {
 	Sync   syncSettings
 	// Splits are the shares of the parts of each layout as dragged, by
 	// layout and its splits' node: nil for alike.
-	Splits     map[string][][]float64 `json:",omitempty"`
+	Splits map[string][][]float64 `json:",omitempty"`
+	// Tabs are the chart area's tabs, each a layout with its charts, and Tab
+	// is the one shown: the fields above are that one's. A file from before
+	// the tabs has none, and the fields above make the one tab.
+	Tabs       []tabSettings `json:",omitempty"`
+	Tab        int           `json:",omitzero"`
 	Watch      []string
 	Chart      style
 	Drawings   map[string][]drawing // by market
@@ -186,6 +191,17 @@ type chartSettings struct {
 	CompareAutoPct bool `json:",omitempty"`
 }
 
+// tabSettings are a tab of the chart area: a layout with its charts, the
+// one the toolbar acts on, what they sync and the splits as dragged. It is
+// the settings' own fields, one tab's worth: see tabs.go.
+type tabSettings struct {
+	Layout string `json:",omitempty"`
+	Charts []chartSettings
+	Active int
+	Sync   syncSettings
+	Splits [][]float64 `json:",omitempty"`
+}
+
 // savedSettings are what the file holds: the settings, and the active
 // chart as versions before the layouts kept the one chart.
 type savedSettings struct {
@@ -305,6 +321,7 @@ func parseSettings(data []byte) settings {
 	}
 	s.Paper.Acct.fix()
 	fixKept(&s)
+	fixTabs(&s)
 	return s
 }
 

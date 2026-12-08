@@ -482,7 +482,7 @@ func TestBarReplay(t *testing.T) {
 		t.Fatalf("cut at %d: %d bars shown of %d", r.cut, len(a.bars), len(r.full))
 	}
 	// The top bar says so; the headline and the detail keep the market's price now.
-	if r, ok := tt.Find("回放中"); !ok || r.Y > titleBarHeight {
+	if r, ok := tt.Find("回放中"); !ok || r.Y > topChrome {
 		t.Fatal("the top bar does not say 回放中")
 	}
 	if now := a.commaPrice("BTCUSDT", r.full[n-1].C); !tt.HasText(now) || tt.HasText(a.commaPrice("BTCUSDT", a.bars[at].C)) {
@@ -634,7 +634,7 @@ func TestWave4TopBarFits(t *testing.T) {
 			var row []ui.Rect
 			for _, label := range []string{"指标", "警报", "回放", "选择布局", "图表截图", "自选列表的位置", "图表设置"} {
 				r, ok := tt.Find(label)
-				if !ok || r.X < 0 || r.X+r.W > limit(width) || r.Y+r.H > titleBarHeight {
+				if !ok || r.X < 0 || r.X+r.W > limit(width) || r.Y+r.H > topChrome {
 					t.Errorf("%d wide: %s at %+v", width, label, r)
 				}
 				for _, o := range row {
