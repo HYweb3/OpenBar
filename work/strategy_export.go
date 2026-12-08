@@ -72,36 +72,36 @@ func strategyReportSheets(e strategyEntry, res *pine.StrategyResult, barCount in
 		return m
 	}
 
-	summary := xlsxSheet{Name: "绩效摘要", NumColumns: num(1), Rows: [][]string{
-		{"指标", "数值"},
-		{"策略", e.kind.name},
-		{"初始资金", xlsxFloat(res.InitialCapital)},
-		{"最终权益", xlsxFloat(res.Equity)},
-		{"净利润", xlsxFloat(res.NetProfit)},
-		{"净利润 %", xlsxFloat(res.NetProfitPct)},
-		{"毛利率", xlsxFloat(res.GrossProfit)},
-		{"毛损", xlsxFloat(res.GrossLoss)},
-		{"交易次数", fmt.Sprintf("%d", res.TotalTrades)},
-		{"盈利次数", fmt.Sprintf("%d", res.WinningTrades)},
-		{"亏损次数", fmt.Sprintf("%d", res.LosingTrades)},
-		{"胜率 %", xlsxFloat(res.WinRate)},
-		{"盈亏比", xlsxFloat(res.ProfitFactor)},
-		{"最大回撤", xlsxFloat(res.MaxDrawdown)},
-		{"最大回撤 %", xlsxFloat(res.MaxDrawdownPct)},
-		{"夏普比率", xlsxFloat(res.SharpeRatio)},
-		{"平均交易", xlsxFloat(res.AvgTrade)},
-		{"平均盈利", xlsxFloat(res.AvgWin)},
-		{"平均亏损", xlsxFloat(res.AvgLoss)},
-		{"K 线数量", fmt.Sprintf("%d", barCount)},
+	summary := xlsxSheet{Name: lang.T("绩效摘要"), NumColumns: num(1), Rows: [][]string{
+		{lang.T("指标"), lang.T("数值")},
+		{lang.T("策略"), e.kind.name},
+		{lang.T("初始资金"), xlsxFloat(res.InitialCapital)},
+		{lang.T("最终权益"), xlsxFloat(res.Equity)},
+		{lang.T("净利润"), xlsxFloat(res.NetProfit)},
+		{lang.T("净利润 %"), xlsxFloat(res.NetProfitPct)},
+		{lang.T("毛利率"), xlsxFloat(res.GrossProfit)},
+		{lang.T("毛损"), xlsxFloat(res.GrossLoss)},
+		{lang.T("交易次数"), fmt.Sprintf("%d", res.TotalTrades)},
+		{lang.T("盈利次数"), fmt.Sprintf("%d", res.WinningTrades)},
+		{lang.T("亏损次数"), fmt.Sprintf("%d", res.LosingTrades)},
+		{lang.T("胜率 %"), xlsxFloat(res.WinRate)},
+		{lang.T("盈亏比"), xlsxFloat(res.ProfitFactor)},
+		{lang.T("最大回撤"), xlsxFloat(res.MaxDrawdown)},
+		{lang.T("最大回撤 %"), xlsxFloat(res.MaxDrawdownPct)},
+		{lang.T("夏普比率"), xlsxFloat(res.SharpeRatio)},
+		{lang.T("平均交易"), xlsxFloat(res.AvgTrade)},
+		{lang.T("平均盈利"), xlsxFloat(res.AvgWin)},
+		{lang.T("平均亏损"), xlsxFloat(res.AvgLoss)},
+		{lang.T("K 线数量"), fmt.Sprintf("%d", barCount)},
 	}}
 
-	trades := xlsxSheet{Name: "交易记录", NumColumns: num(1, 4, 5, 6, 7, 8, 9, 10), Rows: [][]string{
-		{"序号", "方向", "数量", "开仓时间", "平仓时间", "开仓价", "平仓价", "手续费", "盈亏", "收益率 %", "累计权益", "开仓信号", "平仓信号"},
+	trades := xlsxSheet{Name: lang.T("交易记录"), NumColumns: num(1, 4, 5, 6, 7, 8, 9, 10), Rows: [][]string{
+		{lang.T("序号"), lang.T("方向"), lang.T("数量"), lang.T("开仓时间"), lang.T("平仓时间"), lang.T("开仓价"), lang.T("平仓价"), lang.T("手续费"), lang.T("盈亏"), lang.T("收益率 %"), lang.T("累计权益"), lang.T("开仓信号"), lang.T("平仓信号")},
 	}}
 	for _, tr := range res.Trades {
-		side := "多"
+		side := lang.T("多")
 		if tr.Side < 0 {
-			side = "空"
+			side = lang.T("空")
 		}
 		trades.Rows = append(trades.Rows, []string{
 			fmt.Sprintf("%d", tr.ID), side, xlsxFloat(tr.Qty),
@@ -112,8 +112,8 @@ func strategyReportSheets(e strategyEntry, res *pine.StrategyResult, barCount in
 		})
 	}
 
-	signals := xlsxSheet{Name: "信号", NumColumns: num(0, 2, 4, 5, 6), Rows: [][]string{
-		{"K 线序号", "时间", "类型", "ID", "方向", "价格", "数量", "止损", "止盈", "备注"},
+	signals := xlsxSheet{Name: lang.T("信号"), NumColumns: num(0, 2, 4, 5, 6), Rows: [][]string{
+		{lang.T("K 线序号"), lang.T("时间"), lang.T("类型"), "ID", lang.T("方向"), lang.T("价格"), lang.T("数量"), lang.T("止损"), lang.T("止盈"), lang.T("备注")},
 	}}
 	for _, s := range res.Signals {
 		signals.Rows = append(signals.Rows, []string{
@@ -123,8 +123,8 @@ func strategyReportSheets(e strategyEntry, res *pine.StrategyResult, barCount in
 		})
 	}
 
-	equity := xlsxSheet{Name: "权益曲线", NumColumns: num(0, 1), Rows: [][]string{
-		{"K 线序号", "权益"},
+	equity := xlsxSheet{Name: lang.T("权益曲线"), NumColumns: num(0, 1), Rows: [][]string{
+		{lang.T("K 线序号"), lang.T("权益")},
 	}}
 	for i, v := range res.EquityCurve {
 		equity.Rows = append(equity.Rows, []string{fmt.Sprintf("%d", i), xlsxFloat(v)})

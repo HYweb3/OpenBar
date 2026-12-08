@@ -265,7 +265,10 @@ type application struct {
 	autoRuns         []autoTradeRuntime // additional armed strategies (the primary is autoTrade)
 	autoOrders       []autoOrderLog     // persisted strategy-mirrored orders, newest first
 	autoOrdersLoaded bool
-	autoTab          int // active tab of the strategy auto-trade dialog
+	autoHooks        []autoHookLog // persisted webhook pushes, newest first
+	autoHooksLoaded  bool
+	autoHookSeen     map[string]bool // signals already posted, deduped across frame and poll
+	autoTab          int             // active tab of the strategy auto-trade dialog
 	tradeNotifyOn    bool
 
 	// What leaves the window, main.go's: a desktop notification, a PNG

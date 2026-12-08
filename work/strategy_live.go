@@ -22,12 +22,27 @@ import (
 // uses. Nothing here persists an armed session: a restart always needs the
 // user to arm it again, and every order still goes through realCanWrite.
 
+// autoRunCfg is the configuration captured when a run is armed. Every run
+// trades with its own size, protection and account snapshot: changing the
+// settings dialog or the toolbar's selected account never retargets a run
+// that is already live.
+type autoRunCfg struct {
+	SizeMode   string
+	SizePct    float64
+	Amount     string
+	SL, TP     string
+	AllowShort bool
+	MaxOrders  int
+	Account    trading.Config // credentials live in memory only, never in settings
+}
+
 type autoTradeRuntime struct {
 	Key          string          // unique id: indID|symbol|interval
 	IndID        int64           // strategy indicator id this run follows
 	Native       string          // exchange-native symbol of Symbol, for orders
 	Identity     realIdentity    // account identity used when this run trades
-	On           bool            // armed for this session
+	Cfg          autoRunCfg      // frozen parameters and account for this run
+	On           bool            // armed for this session, never persisted
 	Dialog       bool            // settings dialog open
 	Symbol       string          // chart symbol the armed strategy runs on
 	Interval     string          // chart interval it runs on
@@ -103,25 +118,31 @@ func (a *application) armAutoTrade() {
 		at.Error = lang.F("图表品种 %s 与实盘品种 %s 不同，请切换图表或账户", a.symbol, a.realTrade.Symbol)
 		return
 	}
-	if cfg.SizeMode != "fixed" {
-		cfg.SizeMode = "percent"
-	}
-	if cfg.SizePct <= 0 || cfg.SizePct > 1 {
-		cfg.SizePct = 0.5
-	}
 	if s := strings.TrimSpace(atMaxOrders); s != "" {
 		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
 			cfg.MaxOrders = n
 		}
 	}
-	if cfg.MaxOrders < 0 {
-		cfg.MaxOrders = 0
-	}
-	// Starting a different strategy must not stop the one already running:
-	// park the old primary as an extra run so both keep mirroring.
 	newKey := autoRunKey(cfg.IndID, a.symbol, a.interval)
+	// Another run already trading this market would share its position: one
+	// run's close would flatten the other. Refuse instead of doubling up.
+	for _, other := range a.autoRuns {
+		if other.Key == at.Key || !other.On || other.Symbol != a.symbol {
+			continue
+		}
+		at.Error = lang.F("同一品种 %s 已有运行中的策略，请先停止后再启动", a.symbol)
+		return
+	}
+	// Starting a different strategy must not stop the one already running on
+	// another market: park the old primary as an extra run so both keep
+	// mirroring. On the same market there can only be one run, so stop it.
 	if at.On && at.Key != "" && at.Key != newKey {
 		old := *at
+		if old.Symbol == a.symbol {
+			old.On = false
+			old.Queue = nil
+			old.LastMessage = lang.T("已停止（同一品种只允许一个运行）")
+		}
 		found := false
 		for i := range a.autoRuns {
 			if a.autoRuns[i].Key == old.Key {
@@ -133,6 +154,9 @@ func (a *application) armAutoTrade() {
 			a.autoRuns = append(a.autoRuns, old)
 		}
 	}
+	// Freeze the parameters and account now. Later dialog or toolbar changes
+	// cannot retarget a run that is already live.
+	at.Cfg = a.snapshotAutoRunCfg()
 	at.On, at.Error, at.Orders = true, "", 0
 	at.LastMessage = lang.T("已启动")
 	at.Seen = map[string]bool{}
@@ -241,10 +265,9 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		at.resync = true
 		return
 	}
-	cfg := &a.set.AutoTrade
-	if cfg.MaxOrders > 0 && at.Orders >= cfg.MaxOrders {
+	if max := at.Cfg.MaxOrders; max > 0 && at.Orders >= max {
 		at.On, at.Queue = false, nil
-		at.Error = lang.F("已达到本次会话的下单上限 %d 笔", cfg.MaxOrders)
+		at.Error = lang.F("已达到本次会话的下单上限 %d 笔", max)
 		return
 	}
 	// When the run lives on the active chart, the chart's bars are current;
@@ -327,7 +350,7 @@ func autoSignalKey(s pine.StrategySignal) string {
 // autoEntry mirrors a strategy's entry. Protection prices come from the
 // script's strategy.exit when available, else from the configured overrides.
 func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
-	s, cfg := &a.realTrade, &a.set.AutoTrade
+	s, cfg := &a.realTrade, &at.Cfg
 	if !a.realAccountReady() || s.Writing || s.Pending != nil {
 		at.Error = lang.T("账户尚未就绪或有一笔正在提交，跳过本次信号")
 		return
@@ -346,8 +369,8 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 		side = "sell"
 	}
 	// Borrow the toolbar's size/stop fields for the sizing math, then put
-	// them back so the next manual order keeps what the user had. The order
-	// itself is built for the run's market and identity, not the active chart.
+	// them back so the next manual order keeps what the user had. The values
+	// come from this run's frozen config, never the shared dialog settings.
 	kind, mode, pct, amount, oldSL, oldTP, symbol := s.Kind, s.SizeMode, s.SizePct, s.Amount, s.SL, s.TP, s.Symbol
 	defer func() {
 		s.Kind, s.SizeMode, s.SizePct, s.Amount, s.SL, s.TP, s.Symbol = kind, mode, pct, amount, oldSL, oldTP, symbol
@@ -378,19 +401,32 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 		logPrice = sig.Price
 	}
 	at.Error = ""
-	a.confirmRealTrade()
-	at.Orders++
-	at.LastAt = time.Now()
 	action := lang.T("买入")
 	if sig.Side < 0 {
 		action = lang.T("卖出")
 	}
-	at.LastMessage = lang.F("已按 %s 信号%s %s", sig.ID, action, id.Symbol)
-	a.appendAutoOrder(autoOrderLog{
+	hookOn := a.set.AutoTrade.SignalHook && strings.TrimSpace(a.set.AutoTrade.SignalWebhook) != ""
+	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time)
+	log := autoOrderLog{
 		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: action,
 		Symbol: id.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
-		Account: tradingProfileLabel(id.Config),
-	})
+		Account: tradingProfileLabel(id.Config), Params: a.autoParamsText(cfg),
+		HookOn: hookOn, HookID: hookID,
+	}
+	s.Pending.AutoDone = func(err error, message string) {
+		if err != nil {
+			log.Status = message
+			a.appendAutoOrder(log)
+			at.Error = message
+			return
+		}
+		at.Error = ""
+		at.Orders++
+		at.LastAt = time.Now()
+		at.LastMessage = lang.F("已按 %s 信号%s %s", sig.ID, action, id.Symbol)
+		a.appendAutoOrder(log)
+	}
+	a.confirmRealTrade()
 }
 
 // reviewAutoEntry builds an entry pending action for the run's own market.
@@ -417,7 +453,8 @@ func (a *application) reviewAutoEntry(at *autoTradeRuntime, id realIdentity, sid
 		r.PositionSide = a.realEntryPositionSide(side, false)
 		r.MarginMode = s.MarginMode
 	}
-	s.Pending = &realAction{Kind: "entry", Identity: id, Request: r, SL: sl, TP: tp, SizeNote: note, Auto: true}
+	s.Pending = &realAction{Kind: "entry", Identity: id, Request: r, SL: sl, TP: tp, SizeNote: note,
+		Auto: true, RunKey: at.Key, Strategy: at.Strategy, Interval: at.Interval}
 }
 
 // autoPrice is the run's market price: its live quote first, then the newest
@@ -465,21 +502,34 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	}
 	// reviewRealPosition fills Pending from the toolbar identity; build the
 	// close action directly for the run's identity instead.
-	s.Pending = &realAction{Kind: "close", Identity: id, Position: *pos, Old: old, Auto: true}
+	s.Pending = &realAction{Kind: "close", Identity: id, Position: *pos, Old: old,
+		Auto: true, RunKey: at.Key, Strategy: at.Strategy, Interval: at.Interval}
 	logAmt, logPrice := qtyOf(s.Pending.Position.Amount), priceOf(s.Pending.Position.MarkPrice)
-	at.Error = ""
-	a.confirmRealTrade()
-	at.Orders++
-	at.LastAt = time.Now()
-	at.LastMessage = lang.F("已按 %s 信号平仓 %s", sig.ID, pos.Symbol)
 	entry, side := priceOf(pos.EntryPrice), pos.Side
 	pnl, hasPnL := autoOrderPnL(entry, logPrice, logAmt, side)
-	a.appendAutoOrder(autoOrderLog{
+	hookOn := a.set.AutoTrade.SignalHook && strings.TrimSpace(a.set.AutoTrade.SignalWebhook) != ""
+	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time)
+	log := autoOrderLog{
 		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: lang.T("平仓"),
 		Symbol: pos.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
-		Account: tradingProfileLabel(id.Config),
-		Entry:   entry, Side: side, PnL: pnl, HasPnL: hasPnL,
-	})
+		Account: tradingProfileLabel(id.Config), Params: a.autoParamsText(&at.Cfg),
+		Entry: entry, Side: side, PnL: pnl, HasPnL: hasPnL,
+		HookOn: hookOn, HookID: hookID,
+	}
+	s.Pending.AutoDone = func(err error, message string) {
+		if err != nil {
+			log.Status = message
+			a.appendAutoOrder(log)
+			at.Error = message
+			return
+		}
+		at.Error = ""
+		at.Orders++
+		at.LastAt = time.Now()
+		at.LastMessage = lang.F("已按 %s 信号平仓 %s", sig.ID, pos.Symbol)
+		a.appendAutoOrder(log)
+	}
+	a.confirmRealTrade()
 }
 
 // notifyRealTrade reports a live order's result, for manual orders and
@@ -531,7 +581,24 @@ func (a *application) notifyRealTrade(action realAction, message string, err err
 		return
 	}
 	client, payload := a.webhookHTTP, string(data)
-	a.spawn(func() { _ = postWebhook(client, hook, payload) })
+	a.spawn(func() {
+		err := postWebhook(client, hook, payload)
+		if !action.Auto {
+			return
+		}
+		a.post(func() {
+			status := ""
+			if err != nil {
+				status = err.Error()
+			}
+			a.appendAutoHook(autoHookLog{
+				ID:  "order|" + action.RunKey + "|" + strconv.FormatInt(time.Now().UnixNano(), 10),
+				Key: action.RunKey, Kind: "order", Event: kind + " " + status, Done: true,
+				Strategy: action.Strategy, Symbol: symbol, Interval: action.Interval,
+				Payload: payload, URL: hook, Status: status,
+			})
+		})
+	})
 }
 
 // autoDialog is the strategy → live setup, opened from the backtest report.
@@ -752,6 +819,12 @@ const signalPlaceholders = "{{strategy.order.action}} {{ticker}} {{exchange}} {{
 // placeholders are mixed with the strategy's own position state; numbers are
 // rendered as plain strings so a template can quote them (JSON) or not (text).
 func (a *application) signalAlertMessage(sig pine.StrategySignal, e strategyEntry, closedT int64) string {
+	return a.signalAlertMessageOn(sig, e, closedT, a.symbol, a.interval)
+}
+
+// signalAlertMessageOn renders a run's own market into the template, so a
+// background strategy pushes its symbol and interval, not the active chart's.
+func (a *application) signalAlertMessageOn(sig pine.StrategySignal, e strategyEntry, closedT int64, symbol, interval string) string {
 	msg := a.set.AutoTrade.SignalMessage
 	if strings.TrimSpace(msg) == "" {
 		msg = defaultSignalMessage
@@ -817,9 +890,9 @@ func (a *application) signalAlertMessage(sig pine.StrategySignal, e strategyEntr
 	return strings.NewReplacer(
 		"{{strategy.order.action}}", action,
 		"{{action}}", action,
-		"{{ticker}}", a.symbol,
+		"{{ticker}}", symbol,
 		"{{exchange}}", exchange,
-		"{{interval}}", a.interval,
+		"{{interval}}", interval,
 		"{{close}}", num(sig.Price),
 		"{{price}}", num(sig.Price),
 		"{{time}}", time.UnixMilli(closedT).UTC().Format(time.RFC3339),
@@ -988,6 +1061,59 @@ func (a *application) sendSimSignal() {
 	})
 }
 
+// autoRunEntry finds the run's strategy on its own chart cell, so a signal
+// pushed for a background run carries that run's name, market and interval.
+func (a *application) autoRunEntry(at *autoTradeRuntime) strategyEntry {
+	for _, cl := range a.cells {
+		if cl.symbol != at.Symbol || cl.interval != at.Interval {
+			continue
+		}
+		for i := range cl.indicators {
+			if cl.indicators[i].ID != at.IndID {
+				continue
+			}
+			if k, ok := kindOf(cl.indicators[i].Kind); ok {
+				return strategyEntry{ind: &cl.indicators[i], kind: k}
+			}
+		}
+	}
+	return strategyEntry{}
+}
+
+// postSignalAlert posts one signal when the signal webhook is enabled, once
+// per signal key. The chart frame and the order poll share this path so an
+// order's signal is not pushed twice and its result is logged for the table.
+func (a *application) postSignalAlert(key, symbol, interval string, e strategyEntry, sig pine.StrategySignal, closedT int64) string {
+	cfg := &a.set.AutoTrade
+	hook := strings.TrimSpace(cfg.SignalWebhook)
+	if !cfg.SignalHook || hook == "" {
+		return ""
+	}
+	id := key + "|" + autoSignalKey(sig)
+	if a.autoHookSeen == nil {
+		a.autoHookSeen = map[string]bool{}
+	}
+	if a.autoHookSeen[id] {
+		return id
+	}
+	a.autoHookSeen[id] = true
+	payload := a.signalAlertMessageOn(sig, e, closedT, symbol, interval)
+	name := ""
+	if e.kind != nil {
+		name = lang.T(e.kind.name)
+	}
+	a.appendAutoHook(autoHookLog{
+		ID: id, Key: key, Kind: "signal", Event: sig.ID + " " + sig.Kind,
+		Strategy: name, Symbol: symbol, Interval: interval, Payload: payload, URL: hook,
+	})
+	client := a.webhookHTTP
+	a.spawn(func() {
+		err := postWebhook(client, hook, payload)
+		a.post(func() { a.finishAutoHook(id, err) })
+	})
+	return id
+}
+
 // strategySignalHook posts one alert per newly closed bar's newest signal.
 // It is called from the chart frame, never from a trading timer, so the
 // webhook works even with live trading closed. The cursor starts at the
@@ -1024,13 +1150,14 @@ func (a *application) strategySignalHook() {
 		return
 	}
 	sig := fresh[len(fresh)-1]
-	key := autoSignalKey(sig)
-	if at.SignalSeen[key] {
+	sk := autoSignalKey(sig)
+	if at.SignalSeen[sk] {
 		return
 	}
-	at.SignalSeen[key] = true
-	payload := a.signalAlertMessage(sig, e, closedT)
-	client := a.webhookHTTP
-	a.spawn(func() { _ = postWebhook(client, hook, payload) })
-	at.SignalMsg = lang.F("已发送 %s 信号：%s", sig.ID, sig.Kind)
+	at.SignalSeen[sk] = true
+	runKey := ""
+	if e.ind != nil {
+		runKey = autoRunKey(e.ind.ID, a.symbol, a.interval)
+	}
+	a.postSignalAlert(runKey, a.symbol, a.interval, e, sig, closedT)
 }

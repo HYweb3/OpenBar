@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -46,7 +47,8 @@ const (
 // icons is where the icons are at. Like the rest of application it belongs
 // to the main thread: the list and the icons come in with spawn and post.
 type icons struct {
-	dir   string // the cache folder, "" to keep nothing
+	mu    sync.Mutex // posts may run off the UI thread in tests and on shutdown
+	dir   string     // the cache folder, "" to keep nothing
 	list  func(context.Context) (map[string]string, error)
 	fetch func(ctx context.Context, url string) ([]byte, error)
 
@@ -84,11 +86,14 @@ func iconDir() string {
 // lacks, listed since.
 func (a *application) loadIcons(remote bool) {
 	ic := &a.icons
+	ic.mu.Lock()
 	if ic.listing || time.Since(ic.listFail) < iconRetry || ic.urls != nil && !remote {
+		ic.mu.Unlock()
 		return
 	}
 	ic.listing = true
 	dir, list := ic.dir, ic.list
+	ic.mu.Unlock()
 	a.spawn(func() {
 		var urls map[string]string
 		fresh, asked := false, false
@@ -105,6 +110,8 @@ func (a *application) loadIcons(remote bool) {
 			}
 		}
 		a.post(func() {
+			ic.mu.Lock()
+			defer ic.mu.Unlock()
 			ic.listing = false
 			ic.asked = ic.asked || asked
 			if urls == nil {
@@ -120,28 +127,36 @@ func (a *application) loadIcons(remote bool) {
 // the first time, it is read from the cache folder or downloaded.
 func (a *application) icon(coin string) *ui.Bitmap {
 	ic := &a.icons
+	ic.mu.Lock()
 	if b := ic.bitmaps[coin]; b != nil {
+		ic.mu.Unlock()
 		return b
 	}
 	var u string
+	needList := false
 	if code, ok := strings.CutPrefix(coin, "US:"); ok { // a stock's logo: no list to ask
 		u = market.StockLogo(code)
+	} else if ic.urls == nil {
+		ic.mu.Unlock()
+		a.loadIcons(false)
+		return nil
 	} else {
-		if ic.urls == nil {
-			a.loadIcons(false)
-			return nil
-		}
 		u = ic.urls[coin]
 		if u == "" && !ic.asked { // a coin listed since the list was kept
-			a.loadIcons(true)
+			needList = true
 		}
 	}
 	if u == "" || ic.busy[coin] || time.Since(ic.failed[coin]) < iconRetry {
+		ic.mu.Unlock()
+		if needList {
+			a.loadIcons(true)
+		}
 		return nil
 	}
 	ic.busy[coin] = true
 	file := iconFile(ic.dir, coin, u)
 	fetch, slots := ic.fetch, ic.slots
+	ic.mu.Unlock()
 	a.spawn(func() {
 		data, err := os.ReadFile(file)
 		var b *ui.Bitmap
@@ -162,6 +177,8 @@ func (a *application) icon(coin string) *ui.Bitmap {
 		}
 		light := err == nil && strings.HasPrefix(coin, "US:") && whiteLogo(data)
 		a.post(func() {
+			ic.mu.Lock()
+			defer ic.mu.Unlock()
 			delete(ic.busy, coin)
 			ic.light[coin] = light
 			if err != nil {
@@ -206,7 +223,10 @@ func (a *application) symIcon(c *ui.Context, sym string, size float32) ui.Elemen
 	switch {
 	case strings.HasPrefix(sym, "US:"):
 		if b := a.icon(sym); b != nil {
-			return logoDisc(c, b, size, a.icons.light[sym])
+			a.icons.mu.Lock()
+			light := a.icons.light[sym]
+			a.icons.mu.Unlock()
+			return logoDisc(c, b, size, light)
 		}
 		return letterDisc(c, base, size)
 	case badges[sym].text != "":

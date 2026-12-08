@@ -6,8 +6,30 @@ import (
 	"strings"
 	"testing"
 
+	"candle/lang"
 	"candle/trading"
 )
+
+// Sheet names, headers and side labels must follow the UI language.
+func TestExcelSheetsFollowLanguage(t *testing.T) {
+	lang.Set("en")
+	defer lang.Set("")
+	real := realTradeSheets(nil, realStats{}, nil, "USDT")
+	if real[0].Name != "Summary" || real[0].Rows[0][0] != "Indicators" {
+		t.Fatalf("real summary not translated: %+v", real[0])
+	}
+	if real[1].Name != "Orders" || real[1].Rows[0][1] != "Time" {
+		t.Fatalf("real orders sheet not translated: %+v", real[1])
+	}
+	paper := paperTradeSheets(&paperAccount{}, "BTCUSDT", paperStats{})
+	if paper[3].Rows[1][0] != "Flat" {
+		t.Fatalf("flat side not translated: %+v", paper[3].Rows)
+	}
+	long := paperTradeSheets(&paperAccount{Pos: paperPosition{Side: 1}}, "BTCUSDT", paperStats{})
+	if long[3].Rows[1][0] != "Long" {
+		t.Fatalf("long side not translated: %+v", long[3].Rows)
+	}
+}
 
 func TestRealTradeSheets(t *testing.T) {
 	orders := []trading.Order{{

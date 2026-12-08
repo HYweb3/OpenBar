@@ -53,6 +53,8 @@ func armedAuto(t *testing.T) (*application, *pine.StrategyResult) {
 	at := a.autoState()
 	at.On = true
 	at.Symbol, at.Interval = a.symbol, a.interval
+	at.Cfg = a.snapshotAutoRunCfg()
+	at.Identity = id
 	at.PolledAt = time.Now()
 	return a, res
 }
@@ -82,6 +84,17 @@ func (f *autoFakeAPI) PlaceEntry(_ context.Context, r trading.OrderRequest, sl, 
 	f.places = append(f.places, r)
 	return trading.EntryResult{Order: trading.Order{ID: "entry-1", ClientID: r.ClientID}}, nil
 }
+
+// rejectingAutoAPI models an exchange that refuses an order: the run must not
+// count it as placed, and the journal must carry the reason.
+type rejectingAutoAPI struct {
+	autoFakeAPI
+	err error
+}
+
+func (f *rejectingAutoAPI) PlaceEntry(context.Context, trading.OrderRequest, string, string) (trading.EntryResult, error) {
+	return trading.EntryResult{}, f.err
+}
 func (f *autoFakeAPI) Close(_ context.Context, p trading.Position) (trading.Order, error) {
 	f.sent = append(f.sent, "close "+p.Side)
 	f.closes = append(f.closes, p)
@@ -106,7 +119,31 @@ func liveAuto(t *testing.T) (*application, *pine.StrategyResult, *autoFakeAPI) {
 	a.spawn = func(fn func()) { fn() }
 	a.realTrade.schedule = func(context.Context, func()) {}
 	a.set.AutoTrade.SizeMode, a.set.AutoTrade.Amount = "fixed", "0.002"
+	a.autoState().Cfg = a.snapshotAutoRunCfg()
 	return a, res, f
+}
+
+// A rejected order is journaled with its status but never counted as placed:
+// the run may retry on the next signal instead of hitting its order limit.
+func TestAutoRejectedOrderIsNotCounted(t *testing.T) {
+	a, _, _ := liveAuto(t)
+	f := &rejectingAutoAPI{err: errors.New("exchange rejected the order")}
+	f.balances = a.realTrade.Balances
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	run := a.autoState()
+	last := closeLastBar(a)
+	sig := pine.StrategySignal{Time: last.T, Kind: "entry", ID: "L", Side: 1,
+		Price: last.O, SL: math.NaN(), TP: math.NaN()}
+	a.autoEntry(run, sig)
+	if run.Orders != 0 || !run.LastAt.IsZero() {
+		t.Fatalf("rejected order counted: orders=%d lastAt=%v", run.Orders, run.LastAt)
+	}
+	if len(a.autoOrders) != 1 || !strings.Contains(a.autoOrders[0].Status, "exchange rejected the order") {
+		t.Fatalf("rejection not journaled with status: %+v", a.autoOrders)
+	}
+	if !strings.Contains(run.Error, "exchange rejected the order") {
+		t.Fatalf("run error = %q, want the rejection reason", run.Error)
+	}
 }
 
 // A forming bar must never fire an order: only the last CLOSED bar counts,
@@ -202,6 +239,7 @@ func TestAutoTradeReversalClosesFirst(t *testing.T) {
 	for _, allowShort := range []bool{true, false} {
 		a, res, f := liveAuto(t)
 		a.set.AutoTrade.AllowShort = allowShort
+		a.autoState().Cfg.AllowShort = allowShort // a run trades with its frozen config
 		long := trading.Position{Symbol: "BTCUSDT", Side: "long", Amount: "0.002", MarkPrice: "80000", MarginMode: "cross", PositionSide: "net"}
 		a.realTrade.Positions, f.positions = []trading.Position{long}, []trading.Position{long}
 		last := closeLastBar(a)
@@ -255,6 +293,7 @@ func TestAutoTradeKeepsManualToolbar(t *testing.T) {
 	s := &a.realTrade
 	s.SizeMode, s.Amount, s.SL, s.TP = "percent", "", "", ""
 	a.set.AutoTrade.SL = "70000"
+	a.autoState().Cfg.SL = "70000" // the order uses the run's frozen stop
 	last := closeLastBar(a)
 	bars, _ := a.displayBars()
 	a.autoState().LastBarT = bars[len(bars)-2].T
@@ -293,6 +332,7 @@ func TestAutoTradeShortGuard(t *testing.T) {
 	a, res := armedAuto(t)
 	at := a.autoState()
 	a.set.AutoTrade.AllowShort = false
+	at.Cfg.AllowShort = false // the run reads its own setting
 	last := closeLastBar(a)
 	bars, _ := a.displayBars()
 	at.LastBarT = bars[len(bars)-2].T

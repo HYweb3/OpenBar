@@ -32,6 +32,13 @@ type realAction struct {
 	SL, TP, SizeNote string
 	Covered          map[string]string
 	Auto             bool // mirrored from a strategy signal, for the alert text
+	RunKey           string
+	Strategy         string
+	Interval         string
+	// AutoDone reports the exchange result to the run that mirrored this
+	// order. It runs on the UI thread; a run only counts an order that was
+	// actually submitted, and records the reason when it was not.
+	AutoDone func(err error, message string)
 }
 
 type realProtectionIntent struct {
@@ -625,11 +632,20 @@ func (a *application) confirmRealTrade() {
 	// with Pending cleared, so one rejected order cannot stall all later
 	// manual orders and every strategy run behind it.
 	s.Pending = nil
+	// A mirrored order is reported back to its run on every failure path, so
+	// a signal that never reached the exchange is never counted as an order.
+	fail := func(msg string) {
+		s.Message = msg
+		if action.Auto && action.AutoDone != nil {
+			action.AutoDone(errors.New(msg), msg)
+		}
+	}
 	// Manual orders must match the active chart's identity. Strategy orders
-	// carry the run's own identity: same account config, different market.
-	// Both still require the account itself to be ready and idle.
+	// carry the run's own frozen account; switching the toolbar account must
+	// not retarget them. Require the account itself ready and still valid.
 	if action.Auto {
-		if !a.realAccountReady() || trading.ProfileID(action.Identity.Config) != trading.ProfileID(s.Config) {
+		if !a.realAccountReady() || !a.autoAccountStillValid(action.Identity.Config) {
+			fail(lang.T("账户未就绪或启动时的账户已变更，订单未提交"))
 			return
 		}
 	} else {
@@ -639,19 +655,19 @@ func (a *application) confirmRealTrade() {
 	}
 	client, err := a.tradingClient(action.Identity.Config)
 	if err != nil {
-		s.Message = err.Error()
+		fail(err.Error())
 		return
 	}
 	ext, ok := client.(entryTradingAPI)
 	if (action.Kind == "entry" || action.Kind == "protect") && !ok {
-		s.Message = lang.T("交易客户端不支持此操作")
+		fail(lang.T("交易客户端不支持此操作"))
 		return
 	}
 	intentID := ""
 	if action.Kind == "entry" {
 		action.Request.ClientID = realClientID()
 		if action.Request.ClientID == "" {
-			s.Message = lang.T("无法生成订单编号")
+			fail(lang.T("无法生成订单编号"))
 			return
 		}
 		if action.Identity.Config.Exchange == trading.Binance && (action.SL != "" || action.TP != "") {
@@ -659,7 +675,7 @@ func (a *application) confirmRealTrade() {
 			s.Journal.Intents = append(s.Journal.Intents, realProtectionIntent{Profile: trading.ProfileID(action.Identity.Config), Symbol: action.Request.Symbol, ClientID: intentID, Side: action.Request.Side, PositionSide: action.Request.PositionSide, MarginMode: action.Request.MarginMode, Amount: action.Request.Amount, SL: action.SL, TP: action.TP, Protected: "0", State: "submitting", Created: time.Now()})
 			if err := a.saveRealJournal(); err != nil {
 				s.Journal.Intents = s.Journal.Intents[:len(s.Journal.Intents)-1]
-				s.Message = err.Error()
+				fail(err.Error())
 				return
 			}
 		}
@@ -673,7 +689,7 @@ func (a *application) confirmRealTrade() {
 			}
 		}
 		if err := a.saveRealJournal(); err != nil {
-			s.Message = err.Error()
+			fail(err.Error())
 			return
 		}
 	}
@@ -725,6 +741,9 @@ func (a *application) confirmRealTrade() {
 				message += " · " + strings.Join(ids, ", ")
 			}
 			s.Message = message
+			if action.Auto && action.AutoDone != nil {
+				action.AutoDone(e, message)
+			}
 			if intentID != "" {
 				for i := range s.Journal.Intents {
 					in := &s.Journal.Intents[i]

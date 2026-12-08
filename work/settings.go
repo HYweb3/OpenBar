@@ -179,16 +179,16 @@ type autoTradeSettings struct {
 	SignalWebhook string `json:",omitempty"`
 	SignalMessage string `json:",omitempty"` // message template, {{placeholders}} filled on send
 
-	// Runs keeps the manager's run states across a restart. Only the static
-	// binding and what the manager shows are stored; cursor, queue, seen
-	// signals and account credentials are rebuilt at startup, so restoring a
-	// run never replays an old signal as a live order.
+	// Runs keeps the manager's bindings across a restart. The armed flag,
+	// account credentials, per-run parameters and poll cursors are not stored:
+	// a restored run is always stopped until the user arms it again.
 	Runs []autoRunState `json:",omitempty"`
 }
 
-// autoRunState is the durable part of an autoTradeRuntime. Credentials and
-// transient poll state are deliberately absent: the account is rebound when
-// the user opens real trading, and the cursor resyncs to the newest bar.
+// autoRunState is the durable binding of an autoTradeRuntime. The armed flag,
+// credentials, per-run parameters and transient poll state are deliberately
+// absent: a restart never re-arms a run, and the user must arm it again with
+// the account and settings they want at that time.
 type autoRunState struct {
 	Key         string    `json:",omitempty"`
 	IndID       int64     `json:",omitempty"`
@@ -196,7 +196,6 @@ type autoRunState struct {
 	Interval    string    `json:",omitempty"`
 	Strategy    string    `json:",omitempty"`
 	Native      string    `json:",omitempty"`
-	On          bool      `json:",omitempty"`
 	Orders      int       `json:",omitempty"`
 	LastAt      time.Time `json:",omitzero"`
 	LastMessage string    `json:",omitempty"`

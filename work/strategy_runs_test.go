@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,10 +63,12 @@ func TestAutoOrderSortNewestFirst(t *testing.T) {
 	}
 }
 
-// armRun / stopRun drive an extra run independently of the primary one.
+// armRun / stopRun drive an extra run independently. One market may only have
+// one run, so the primary is stopped before the extra on the same chart starts.
 func TestAutoExtraRunStartStop(t *testing.T) {
 	a, _ := armedAuto(t)
-	run := a.newAutoRun(999, "RSI 策略")
+	a.stopRun(&a.autoTrade)
+	run := a.newAutoRunOn(999, "RSI 策略", a.symbol, a.interval)
 	a.registerRun(run)
 	stored := a.findAutoRun(run.Key)
 	if stored == nil {
@@ -75,8 +79,8 @@ func TestAutoExtraRunStartStop(t *testing.T) {
 		t.Fatalf("extra run did not arm: %s", stored.Error)
 	}
 	runs := a.runningAutoRuns()
-	if len(runs) != 2 {
-		t.Fatalf("running runs = %d, want 2 (primary + extra)", len(runs))
+	if len(runs) != 1 || runs[0].Key != stored.Key {
+		t.Fatalf("running runs = %d, want only the extra run", len(runs))
 	}
 	a.stopRun(stored)
 	if a.findAutoRun(run.Key).On {
@@ -88,7 +92,7 @@ func TestAutoExtraRunStartStop(t *testing.T) {
 // producing signals even though they are not the active vm result.
 func TestRunSignalsRecomputesFromChart(t *testing.T) {
 	a, _ := armedAuto(t)
-	run := a.newAutoRun(a.set.AutoTrade.IndID, "MA")
+	run := a.newAutoRunOn(a.set.AutoTrade.IndID, "MA", a.symbol, a.interval)
 	if got := a.runSignals(run); got == nil {
 		t.Fatal("runSignals returned nil for a chart with a strategy")
 	}
@@ -101,7 +105,7 @@ func TestRunSignalsRecomputesFromChart(t *testing.T) {
 
 // Starting a different strategy parks the previous primary as an extra run,
 // so both remain armed.
-func TestArmNewStrategyKeepsOldRunning(t *testing.T) {
+func TestArmNewStrategyStopsOldOnSameSymbol(t *testing.T) {
 	a, _ := armedAuto(t)
 	first := a.autoState()
 	first.IndID = a.set.AutoTrade.IndID
@@ -109,7 +113,8 @@ func TestArmNewStrategyKeepsOldRunning(t *testing.T) {
 	first.Strategy = "MA 策略"
 	first.On = true
 	oldID := first.IndID
-	// Add a second strategy to the chart and select it.
+	// Add a second strategy to the same chart and select it. Two runs on one
+	// market would share a single position, so the old one must be stopped.
 	a.addIndicator(kindOfMust(t, "strat_ma_cross"))
 	secondID := a.indicators[len(a.indicators)-1].ID
 	a.set.AutoTrade.IndID = secondID
@@ -117,11 +122,14 @@ func TestArmNewStrategyKeepsOldRunning(t *testing.T) {
 	if !a.autoTrade.On || a.autoTrade.IndID != secondID {
 		t.Fatalf("new primary not armed: %+v", a.autoTrade)
 	}
-	if len(a.autoRuns) != 1 || !a.autoRuns[0].On {
-		t.Fatalf("old run not parked: %v", a.autoRuns)
+	if len(a.autoRuns) != 1 || a.autoRuns[0].On {
+		t.Fatalf("old run on the same market must be stopped: %v", a.autoRuns)
 	}
 	if a.autoRuns[0].IndID != oldID {
 		t.Fatalf("parked run lost its strategy: %+v", a.autoRuns[0])
+	}
+	if !strings.Contains(a.autoRuns[0].LastMessage, "同一品种") {
+		t.Fatalf("stopped run has no explanation: %q", a.autoRuns[0].LastMessage)
 	}
 }
 
@@ -332,8 +340,9 @@ func TestAutoMultiSymbolIsolation(t *testing.T) {
 	a.addCandidate(*ethCand)
 	ethRun := a.findAutoRun(ethCand.Key)
 
-	// A short entry on ETH while shorts are off fails on that run only.
-	a.set.AutoTrade.AllowShort = false
+	// A short entry on ETH while that run's own short setting is off fails
+	// there only; changing one run must not change the other.
+	ethRun.Cfg.AllowShort = false
 	sig := pine.StrategySignal{Time: 1, Kind: "entry", ID: "S", Side: -1, Price: 200}
 	a.autoEntry(ethRun, sig)
 	if ethRun.Error == "" {
@@ -345,6 +354,97 @@ func TestAutoMultiSymbolIsolation(t *testing.T) {
 	a.autoEntry(btcRun, sig2)
 	if len(f.sent) != 1 {
 		t.Fatalf("BTC order after ETH failure = %v (error %q)", f.sent, btcRun.Error)
+	}
+}
+
+// Each run trades with the parameters frozen at arm time. Changing the shared
+// settings dialog afterwards must not change an already-live run, nor leak one
+// run's quantity or protection price into another market's order.
+func TestAutoRunsUseTheirOwnConfig(t *testing.T) {
+	a, f := multiAuto(t)
+	a.armAutoTrade()
+	btc := a.autoState()
+	ethCand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	a.addCandidate(*ethCand)
+	eth := a.findAutoRun(ethCand.Key)
+
+	btc.Cfg.SizeMode, btc.Cfg.Amount, btc.Cfg.SL = "fixed", "0.002", "60000"
+	eth.Cfg.SizeMode, eth.Cfg.Amount, eth.Cfg.SL = "fixed", "5", "2000"
+	// A later dialog change belongs to neither armed run.
+	a.set.AutoTrade.Amount, a.set.AutoTrade.SL = "9", "1"
+
+	btcBars := a.cells[0].live()
+	a.autoEntry(btc, pine.StrategySignal{Time: btcBars[len(btcBars)-1].T, Kind: "entry", ID: "L", Side: 1, Price: 100, SL: math.NaN(), TP: math.NaN()})
+	ethBars := a.cells[1].live()
+	a.autoEntry(eth, pine.StrategySignal{Time: ethBars[len(ethBars)-1].T, Kind: "entry", ID: "L", Side: 1, Price: 200, SL: math.NaN(), TP: math.NaN()})
+
+	if len(f.places) != 2 {
+		t.Fatalf("places = %d, want 2 (errors %q / %q)", len(f.places), btc.Error, eth.Error)
+	}
+	if f.places[0].Amount != "0.002" || f.places[1].Amount != "5" {
+		t.Fatalf("order amounts = %q / %q, want 0.002 / 5", f.places[0].Amount, f.places[1].Amount)
+	}
+	if !strings.Contains(f.sent[0], "sl=60000") || !strings.Contains(f.sent[1], "sl=2000") {
+		t.Fatalf("protection prices = %q, want per-run stops", f.sent)
+	}
+	for _, o := range a.autoOrders {
+		if strings.Contains(o.Params, "数量 9") || strings.Contains(o.Params, "止损 1 ") {
+			t.Fatalf("order used global settings instead of run snapshot: %+v", o)
+		}
+	}
+}
+
+// Two runs on the same market would fight over one position and either close
+// would flatten the other's share, so arming the second one must be refused.
+func TestAutoRunRejectsDuplicateSymbol(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	if !a.autoTrade.On {
+		t.Fatalf("primary did not arm: %s", a.autoTrade.Error)
+	}
+	dup := a.newAutoRunOn(a.set.AutoTrade.IndID+99, "duplicate", a.symbol, a.interval)
+	if a.armRun(dup) {
+		t.Fatal("a second run on the same market was armed")
+	}
+	if !strings.Contains(dup.Error, "同一品种") {
+		t.Fatalf("duplicate error = %q", dup.Error)
+	}
+}
+
+// Changing the toolbar's account must not silently retarget a live run: it
+// keeps trading with the credentials captured when it was armed.
+func TestAutoRunKeepsItsAccountAfterToolbarSwitch(t *testing.T) {
+	a, f := multiAuto(t)
+	a.armAutoTrade()
+	run := a.autoState()
+	armedID := run.Cfg.Account.ID
+
+	var used []trading.Config
+	a.trading.makeClient = func(cfg trading.Config, _ *http.Client) (tradingAPI, error) {
+		used = append(used, cfg)
+		return f, nil
+	}
+
+	other := trading.Config{ID: "other", Name: "other", Exchange: trading.Binance,
+		Market: trading.Perpetual, APIKey: "other-key", Secret: "other-secret"}
+	a.trading.Profiles = append(a.trading.Profiles, other)
+	a.realTrade.Config = other
+	id, err := a.realIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.bindRealIdentity(id)
+	a.realTrade.Updated = time.Now()
+
+	bars := a.cells[0].live()
+	a.autoEntry(run, pine.StrategySignal{Time: bars[len(bars)-1].T, Kind: "entry", ID: "L", Side: 1, Price: 100, SL: math.NaN(), TP: math.NaN()})
+	if len(used) == 0 {
+		t.Fatalf("no client was used (error %q)", run.Error)
+	}
+	for _, cfg := range used {
+		if cfg.ID != armedID {
+			t.Fatalf("order used account %q, want armed account %q", cfg.ID, armedID)
+		}
 	}
 }
 
@@ -410,7 +510,7 @@ func TestExportAutoOrdersCSV(t *testing.T) {
 		t.Fatalf("bad CSV name %q", savedName)
 	}
 	text := string(saved)
-	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status\n") {
+	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,hook_on,hook_status,hook_payload\n") {
 		t.Fatalf("bad CSV header: %q", text)
 	}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
@@ -448,6 +548,140 @@ func TestAutoDialogTradeLogTab(t *testing.T) {
 	shot(t, tt, "auto-trade-log-tab")
 }
 
+// Every mirrored order records whether its signal went to the webhook, and
+// the trade log shows the actual payload and result on that order.
+func TestAutoOrderSignalWebhookStatus(t *testing.T) {
+	a, f := multiAuto(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+	}))
+	defer srv.Close()
+	a.webhookHTTP = srv.Client()
+	a.set.AutoTrade.SignalHook = true
+	a.set.AutoTrade.SignalWebhook = srv.URL
+	a.set.AutoTrade.SignalMessage = "{{ticker}} {{signal}} {{id}}"
+	a.armAutoTrade()
+
+	run := a.autoState()
+	bars := a.cells[0].live()
+	sig := pine.StrategySignal{Time: bars[len(bars)-1].T, Kind: "entry", ID: "L", Side: 1,
+		Price: 100, SL: math.NaN(), TP: math.NaN()}
+	a.autoEntry(run, sig)
+	if len(f.places) != 1 || len(a.autoOrders) != 1 {
+		t.Fatalf("order/log = %d/%d", len(f.places), len(a.autoOrders))
+	}
+	o := a.autoOrders[0]
+	if !o.HookOn || o.HookID == "" {
+		t.Fatalf("order did not record webhook state: %+v", o)
+	}
+	if body != "BTCUSDT.P entry L" {
+		t.Fatalf("pushed body = %q", body)
+	}
+	h := a.findAutoHook(o.HookID)
+	if h == nil || !h.Done || h.Status != "" || h.Kind != "signal" {
+		t.Fatalf("hook log = %+v", h)
+	}
+	if h.Payload != body || h.Symbol != "BTCUSDT.P" || h.Interval != "1h" {
+		t.Fatalf("hook log payload/binding = %+v", h)
+	}
+
+	a.autoState().Dialog = true
+	a.autoTab = 2
+	tt := newTester(a, true)
+	tt.Frame()
+	for _, want := range []string{"Webhook 已推送", "推送内容：BTCUSDT.P entry L", "信号 Webhook：已启用"} {
+		if !tt.HasText(want) {
+			t.Fatalf("trade log missing %q: %v", want, tt.Texts())
+		}
+	}
+	shot(t, tt, "auto-order-webhook-status")
+}
+
+// With the signal webhook off, an order says so and no push is recorded.
+func TestAutoOrderSignalWebhookDisabled(t *testing.T) {
+	a, f := multiAuto(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.armAutoTrade()
+	run := a.autoState()
+	bars := a.cells[0].live()
+	sig := pine.StrategySignal{Time: bars[len(bars)-1].T, Kind: "entry", ID: "L", Side: 1,
+		Price: 100, SL: math.NaN(), TP: math.NaN()}
+	a.autoEntry(run, sig)
+	if len(f.places) != 1 || len(a.autoOrders) != 1 {
+		t.Fatalf("order/log = %d/%d", len(f.places), len(a.autoOrders))
+	}
+	o := a.autoOrders[0]
+	if o.HookOn || o.HookID != "" || len(a.autoHooks) != 0 {
+		t.Fatalf("disabled webhook still recorded: %+v hooks=%v", o, a.autoHooks)
+	}
+	a.autoState().Dialog = true
+	a.autoTab = 2
+	tt := newTester(a, true)
+	tt.Frame()
+	if !tt.HasText("Webhook 未启用") {
+		t.Fatalf("trade log did not report disabled webhook: %v", tt.Texts())
+	}
+}
+
+// A failed POST is kept on the order so the user can see it was not delivered.
+func TestAutoOrderSignalWebhookFailure(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	a.webhookHTTP = srv.Client()
+	a.set.AutoTrade.SignalHook = true
+	a.set.AutoTrade.SignalWebhook = srv.URL
+	a.armAutoTrade()
+	run := a.autoState()
+	bars := a.cells[0].live()
+	sig := pine.StrategySignal{Time: bars[len(bars)-1].T, Kind: "entry", ID: "L", Side: 1,
+		Price: 100, SL: math.NaN(), TP: math.NaN()}
+	a.autoEntry(run, sig)
+	h := a.findAutoHook(a.autoOrders[0].HookID)
+	if h == nil || !h.Done || h.Status != "HTTP 500 Internal Server Error" {
+		t.Fatalf("failed push not recorded: %+v", h)
+	}
+	a.autoState().Dialog = true
+	a.autoTab = 2
+	tt := newTester(a, true)
+	tt.Frame()
+	if !tt.HasText("Webhook 推送失败：HTTP 500") {
+		t.Fatalf("trade log did not report push failure: %v", tt.Texts())
+	}
+}
+
+// Hook results survive a restart and are matched back to their signal id.
+func TestAutoHookLogPersistence(t *testing.T) {
+	dir := t.TempDir()
+	a := testApp()
+	a.file = filepath.Join(dir, "settings.json")
+	a.appendAutoHook(autoHookLog{ID: "id-1", Key: "k", Kind: "signal", Payload: "first", Done: true})
+	a.appendAutoHook(autoHookLog{ID: "id-2", Key: "k", Kind: "signal", Payload: "second", Done: true,
+		Status: "HTTP 500 Internal Server Error"})
+	b, err := os.ReadFile(filepath.Join(dir, "trading", "auto-webhooks.json"))
+	if err != nil || !strings.Contains(string(b), "id-2") {
+		t.Fatalf("hook log not written: %v %s", err, b)
+	}
+	c := testApp()
+	c.file = a.file
+	c.loadAutoHooks()
+	if len(c.autoHooks) != 2 {
+		t.Fatalf("reloaded hooks = %d, want 2", len(c.autoHooks))
+	}
+	if h := c.findAutoHook("id-2"); h == nil || h.Payload != "second" || h.Status == "" {
+		t.Fatalf("lookup by id failed: %+v", h)
+	}
+	if h := c.lastAutoHook("k"); h == nil || h.ID != "id-2" {
+		t.Fatalf("latest hook = %+v", h)
+	}
+}
+
 // Restarting a run must replace the stale "已停止" label with "已启动", for
 // both the primary run and an extra run.
 func TestAutoRunStatusRestart(t *testing.T) {
@@ -465,7 +699,7 @@ func TestAutoRunStatusRestart(t *testing.T) {
 		t.Fatalf("primary status after restart = %q, want 已启动", got)
 	}
 
-	run := a.newAutoRun(a.set.AutoTrade.IndID, "MA")
+	run := a.newAutoRunOn(a.set.AutoTrade.IndID, "MA", a.symbol, a.interval)
 	a.registerRun(run)
 	stored := a.findAutoRun(run.Key)
 	a.startRun(stored)
@@ -487,7 +721,7 @@ func TestAutoManagerStartStopButtons(t *testing.T) {
 	a, _ := armedAuto(t)
 	// Keep only one run in the manager so the buttons are unambiguous.
 	a.autoTrade.On, a.autoTrade.Key, a.autoTrade.Strategy = false, "", ""
-	run := a.newAutoRun(a.set.AutoTrade.IndID, "MA")
+	run := a.newAutoRunOn(a.set.AutoTrade.IndID, "MA", a.symbol, a.interval)
 	a.registerRun(run)
 	stored := a.findAutoRun(run.Key)
 	a.stopRun(stored)
@@ -523,9 +757,10 @@ func TestAutoManagerStartStopButtons(t *testing.T) {
 // paused rather than showing a healthy "已启动" that never trades.
 func TestAutoRunStatusReflectsIntervalSwitch(t *testing.T) {
 	a, _ := armedAuto(t)
+	a.stopRun(&a.autoTrade)
 	a.open("BTCUSDT.P", "1m")
 	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(600, 60_000), true, live
-	run := a.newAutoRun(a.set.AutoTrade.IndID, "MA")
+	run := a.newAutoRunOn(a.set.AutoTrade.IndID, "MA", a.symbol, a.interval)
 	a.registerRun(run)
 	stored := a.findAutoRun(run.Key)
 	a.startRun(stored)
@@ -550,8 +785,8 @@ func TestAutoRunStatusReflectsIntervalSwitch(t *testing.T) {
 	}
 }
 
-// Run states survive a settings round trip: both the primary and the extra
-// come back with their binding and armed flag, but with no live poll state.
+// Run bindings survive a settings round trip: both the primary and the extra
+// come back stopped, with their binding and order history but no live state.
 func TestAutoRunStateRoundTrip(t *testing.T) {
 	a, _ := armedAuto(t)
 	a.armAutoTrade()
@@ -560,14 +795,14 @@ func TestAutoRunStateRoundTrip(t *testing.T) {
 
 	a.addIndicator(kindOfMust(t, "strat_ma_cross")) // a distinct strategy id
 	extraID := a.indicators[len(a.indicators)-1].ID
-	extra := a.newAutoRun(extraID, "RSI")
+	extra := a.newAutoRunOn(extraID, "RSI", a.symbol, a.interval)
 	a.registerRun(extra)
 	a.startRun(a.findAutoRun(extra.Key))
 
 	set := a.current()
 	b := newApplication(set, "", a.bin, func(f func()) { f() })
-	if !b.autoTrade.On || b.autoTrade.Orders != 3 {
-		t.Fatalf("primary not restored: on=%v orders=%d", b.autoTrade.On, b.autoTrade.Orders)
+	if b.autoTrade.On || b.autoTrade.Orders != 3 {
+		t.Fatalf("primary not restored stopped: on=%v orders=%d", b.autoTrade.On, b.autoTrade.Orders)
 	}
 	if b.autoTrade.Key != a.autoTrade.Key || b.autoTrade.Symbol != a.autoTrade.Symbol ||
 		b.autoTrade.Interval != a.autoTrade.Interval {
@@ -577,8 +812,8 @@ func TestAutoRunStateRoundTrip(t *testing.T) {
 		t.Fatalf("extra runs = %d, want 1", len(b.autoRuns))
 	}
 	er := &b.autoRuns[0]
-	if !er.On || er.Key != extra.Key || er.Symbol != extra.Symbol {
-		t.Fatalf("extra not restored: %+v", er)
+	if er.On || er.Key != extra.Key || er.Symbol != extra.Symbol {
+		t.Fatalf("extra not restored stopped: %+v", er)
 	}
 	// A restored run must resync instead of replaying: no cursor, queue,
 	// seen signals or account identity survive the restart.
@@ -592,19 +827,18 @@ func TestAutoRunStateRoundTrip(t *testing.T) {
 	}
 }
 
-// Restoring an armed run does not start trading: the real-trading master
-// switch is off after a restart, so the first poll pauses and places nothing.
-func TestRestoredRunWaitsForRealTrading(t *testing.T) {
+// A restored run is never armed: even with real trading open, the next poll
+// places nothing until the user starts it again.
+func TestRestoredRunWaitsForRearm(t *testing.T) {
 	a, _ := armedAuto(t)
 	a.armAutoTrade()
 	b := newApplication(a.current(), "", a.bin, func(f func()) { f() })
-	b.realTrade.On = false
-	b.pollAutoTrade()
-	if b.autoTrade.Error != "真实交易已关闭，自动交易暂停" {
-		t.Fatalf("restored run error = %q, want paused label", b.autoTrade.Error)
+	if b.autoTrade.On {
+		t.Fatal("restored run must be stopped")
 	}
-	if b.autoTrade.Orders != 0 {
-		t.Fatal("restored run placed an order before real trading was opened")
+	b.pollAutoTrade()
+	if b.autoTrade.Orders != 0 || b.autoTrade.LastMessage != "已停止" {
+		t.Fatalf("restored run traded on its own: orders=%d msg=%q", b.autoTrade.Orders, b.autoTrade.LastMessage)
 	}
 }
 
@@ -627,19 +861,19 @@ func TestAutoRunStateFileRoundTrip(t *testing.T) {
 		t.Fatal("settings file leaked account credentials")
 	}
 	set := loadSettings(a.file)
-	if len(set.AutoTrade.Runs) != 1 || !set.AutoTrade.Runs[0].On {
+	if len(set.AutoTrade.Runs) != 1 {
 		t.Fatalf("run state not in settings file: %+v", set.AutoTrade.Runs)
 	}
 	b := newApplication(set, a.file, a.bin, func(f func()) { f() })
-	if !b.autoTrade.On || b.autoTrade.Symbol != a.autoTrade.Symbol {
-		t.Fatal("run not restored from settings file")
+	if b.autoTrade.On || b.autoTrade.Symbol != a.autoTrade.Symbol {
+		t.Fatal("run binding not restored from settings file")
 	}
-	// The manager shows the restored state.
+	// The manager shows the restored run as stopped.
 	b.autoState().Dialog = true
 	b.autoTab = 1
 	tt := newTester(b, true)
 	tt.Frame()
-	if !tt.HasText("已启动") {
+	if !tt.HasText("已停止") {
 		t.Fatalf("manager does not show restored status: %v", tt.Texts())
 	}
 }

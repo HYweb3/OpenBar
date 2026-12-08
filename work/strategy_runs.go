@@ -30,11 +30,15 @@ func autoRunKey(indID int64, symbol, interval string) string {
 	return strconv.FormatInt(indID, 10) + "|" + symbol + "|" + interval
 }
 
-// autoIdentityFor maps a run's chart market onto the connected account: the
-// same credentials and market type, but the run's own exchange-native symbol.
-// Several runs can therefore share one account across different markets.
+// autoIdentityFor maps a run's chart market onto the account it was armed
+// with: the run's own frozen credentials, not the toolbar's current account.
+// A run whose config was never captured (a candidate shown in the manager)
+// falls back to the connected account for display only.
 func (a *application) autoIdentityFor(run *autoTradeRuntime) (realIdentity, error) {
-	cfg := a.realTrade.Config
+	cfg := run.Cfg.Account
+	if cfg.ID == "" {
+		cfg = a.realTrade.Config
+	}
 	if cfg.Market != trading.Perpetual {
 		return realIdentity{}, errors.New(lang.T("策略自动交易仅支持永续合约账户：现货无法按平仓信号卖出"))
 	}
@@ -43,6 +47,44 @@ func (a *application) autoIdentityFor(run *autoTradeRuntime) (realIdentity, erro
 		return realIdentity{}, err
 	}
 	return realIdentity{Config: cfg, Symbol: native, Chart: run.Symbol}, nil
+}
+
+// snapshotAutoRunCfg freezes the current auto-trade settings and the connected
+// account into a run. Normalizing here means a run always has a usable config,
+// and later edits to the dialog cannot reach it.
+func (a *application) snapshotAutoRunCfg() autoRunCfg {
+	src := &a.set.AutoTrade
+	cfg := autoRunCfg{
+		SizeMode: src.SizeMode, SizePct: src.SizePct, Amount: src.Amount,
+		SL: src.SL, TP: src.TP, AllowShort: src.AllowShort,
+		MaxOrders: src.MaxOrders, Account: a.realTrade.Config,
+	}
+	if cfg.SizeMode != "fixed" {
+		cfg.SizeMode = "percent"
+	}
+	if cfg.SizePct <= 0 || cfg.SizePct > 1 {
+		cfg.SizePct = 0.5
+	}
+	if cfg.MaxOrders < 0 {
+		cfg.MaxOrders = 0
+	}
+	return cfg
+}
+
+// autoAccountStillValid refuses an order if the account the run was armed
+// with had its credentials or exchange changed while the run was live. The
+// toolbar's selected account is irrelevant: several runs may use different
+// accounts, and switching the toolbar must not retarget any of them.
+func (a *application) autoAccountStillValid(cfg trading.Config) bool {
+	for _, p := range a.trading.Profiles {
+		if p.ID != cfg.ID {
+			continue
+		}
+		return p.Exchange == cfg.Exchange && p.Market == cfg.Market &&
+			p.APIKey == cfg.APIKey && p.Secret == cfg.Secret &&
+			p.Passphrase == cfg.Passphrase && p.Demo == cfg.Demo
+	}
+	return false
 }
 
 // autoPosition finds the run's position in the account's position list. One
@@ -192,6 +234,9 @@ type autoOrderLog struct {
 	Side     string  `json:"side,omitempty"`   // long / short of the closed position
 	PnL      float64 `json:"pnl,omitempty"`    // realized PnL on close records
 	HasPnL   bool    `json:"has_pnl,omitempty"`
+	Params   string  `json:"params,omitempty"`  // settings snapshot used for this order
+	HookOn   bool    `json:"hook_on,omitempty"` // signal webhook enabled when mirrored
+	HookID   string  `json:"hook_id,omitempty"` // the signal push recorded for this order
 }
 
 // autoOrderPnL is the realized PnL of a strategy close: (close-entry)*qty,
@@ -269,42 +314,163 @@ func (a *application) saveAutoOrders() {
 	_ = os.WriteFile(path, b, 0o600)
 }
 
-// captureAutoRuns stores the manager's runs into settings for the next start.
-// It keeps the binding, the armed flag and what the UI shows, but drops the
-// cursor, queue, seen signals and account identity: a restored run must not
-// replay old signals, and credentials are re-bound by opening real trading.
+// autoHookLog is one webhook POST caused by a strategy run: either the signal
+// alert or the live-order notification. Status is empty when the POST worked.
+type autoHookLog struct {
+	ID       string `json:"id"`
+	Time     string `json:"time"` // RFC3339
+	Key      string `json:"key,omitempty"`
+	Kind     string `json:"kind"` // "signal" or "order"
+	Done     bool   `json:"done"` // the POST has finished
+	Event    string `json:"event,omitempty"`
+	Strategy string `json:"strategy,omitempty"`
+	Symbol   string `json:"symbol,omitempty"`
+	Interval string `json:"interval,omitempty"`
+	Payload  string `json:"payload"`
+	URL      string `json:"url,omitempty"`
+	Status   string `json:"status,omitempty"`
+}
+
+func (a *application) autoHooksPath() string {
+	if a.file == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(a.file), "trading", "auto-webhooks.json")
+}
+
+func (a *application) loadAutoHooks() {
+	if a.autoHooksLoaded {
+		return
+	}
+	a.autoHooksLoaded = true
+	path := a.autoHooksPath()
+	if path == "" {
+		return
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > 2*1024*1024 {
+		return
+	}
+	var logs []autoHookLog
+	if json.Unmarshal(b, &logs) != nil {
+		return
+	}
+	a.autoHooks = logs
+	sort.SliceStable(a.autoHooks, func(i, j int) bool {
+		return a.autoHooks[i].Time > a.autoHooks[j].Time
+	})
+}
+
+func (a *application) appendAutoHook(log autoHookLog) {
+	if log.Time == "" {
+		log.Time = time.Now().UTC().Format(time.RFC3339)
+	}
+	if log.ID == "" {
+		log.ID = strconv.FormatInt(time.Now().UnixNano(), 10) + "|" + log.Key
+	}
+	a.autoHooks = append([]autoHookLog{log}, a.autoHooks...)
+	if len(a.autoHooks) > 200 {
+		a.autoHooks = a.autoHooks[:200]
+	}
+	path := a.autoHooksPath()
+	if path == "" || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	b, err := json.MarshalIndent(a.autoHooks, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(path, b, 0o600)
+}
+
+// findAutoHook looks up a recorded push by its signal id.
+func (a *application) findAutoHook(id string) *autoHookLog {
+	a.loadAutoHooks()
+	for i := range a.autoHooks {
+		if a.autoHooks[i].ID == id {
+			return &a.autoHooks[i]
+		}
+	}
+	return nil
+}
+
+// finishAutoHook stores the POST result back into the log, so each order can
+// show whether its signal actually reached the webhook.
+func (a *application) finishAutoHook(id string, err error) {
+	h := a.findAutoHook(id)
+	if h == nil {
+		return
+	}
+	h.Done = true
+	h.Status = ""
+	if err != nil {
+		h.Status = err.Error()
+	}
+	if h.Kind == "signal" {
+		if run := a.findAutoRun(h.Key); run != nil {
+			if err != nil {
+				run.SignalMsg = lang.F("信号 Webhook 发送失败：%s", err)
+			} else {
+				run.SignalMsg = lang.F("信号 Webhook 已推送：%s", h.Event)
+			}
+		}
+	}
+	path := a.autoHooksPath()
+	if path == "" {
+		return
+	}
+	b, e := json.MarshalIndent(a.autoHooks, "", "  ")
+	if e == nil {
+		_ = os.WriteFile(path, b, 0o600)
+	}
+}
+
+// lastAutoHook returns the newest recorded push for a run, for the log page.
+func (a *application) lastAutoHook(key string) *autoHookLog {
+	a.loadAutoHooks()
+	for i := range a.autoHooks {
+		if a.autoHooks[i].Key == key {
+			return &a.autoHooks[i]
+		}
+	}
+	return nil
+}
+
+// captureAutoRuns stores the manager's bindings into settings for the next
+// start. The armed flag, credentials and per-run parameters are never stored:
+// a restart must not place real orders on its own, and the user re-arms each
+// run with the account and settings they want at that time.
 func (a *application) captureAutoRuns() {
 	runs := make([]autoRunState, 0, len(a.autoRuns)+1)
 	if a.autoTrade.Key != "" || a.autoTrade.Strategy != "" || a.autoTrade.On {
 		at := a.autoTrade
 		runs = append(runs, autoRunState{
 			Key: at.Key, IndID: at.IndID, Symbol: at.Symbol, Interval: at.Interval,
-			Strategy: at.Strategy, Native: at.Native, On: at.On, Orders: at.Orders,
+			Strategy: at.Strategy, Native: at.Native, Orders: at.Orders,
 			LastAt: at.LastAt, LastMessage: at.LastMessage, Primary: true,
 		})
 	}
 	for _, r := range a.autoRuns {
 		runs = append(runs, autoRunState{
 			Key: r.Key, IndID: r.IndID, Symbol: r.Symbol, Interval: r.Interval,
-			Strategy: r.Strategy, Native: r.Native, On: r.On,
+			Strategy: r.Strategy, Native: r.Native,
 			Orders: r.Orders, LastAt: r.LastAt, LastMessage: r.LastMessage,
 		})
 	}
 	a.set.AutoTrade.Runs = runs
 }
 
-// restoreAutoRuns rebuilds the manager's runs from settings. Runs come back
-// marked as they were, but with a fresh cursor and resync set: polling only
-// starts after real trading is opened, and the first poll skips to the newest
-// closed bar instead of mirroring signals from before the restart.
+// restoreAutoRuns rebuilds the manager's bindings from settings. Every run
+// comes back stopped, with no account or parameters: startRun arms it again
+// using the current settings, and only then can it mirror an order.
 func (a *application) restoreAutoRuns() {
 	a.autoTrade = autoTradeRuntime{}
 	a.autoRuns = nil
 	for _, st := range a.set.AutoTrade.Runs {
 		run := autoTradeRuntime{
 			Key: st.Key, IndID: st.IndID, Symbol: st.Symbol, Interval: st.Interval,
-			Strategy: st.Strategy, Native: st.Native, On: st.On, Orders: st.Orders,
-			LastAt: st.LastAt, LastMessage: st.LastMessage,
+			Strategy: st.Strategy, Native: st.Native, Orders: st.Orders,
+			LastAt: st.LastAt, LastMessage: lang.T("已停止"),
 			Seen: map[string]bool{}, resync: true,
 		}
 		if st.Primary {
@@ -346,6 +512,32 @@ func (a *application) autoRunActivity(run *autoTradeRuntime) (orders int, lastAt
 		}
 	}
 	return
+}
+
+// autoParamsText renders the parameters a run was armed with. Each run keeps
+// its own snapshot, so this is what the order actually traded with even after
+// the settings dialog has been changed.
+func (a *application) autoParamsText(cfg *autoRunCfg) string {
+	size := lang.F("数量 %s", cfg.Amount)
+	if cfg.SizeMode == "percent" {
+		size = lang.F("仓位 %s", sizeText(cfg.SizePct))
+	}
+	sl, tp := cfg.SL, cfg.TP
+	if sl == "" {
+		sl = lang.T("自动")
+	}
+	if tp == "" {
+		tp = lang.T("自动")
+	}
+	short := lang.T("关")
+	if cfg.AllowShort {
+		short = lang.T("开")
+	}
+	max := lang.T("不限")
+	if cfg.MaxOrders > 0 {
+		max = strconv.Itoa(cfg.MaxOrders)
+	}
+	return lang.F("%s · 止损 %s · 止盈 %s · 跟随空头 %s · 上限 %s", size, sl, tp, short, max)
 }
 
 // autoRunStatus is a short human label for a run's state, for the manager.
@@ -406,11 +598,6 @@ func (a *application) runningAutoRuns() []*autoTradeRuntime {
 	return out
 }
 
-// newAutoRun builds a run bound to a strategy on the active chart.
-func (a *application) newAutoRun(indID int64, name string) *autoTradeRuntime {
-	return a.newAutoRunOn(indID, name, a.symbol, a.interval)
-}
-
 // newAutoRunOn builds a run bound to a strategy on any chart cell. This lets
 // one account run several strategies at once, each on its own market and
 // interval, without switching the active chart.
@@ -449,21 +636,24 @@ func (a *application) autoCandidates() []autoTradeRuntime {
 // market on the one connected account: the chart need not be the toolbar's
 // active one, as long as it maps to a native symbol on this exchange.
 func (a *application) armRun(run *autoTradeRuntime) bool {
-	cfg := &a.set.AutoTrade
 	if !a.realTrade.On {
 		run.Error = lang.T("真实交易工具栏未打开，无法启动")
 		return false
 	}
+	// One run per market: two strategies on the same symbol would fight over
+	// a single position, and either close would flatten the other's portion.
+	for _, other := range a.allAutoRuns() {
+		if other == run || !other.On || other.Symbol != run.Symbol {
+			continue
+		}
+		run.Error = lang.F("同一品种 %s 已有运行中的策略，请先停止后再启动", run.Symbol)
+		return false
+	}
+	run.Cfg = a.snapshotAutoRunCfg()
 	id, err := a.autoIdentityFor(run)
 	if err != nil {
 		run.Error = err.Error()
 		return false
-	}
-	if cfg.SizeMode != "fixed" {
-		cfg.SizeMode = "percent"
-	}
-	if cfg.SizePct <= 0 || cfg.SizePct > 1 {
-		cfg.SizePct = 0.5
 	}
 	run.Native, run.Identity = id.Symbol, id
 	run.On, run.Error, run.Orders = true, "", 0
@@ -518,7 +708,7 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 	ui.Column(c).FillWidth().Padding(0, 28, 24, 16).Children(func() {
 		// --- Running strategies ---
 		heading("运行中的策略", lang.F("%d 个", len(a.runningAutoRuns())), nil)
-		sectionNote(c, t, "每个策略独立启停，共用当前实盘账户；下单由账户串行处理，互不冲突。")
+		sectionNote(c, t, "每个策略独立启停，使用各自启动时的仓位、止盈止损与账户；同一品种只允许一个运行。")
 
 		rows := a.allAutoRuns()
 		if len(rows) == 0 {
@@ -564,7 +754,7 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 
 		// --- Add a strategy from any chart ---
 		heading("添加策略", "", nil)
-		sectionNote(c, t, "可为任意图表的策略启动一个独立运行，共用这一个实盘账户。")
+		sectionNote(c, t, "可为任意图表的策略启动独立运行；同一品种只能有一个运行中的策略。")
 		candidates := a.autoCandidates()
 		if len(candidates) == 0 {
 			ui.Text(c, lang.T("各图表都没有可运行的策略。先在图表上添加策略脚本。")).
@@ -638,7 +828,7 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 					} else if strings.Contains(o.Action, lang.T("平仓")) || strings.Contains(o.Action, lang.T("卖出")) {
 						sideTint, sideInk = k.down.Alpha(0.16), k.downInk
 					}
-					ui.Row(c.Key("auto-order-"+strconv.Itoa(i))).FillWidth().MinHeight(34).Gap(6).AlignItems(ui.Center).
+					ui.Row(c.Key("auto-order-"+strconv.Itoa(i))).FillWidth().MinHeight(64).Gap(6).AlignItems(ui.Center).
 						BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).Children(func() {
 						ui.Text(c, autoOrderTime(o.Time)).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted).Width(92).Shrink(0).SingleLine()
 						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
@@ -654,6 +844,24 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 								sub += " · " + o.Status
 							}
 							ui.Text(c, sub).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							if o.Params != "" {
+								ui.Text(c, lang.F("参数：%s", o.Params)).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							}
+							if !o.HookOn {
+								ui.Text(c, lang.T("Webhook 未启用")).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							} else if h := a.findAutoHook(o.HookID); h == nil {
+								ui.Text(c, lang.T("Webhook 未推送")).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							} else {
+								text, ink := lang.T("Webhook 已推送"), k.up
+								if !h.Done {
+									text, ink = lang.T("Webhook 推送中"), t.TextMuted
+								} else if h.Status != "" {
+									text, ink = lang.F("Webhook 推送失败：%s", h.Status), k.down
+								}
+								ui.Text(c, text).FontSize(9.5).TextColor(ink).SingleLine()
+								ui.Text(c, lang.F("推送内容：%s", shortText(h.Payload, 200))).FontSize(9.5).
+									TextColor(t.TextMuted).SingleLine()
+							}
 						})
 						ui.Row(c).Width(46).Shrink(0).AlignItems(ui.Center).Children(func() {
 							ui.Box(c).Padding(2, 4).Radius(4).Background(sideTint).Children(func() {
@@ -671,6 +879,59 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 				}
 			})
 		}
+
+		// --- Effective settings and webhook pushes, per running strategy ---
+		cfg, notify := &a.set.AutoTrade, &a.set.TradeNotify
+		a.loadAutoHooks()
+		runs := a.allAutoRuns()
+		heading("运行参数与推送状态", lang.F("%d 个运行", len(runs)), nil)
+		sectionNote(c, t, "参数为各运行启动时的快照，互不影响；推送记录显示各策略最近一次信号警报或成交通知的实际内容与结果。")
+		if len(runs) == 0 {
+			ui.Text(c, lang.T("暂无运行中的策略。")).FontSize(12).TextColor(t.TextMuted).Padding(6, 0, 4, 0)
+		}
+		for _, run := range runs {
+			run := run
+			ui.Column(c.Key("auto-info-"+run.Key)).FillWidth().Padding(8, 10).Gap(3).Background(k.field).Radius(6).Children(func() {
+				ui.Text(c, nonEmpty(run.Strategy, run.Symbol, run.Interval)).FontSize(12).FontWeight(600)
+				ui.Text(c, lang.F("状态：%s · 运行标识：%s", a.autoRunStatus(run), run.Key)).FontSize(10.5).
+					TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, lang.F("设置参数：%s", a.autoParamsText(&run.Cfg))).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+				hook := lang.T("未启用")
+				if cfg.SignalHook && strings.TrimSpace(cfg.SignalWebhook) != "" {
+					hook = lang.F("已启用 · %s", cfg.SignalWebhook)
+				}
+				ui.Text(c, lang.F("信号 Webhook：%s", hook)).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+				message := strings.TrimSpace(cfg.SignalMessage)
+				if message == "" {
+					message = defaultSignalMessage
+				}
+				ui.Text(c, lang.F("信号内容：%s", shortText(message, 400))).FontSize(10).TextColor(t.TextMuted).MinWidth(0)
+				desktop := lang.T("关")
+				if notify.On {
+					desktop = lang.T("开")
+				}
+				webhook := strings.TrimSpace(notify.Webhook)
+				if webhook == "" {
+					webhook = lang.T("未填写")
+				}
+				ui.Text(c, lang.F("成交通知：桌面 %s · Webhook %s", desktop, webhook)).FontSize(10.5).
+					TextColor(t.TextMuted).SingleLine()
+				if h := a.lastAutoHook(run.Key); h != nil {
+					result, ink := lang.T("已推送"), k.up
+					if !h.Done {
+						result, ink = lang.T("推送中"), t.TextMuted
+					} else if h.Status != "" {
+						result, ink = lang.F("推送失败：%s", h.Status), k.down
+					}
+					ui.Text(c, lang.F("最近推送（%s · %s）：%s", hookKindText(h.Kind), autoOrderTime(h.Time), result)).
+						FontSize(10.5).TextColor(ink).SingleLine()
+					ui.Text(c, lang.F("推送内容：%s", shortText(h.Payload, 400))).FontSize(10).TextColor(t.TextMuted).MinWidth(0)
+				} else {
+					ui.Text(c, lang.T("最近推送：暂无记录（未启用或还没有信号/成交）")).FontSize(10.5).
+						TextColor(t.TextMuted).SingleLine()
+				}
+			})
+		}
 	})
 }
 
@@ -678,22 +939,39 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 // It mirrors the columns shown in the manager table and never opens a trade.
 func (a *application) exportAutoOrdersCSV() {
 	a.loadAutoOrders()
+	a.loadAutoHooks()
 	if len(a.autoOrders) == 0 {
 		a.notify(lang.T("暂无自动交易订单。"), "")
 		return
 	}
 	quote := a.realQuote()
 	var buf bytes.Buffer
-	buf.WriteString("time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status\n")
+	buf.WriteString("time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,hook_on,hook_status,hook_payload\n")
 	for _, o := range a.autoOrders {
 		pnl, currency := "", ""
 		if o.HasPnL {
 			pnl = strconv.FormatFloat(o.PnL, 'f', 8, 64)
 			currency = quote
 		}
+		hookOn, hookStatus, hookPayload := "false", "", ""
+		if o.HookOn {
+			hookOn, hookStatus = "true", "missing"
+			if h := a.findAutoHook(o.HookID); h != nil {
+				hookPayload = h.Payload
+				switch {
+				case !h.Done:
+					hookStatus = "pending"
+				case h.Status != "":
+					hookStatus = h.Status
+				default:
+					hookStatus = "sent"
+				}
+			}
+		}
 		row := []string{
 			o.Time, o.Symbol, o.Interval, o.Strategy, o.Signal, o.Action, o.Side,
-			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, o.Account, o.Status,
+			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, o.Account, o.Status, o.Params,
+			hookOn, hookStatus, hookPayload,
 		}
 		buf.WriteString(strings.Join(quoteCSVFields(row), ","))
 		buf.WriteByte('\n')
@@ -783,6 +1061,23 @@ func fmtFloat(v float64) string {
 		return "0"
 	}
 	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// hookKindText names the two webhook sources in the log footer.
+func hookKindText(kind string) string {
+	if kind == "signal" {
+		return lang.T("信号警报")
+	}
+	return lang.T("成交通知")
+}
+
+// shortText keeps a long webhook payload readable in the log footer.
+func shortText(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }
 
 // autoOrderTime is the compact local time shown in the order table.
