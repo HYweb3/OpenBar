@@ -650,18 +650,16 @@ func (a *application) autoDialog(c *ui.Context, t *ui.Theme, k palette) {
 						if ui.Button(c.Key("auto-sim-preview"), lang.T("生成预览")).Label(lang.T("生成模拟消息预览")).Clicked() {
 							a.later = append(a.later, func() { a.buildSimSignalPreview() })
 						}
+						if ui.PrimaryButton(c.Key("auto-sim-send"), lang.T("模拟发送")).Label(lang.T("把预览消息发送到信号地址")).Clicked() {
+							a.later = append(a.later, func() { a.sendSimSignal() })
+						}
 					})
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
 						ui.Text(c, lang.T("预览内容")).FontSize(12).Width(56).Shrink(0).PaddingTop(8)
 						ui.TextArea(c.Key("auto-sim-message"), &at.SimPreview).Grow(1).MinWidth(0).Height(78).FontSize(12).
 							Background(k.field).Placeholder(lang.T("点击「生成预览」按当前策略生成模拟消息，也可直接修改后发送")).Label(lang.T("预览内容"))
 					})
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						if ui.PrimaryButton(c.Key("auto-sim-send"), lang.T("模拟发送")).Label(lang.T("把预览消息发送到信号地址")).Clicked() {
-							a.later = append(a.later, func() { a.sendSimSignal() })
-						}
-						ui.Text(c, at.SimStatus).FontSize(11.5).TextColor(t.TextMuted).MinWidth(0).Shrink(1)
-					})
+					ui.Text(c, at.SimStatus).FontSize(11.5).TextColor(t.TextMuted).MinWidth(0)
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, lang.T("下单上限")).FontSize(12).Width(56).Shrink(0)
 						ui.TextInput(c.Key("auto-max"), &atMaxOrders).Width(80).Height(32).FontSize(13).Background(k.field).Label(lang.T("下单上限"))

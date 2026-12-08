@@ -741,6 +741,14 @@ func TestAutoDialogSimSignal(t *testing.T) {
 			t.Fatalf("auto dialog missing %q: %v", want, tt.Texts())
 		}
 	}
+	preview, ok := tt.Find("生成预览")
+	send, ok2 := tt.Find("模拟发送")
+	if !ok || !ok2 {
+		t.Fatal("buttons not found")
+	}
+	if send.X <= preview.X || math.Abs(float64(send.Y+send.H/2-(preview.Y+preview.H/2))) > 4 {
+		t.Fatalf("send button must sit right of preview on the same row: preview=%+v send=%+v", preview, send)
+	}
 	shot(t, tt, "auto-sim-signal")
 }
 
