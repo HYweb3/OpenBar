@@ -205,6 +205,19 @@ type indicator struct {
 	Height  float64 `json:",omitempty"` // a pane's share of the chart's height
 	Source  string  `json:",omitempty"` // a key of sources, "" the close
 	Offset  float64 `json:",omitempty"` // bars the plots are drawn to the right
+	Toggles bool    `json:",omitempty"` // its switches shown under its legend row: see switches
+}
+
+// switches are the places of k's parameters that are on or off, a script's
+// input.bool, in order.
+func (k *indKind) switches() []int {
+	var out []int
+	for j, pd := range k.params {
+		if pd.kind == paramBool {
+			out = append(out, j)
+		}
+	}
+	return out
 }
 
 func (ind *indicator) plotHidden(k *indKind, j int) bool {

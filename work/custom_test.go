@@ -868,3 +868,61 @@ plot(ta.ema(close, fast) - ta.ema(close, slow))
 	}
 	shot(t, tt, "indicator-inline-wrap")
 }
+
+// A script's switches (input.bool) open from its legend row under it, by
+// their groups: a click there turns a layer off and the script works itself
+// out again, its settings not opened; the row's button folds them away.
+func TestSwitchesUnderLegend(t *testing.T) {
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	const src = `//@version=6
+indicator("Layers", overlay = true)
+len = input.int(14, "Length")
+showW = input.bool(true, "1W", group = "Layers")
+showD = input.bool(true, "1D", group = "Layers")
+plot(showW ? ta.sma(close, len) : na, "W")
+plot(showD ? ta.sma(close, len * 2) : na, "D")
+`
+	before := readClipboard
+	readClipboard = func() string { return src }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	ind := findInd(a, "pine:Layers")
+	if ind == nil {
+		t.Fatal("Layers was not imported")
+	}
+	if _, ok := tt.Find("开关 Layers 1W"); ok {
+		t.Fatal("the switches show before they are pinned")
+	}
+	row := findBounds(t, tt, "Layers 14")
+	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "开关：在图例下展开")
+	sw := findBounds(t, tt, "开关 Layers 1W")
+	if sw.Y < row.Y+row.H || sw.Y > row.Y+row.H+60 || sw.X > row.X+row.W {
+		t.Fatalf("the switches at %+v, not under the legend row at %+v", sw, row)
+	}
+	plotted := func() bool {
+		s := a.seriesFor(findInd(a, "pine:Layers"))
+		v := s.out[0][len(a.bars)-1]
+		return v == v // not NaN
+	}
+	if !plotted() {
+		t.Fatal("1W not drawn while on")
+	}
+	click(t, tt, "开关 Layers 1W")
+	if ind := findInd(a, "pine:Layers"); ind.Params[1] != 0 || plotted() || a.indDialog {
+		t.Fatalf("1W after a click: param %v, still drawn %v, settings open %v", ind.Params[1], plotted(), a.indDialog)
+	}
+	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "开关：收起")
+	if _, ok := tt.Find("开关 Layers 1W"); ok {
+		t.Fatal("the switches stay after unpinning")
+	}
+}

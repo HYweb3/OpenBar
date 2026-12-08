@@ -122,6 +122,7 @@ func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 				over++
 				if !a.indCollapsed {
 					a.legendRow(c, t, k, &a.indicators[j], kind, i)
+					a.switches(c, t, k, &a.indicators[j], kind)
 				}
 			}
 		}
@@ -139,8 +140,41 @@ func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 		}
 		paneLegend.Children(func() {
 			a.legendRow(c, t, k, ind, kind, i)
+			a.switches(c, t, k, ind, kind)
 		})
 	}
+}
+
+var switchIcon = svg("<rect x='1.5' y='4.5' width='13' height='7' rx='3.5'/><circle cx='11' cy='8' r='1.6'/>")
+
+// switches, under ind's row in its legend once pinned there from the row,
+// are its switches (a script's input.bool) under their groups: a click
+// turns one on or off and the indicator works itself out again, its
+// settings not opened.
+func (a *application) switches(c *ui.Context, t *ui.Theme, k palette, ind *indicator, kind *indKind) {
+	if !ind.Toggles || len(kind.switches()) == 0 {
+		return
+	}
+	ui.Column(c.Key(fmt.Sprintf("switches-%d", ind.ID))).AlignSelf(ui.Start).Margin(0, 0, 4, 8).Padding(4, 10).Gap(2).Radius(6).
+		Background(a.set.Chart.Background.or(k.bg).Alpha(0.92)).Border(1, k.line).Children(func() {
+		group := ""
+		for _, p := range kind.switches() {
+			pd := kind.params[p]
+			if pd.group != group {
+				group = pd.group
+				if group != "" {
+					ui.Text(c, group).FontSize(11).TextColor(t.TextMuted).SingleLine().Margin(4, 0, 0, 0)
+				}
+			}
+			on := ind.Params[p] != 0
+			name := lang.T(pd.name)
+			ui.Checkbox(c.Key(fmt.Sprintf("switch-%d-%d", ind.ID, p)), &on, name).Label(lang.F("开关 %s %s", kind.short, name))
+			if v := map[bool]float64{true: 1, false: 0}[on]; v != ind.Params[p] {
+				ind.Params[p] = v
+				a.save()
+			}
+		}
+	})
 }
 
 // legendRow is ind's row in a legend: its name, parameters and values at
@@ -194,6 +228,16 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 					a.openEditor(kind.key, "")
 				} else {
 					a.openIndicator(id)
+				}
+			}
+			if len(kind.switches()) > 0 {
+				label := "开关：在图例下展开"
+				if ind.Toggles {
+					label = "开关：收起"
+				}
+				if legendButton(c, t, k, fmt.Sprintf("ind-switches-%d", id), label, switchIcon).Clicked() {
+					ind.Toggles = !ind.Toggles
+					a.save()
 				}
 			}
 			if a.canAlertIndicator(kind) && legendButton(c, t, k, fmt.Sprintf("ind-alert-%d", id), "添加指标警报", bellIcon).Clicked() {
