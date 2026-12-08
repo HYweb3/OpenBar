@@ -130,7 +130,7 @@ func (a *application) takeBundle(b configBundle, s settings) error {
 			}
 		}
 	}
-	for _, c := range a.cells[:a.shownCells()] {
+	for _, c := range a.allCells() { // the tabs not shown keep their feeds too
 		a.on(c, a.park)
 	}
 	a.set = machineOwn(s, a.set)

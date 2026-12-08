@@ -138,6 +138,19 @@ func (a *application) keepTabFed(t *tab) {
 	}
 }
 
+// allCells are the charts of every tab, the tab shown's as a.cells has them:
+// what stops, reloads or drops something on every chart reaches the tabs
+// not shown too.
+func (a *application) allCells() []*cell {
+	all := slices.Clone(a.cells)
+	for i, t := range a.tabs {
+		if i != a.set.Tab {
+			all = append(all, t.cells...)
+		}
+	}
+	return all
+}
+
 // newBlankTab adds a tab and shows it as a blank chart: the default layout,
 // one chart, no market on it and nothing drawn. The market is asked for
 // right after, and the tab stays blank if that ask is dropped.
@@ -244,14 +257,10 @@ func (a *application) tabAddAs(w workspace) { a.openSymbolForTab(a.newTabAs(w)) 
 var closeIcon = svg("<path d='M4 4l8 8M12 4l-8 8'/>")
 
 // tabBar is the strip on the window's top, over the toolbar: a click shows a
-// tab, a double click names it, × closes it, and + adds one as the tab shown.
-// It stays clear of the window's buttons, and drags the window past its tabs.
+// tab, × closes it, and + adds one. It stays clear of the window's buttons,
+// and drags the window past its tabs.
 func (a *application) tabBar(c *ui.Context, t *ui.Theme, k palette) {
 	bar := c.TitleBar()
-	if len(a.tabs) == 0 {
-		ui.Row(c).FillWidth().Height(max(bar.Height, tabBarHeight)).Shrink(0).DragWindow()
-		return
-	}
 	ui.Row(c.Key("tab-bar")).FillWidth().Height(max(bar.Height, tabBarHeight)).Shrink(0).
 		Padding(0, bar.Right, 0, max(bar.Left, 6)).Gap(4).AlignItems(ui.Center).
 		Background(k.bg).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {

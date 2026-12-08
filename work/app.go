@@ -364,7 +364,7 @@ func (a *application) openTab(t *tab) {
 
 // shutdown cancels background scans, compare streams, order book polling, and the local API server when the window closes.
 func (a *application) shutdown() {
-	for _, cl := range a.cells {
+	for _, cl := range a.allCells() {
 		a.on(cl, a.stopCompares)
 	}
 	a.closeScreener()

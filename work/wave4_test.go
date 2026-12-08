@@ -614,13 +614,12 @@ func TestReplayPickingEscapeAndMarket(t *testing.T) {
 	}
 }
 
-// The top bar keeps every control left of the window's buttons with 回放
-// on it, no two overlapping, and dragRoom empty to drag the window by,
-// folding as far as it needs to.
+// The top bar keeps every control in the window with 回放 on it, no two
+// overlapping, and dragRoom empty to drag the window by, folding as far as
+// it needs to. The window's buttons are on the tabs above it.
 func TestWave4TopBarFits(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, false)
-	limit := func(width int) float32 { return float32(width) - 138 } // newTester's window buttons
 	for _, replaying := range []bool{false, true} {
 		if replaying {
 			click(t, tt, "回放")
@@ -634,7 +633,7 @@ func TestWave4TopBarFits(t *testing.T) {
 			var row []ui.Rect
 			for _, label := range []string{"指标", "警报", "回放", "选择布局", "图表截图", "自选列表的位置", "图表设置"} {
 				r, ok := tt.Find(label)
-				if !ok || r.X < 0 || r.X+r.W > limit(width) || r.Y+r.H > topChrome {
+				if !ok || r.X < 0 || r.X+r.W > float32(width) || r.Y+r.H > topChrome {
 					t.Errorf("%d wide: %s at %+v", width, label, r)
 				}
 				for _, o := range row {
@@ -645,7 +644,7 @@ func TestWave4TopBarFits(t *testing.T) {
 				row = append(row, r)
 			}
 			state := map[bool]string{false: "实时", true: "回放中"}[replaying]
-			if r, ok := tt.Find(state); !ok || r.X+r.W > limit(width) {
+			if r, ok := tt.Find(state); !ok || r.X+r.W > float32(width) {
 				t.Errorf("%d wide: %s at %+v", width, state, r)
 			}
 			last, _ := tt.Find("选择布局")

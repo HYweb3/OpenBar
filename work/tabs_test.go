@@ -467,3 +467,30 @@ func TestTabStripKeepsItsMove(t *testing.T) {
 		t.Fatalf("the tab shows %q", tt.Texts())
 	}
 }
+
+// TestTabsBundleStopsTheirFeeds: a bundle taken in is the one chart area, so
+// the tabs not shown stop their feeds with the rest, not left streaming.
+func TestTabsBundleStopsTheirFeeds(t *testing.T) {
+	a := testApp()
+	a.tabAdd()
+	a.choose("ETHUSDT")
+	a.showTab(0)
+	if a.tabs[1].cells[0].share == nil {
+		t.Fatal("the tab not shown has no feed to stop")
+	}
+	if err := a.takeBundle(configBundle{}, defaultSettings()); err != nil {
+		t.Fatal(err)
+	}
+	if f := a.feeds[a.feedKey("ETHUSDT", "1h")]; f != nil {
+		t.Fatalf("the dropped tab's feed still feeds %d charts", len(f.cells))
+	}
+}
+
+// TestTabsTakeTheTitleBar: the strip of tabs is the title bar, the window's
+// buttons at its end, so the toolbar under it reaches the window's edge.
+func TestTabsTakeTheTitleBar(t *testing.T) {
+	tt := newTester(testApp(), true)
+	if r, ok := tt.Find("图表设置"); !ok || r.X+r.W <= 1320-138 || r.Y < tabBarHeight {
+		t.Fatalf("the toolbar's settings button is at %+v, kept clear of the window's buttons", r)
+	}
+}

@@ -109,7 +109,7 @@ func (a *application) closeSettings(keep bool) {
 		a.syncLocalAPI()
 		if [2]string{a.set.TqUser, a.set.TqPass} != a.beforeTq {
 			a.tq.SetLogin(a.set.TqUser, a.set.TqPass)
-			for _, cl := range a.cells { // their charts, failed for the account, load again
+			for _, cl := range a.allCells() { // their charts, failed for the account, load again
 				if market.IsCnFuture(cl.symbol) {
 					a.on(cl, func() { a.open(cl.symbol, cl.interval) })
 				}

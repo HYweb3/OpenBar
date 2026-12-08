@@ -155,16 +155,13 @@ func (b *barFit) fit(room float32) {
 	}
 }
 
-// toolbar sits in the title bar: the market, the bar sizes and the stream's state.
+// toolbar sits under the tabs, the title bar: the market, the bar sizes and
+// the stream's state.
 func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
-	bar := c.TitleBar()
-	lead := max(bar.Left-4, 0)
-	a.bar.fit(a.winW - lead - bar.Right)
+	a.bar.fit(a.winW)
 	var left, right ui.Element
 	ui.Row(c).FillWidth().Height(titleBarHeight).Shrink(0).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-		// No name or logo: the room goes to the market. On macOS the window's
-		// buttons are left of it.
-		ui.Box(c).Width(lead).FillHeight().Shrink(0).DragWindow()
+		// No name or logo: the room goes to the market.
 		left = ui.Row(c.Key("bar-left")).FillHeight().Shrink(0).AlignItems(ui.Center)
 		left.Children(func() { a.toolbarLeft(c, t, k) })
 		// The room to drag the window by: fit keeps dragRoom of it.
@@ -177,7 +174,6 @@ func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
 			a.gearButton(c, t, k)
 			a.status(c, t, k)
 		})
-		ui.Box(c).Width(bar.Right).Shrink(0)
 	})
 	// The widths are the last frame's, built folded as it was then.
 	if l, r := left.Bounds(), right.Bounds(); l.W > 0 && r.W > 0 {
@@ -224,7 +220,7 @@ func (a *application) uiZoom() float64 { return cmp.Or(a.set.Chart.Zoom, 1) }
 // zoom zooms the window a step in, for dir 1, out for -1, or back to its
 // size for 0, as ⌘= ⌘- and ⌘0 do in a browser.
 func (a *application) zoom(dir int) {
-	for _, c := range a.cells { // their glides' points are in the DIPs of the zoom before
+	for _, c := range a.allCells() { // their glides' points are in the DIPs of the zoom before
 		c.glide = glide{}
 	}
 	a.set.Chart.Zoom = zoomed(a.set.Chart.Zoom, dir)
