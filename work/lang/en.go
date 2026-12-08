@@ -1084,6 +1084,8 @@ var en = map[string]string{
 	"自选列表：放在右边、下方，或者隐藏": "Watchlist: right, under the chart, or hidden",
 	"自选列表：%s":           "Watchlist: %s",
 	"拖动调整自选列表的宽度":       "Drag to resize the watchlist",
+	"折叠自选列表":            "Fold the watchlist away",
+	"打开自选列表":            "Open the watchlist",
 	"按%s排序":             "Sort by %s",
 	"涨跌%":               "Change %",
 	"收起商品详情":            "Hide the symbol details",

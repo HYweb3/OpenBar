@@ -77,6 +77,9 @@ type style struct {
 	WatchW       float64
 	WatchDetail  bool
 	WatchDetailH float64
+	// WatchFolded is the column folded away to a strip on its edge, which
+	// opens it again; its width is kept for then.
+	WatchFolded bool `json:",omitempty"`
 	// Zoom zooms the whole window, as a browser zooms a page: 0 is 1.
 	Zoom float64
 }
