@@ -495,3 +495,110 @@ func TestWheelGlideStops(t *testing.T) {
 		t.Fatal("another interval kept the glide")
 	}
 }
+
+// zoomBarAt is where the bottom controls of the chart in r are, for the
+// pointer to rest on.
+func zoomBarAt(a *application, r ui.Rect) (x, y float32) {
+	return r.X + a.plotW/2, r.Y + a.boxH - zoomBarB - zoomChip/2
+}
+
+// The chart's bottom buttons: zoom either way, scroll a
+// bar either way, and back to the newest at the default zoom. They show
+// while the pointer is on them or the ring around them, and not elsewhere.
+func TestZoomBar(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	if _, ok := tt.Find("放大图表"); ok {
+		t.Fatal("the chart's buttons show with the pointer off it")
+	}
+	tt.Move(chartLeft(a)+300, 300)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("放大图表"); ok {
+		t.Fatal("the chart's buttons show with the pointer elsewhere on the chart")
+	}
+	tt.Move(zoomBarAt(a, a.bounds))
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("放大图表"); !ok {
+		t.Fatal("the chart's buttons hide with the pointer on them")
+	}
+	// A little around them still counts: the pointer comes at them from
+	// above, over the chart.
+	x, y := zoomBarAt(a, a.bounds)
+	tt.Move(x, y-zoomChip/2-8)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("放大图表"); !ok {
+		t.Fatal("the chart's buttons hide with the pointer just above them")
+	}
+	tt.Move(x, y-zoomChip/2-40)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("放大图表"); ok {
+		t.Fatal("the chart's buttons show with the pointer well above them")
+	}
+	tt.Move(zoomBarAt(a, a.bounds))
+	tt.Frame()
+	tt.Frame()
+	press := func(label string) {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("no %s on the hovered chart", label)
+		}
+		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.Frame()
+		tt.Frame()
+		if a.drag != dragNone {
+			t.Fatalf("still dragging after %s", label)
+		}
+	}
+	press("放大图表")
+	if want := defaultView().spacing * zoomPerNotch; !near(a.view.spacing, want) {
+		t.Fatalf("spacing %v after 放大图表, want %v", a.view.spacing, want)
+	}
+	press("缩小图表")
+	if !near(a.view.spacing, defaultView().spacing) {
+		t.Fatalf("spacing %v after 缩小图表, want the default %v", a.view.spacing, defaultView().spacing)
+	}
+	before := a.view.offset
+	press("向左滚动")
+	if want := before - 1; !near(a.view.offset, want) { // a bar back
+		t.Fatalf("offset %v after 向左滚动, want %v", a.view.offset, want)
+	}
+	before = a.view.offset
+	press("向右滚动")
+	if want := before + 1; !near(a.view.offset, want) {
+		t.Fatalf("offset %v after 向右滚动, want %v", a.view.offset, want)
+	}
+	a.scale.manual = true
+	press("重置图表")
+	if a.view.spacing != defaultView().spacing || a.view.offset != defaultView().offset || a.scale.manual {
+		t.Fatalf("after 重置图表: %+v, prices by hand %v", a.view, a.scale.manual)
+	}
+}
+
+// The buttons of one chart of several act on that one, which a press on
+// them makes the chart the toolbar acts on.
+func TestZoomBarOnOneOfTwoCharts(t *testing.T) {
+	a := layoutApp("2h", [2]string{"ETHUSDT", "1h"})
+	tt := newTester(a, true)
+	a.setActive(1)
+	tt.Move(zoomBarAt(a, a.cells[0].bounds))
+	tt.Frame()
+	tt.Frame()
+	b, ok := tt.Find("放大图表")
+	if !ok {
+		t.Fatal("no 放大图表 on the hovered chart")
+	}
+	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	tt.Frame()
+	tt.Frame()
+	if a.active != 0 || a.cell != a.cells[0] {
+		t.Fatalf("active %d after a press on the first chart's buttons", a.active)
+	}
+	if got := a.cells[0].view.spacing; !near(got, defaultView().spacing*zoomPerNotch) {
+		t.Fatalf("the first chart's spacing %v after its 放大图表", got)
+	}
+}
