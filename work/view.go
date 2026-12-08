@@ -47,6 +47,13 @@ var (
 	searchIcon = svg("<circle cx='7' cy='7' r='4.5'/><path d='m10.5 10.5 3.5 3.5'/>")
 	clearIcon  = svg("<path d='m4 4 8 8M12 4l-8 8'/>")
 	latestIcon = svg("<path d='m4 4 4 4-4 4M9 4l4 4-4 4'/>")
+
+	// The chart's bottom controls: a bar less, a bar more, either way through
+	// the bars, and back to the newest.
+	minusIcon       = svg("<path d='M3.5 8h9'/>")
+	scrollLeftIcon  = svg("<path d='M9.5 3 4.5 8l5 5'/>")
+	scrollRightIcon = svg("<path d='m6.5 3 5 5-5 5'/>")
+	resetIcon       = svg("<path d='M13 8A5.6 5.6 0 1 1 11.3 3.8'/><path d='M13.6 1 13 5.2 8.9 3.9z' fill='currentColor' stroke='none'/>")
 )
 
 func (a *application) render(c *ui.Context) {
@@ -564,6 +571,7 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		a.latestButton(c, k)
 	}
 	if len(a.bars) > 0 {
+		a.zoomBar(c, k, hx, hy, over)
 		a.legends(c, t, k, a.legendBar(hx, hy, over))
 		a.scaleButtons(c, k, over && hx > a.plotW)
 		a.drawingBar(c, t, k)
@@ -671,6 +679,87 @@ func (a *application) scaleButtons(c *ui.Context, k palette, near bool) {
 		a.clearCompareAutoPct()
 		a.save()
 	}
+}
+
+// The chart's bottom controls, as TradingView's: chips 20 square with 3 cut
+// corners, two of them a pair 5 apart, the pairs 10 apart, 10 above the
+// time axis, centred on the plot.
+const (
+	zoomChip = 20
+	zoomPair = 5
+	zoomGap  = 10
+	zoomBarW = 5*zoomChip + 2*zoomPair + 2*zoomGap
+	zoomBarB = timeH + 10 // the bar's bottom, over the chart's
+)
+
+// zoomBar is the row of controls in the middle of the chart's bottom, as
+// TradingView's: zoom out and in around the middle of the plot, a scroll a
+// bar either way through the bars, and back to the newest at the default
+// zoom. It shows while the pointer is on it, and not otherwise.
+func (a *application) zoomBar(c *ui.Context, k palette, hx, hy float32, over bool) {
+	bars, _ := a.displayBars()
+	n := len(bars)
+	if n == 0 || a.plotW < zoomBarW+8 { // no room for it on a narrow chart
+		return
+	}
+	left := (a.plotW - zoomBarW) / 2
+	var out, in, back, on, reset ui.Element
+	bar := ui.Row(c.Key("zoom-bar")).Absolute().Left(left).Bottom(zoomBarB).Height(zoomChip).
+		Gap(zoomGap).AlignItems(ui.Center).PassThrough()
+	bar.Children(func() {
+		ui.Row(c.Key("zoom-zoom")).Height(zoomChip).Gap(zoomPair).PassThrough().Children(func() {
+			out = a.zoomBarButton(c, k, "out", "缩小图表", minusIcon)
+			in = a.zoomBarButton(c, k, "in", "放大图表", plusIcon)
+		})
+		ui.Row(c.Key("zoom-pan")).Height(zoomChip).Gap(zoomPair).PassThrough().Children(func() {
+			back = a.zoomBarButton(c, k, "back", "向左滚动", scrollLeftIcon)
+			on = a.zoomBarButton(c, k, "on", "向右滚动", scrollRightIcon)
+		})
+		reset = a.zoomBarButton(c, k, "reset", "重置图表", resetIcon)
+	})
+	// Only the bar itself brings it out, not the chart around it.
+	top, bottom := a.boxH-zoomBarB-zoomChip, a.boxH-zoomBarB
+	onBar := over && hx >= left-2 && hx <= left+zoomBarW+2 && hy >= top-2 && hy <= bottom+2
+	if !onBar && !out.Hovered() && !in.Hovered() && !back.Hovered() && !on.Hovered() && !reset.Hovered() {
+		bar.Hidden(true)
+		return
+	}
+	// The chart whose buttons are pressed is the one acted on, as a press
+	// on the chart itself makes it.
+	inClick, outClick := in.Clicked(), out.Clicked()
+	backClick, onClick, resetClick := back.Clicked(), on.Clicked(), reset.Clicked()
+	if !inClick && !outClick && !backClick && !onClick && !resetClick {
+		return
+	}
+	a.setActive(slices.Index(a.cells, a.cell))
+	switch {
+	case inClick:
+		a.view.zoom(zoomPerNotch, a.plotW/2, a.plotW, n)
+	case outClick:
+		a.view.zoom(1/zoomPerNotch, a.plotW/2, a.plotW, n)
+	case backClick:
+		a.view.pan(a.view.spacing) // a bar back
+	case onClick:
+		a.view.pan(-a.view.spacing)
+	case resetClick:
+		a.resetView()
+		c.Invalidate()
+		return
+	}
+	a.view.clamp(a.plotW, n)
+	a.syncTime()
+	c.Invalidate()
+}
+
+// zoomBarButton is one control of zoomBar: a chip with an icon, named on
+// hover.
+func (a *application) zoomBarButton(c *ui.Context, k palette, key, label string, icon *ui.SVG) ui.Element {
+	b := ui.ButtonBase(c.Key("zoom-"+key)).Size(zoomChip, zoomChip).Shrink(0).Center().Radius(3).
+		Background(k.chip).Cursor(ui.CursorPointer).Label(lang.T(label)).Tooltip(lang.T(label))
+	if b.Hovered() {
+		b.Background(k.chip.Mix(k.text, 0.1))
+	}
+	return b.Children(func() { ui.Icon(c, icon).Size(13, 13).TextColor(k.text) })
 }
 
 func cornerButton(c *ui.Context, k palette, text, tip string, on bool) ui.Element {

@@ -21,7 +21,8 @@ var says = map[string][]int{
 	"row": {1}, "checkRow": {2}, "section": {2}, "triCheck": {2}, "boolCheck": {2},
 	"dialogHeader": {3, 4}, "dropdown": {1}, "formLabel": {2}, "intChoice": {1}, "well": {1},
 	"legendButton": {4}, "toolButton": {4}, "barButton": {4, 5}, "cornerButton": {2, 3},
-	"header": {2, 3}, "link": {1, 2}, "lineRow": {0}, "margin": {0, 3},
+	"zoomBarButton": {3},
+	"header":        {2, 3}, "link": {1, 2}, "lineRow": {0}, "margin": {0, 3},
 	"replayIconButton": {4, 5}, "replayTextButton": {4, 5},
 }
 
