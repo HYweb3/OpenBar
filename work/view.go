@@ -552,7 +552,7 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 				a.open(a.symbol, a.interval)
 			}
 			if market.IsCnFuture(a.symbol) && ui.Button(c, lang.T("填写快期账号")).Clicked() {
-				a.openDataSettings()
+				a.openSettingsPage("数据源")
 			}
 		})
 	case len(a.bars) == 0:

@@ -775,6 +775,7 @@ var en = map[string]string{
 	"中金所":      "CFFEX",
 	"广期所":      "GFEX",
 	"数据源":      "Data source",
+	"本地接口":     "Local API",
 	"国内期货":     "China futures",
 	"上期所、大商所、郑商所、中金所、广期所和上期能源的期货，行情来自信易科技（天勤），要一个免费的快期账号。搜 au、黄金、hj 都能找到主力连续，具体合约写 SHFE:au2606。": "Futures of SHFE, DCE, CZCE, CFFEX, GFEX and INE, from Shinnytech's market data (TqSdk), which takes a free Shinnytech account. Search au or gold for the main contract, rolled over as it rolls; write a month as SHFE:au2606.",
 	"快期账号":       "Shinnytech account",

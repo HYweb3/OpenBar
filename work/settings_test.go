@@ -646,3 +646,27 @@ func TestSyncFolderUnusable(t *testing.T) {
 		}
 	}
 }
+
+// The order confirmations under 启用下单确认 follow it: off, they take no
+// clicks. 恢复默认 puts the chart's style back, so it shows on its pages only.
+func TestSettingsConfirmsFollowTheirSwitch(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	openSettings(t, tt, "交易")
+	click(t, tt, "启用下单确认")
+	tt.ClickAt(findBounds(t, tt, "买入确认").X+8, findBounds(t, tt, "买入确认").Y+8)
+	tt.Frame()
+	if a.confirmAll || !a.confirmBuy {
+		t.Fatalf("with the switch off: all %v, buy %v", a.confirmAll, a.confirmBuy)
+	}
+	for _, page := range []string{"数据源", "本地接口", "同步", "交易"} {
+		click(t, tt, page)
+		if tt.HasText("恢复默认") {
+			t.Errorf("恢复默认 on %s, which has none of the chart's style", page)
+		}
+	}
+	click(t, tt, "商品")
+	if !tt.HasText("恢复默认") {
+		t.Error("no 恢复默认 on 商品")
+	}
+}
