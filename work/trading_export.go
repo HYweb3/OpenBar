@@ -98,7 +98,7 @@ func (a *application) exportPaperTradingExcel(sim *paperAccount, symbol string) 
 		label = "replay"
 	}
 	name := fmt.Sprintf("%s-trades-%s.xlsx", label, time.Now().Format("20060102-150405"))
-	data, err := buildXLSX(paperTradeSheets(sim, symbol, st))
+	data, err := buildXLSX(paperTradeSheets(sim, symbol, !a.replay.active, st))
 	if err != nil {
 		a.notify(lang.F("Excel 没导出上：%s", err), "")
 		return
@@ -111,8 +111,9 @@ func (a *application) exportPaperTradingExcel(sim *paperAccount, symbol string) 
 	}
 }
 
-// paperTradeSheets builds the workbook for a simulated account.
-func paperTradeSheets(sim *paperAccount, symbol string, st paperStats) []xlsxSheet {
+// paperTradeSheets builds the workbook for a simulated account: live is the
+// live paper account, otherwise the replay's, whose market is symbol.
+func paperTradeSheets(sim *paperAccount, symbol string, live bool, st paperStats) []xlsxSheet {
 	summary := xlsxSheet{Name: lang.T("绩效摘要"), Rows: [][]any{
 		{lang.T("指标"), lang.T("数值")},
 		{lang.T("品种"), symbol},
@@ -131,17 +132,21 @@ func paperTradeSheets(sim *paperAccount, symbol string, st paperStats) []xlsxShe
 		{lang.T("最大回撤 %"), st.MaxDrawdown},
 	}}
 
-	tradeRows := [][]any{{lang.T("序号"), lang.T("方向"), lang.T("数量"), lang.T("开仓时间"), lang.T("平仓时间"), lang.T("开仓价"), lang.T("平仓价"), lang.T("手续费"), lang.T("盈亏"), lang.T("收益率 %"), lang.T("平仓原因")}}
+	tradeRows := [][]any{{lang.T("序号"), lang.T("品种"), lang.T("方向"), lang.T("数量"), lang.T("开仓时间"), lang.T("平仓时间"), lang.T("开仓价"), lang.T("平仓价"), lang.T("手续费"), lang.T("盈亏"), lang.T("收益率 %"), lang.T("平仓原因")}}
 	for _, tr := range sim.Trades {
 		side := lang.T("多")
 		if tr.Side < 0 {
 			side = lang.T("空")
 		}
+		sym := tr.market(live, symbol)
+		if sym == "" {
+			sym = "—"
+		}
 		tradeRows = append(tradeRows, []any{
-			tr.ID, side, tr.Qty,
+			tr.ID, sym, side, tr.Qty,
 			xlsxTime(tr.EntryTime), xlsxTime(tr.ExitTime),
 			tr.Entry, tr.Exit, tr.Fee,
-			tr.PnL, tr.ReturnPct, int(tr.Why),
+			tr.PnL, tr.ReturnPct, exitText(tr.Why),
 		})
 	}
 	trades := xlsxSheet{Name: lang.T("成交明细"), Rows: tradeRows}
@@ -149,7 +154,7 @@ func paperTradeSheets(sim *paperAccount, symbol string, st paperStats) []xlsxShe
 	orderRows := [][]any{{lang.T("订单 ID"), lang.T("类型"), lang.T("方向"), lang.T("数量"), lang.T("价格"), lang.T("下单时间")}}
 	for _, o := range sim.Orders {
 		orderRows = append(orderRows, []any{
-			o.ID, int(o.Kind), o.Side, o.Qty, o.Price, xlsxTime(o.Placed),
+			o.ID, kindText(o.Kind), sideText(o.Side), o.Qty, o.Price, xlsxTime(o.Placed),
 		})
 	}
 	orders := xlsxSheet{Name: lang.T("当前挂单"), Rows: orderRows}

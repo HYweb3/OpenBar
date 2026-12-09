@@ -488,10 +488,7 @@ func (a *application) paperReportDialog(c *ui.Context, t *ui.Theme, k palette) {
 									sideText, sideTint, sideInk = lang.T("空"), k.down, k.downInk
 								}
 								pnlCol := k.move(tr.PnL)
-								sym, name := tr.Symbol, "—" // a live trade's from before trades kept theirs
-								if !live {
-									sym = a.symbol
-								}
+								sym, name := tr.market(live, a.symbol), "—"
 								if sym != "" {
 									base, _ := a.names(sym)
 									name = base + a.after(sym)

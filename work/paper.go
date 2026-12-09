@@ -84,6 +84,15 @@ type paperTrade struct {
 	Why       paperExit `json:",omitempty"`
 }
 
+// market is the symbol the trade was in: a replay's is the chart's, a live
+// account's its own, "" for one from before trades kept theirs.
+func (tr paperTrade) market(live bool, chart string) string {
+	if !live {
+		return chart
+	}
+	return tr.Symbol
+}
+
 // paperAccount is an account of play money. Cash is its balance: the
 // initial money, less every fee paid, with every closed trade's gain or
 // loss; its equity at a price adds the open position's.

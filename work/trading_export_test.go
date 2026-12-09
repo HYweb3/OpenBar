@@ -22,11 +22,20 @@ func TestExcelSheetsFollowLanguage(t *testing.T) {
 	if real[1].Name != "Orders" || real[1].Rows[0][1] != "Time" {
 		t.Fatalf("real orders sheet not translated: %+v", real[1])
 	}
-	paper := paperTradeSheets(&paperAccount{}, "BTCUSDT", paperStats{})
+	paper := paperTradeSheets(&paperAccount{
+		Trades: []paperTrade{{ID: 1, Side: 1, Why: exitStop}},
+		Orders: []paperOrder{{ID: 2, Kind: orderLimit, Side: 1}},
+	}, "BTCUSDT", true, paperStats{})
 	if paper[3].Rows[1][0] != "Flat" {
 		t.Fatalf("flat side not translated: %+v", paper[3].Rows)
 	}
-	long := paperTradeSheets(&paperAccount{Pos: paperPosition{Side: 1}}, "BTCUSDT", paperStats{})
+	if why := paper[1].Rows[1][11]; why != "Stop loss" {
+		t.Fatalf("exit reason = %v, want Stop loss", why)
+	}
+	if kind, side := paper[2].Rows[1][1], paper[2].Rows[1][2]; kind != "Limit" || side != "Buy" {
+		t.Fatalf("order = %v %v, want Limit Buy", kind, side)
+	}
+	long := paperTradeSheets(&paperAccount{Pos: paperPosition{Side: 1}}, "BTCUSDT", true, paperStats{})
 	if long[3].Rows[1][0] != "Long" {
 		t.Fatalf("long side not translated: %+v", long[3].Rows)
 	}
@@ -79,21 +88,21 @@ func TestRealTradeSheets(t *testing.T) {
 func TestPaperTradeSheets(t *testing.T) {
 	sim := &paperAccount{
 		Initial: 10000, Cash: 10020,
-		Trades: []paperTrade{{ID: 1, Side: 1, Qty: 0.1, Entry: 100, Exit: 120, Fee: 0.04, PnL: 1.96, ReturnPct: 20, EntryTime: 1700000000000, ExitTime: 1700003600000}},
+		Trades: []paperTrade{{ID: 1, Side: 1, Qty: 0.1, Entry: 100, Exit: 120, Fee: 0.04, PnL: 1.96, ReturnPct: 20, EntryTime: 1700000000000, ExitTime: 1700003600000, Why: exitTarget}},
 		Orders: []paperOrder{{ID: 2, Kind: orderLimit, Side: 1, Qty: 0.1, Price: 110, Placed: 1700007200000}},
 		Pos:    paperPosition{Side: 1, Qty: 0.1, Entry: 100, Fee: 0.04, Time: 1700000000000},
 		Curve:  []float64{10000, 10010, 10020},
 	}
 	st := sim.stats(120)
-	sheets := paperTradeSheets(sim, "BTCUSDT", st)
+	sheets := paperTradeSheets(sim, "BTCUSDT", false, st) // a replay's: its trades are in the chart's market
 	if len(sheets) != 5 {
 		t.Fatalf("sheets = %d, want 5", len(sheets))
 	}
-	if sheets[1].Name != "成交明细" || len(sheets[1].Rows) != 2 || !strings.Contains(fmt.Sprint(sheets[1].Rows[1]), "多") {
-		t.Fatalf("trade sheet wrong: %+v", sheets[1])
+	if got := fmt.Sprint(sheets[1].Rows[1]); sheets[1].Name != "成交明细" || len(sheets[1].Rows) != 2 || got != fmt.Sprint([]any{1, "BTCUSDT", "多", 0.1, xlsxTime(1700000000000), xlsxTime(1700003600000), 100.0, 120.0, 0.04, 1.96, 20.0, "止盈"}) {
+		t.Fatalf("trade row = %v", got)
 	}
-	if sheets[2].Name != "当前挂单" || len(sheets[2].Rows) != 2 {
-		t.Fatalf("order sheet wrong: %+v", sheets[2])
+	if got := fmt.Sprint(sheets[2].Rows[1]); sheets[2].Name != "当前挂单" || got != fmt.Sprint([]any{2, "限价", "买", 0.1, 110.0, xlsxTime(1700007200000)}) {
+		t.Fatalf("order row = %v", got)
 	}
 	if sheets[3].Name != "当前持仓" || len(sheets[3].Rows) != 2 {
 		t.Fatalf("position sheet wrong: %+v", sheets[3])
@@ -162,7 +171,11 @@ func TestPaperReportExportExcelButton(t *testing.T) {
 	a := testApp()
 	sim := &a.set.Paper.Acct
 	sim.ReportOpen = true
-	sim.Trades = []paperTrade{{ID: 1, Side: 1, Qty: 0.1, Entry: 100, Exit: 120, PnL: 2, EntryTime: 1700000000000, ExitTime: 1700003600000}}
+	sim.Trades = []paperTrade{
+		{ID: 1, Side: 1, Qty: 0.1, Entry: 100, Exit: 120, PnL: 2, EntryTime: 1700000000000, ExitTime: 1700003600000}, // from before trades kept their market
+		{ID: 2, Symbol: "ETHUSDT", Side: -1, Qty: 2, Entry: 3000, Exit: 3100, PnL: -200, EntryTime: 1700007200000, ExitTime: 1700010800000, Why: exitStop},
+	}
+	sim.Orders = []paperOrder{{ID: 3, Kind: orderStop, Side: -1, Qty: 1, Price: 2900, Placed: 1700014400000}}
 	var savedName string
 	var saved []byte
 	a.saveXLSX = func(name string, data []byte) (string, error) {
@@ -183,5 +196,18 @@ func TestPaperReportExportExcelButton(t *testing.T) {
 	zr, err := zip.NewReader(bytes.NewReader(saved), int64(len(saved)))
 	if err != nil || len(zr.File) != 10 {
 		t.Fatalf("bad workbook: files=%d err=%v", len(zr.File), err)
+	}
+	// Each trade's market and why it closed, the order's kind and side, in words.
+	trades, orders := readXLSXSheet(t, saved, 2), readXLSXSheet(t, saved, 3)
+	for ref, want := range map[string]xlsxTestCell{
+		"B1": {text: "品种"}, "B2": {text: "—"}, "B3": {text: "ETHUSDT"},
+		"C3": {text: "空"}, "D3": {"2", true}, "L3": {text: "止损"},
+	} {
+		if trades[ref] != want {
+			t.Errorf("trades %s = %v, want %v", ref, trades[ref], want)
+		}
+	}
+	if orders["B2"].text != "触发单" || orders["C2"].text != "卖" || orders["D2"] != (xlsxTestCell{"1", true}) {
+		t.Fatalf("order row = %v %v %v", orders["B2"], orders["C2"], orders["D2"])
 	}
 }
