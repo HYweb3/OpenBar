@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"sort"
@@ -35,9 +36,10 @@ const (
 )
 
 // The requests' pace: Binance weighs aggTrades 4 for a spot pair, of 6000 a
-// minute, and 20 for a perpetual, of 2400. One pacer each, for every chart.
+// minute (this is 40% of it), and 20 for a perpetual, of 2400. One pacer
+// each, for every chart.
 var (
-	spotTradePace = &pacer{every: 200 * time.Millisecond}
+	spotTradePace = &pacer{every: 100 * time.Millisecond}
 	perpTradePace = &pacer{every: 600 * time.Millisecond}
 	fpFlushEvery  = 250 * time.Millisecond // how often the stream's trades go to the chart
 )
@@ -385,10 +387,9 @@ func backfillTrades(ctx context.Context, tf tradeFeed, sym string, pace *pacer, 
 			return
 		}
 		if err != nil {
-			if !sleep(ctx, retry) {
+			if !backoff(ctx, err, &retry, pace) {
 				return
 			}
-			retry = min(retry*2, 30*time.Second)
 			continue
 		}
 		retry = time.Second
@@ -415,10 +416,9 @@ func fillTrades(ctx context.Context, tf tradeFeed, sym string, from, until int64
 			return
 		}
 		if err != nil {
-			if !sleep(ctx, retry) {
+			if !backoff(ctx, err, &retry, pace) {
 				return
 			}
-			retry = min(retry*2, 30*time.Second)
 			continue
 		}
 		retry = time.Second
@@ -434,6 +434,19 @@ func fillTrades(ctx context.Context, tf tradeFeed, sym string, from, until int64
 		from = page[n-1].ID + 1
 		deliver(page, nil)
 	}
+}
+
+// backoff waits after a failed request: retry, which doubles up to 30s, or,
+// when the exchange throttles, as long as it asks and a minute at least, for
+// which every chart's requests on pace hold too. False once ctx ends.
+func backoff(ctx context.Context, err error, retry *time.Duration, pace *pacer) bool {
+	d := *retry
+	*retry = min(*retry*2, 30*time.Second)
+	if se := (*market.StatusError)(nil); errors.As(err, &se) && se.Throttled() {
+		d = max(se.RetryAfter, time.Minute)
+		pace.hold(d)
+	}
+	return sleep(ctx, d)
 }
 
 // sleep waits d, or reports false once ctx ends first.
@@ -465,6 +478,15 @@ func (p *pacer) wait(ctx context.Context) error {
 		return ctx.Err()
 	}
 	return nil
+}
+
+// hold puts off every request for d.
+func (p *pacer) hold(d time.Duration) {
+	p.mu.Lock()
+	if at := time.Now().Add(d); at.After(p.next) {
+		p.next = at
+	}
+	p.mu.Unlock()
 }
 
 // fpHint is what the legend says of a footprint chart not showing one:

@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"image"
+	"io"
 	"math"
+	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -218,6 +221,30 @@ func TestStreamTradesFillsDrops(t *testing.T) {
 			t.Fatalf("sold %v (want 1502: 1000, 1001-2499, 2500, 2501), holes %d", sold, holes)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Binance answering 429 holds every chart's trade requests for as long as
+// it asks, not the second a failed request waits.
+func TestThrottleHoldsPace(t *testing.T) {
+	b := market.Binance{HTTP: &http.Client{Transport: tradingViewTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 429, Status: "429 Too Many Requests", Header: http.Header{"Retry-After": {"120"}},
+			Body: io.NopCloser(strings.NewReader(`{"code":-1003}`))}, nil
+	})}}
+	_, err := b.TradesBefore(context.Background(), "BTCUSDT", 5000)
+	if err == nil {
+		t.Fatal("no error for a 429")
+	}
+	pace := &pacer{every: time.Millisecond}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	retry := time.Second
+	backoff(ended, err, &retry, pace)
+	pace.mu.Lock()
+	held := time.Until(pace.next)
+	pace.mu.Unlock()
+	if held < 119*time.Second {
+		t.Fatalf("requests held %v after a 429 asking for 120s", held)
 	}
 }
 
