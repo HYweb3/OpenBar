@@ -157,8 +157,9 @@ func TestOpenInterestPane(t *testing.T) {
 	}
 	// Binance's history a period behind, the bar closed before the polls
 	// began has none, till its sample comes.
-	// (but in the hour's first ten minutes a seed of the regimes falls in it)
-	if !math.IsNaN(s.at(0, 598)) && a.deriv.live[0].T >= a.bars[599].T || !math.IsNaN(s.at(1, 597)) {
+	// (but in the hour's first 40 minutes a seed of the regimes falls in it,
+	// or on its close: the sample at the newest bar's open is its value)
+	if !math.IsNaN(s.at(0, 598)) && a.deriv.live[0].T > a.bars[599].T || !math.IsNaN(s.at(1, 597)) {
 		t.Errorf("the bar before the polls began: %v; the change drawn while the open interest is shown: %v", s.at(0, 598), s.at(1, 597))
 	}
 	a.deriv.addTail([]market.OpenInterest{{T: a.bars[599].T, OI: 100_250}})
