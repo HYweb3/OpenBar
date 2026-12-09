@@ -961,3 +961,97 @@ func TestAutoRunPicksChartByIndicator(t *testing.T) {
 		t.Fatalf("autoRunEntry picked the wrong strategy: %+v", entry)
 	}
 }
+
+// A query that started before an order must not overwrite the post-order
+// account snapshot when it finally returns. Without a generation bump a slow
+// balances reply can put the old free balance back and make the next signal
+// size against money that is already committed.
+func TestStaleAutoAccountSnapshotDiscardedAfterOrder(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	cfg := a.autoState().Cfg.Account
+	st := a.autoAccountStateFor(cfg)
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "500", Free: "500"}}
+	st.Updated = time.Time{}
+
+	var query func()
+	a.spawn = func(fn func()) { query = fn }
+	a.refreshAutoAccounts()
+	if query == nil {
+		t.Fatal("no account query was started")
+	}
+	a.invalidateAutoAccount(cfg)
+	query() // the pre-order reply arrives after the order callback
+	if !st.Updated.IsZero() {
+		t.Fatalf("stale query refreshed the account: updated=%v", st.Updated)
+	}
+	if len(st.Balances) != 1 || st.Balances[0].Free != "500" {
+		t.Fatalf("stale balances overwrote post-order state: %+v", st.Balances)
+	}
+	if st.Querying {
+		t.Fatal("invalidation left the account cache permanently querying")
+	}
+}
+
+// Starting a run from the manager must honour the dialog's order cap and
+// zero the entry counter; a stale counter would silently block every entry.
+func TestArmRunAppliesCapAndResetsEntries(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	cand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	a.addCandidate(*cand)
+	run := a.findAutoRun(cand.Key)
+	if run == nil {
+		t.Fatal("candidate was not registered")
+	}
+	run.Entries = 7
+	atMaxOrders = "2"
+	defer func() { atMaxOrders = "" }()
+	if !a.armRun(run) {
+		t.Fatalf("re-arm failed: %s", run.Error)
+	}
+	if run.Entries != 0 {
+		t.Fatalf("entry counter not reset: %d", run.Entries)
+	}
+	if run.Cfg.MaxOrders != 2 || a.set.AutoTrade.MaxOrders != 2 {
+		t.Fatalf("order cap not frozen: run=%d settings=%d", run.Cfg.MaxOrders, a.set.AutoTrade.MaxOrders)
+	}
+}
+
+// "Apply to live" used to change the bound indicator id without stopping an
+// armed run, so the old run silently switched to the new script's signals.
+func TestApplyToLiveStopsArmedRun(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.addIndicator(kindOfMust(t, "strat_ma_cross"))
+	second := a.indicators[len(a.indicators)-1].ID
+	a.stratOpen, a.stratID = true, second
+	tt := newTester(a, true)
+	tt.Frame()
+	click(t, tt, "应用到实盘")
+	if a.autoTrade.On {
+		t.Fatal("armed run stayed on after applying a different strategy")
+	}
+	if a.set.AutoTrade.IndID != second {
+		t.Fatalf("new strategy not bound: %d, want %d", a.set.AutoTrade.IndID, second)
+	}
+	if !strings.Contains(a.autoTrade.LastMessage, "策略已切换") {
+		t.Fatalf("no explanation for the stopped run: %q", a.autoTrade.LastMessage)
+	}
+}
+
+// The settings page's stop button must stop every run, not only the primary:
+// leaving a background run armed while the dialog says "stopped" would keep
+// placing real orders.
+func TestDisarmStopsAllRuns(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	cand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	a.addCandidate(*cand)
+	if n := len(a.runningAutoRuns()); n != 2 {
+		t.Fatalf("running runs before stop = %d, want 2", n)
+	}
+	a.disarmAutoTrade()
+	if n := len(a.runningAutoRuns()); n != 0 {
+		t.Fatalf("running runs after stop = %d, want 0", n)
+	}
+}

@@ -195,7 +195,16 @@ func (a *application) disarmAutoTrade() {
 	at.Dialog = false
 	at.Queue = nil
 	at.LastMessage = lang.T("已停止")
-	a.notify(lang.T("策略自动交易已停止"), "")
+	// The settings page's stop button is the single "stop trading" switch a
+	// user expects: leaving extra runs armed here would keep placing orders
+	// after the dialog says everything is stopped.
+	for i := range a.autoRuns {
+		a.autoRuns[i].On = false
+		a.autoRuns[i].Queue = nil
+		a.autoRuns[i].LastMessage = lang.T("已停止")
+	}
+	a.invalidateIdleAutoAccounts()
+	a.notify(lang.T("策略自动交易已全部停止"), "")
 	a.save()
 }
 
@@ -816,6 +825,8 @@ func (a *application) autoDialog(c *ui.Context, t *ui.Theme, k palette) {
 					ui.Text(c, lang.T("策略信号警报")).FontSize(13).FontWeight(600)
 					ui.Text(c, lang.T("只发策略信号，不发实盘成交；可自定义消息模板，发送时自动替换 {{参数}}。")).
 						FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, lang.T("若接收端会自动下单，请勿同时启用本页的直接下单：两个出口会各产生一笔订单。")).
+						FontSize(11.5).TextColor(k.down)
 					ui.Checkbox(c.Key("auto-signal-hook"), &cfg.SignalHook, lang.T("信号出现时发送 Webhook")).Shrink(0)
 					field("信号地址", func() {
 						ui.TextInput(c.Key("auto-signal-webhook"), &cfg.SignalWebhook).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Placeholder("https://").Label(lang.T("信号地址"))

@@ -199,9 +199,45 @@ func (a *application) autoAccountStateFor(cfg trading.Config) *autoAccountState 
 	return st
 }
 
+// invalidateAutoAccount drops an account snapshot after a live order. The
+// generation bump is what makes an already in-flight query stale: without it
+// a slow balances/positions reply taken before the order can land after the
+// callback and overwrite the post-trade state, making the next signal size or
+// close against the wrong position. The query is cancelled too, so the next
+// poll starts a fresh read instead of waiting on the old one.
 func (a *application) invalidateAutoAccount(cfg trading.Config) {
 	if st := a.autoAccounts[trading.ProfileID(cfg)]; st != nil {
+		st.gen++
 		st.Updated = time.Time{}
+		if st.queryStop != nil {
+			st.queryStop()
+			st.queryStop = nil
+		}
+		st.Querying = false
+	}
+}
+
+// invalidateIdleAutoAccounts clears account snapshots that no armed run uses
+// any more. Stopping one run must not disturb a sibling still trading on the
+// same account, so only unused caches are reset here.
+func (a *application) invalidateIdleAutoAccounts() {
+	used := map[string]bool{}
+	for _, run := range a.runningAutoRuns() {
+		if id, err := a.autoIdentityFor(run); err == nil {
+			used[trading.ProfileID(id.Config)] = true
+		}
+	}
+	for key, st := range a.autoAccounts {
+		if used[key] {
+			continue
+		}
+		st.gen++
+		st.Updated = time.Time{}
+		if st.queryStop != nil {
+			st.queryStop()
+			st.queryStop = nil
+		}
+		st.Querying = false
 	}
 }
 
@@ -399,7 +435,11 @@ func autoEntryPositionSide(st *autoAccountState, side string, reduceOnly bool) s
 // stays in sync frame by frame. Additional runs recompute their own chart's
 // Pine result on demand.
 func (a *application) runResultSignals(run *autoTradeRuntime) []pine.StrategySignal {
-	if run == &a.autoTrade {
+	// The active chart's VM is only the primary's source while it still
+	// carries the strategy this run was armed with. A later "apply to live"
+	// or picker change must not silently retarget an armed run to a different
+	// script: fall back to recomputing by the run's frozen indicator id.
+	if run == &a.autoTrade && (run.IndID <= 0 || a.set.AutoTrade.IndID == run.IndID) {
 		if e, ok := a.autoStrategy(); ok && e.res != nil {
 			return e.res.Signals
 		}
@@ -963,6 +1003,13 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 		run.Error = lang.T("真实交易工具栏未打开，无法启动")
 		return false
 	}
+	// A run must freeze the account chosen on the strategy settings page. A
+	// missing account must fail here instead of silently falling back to the
+	// toolbar's current identity at order time.
+	if _, err := a.autoAccountConfig(); err != nil {
+		run.Error = err.Error()
+		return false
+	}
 	// One run per market: two strategies on the same symbol would fight over
 	// a single position, and either close would flatten the other's portion.
 	for _, other := range a.allAutoRuns() {
@@ -972,6 +1019,15 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 		run.Error = lang.F("同一品种 %s 已有运行中的策略，请先停止后再启动", run.Symbol)
 		return false
 	}
+	// The manager starts runs from the same settings tab as the primary, so
+	// the dialog's order cap has to be applied here as well. Carry it into the
+	// snapshot together with the rest of the frozen parameters.
+	cfg := &a.set.AutoTrade
+	if s := strings.TrimSpace(atMaxOrders); s != "" {
+		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
+			cfg.MaxOrders = n
+		}
+	}
 	run.Cfg = a.snapshotAutoRunCfg()
 	id, err := a.autoIdentityFor(run)
 	if err != nil {
@@ -979,7 +1035,9 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 		return false
 	}
 	run.Native, run.Identity = id.Symbol, id
-	run.On, run.Error, run.Orders = true, "", 0
+	// Entries are the cap counter. Leaving a previous session's value behind
+	// would make a freshly started run refuse every new position forever.
+	run.On, run.Error, run.Orders, run.Entries = true, "", 0, 0
 	run.LastMessage = lang.T("已启动")
 	run.Seen = map[string]bool{}
 	run.Queue = nil
@@ -989,6 +1047,12 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	}
 	run.LastBarT = closed
 	run.PolledAt, run.resync = time.Now(), false
+	// Force the run's own account cache to refresh before the first signal;
+	// a stale toolbar snapshot is never allowed to size or close its orders.
+	st := a.autoAccountStateFor(id.Config)
+	st.Updated = time.Time{}
+	a.registerRun(run)
+	a.refreshAutoAccounts()
 	return true
 }
 
@@ -1374,6 +1438,10 @@ func (a *application) stopRun(run *autoTradeRuntime) {
 		run.Queue = nil
 		run.LastMessage = lang.T("已停止")
 	}
+	// No other armed run may use this account's snapshot any more: cancel a
+	// query left in flight and drop the stale cache without touching a
+	// sibling run still trading on the same account.
+	a.invalidateIdleAutoAccounts()
 	a.notify(lang.T("策略自动交易已停止"), "")
 	a.save()
 }
