@@ -265,7 +265,7 @@ func TestAutoDelayedUnknownOutcomePausesCurrentExposure(t *testing.T) {
 	}
 }
 
-func TestAutoDirectAPIExcludesSignalExecutionWebhook(t *testing.T) {
+func TestAutoDirectAPIPushesSignalWebhook(t *testing.T) {
 	a, res, f := liveAuto(t)
 	at := a.autoState()
 	at.IndID = a.indicators[0].ID
@@ -279,8 +279,8 @@ func TestAutoDirectAPIExcludesSignalExecutionWebhook(t *testing.T) {
 	injectAutoResult(t, a, res)
 	a.strategySignalHook()
 	a.pollAutoTrade()
-	if len(f.places) != 1 || len(hook.payloads) != 0 {
-		t.Fatalf("execution channels not exclusive: orders=%d hooks=%q", len(f.places), hook.payloads)
+	if len(f.places) != 1 || len(hook.payloads) != 1 {
+		t.Fatalf("direct API + signal alert: orders=%d hooks=%q", len(f.places), hook.payloads)
 	}
 }
 

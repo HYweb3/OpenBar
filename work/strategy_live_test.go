@@ -1057,15 +1057,15 @@ func TestSignalAlertUsesAccountSizedAmount(t *testing.T) {
 	}
 }
 
-// The records tab must say why a webhook was not sent. The common case is
-// direct API trading suppressing the chart alert, not a missing setting.
+// The records tab must say why a webhook was not sent. A running strategy is
+// no longer a reason: an enabled alert follows the signal either way.
 func TestSignalHookStateReasons(t *testing.T) {
 	a, _ := armedAuto(t)
 	a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = true, "https://hook.invalid/signal"
 	at := a.autoState()
 	at.On, at.Key = true, autoRunKey(at.IndID, at.Symbol, at.Interval)
-	if on, why := a.signalHookState(at.Key); on || !strings.Contains(why, "运行中策略") {
-		t.Fatalf("armed run hook = %v/%q, want suppressed with a reason", on, why)
+	if on, why := a.signalHookState(at.Key); !on || why != "" {
+		t.Fatalf("armed run hook = %v/%q, want enabled while running", on, why)
 	}
 	at.On = false
 	if on, why := a.signalHookState(at.Key); !on || why != "" {
@@ -1078,6 +1078,72 @@ func TestSignalHookStateReasons(t *testing.T) {
 	a.set.AutoTrade.SignalHook = false
 	if on, why := a.signalHookState(at.Key); on || !strings.Contains(why, "Webhook 未启用") {
 		t.Fatalf("disabled hook = %v/%q", on, why)
+	}
+}
+
+// A rejected signal is journaled with its full reason and still raises the
+// configured alert. No order was submitted, but the signal happened.
+func TestAutoEntryFailureRecordedAndAlerts(t *testing.T) {
+	a, _ := armedAuto(t)
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+	}))
+	defer srv.Close()
+	a.webhookHTTP, a.spawn = srv.Client(), func(fn func()) { fn() }
+	a.set.AutoTrade.SignalHook = true
+	a.set.AutoTrade.SignalWebhook = srv.URL
+	a.set.AutoTrade.SignalMessage = "{{ticker}} {{signal}} {{id}}"
+	at := a.autoState()
+	at.Cfg.AllowShort = false
+	sig := pine.StrategySignal{Time: 1700000000000, Kind: "entry", ID: "S", Side: -1,
+		Price: 100, Qty: 0.1, SL: math.NaN(), TP: math.NaN()}
+	a.autoEntry(at, sig)
+	if len(a.autoOrders) != 1 {
+		t.Fatalf("failed signal produced %d order records", len(a.autoOrders))
+	}
+	o := a.autoOrders[0]
+	if !strings.Contains(o.Status, "允许做空") {
+		t.Fatalf("record has no failure reason: %+v", o)
+	}
+	if !o.HookOn || o.HookID == "" || len(a.autoHooks) != 1 || !strings.Contains(body, "BTCUSDT.P") {
+		t.Fatalf("failed signal did not push alert: %+v hooks=%v body=%q", o, a.autoHooks, body)
+	}
+	a.autoState().Dialog = true
+	a.autoTab = 2
+	tt := newTester(a, true)
+	tt.Frame()
+	if !tt.HasText("失败原因：" + o.Status) {
+		t.Fatalf("records tab did not show the failure detail: %v", tt.Texts())
+	}
+}
+
+// A close signal with no live position is likewise recorded, not just shown
+// as a transient run error, and the alert still goes out.
+func TestAutoExitFailureRecordedAndAlerts(t *testing.T) {
+	a, _ := armedAuto(t)
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+	}))
+	defer srv.Close()
+	a.webhookHTTP, a.spawn = srv.Client(), func(fn func()) { fn() }
+	a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = true, srv.URL
+	at := a.autoState()
+	sig := pine.StrategySignal{Time: 1700000000000, Kind: "exit", ID: "X", Side: 1,
+		Price: 100, Qty: 0.1, SL: math.NaN(), TP: math.NaN()}
+	a.autoExit(at, sig)
+	if len(a.autoOrders) != 1 {
+		t.Fatalf("failed close produced %d order records", len(a.autoOrders))
+	}
+	o := a.autoOrders[0]
+	if !strings.Contains(o.Status, "没有持仓") || o.Action != "平仓" {
+		t.Fatalf("close failure record = %+v", o)
+	}
+	if !o.HookOn || o.HookID == "" || len(a.autoHooks) != 1 || body == "" {
+		t.Fatalf("close failure did not push alert: %+v hooks=%v body=%q", o, a.autoHooks, body)
 	}
 }
 

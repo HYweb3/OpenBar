@@ -469,29 +469,68 @@ func autoSignalKey(s pine.StrategySignal) string {
 	return fmt.Sprintf("%d|%s|%s|%d", s.Time, s.Kind, s.ID, s.Side)
 }
 
+// autoEntryAction labels a failed signal the same way a submitted order is
+// labelled, so the records tab reads consistently.
+func autoEntryAction(side int) string {
+	if side < 0 {
+		return lang.T("卖出")
+	}
+	return lang.T("买入")
+}
+
+// autoSignalFailure journals a strategy signal that never became an order.
+// It keeps the full reason, the run's frozen parameters and the alert state,
+// and still pushes the configured signal webhook: an alert follows the
+// signal, not the order's outcome.
+func (a *application) autoSignalFailure(at *autoTradeRuntime, sig pine.StrategySignal, action, symbol, reason string) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return
+	}
+	at.Error = reason
+	hookOn, hookState := a.signalHookState(at.Key)
+	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time)
+	// A broken journal must keep blocking entries. appendAutoOrder's write
+	// clears the error on success, so restore a pre-existing failure here.
+	journalErr := a.autoOrdersErr
+	a.appendAutoOrder(autoOrderLog{
+		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: action,
+		Symbol: symbol, Interval: at.Interval, Account: tradingProfileLabel(at.Cfg.Account),
+		Status: reason, Params: a.autoParamsText(&at.Cfg),
+		HookOn: hookOn, HookState: hookState, HookID: hookID,
+	})
+	a.autoOrdersErr = journalErr
+}
+
 // autoEntry mirrors a strategy's entry. Protection prices come from the
 // script's strategy.exit when available, else from the configured overrides.
 func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 	s, cfg := &a.realTrade, &at.Cfg
 	a.loadAutoOrders()
+	action := autoEntryAction(sig.Side)
 	if at.Halted {
+		reason := at.Error
+		if reason == "" {
+			reason = lang.T("自动交易已暂停，信号未提交")
+		}
+		a.autoSignalFailure(at, sig, action, at.Symbol, reason)
 		return
 	}
 	if a.autoOrdersErr != "" {
-		at.Error = a.autoOrdersErr
+		a.autoSignalFailure(at, sig, action, at.Symbol, a.autoOrdersErr)
 		return
 	}
 	if sig.Side < 0 && !cfg.AllowShort {
-		at.Error = lang.T("策略出现空头信号，但允许做空未开启")
+		a.autoSignalFailure(at, sig, action, at.Symbol, lang.T("策略出现空头信号，但允许做空未开启"))
 		return
 	}
 	id, err := a.autoIdentityFor(at)
 	if err != nil {
-		at.Error = err.Error()
+		a.autoSignalFailure(at, sig, action, at.Symbol, err.Error())
 		return
 	}
 	if !a.autoAccountReady(id.Config) || s.Writing || s.Pending != nil {
-		at.Error = lang.T("账户尚未就绪或有一笔正在提交，跳过本次信号")
+		a.autoSignalFailure(at, sig, action, id.Symbol, lang.T("账户尚未就绪或有一笔正在提交，跳过本次信号"))
 		return
 	}
 	st := a.autoAccountStateFor(id.Config)
@@ -508,7 +547,7 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 	}
 	a.reviewAutoEntry(at, id, st, side, sl, tp)
 	if s.Pending == nil {
-		at.Error = lang.F("信号 %s 未生成订单：%s", sig.ID, s.Message)
+		a.autoSignalFailure(at, sig, action, id.Symbol, lang.F("信号 %s 未生成订单：%s", sig.ID, s.Message))
 		return
 	}
 	logAmt := qtyOf(s.Pending.Request.Amount)
@@ -526,10 +565,6 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 		logPrice = sig.Price
 	}
 	at.Error = ""
-	action := lang.T("买入")
-	if sig.Side < 0 {
-		action = lang.T("卖出")
-	}
 	hookOn, hookState := a.signalHookState(at.Key)
 	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time, logAmt)
 	log := autoOrderLog{
@@ -738,17 +773,17 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	s := &a.realTrade
 	id, err := a.autoIdentityFor(at)
 	if err != nil {
-		at.Error = err.Error()
+		a.autoSignalFailure(at, sig, lang.T("平仓"), at.Symbol, err.Error())
 		return
 	}
 	if !a.autoAccountReady(id.Config) || s.Writing || s.Pending != nil {
-		at.Error = lang.T("账户尚未就绪或有一笔正在提交，跳过本次平仓信号")
+		a.autoSignalFailure(at, sig, lang.T("平仓"), id.Symbol, lang.T("账户尚未就绪或有一笔正在提交，跳过本次平仓信号"))
 		return
 	}
 	st := a.autoAccountStateFor(id.Config)
 	pos := autoPosition(st.Positions, id, sig.Side)
 	if pos == nil {
-		at.Error = lang.F("策略出现平仓信号，但实盘 %s 没有持仓", id.Symbol)
+		a.autoSignalFailure(at, sig, lang.T("平仓"), id.Symbol, lang.F("策略出现平仓信号，但实盘 %s 没有持仓", id.Symbol))
 		return
 	}
 	// Old protection orders belong to the run's market and to this account.
@@ -1037,7 +1072,7 @@ func (a *application) autoDialog(c *ui.Context, t *ui.Theme, k palette) {
 					ui.Text(c, lang.T("策略信号警报")).FontSize(13).FontWeight(600)
 					ui.Text(c, lang.T("只发策略信号，不发实盘成交；可自定义消息模板，发送时自动替换 {{参数}}。")).
 						FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, lang.T("直接 API 运行时暂停该策略的信号 Webhook，成交通知仍可发送；独立信号警报不受停止策略控制。")).
+					ui.Text(c, lang.T("只要开启，信号出现时即按设置推送 Webhook，运行中的策略也不会暂停；接收端若同时直接下单，请自行核对是否重复成交。")).
 						FontSize(11.5).TextColor(k.down)
 					ui.Checkbox(c.Key("auto-signal-hook"), &cfg.SignalHook, lang.T("信号出现时发送 Webhook")).Shrink(0)
 					field("信号地址", func() {
@@ -1476,9 +1511,11 @@ func (a *application) autoRunEntry(at *autoTradeRuntime) strategyEntry {
 	return strategyEntry{}
 }
 
-// signalHookState explains why a signal webhook is or is not sent. The reason
-// is recorded with each order so the records tab can say "suppressed because
-// direct API trading is running" instead of the ambiguous "Webhook 未启用".
+// signalHookState explains why a signal webhook is or is not sent. A run that
+// is executing directly through the API does NOT suppress alerts: whenever a
+// strategy signal appears, the configured webhook must be pushed. Only an
+// explicit off switch or a missing URL stops the push, and the reason is
+// recorded with each order so the records tab stays unambiguous.
 // signalAlertSettings returns the frozen alert configuration of the run that
 // owns this signal key. Chart-only signals, and runs armed before per-run
 // settings existed, fall back to the global settings dialog.
@@ -1503,13 +1540,11 @@ func (a *application) signalHookState(key string) (bool, string) {
 	if strings.TrimSpace(hook) == "" {
 		return false, lang.T("Webhook 地址未配置")
 	}
-	if run := a.findAutoRun(key); run != nil && run.On {
-		return false, lang.T("运行中策略占用信号通道，Webhook 已暂停")
-	}
 	return true, ""
 }
 
-// signalHookEnabledFor keeps strategy execution on a single channel.
+// signalHookEnabledFor reports whether an enabled alert has a destination.
+// Direct API execution is not a reason to hold a signal back.
 func (a *application) signalHookEnabledFor(key string) bool {
 	enabled, _ := a.signalHookState(key)
 	return enabled
@@ -1561,37 +1596,34 @@ func (a *application) postSignalAlert(key, symbol, interval string, e strategyEn
 // webhook works even with live trading closed. The cursor starts at the
 // latest closed bar when enabled, so history is never replayed as alerts.
 func (a *application) strategySignalHook() {
-	cfg := &a.set.AutoTrade
 	at := a.autoState()
 	if a.replay.active || a.replay.picking {
 		at.SignalT = 0
-		return
-	}
-	hook := strings.TrimSpace(cfg.SignalWebhook)
-	if !cfg.SignalHook || hook == "" {
-		at.SignalT = 0 // re-enabling starts from the bar closed then
 		return
 	}
 	e, ok := a.webhookStrategyEntry()
 	if !ok || e.res == nil || len(e.res.Signals) == 0 {
 		return
 	}
-	closedT, prevT, ok := a.closedBarTimes()
-	if !ok {
-		return
-	}
 	runKey := ""
 	if e.ind != nil {
 		runKey = autoRunKey(e.ind.ID, a.symbol, a.interval)
+	}
+	// A run may carry its own frozen alert settings; the chart frame must
+	// honour them and never hold a signal back just because the run trades.
+	enabled, hookURL, _ := a.signalAlertSettings(runKey, e, a.symbol, a.interval)
+	if !enabled || strings.TrimSpace(hookURL) == "" {
+		at.SignalT = 0 // re-enabling starts from the bar closed then
+		return
+	}
+	closedT, prevT, ok := a.closedBarTimes()
+	if !ok {
+		return
 	}
 	if at.SignalKey != "" && at.SignalKey != runKey {
 		at.SignalT, at.SignalSeen = 0, nil
 	}
 	at.SignalKey = runKey
-	if !a.signalHookEnabledFor(runKey) {
-		at.SignalT = closedT
-		return
-	}
 	if at.SignalSeen == nil {
 		at.SignalSeen = map[string]bool{}
 	}

@@ -1411,7 +1411,7 @@ func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *
 		rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
 		rule()
 		ui.Text(c, lang.T("通知与信号警报（重新启动后生效）")).FontSize(12).FontWeight(600).TextColor(t.Text)
-		ui.Text(c, lang.T("独立设置本策略的成交通知与信号警报；运行中的策略仍会暂停信号警报，避免双通道下单。")).FontSize(10.5).TextColor(t.TextMuted)
+		ui.Text(c, lang.T("独立设置本策略的成交通知与信号警报；信号警报开启时始终推送，不受策略运行状态影响。")).FontSize(10.5).TextColor(t.TextMuted)
 		field("成交通知", func() {
 			ui.Checkbox(c.Key("run-notify-"+run.Key), &run.EditDraft.NotifyOn, lang.T("桌面通知")).Shrink(0)
 			ui.TextInput(c.Key("run-notify-webhook-"+run.Key), &run.EditDraft.NotifyWebhook).Grow(1).MinWidth(0).Height(32).FontSize(12).Background(k.field).Placeholder("https://").Label(lang.T("通知 Webhook"))
@@ -1613,10 +1613,10 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 							if o.Account != "" {
 								sub += " · " + o.Account
 							}
-							if o.Status != "" {
-								sub += " · " + o.Status
-							}
 							ui.Text(c, sub).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							if o.Status != "" {
+								ui.Text(c, lang.F("失败原因：%s", o.Status)).FontSize(9.5).TextColor(k.down).MinWidth(0)
+							}
 							if o.Params != "" {
 								ui.Text(c, lang.F("参数：%s", o.Params)).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
 							}
@@ -1661,7 +1661,7 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 		}
 
 		// --- Effective settings and webhook pushes, per running strategy ---
-		cfg, notify := &a.set.AutoTrade, &a.set.TradeNotify
+		notify := &a.set.TradeNotify
 		a.loadAutoHooks()
 		runs := a.allAutoRuns()
 		heading("运行参数与推送状态", lang.F("%d 个运行", len(runs)), nil)
@@ -1676,16 +1676,17 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 				ui.Text(c, lang.F("状态：%s · 运行标识：%s", a.autoRunStatus(run), run.Key)).FontSize(10.5).
 					TextColor(t.TextMuted).SingleLine()
 				ui.Text(c, lang.F("设置参数：%s", a.autoParamsText(&run.Cfg))).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+				hookOn, hookURL, messageTpl := a.signalAlertSettings(run.Key, a.autoRunEntry(run), run.Symbol, run.Interval)
 				hook := lang.T("未启用")
-				if cfg.SignalHook && strings.TrimSpace(cfg.SignalWebhook) != "" {
-					if a.signalHookEnabledFor(run.Key) {
-						hook = lang.F("已启用 · %s", cfg.SignalWebhook)
+				if hookOn {
+					if strings.TrimSpace(hookURL) != "" {
+						hook = lang.F("已启用 · %s", strings.TrimSpace(hookURL))
 					} else {
-						hook = lang.T("直接 API 运行中，信号 Webhook 已暂停")
+						hook = lang.T("Webhook 地址未配置")
 					}
 				}
 				ui.Text(c, lang.F("信号 Webhook：%s", hook)).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
-				message := strings.TrimSpace(cfg.SignalMessage)
+				message := strings.TrimSpace(messageTpl)
 				if message == "" {
 					message = defaultSignalMessage
 				}

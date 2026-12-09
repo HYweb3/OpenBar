@@ -552,7 +552,8 @@ func TestAutoDialogTradeLogTab(t *testing.T) {
 	shot(t, tt, "auto-trade-log-tab")
 }
 
-// Direct API execution suppresses the signal webhook even when configured.
+// A direct API order still pushes the configured signal webhook: an alert
+// follows the signal, not the execution channel.
 func TestAutoOrderSignalWebhookStatus(t *testing.T) {
 	a, f := multiAuto(t)
 	a.file = filepath.Join(t.TempDir(), "settings.json")
@@ -577,18 +578,18 @@ func TestAutoOrderSignalWebhookStatus(t *testing.T) {
 		t.Fatalf("order/log = %d/%d", len(f.places), len(a.autoOrders))
 	}
 	o := a.autoOrders[0]
-	if o.HookOn || o.HookID != "" || len(a.autoHooks) != 0 {
-		t.Fatalf("direct API order also used the signal webhook: %+v", o)
+	if !o.HookOn || o.HookID == "" || len(a.autoHooks) != 1 {
+		t.Fatalf("running strategy did not push the signal webhook: %+v hooks=%v", o, a.autoHooks)
 	}
-	if body != "" {
-		t.Fatalf("direct API sent an execution webhook: %q", body)
+	if !strings.Contains(body, "BTCUSDT.P") {
+		t.Fatalf("signal webhook body = %q", body)
 	}
 
 	a.autoState().Dialog = true
 	a.autoTab = 2
 	tt := newTester(a, true)
 	tt.Frame()
-	for _, want := range []string{"运行中策略占用信号通道，Webhook 已暂停", "信号 Webhook：直接 API 运行中，信号 Webhook 已暂停"} {
+	for _, want := range []string{"Webhook 已推送", "信号 Webhook：已启用 · " + srv.URL} {
 		if !tt.HasText(want) {
 			t.Fatalf("trade log missing %q: %v", want, tt.Texts())
 		}
@@ -1248,8 +1249,8 @@ func TestRunEditFreezesNotificationAndSignalAlerts(t *testing.T) {
 	// A later global edit must not retarget this run's alerts.
 	a.set.TradeNotify.On, a.set.TradeNotify.Webhook = false, "https://notify.invalid/global"
 	a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = false, "https://hook.invalid/global"
-	if enabled, _ := a.signalHookState(run.Key); enabled {
-		t.Fatal("running strategy unexpectedly opened the signal-webhook channel")
+	if enabled, why := a.signalHookState(run.Key); !enabled {
+		t.Fatalf("running strategy did not use its own signal webhook: %s", why)
 	}
 	a.stopRun(run)
 	if enabled, why := a.signalHookState(run.Key); !enabled {
