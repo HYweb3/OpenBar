@@ -52,6 +52,7 @@ func armedAuto(t *testing.T) (*application, *pine.StrategyResult) {
 	st := a.autoAccountStateFor(id.Config)
 	st.Balances = s.Balances
 	st.MarginMode = "cross"
+	st.Updated = time.Now() // the account poll has refreshed this snapshot
 	// The series is fake: inject a result by replacing the vm's strategy.
 	at := a.autoState()
 	at.On = true
@@ -1053,5 +1054,39 @@ func TestSignalAlertUsesAccountSizedAmount(t *testing.T) {
 	}
 	if got["contracts"] != "0.0004" {
 		t.Fatalf("alert ignored the submitted amount: %s", got["contracts"])
+	}
+}
+
+// A percentage order must never be sized from a stale balance snapshot.
+// After a fill, a deposit or a released margin the cached free amount can be
+// minutes old; trading on it produces the wrong size (and Bitget 40762). The
+// sizing path must refuse the order until the account poll refreshes it.
+func TestAutoPercentSizingRequiresFreshBalance(t *testing.T) {
+	a, _ := armedAuto(t)
+	run := a.autoState()
+	st := a.autoAccountStateFor(run.Cfg.Account)
+	run.Cfg.SizePct = 0.1
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "4740", Free: "4740"}}
+	st.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 1}}
+	st.Positions = nil
+
+	// Fresh snapshot: sizing proceeds and records the basis.
+	st.Updated = time.Now()
+	amount, note := a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if got := realValue(amount); math.Abs(got-0.01) > 1e-9 {
+		t.Fatalf("fresh amount = %s (%v), want 0.01", amount, got)
+	}
+	if !strings.Contains(note, "4740") {
+		t.Fatalf("basis does not disclose the available balance: %q", note)
+	}
+
+	// Stale snapshot: refuse rather than trade on an outdated balance.
+	st.Updated = time.Now().Add(-time.Minute)
+	amount, note = a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if amount != "" {
+		t.Fatalf("stale balance still produced an order: %s", amount)
+	}
+	if !strings.Contains(note, "刷新") {
+		t.Fatalf("stale balance note does not explain the skip: %q", note)
 	}
 }

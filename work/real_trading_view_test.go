@@ -497,6 +497,35 @@ func TestRealOrderAmountModes(t *testing.T) {
 	}
 }
 
+// Manual percent sizing must use the same account-page margin figure as the
+// automated strategy; the wallet's "available" amount is not what a contract
+// can actually open.
+func TestRealOrderAmountUsesOpenMargin(t *testing.T) {
+	a := testApp()
+	s := &a.realTrade
+	s.Config = trading.Config{Exchange: trading.Bitget, Market: trading.Perpetual}
+	s.Symbol = "BTCUSDT"
+	s.MarginMode = "cross"
+	s.Balances = []trading.Balance{{Asset: "USDT", Free: "180", CrossOpen: "47400", IsoOpen: "40000"}}
+	s.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 1}}
+	s.SizeMode, s.SizePct = "percent", 0.01
+	// 47400 * 0.01 * 1 / 47400 = 0.01 BTC.
+	amt, note := a.realOrderAmount("buy", "47400")
+	if got := realValue(amt); math.Abs(got-0.01) > 1e-9 {
+		t.Fatalf("cross amount = %v want 0.01 (note %q)", got, note)
+	}
+	if !strings.Contains(note, "可开仓保证金") || strings.Contains(note, "可用 47400") {
+		t.Fatalf("note = %q, want open-margin basis", note)
+	}
+	// Isolated mode picks its own figure, not the cross one.
+	s.MarginMode = "isolated"
+	s.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "isolated", Value: 1}}
+	amt, note = a.realOrderAmount("buy", "40000")
+	if got := realValue(amt); math.Abs(got-0.01) > 1e-9 {
+		t.Fatalf("isolated amount = %v want 0.01 (note %q)", got, note)
+	}
+}
+
 // The statistics history is a table with a time column.
 func TestRealReportHistoryHasTimeColumn(t *testing.T) {
 	a := testApp()

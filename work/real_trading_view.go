@@ -160,7 +160,7 @@ func (a *application) realOrderAmount(side, price string) (string, string) {
 	if pct <= 0 || pct > 1 {
 		pct = 1
 	}
-	_, free, _ := a.realBalance()
+	free := a.realOpenMargin()
 	if free <= 0 {
 		return "", lang.T("可用计价币余额不足，无法按百分比下单")
 	}
@@ -207,7 +207,15 @@ func (a *application) realOrderAmount(side, price string) (string, string) {
 		case trading.ErrBelowNotional:
 			return "", lang.F("按百分比估算的名义金额 %s USDT 低于交易所最低 %s USDT，请提高百分比或改用固定数量", a.realMoney(notional), a.realMoney(sp.MinValue(px)))
 		}
-		return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s（约 %s）", lang.T("按"), a.realMoney(free), sizeText(pct), leverageText(lev), amount, unit, a.realMoney(notional))
+		marginMode := s.MarginMode
+		if marginMode == "" {
+			marginMode = s.Config.AccountMode
+		}
+		if marginMode == "" {
+			marginMode = "cross"
+		}
+		freeLabel := balanceModeLabel(s.Balances, a.realQuote(), marginMode)
+		return amount, lang.F("%s%s %s × %s × 杠杆 %s ÷ 市价估算为 %s %s（约 %s）", lang.T("按"), freeLabel, a.realMoney(free), sizeText(pct), leverageText(lev), amount, unit, a.realMoney(notional))
 	}
 	amount := floorText(free * pct * lev / px)
 	return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s", lang.T("按"), a.realMoney(free), sizeText(pct), leverageText(lev), amount, lang.T("基础币"))
@@ -325,6 +333,33 @@ func (a *application) realBalance() (float64, float64, float64) {
 		pnl += realValue(p.UnrealizedPnL)
 	}
 	return balance, free, pnl
+}
+
+// realOpenMargin is the toolbar's funding figure for a NEW position. Unlike
+// realBalance(), which reports the wallet-style available amount for equity
+// displays, this uses the exchange's max available-to-open margin for the
+// selected margin mode when the venue reports it (Bitget classic), so manual
+// and automatic percent sizing follow the same account-page number.
+func (a *application) realOpenMargin() float64 {
+	s := &a.realTrade
+	quote, mode := a.realQuote(), ""
+	if s.Config.Market == trading.Perpetual {
+		mode = s.MarginMode
+		if mode == "" {
+			mode = s.Config.AccountMode
+		}
+		if mode == "" {
+			mode = "cross"
+		}
+	}
+	var free float64
+	for _, b := range s.Balances {
+		if strings.EqualFold(b.Asset, quote) {
+			usable, _ := balanceForMode(b, mode)
+			free += realValue(usable)
+		}
+	}
+	return free
 }
 
 // realTradingBar is a single draggable lane floating over the chart. It keeps
@@ -1179,7 +1214,7 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 						ui.Text(c, lang.T("没有非零余额")).FontSize(12).TextColor(t.TextMuted)
 					}
 					for _, b := range s.Balances {
-						ui.Text(c, lang.F("%s · 可用 %s · 冻结 %s · 总额 %s", b.Asset, b.Free, b.Locked, b.Total)).FontSize(12).FontFeatures("tnum")
+						ui.Text(c, lang.F("%s · 可用 %s · 可开仓保证金 %s · 冻结 %s · 总额 %s", b.Asset, b.Free, balanceOpenMarginText(b), b.Locked, b.Total)).FontSize(12).FontFeatures("tnum")
 					}
 					// Order tables mirror the paper account's 成交记录: a labeled
 					// header with divider, then rows with a tinted direction chip.

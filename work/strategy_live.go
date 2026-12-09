@@ -487,7 +487,8 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: action,
 		Symbol: id.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
 		Account: tradingProfileLabel(id.Config), Params: a.autoParamsText(cfg),
-		HookOn: hookOn, HookID: hookID,
+		SizeBasis: s.Pending.SizeNote,
+		HookOn:    hookOn, HookID: hookID,
 	}
 	if at.Session == "" {
 		at.Session = realClientID()
@@ -575,11 +576,25 @@ func (a *application) autoOrderAmount(cfg *autoRunCfg, st *autoAccountState, sym
 	if pct <= 0 || pct > 1 {
 		pct = 1
 	}
-	_, free, _ := a.autoBalance(st)
+	// A percentage order must be sized from the latest available balance. A
+	// stale snapshot (just after a fill, deposit or released margin) would
+	// size the order from an outdated figure; defer the signal instead.
+	if !a.autoBalanceFresh(st) {
+		return "", lang.T("账户余额未刷新到最新，跳过本次下单并等待刷新")
+	}
+	_, free, _ := a.autoBalance(st, symbol)
 	if free <= 0 {
 		return "", lang.T("可用计价币余额不足，无法按百分比下单")
 	}
 	money := func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) + " USDT" }
+	// Label the balance by its real meaning: on perpetual accounts "free" is
+	// the exchange's max available-to-open margin for the symbol's mode, not
+	// the wallet balance. Venues that do not report that figure use the wallet
+	// amount and must be labelled as such.
+	freeLabel := lang.T("可用余额")
+	if st.Config.Market == trading.Perpetual {
+		freeLabel = balanceModeLabel(st.Balances, "USDT", autoMarginMode(st, symbol))
+	}
 	lev, levKnown := 1.0, false
 	levText := "1"
 	if st.Config.Market == trading.Perpetual {
@@ -617,10 +632,10 @@ func (a *application) autoOrderAmount(cfg *autoRunCfg, st *autoAccountState, sym
 		case trading.ErrBelowNotional:
 			return "", lang.F("按百分比估算的名义金额 %s 低于交易所最低 %s，请提高百分比或改用固定数量", money(notional), money(sp.MinValue(px)))
 		}
-		return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s（约 %s）", lang.T("按"), money(free), sizeText(pct), levText, amount, unit, money(notional))
+		return amount, lang.F("%s%s %s × %s × 杠杆 %s ÷ 市价估算为 %s %s（约 %s）", lang.T("按"), freeLabel, money(free), sizeText(pct), levText, amount, unit, money(notional))
 	}
 	amount := floorText(free * pct * lev / px)
-	return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s", lang.T("按"), money(free), sizeText(pct), levText, amount, lang.T("基础币"))
+	return amount, lang.F("%s%s %s × %s × 杠杆 %s ÷ 市价估算为 %s %s", lang.T("按"), freeLabel, money(free), sizeText(pct), levText, amount, lang.T("基础币"))
 }
 
 // reviewAutoEntry builds an entry pending action for the run's own market,
@@ -979,7 +994,7 @@ func (a *application) autoDialog(c *ui.Context, t *ui.Theme, k palette) {
 							ui.TextArea(c.Key("auto-signal-message"), &cfg.SignalMessage).Grow(1).MinWidth(0).Height(78).FontSize(12).Background(k.field).
 								Placeholder(defaultSignalMessage).Label(lang.T("信号内容"))
 							ui.Text(c, lang.F("可用参数：%s", signalPlaceholders)).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
-							ui.Text(c, lang.T("{{live_amount}}/{{live_position_size}} 按真实账户可用余额与杠杆计算；{{strategy.order.contracts}} 是策略脚本回测数量，跟单请用前者。")).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
+							ui.Text(c, lang.T("{{live_amount}}/{{live_position_size}} 按真实账户可开仓保证金与杠杆计算；{{strategy.order.contracts}} 是策略脚本回测数量，跟单请用前者。")).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
 						})
 					})
 					if at.SignalMsg != "" {

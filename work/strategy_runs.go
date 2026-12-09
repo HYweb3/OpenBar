@@ -268,9 +268,18 @@ func (a *application) invalidateIdleAutoAccounts() {
 	}
 }
 
+// autoBalanceMaxAge is the oldest balance snapshot a percent-sized order may
+// use. Orders must be sized from the latest available balance: a stale figure
+// after a fill, a deposit or a released margin would over- or under-size the
+// next order. The account poll refreshes every 2s, so 5s allows one missed
+// poll but never lets a order trade on a figure older than that.
+const autoBalanceMaxAge = 5 * time.Second
+
 // autoAccountReady is the run-side equivalent of realAccountReady. It checks
 // the selected account's own cache, never the toolbar's balance or mapping.
-// The shared Writing/Pending lock still serializes every live order.
+// The shared Writing/Pending lock still serializes every live order. A percent
+// order additionally requires a fresh balance snapshot (see autoOrderAmount),
+// while close/exit orders only need positions, which change less often.
 func (a *application) autoAccountReady(cfg trading.Config) bool {
 	st := a.autoAccounts[trading.ProfileID(cfg)]
 	if st == nil {
@@ -280,6 +289,15 @@ func (a *application) autoAccountReady(cfg trading.Config) bool {
 	return s.On && !s.Writing && !s.GuardBusy && s.JournalErr == "" &&
 		st.BalanceErr == "" && st.PositionErr == "" && st.OrderErr == "" &&
 		!st.Updated.IsZero() && time.Since(st.Updated) <= 12*time.Second
+}
+
+// autoBalanceFresh reports whether the account's balance snapshot is recent
+// enough to size an order from. Percent sizing calls this; a stale snapshot
+// defers the signal until the next poll refreshes it instead of trading on an
+// outdated balance.
+func (a *application) autoBalanceFresh(st *autoAccountState) bool {
+	return st != nil && st.BalanceErr == "" && !st.Updated.IsZero() &&
+		time.Since(st.Updated) <= autoBalanceMaxAge
 }
 
 // refreshAutoAccounts refreshes one cache per account used by running runs.
@@ -388,12 +406,77 @@ func (a *application) refreshAutoAccount(st *autoAccountState, ids []realIdentit
 	})
 }
 
-func (a *application) autoBalance(st *autoAccountState) (float64, float64, float64) {
+// balanceForMode returns the balance a contract in the given margin mode can
+// actually use to open, plus whether the venue reported that figure. Bitget
+// classic reports the wallet-style "available" separately from
+// crossedMaxAvailable / isolatedMaxAvailable; only the latter matches the
+// exchange's account page and can fund a position. A missing figure for the
+// selected mode falls back to the wallet amount — never to the other mode's
+// figure, because cross margin may include offset from existing positions and
+// would overstate isolated buying power.
+func balanceForMode(b trading.Balance, mode string) (string, bool) {
+	// No contract margin context (spot account): the per-mode figures do not
+	// apply even if a venue echoes them on a spot row.
+	if mode == "" || (b.CrossOpen == "" && b.IsoOpen == "") {
+		return b.Free, false
+	}
+	if strings.Contains(strings.ToLower(mode), "isolat") || strings.EqualFold(mode, "iso") {
+		if b.IsoOpen != "" {
+			return b.IsoOpen, true
+		}
+		return b.Free, false
+	}
+	if b.CrossOpen != "" {
+		return b.CrossOpen, true
+	}
+	return b.Free, false
+}
+
+// balanceOpenMarginText renders both margin-mode figures for account pages,
+// which have no single symbol from which to pick a mode. Rows from spot venues
+// (or exchanges without the separate figures) keep showing the wallet amount.
+func balanceOpenMarginText(b trading.Balance) string {
+	if b.CrossOpen == "" && b.IsoOpen == "" {
+		return b.Free
+	}
+	var parts []string
+	if b.CrossOpen != "" {
+		parts = append(parts, lang.T("全仓")+" "+b.CrossOpen)
+	}
+	if b.IsoOpen != "" {
+		parts = append(parts, lang.T("逐仓")+" "+b.IsoOpen)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// balanceModeLabel names the figure used for sizing so the order note cannot
+// confuse the wallet balance with the exchange's available-to-open margin.
+func balanceModeLabel(balances []trading.Balance, asset, mode string) string {
+	for _, b := range balances {
+		if strings.EqualFold(b.Asset, asset) {
+			if _, reported := balanceForMode(b, mode); reported {
+				return lang.T("可开仓保证金")
+			}
+		}
+	}
+	return lang.T("可用余额")
+}
+
+// autoBalance returns (total, free, pnl) for the quote asset. "free" is the
+// amount usable to OPEN a symbol's positions: on venues that report it
+// separately we use the figure matching that symbol's margin mode, not the
+// wallet-style "available", so percent sizing matches the account page.
+func (a *application) autoBalance(st *autoAccountState, symbol string) (float64, float64, float64) {
 	var total, free, pnl float64
+	mode := ""
+	if st.Config.Market == trading.Perpetual {
+		mode = autoMarginMode(st, symbol)
+	}
 	for _, b := range st.Balances {
 		if strings.EqualFold(b.Asset, "USDT") {
 			total += realValue(b.Total)
-			free += realValue(b.Free)
+			usable, _ := balanceForMode(b, mode)
+			free += realValue(usable)
 		}
 	}
 	for _, p := range st.Positions {
@@ -626,24 +709,25 @@ func (a *application) runSignals(run *autoTradeRuntime) []pine.StrategySignal {
 // autoOrderLog is one order a strategy mirrored onto the live account.
 // Records persist to disk so the manager shows them across restarts.
 type autoOrderLog struct {
-	Time     string  `json:"time"`          // RFC3339, when the signal was mirrored
-	Key      string  `json:"key,omitempty"` // run key that mirrored it, when known
-	Strategy string  `json:"strategy"`      // strategy display name
-	Signal   string  `json:"signal"`        // entry / exit / close id
-	Action   string  `json:"action"`        // buy / sell / close
-	Symbol   string  `json:"symbol"`
-	Interval string  `json:"interval"`
-	Amount   float64 `json:"amount"`
-	Price    float64 `json:"price"`
-	Account  string  `json:"account,omitempty"`
-	Status   string  `json:"status,omitempty"` // failure reason, empty on success
-	Entry    float64 `json:"entry,omitempty"`  // position's average entry price, on close records
-	Side     string  `json:"side,omitempty"`   // long / short of the closed position
-	PnL      float64 `json:"pnl,omitempty"`    // pre-submit price estimate, excluding fees and slippage
-	HasPnL   bool    `json:"has_pnl,omitempty"`
-	Params   string  `json:"params,omitempty"`  // settings snapshot used for this order
-	HookOn   bool    `json:"hook_on,omitempty"` // signal webhook enabled when mirrored
-	HookID   string  `json:"hook_id,omitempty"` // the signal push recorded for this order
+	Time      string  `json:"time"`          // RFC3339, when the signal was mirrored
+	Key       string  `json:"key,omitempty"` // run key that mirrored it, when known
+	Strategy  string  `json:"strategy"`      // strategy display name
+	Signal    string  `json:"signal"`        // entry / exit / close id
+	Action    string  `json:"action"`        // buy / sell / close
+	Symbol    string  `json:"symbol"`
+	Interval  string  `json:"interval"`
+	Amount    float64 `json:"amount"`
+	Price     float64 `json:"price"`
+	Account   string  `json:"account,omitempty"`
+	Status    string  `json:"status,omitempty"` // failure reason, empty on success
+	Entry     float64 `json:"entry,omitempty"`  // position's average entry price, on close records
+	Side      string  `json:"side,omitempty"`   // long / short of the closed position
+	PnL       float64 `json:"pnl,omitempty"`    // pre-submit price estimate, excluding fees and slippage
+	HasPnL    bool    `json:"has_pnl,omitempty"`
+	Params    string  `json:"params,omitempty"`     // settings snapshot used for this order
+	SizeBasis string  `json:"size_basis,omitempty"` // how the order amount was sized from the account
+	HookOn    bool    `json:"hook_on,omitempty"`    // signal webhook enabled when mirrored
+	HookID    string  `json:"hook_id,omitempty"`    // the signal push recorded for this order
 }
 
 // autoOrderPnL estimates a close from the pre-submit price and base quantity.
@@ -1292,6 +1376,9 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 							if o.Params != "" {
 								ui.Text(c, lang.F("参数：%s", o.Params)).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
 							}
+							if o.SizeBasis != "" {
+								ui.Text(c, lang.F("数量依据：%s", o.SizeBasis)).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							}
 							if !o.HookOn {
 								ui.Text(c, lang.T("Webhook 未启用")).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
 							} else if h := a.findAutoHook(o.HookID); h == nil {
@@ -1395,7 +1482,7 @@ func (a *application) exportAutoOrdersCSV() {
 	}
 	quote := a.realQuote()
 	var buf bytes.Buffer
-	buf.WriteString("time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,hook_on,hook_status,hook_payload\n")
+	buf.WriteString("time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_status,hook_payload\n")
 	for _, o := range a.autoOrders {
 		pnl, currency := "", ""
 		if o.HasPnL {
@@ -1419,7 +1506,7 @@ func (a *application) exportAutoOrdersCSV() {
 		}
 		row := []string{
 			o.Time, o.Symbol, o.Interval, o.Strategy, o.Signal, o.Action, o.Side,
-			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, o.Account, o.Status, o.Params,
+			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, o.Account, o.Status, o.Params, o.SizeBasis,
 			hookOn, hookStatus, hookPayload,
 		}
 		buf.WriteString(strings.Join(quoteCSVFields(row), ","))
