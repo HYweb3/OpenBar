@@ -286,9 +286,12 @@ func (a *application) realStatusShort() string {
 	return s.Updated.Format("15:04:05")
 }
 
-// realBarSize returns the toolbar's width and its one-line height.
+// realBarSize returns the toolbar's drag room and its one-line height. The
+// bar itself sizes to its content (see realTradingBar), so its right edge no
+// longer leaves a wide empty gap; this width only bounds where it can be
+// dragged inside the plot.
 func (a *application) realBarSize() (float32, float32) {
-	return max(float32(320), min(float32(1060), a.plotW-20)), 40
+	return max(float32(320), min(float32(900), a.plotW-20)), 40
 }
 
 // realBarRoom is how far the bar's top-left can travel across and down the
@@ -377,10 +380,13 @@ func (a *application) realTradingBar(c *ui.Context, t *ui.Theme, k palette) {
 		return
 	}
 	a.syncRealIdentity()
-	width, _ := a.realBarSize()
-	compact := width < 900
+	compact := a.plotW > 0 && a.plotW < 940
 	x, y := a.realBarAt()
-	ui.Column(c.Key("real-trading-bar")).Absolute().Left(x).Top(y).Width(width).Padding(0, 6).Radius(8).Background(k.field).Border(1, k.accent.Alpha(0.6)).
+	// Fit the bar to its controls instead of stretching it across the plot:
+	// an absolute column with no width takes its content width, so there is
+	// no empty space on the right. MaxWidth keeps it on screen on narrow
+	// charts, where the row collapses its flexible parts.
+	ui.Column(c.Key("real-trading-bar")).Absolute().Left(x).Top(y).MaxWidth(max(float32(320), a.plotW-20)).Padding(0, 6).Radius(8).Background(k.field).Border(1, k.accent.Alpha(0.6)).
 		Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.25)).Label(lang.T("真实交易工具栏")).Children(func() {
 		ui.Row(c).Height(40).Gap(2).AlignItems(ui.Center).Children(func() {
 			// The grip drags the whole bar and saves its new place.
@@ -408,9 +414,9 @@ func (a *application) realTradingBar(c *ui.Context, t *ui.Theme, k palette) {
 			}
 			if a.realHasPosition() {
 				replayDivider(c, k, compact)
-				// When the position lives on another symbol, only 平仓 stays
-				// next to 切过去: the position's 止盈止损 is dropped here.
-				a.realPositionControls(c, t, k, compact, a.realHere())
+				// 平仓 only. The single 止盈止损 control sits after 买入 / 卖出
+				// and already edits this position's protection when one exists.
+				a.realPositionControls(c, t, k, compact)
 			}
 			if !a.realSymbolHere() {
 				replayDivider(c, k, compact)
@@ -792,49 +798,16 @@ func (a *application) realOrdersMenu(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-// realPositionControls closes the position and, when showStops is set, offers
-// its 止盈止损. A position on another chart symbol keeps 平仓 and 切过去 only.
-func (a *application) realPositionControls(c *ui.Context, t *ui.Theme, k palette, compact, showStops bool) {
-	s := &a.realTrade
+// realPositionControls offers 平仓 only. The one 止盈止损 control sits after
+// 买入 / 卖出 and, when a position exists, edits that position's protection;
+// keeping a second one here duplicated it. A position on another chart symbol
+// also keeps 切过去, supplied by the caller.
+func (a *application) realPositionControls(c *ui.Context, t *ui.Theme, k palette, compact bool) {
 	p := a.realAnyPosition()
 	if p == nil {
 		return
 	}
 	a.replayTextButton(c, t, k, "real-close", "平仓", "按市价平掉真实持仓", powerIcon, compact, func() { a.reviewRealPositionUI("close", *p) })
-	if !showStops {
-		return
-	}
-	hasStops := false
-	for _, o := range s.Orders {
-		if realProtectiveOrder(o, *p) {
-			hasStops = true
-			break
-		}
-	}
-	stops := lang.T("止盈止损")
-	if hasStops {
-		stops += " ✓"
-	}
-	a.paperMenuButton(c, t, k, "real-stops", stops, lang.T("给真实持仓设止损和止盈"), &s.Stops, func() { a.editRealStops(*p) }, func() {
-		ui.Column(c).Width(220).Padding(10).Gap(8).Children(func() {
-			for _, in := range []struct {
-				key, name string
-				text      *string
-			}{{"real-sl", "止损", &s.SL}, {"real-tp", "止盈", &s.TP}} {
-				ui.Text(c, lang.T(in.name)).FontSize(12).TextColor(t.TextMuted)
-				ui.TextInput(c.Key(in.key), in.text).FillWidth().Height(30).FontSize(13).FontFeatures("tnum").Background(k.field).
-					Placeholder(lang.T("不设")).Label(lang.T(in.name)).ReadOnly(s.Writing)
-			}
-			if ui.PrimaryButton(c.Key("real-stops-set"), lang.T("设置")).Clicked() {
-				a.reviewRealPositionUI("protect", *p)
-				s.Stops = false
-			}
-			if ui.Button(c.Key("real-stops-clear"), lang.T("移除全部止盈止损")).Clicked() {
-				a.reviewRealPositionUI("cancel-protection", *p)
-				s.Stops = false
-			}
-		})
-	})
 }
 
 // realPresetLevels turns the toolbar's SL/TP presets into chart lines while
@@ -1240,7 +1213,7 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 					}
 					// Order tables mirror the paper account's 成交记录: a labeled
 					// header with divider, then rows with a tinted direction chip.
-					orderTable := func(title string, orders []trading.Order, cancellable, showPnL bool) {
+					orderTable := func(title string, orders []trading.Order, errText string, cancellable, showPnL bool) {
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, lang.T(title)).FontSize(12.5).FontWeight(600).SingleLine()
 							ui.Text(c, strconv.Itoa(len(orders))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
@@ -1261,7 +1234,14 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 						})
 						if len(orders) == 0 {
 							ui.Column(c).FillWidth().Padding(18, 0).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, lang.T("没有订单")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
+								// A failed query is not an empty book. Say so, or a
+								// timeout reads as "没有订单" and hides the outage.
+								empty := lang.T("没有订单")
+								ink := t.TextMuted
+								if errText != "" {
+									empty, ink = lang.T("查询失败，点刷新重试"), k.down
+								}
+								ui.Text(c, empty).FontSize(12).TextColor(ink).TextAlign(ui.Center)
 							})
 							return
 						}
@@ -1315,11 +1295,14 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 							}
 						})
 					}
-					orderTable("当前委托", s.Orders, true, false)
+					orderTable("当前委托", s.Orders, s.OrderErr, true, false)
+					if s.OrderErr != "" {
+						ui.Text(c, s.OrderErr).TextColor(k.down).FontSize(12)
+					}
+					orderTable("交易所订单记录", sortedRealHistoryDesc(s.History), s.HistoryErr, false, true)
 					if s.HistoryErr != "" {
 						ui.Text(c, s.HistoryErr).TextColor(k.down).FontSize(12)
 					}
-					orderTable("交易所订单记录", sortedRealHistoryDesc(s.History), false, true)
 					for _, in := range s.Journal.Intents {
 						if in.State == "complete" || in.State == "rejected" {
 							continue

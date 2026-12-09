@@ -1329,6 +1329,8 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	run.On, run.Error, run.Wait, run.Orders, run.Entries = true, "", "", 0, 0
 	run.Session, run.ClosingSide = realClientID(), 0
 	run.Halted = false
+	run.HaltClientID, run.HaltChecking, run.HaltChecked = "", false, time.Time{}
+	run.HaltConfig, run.HaltSymbol = trading.Config{}, ""
 	run.ClosingOrders = nil
 	run.LastMessage = lang.T("已启动")
 	run.Seen = map[string]bool{}

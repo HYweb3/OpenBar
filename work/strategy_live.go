@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,7 +79,12 @@ type autoTradeRuntime struct {
 	EditOpen      bool             // inline editor shown in the manager
 	EditDraft     autoRunSettings  // editor's working copy; cancelled edits never touch Edit
 	EditMax       string           // max-orders text input in the inline editor
-	Halted        bool             // ambiguous exchange write requires reconciliation before rearming
+	Halted        bool             // ambiguous exchange write; auto-reconciled when the exchange is reachable
+	HaltClientID  string           // client id of the write awaiting reconciliation
+	HaltConfig    trading.Config   // account the uncertain write was sent to
+	HaltSymbol    string           // exchange-native symbol of that write
+	HaltChecked   time.Time        // last automatic reconciliation attempt
+	HaltChecking  bool             // reconciliation in flight
 	On            bool             // armed for this session, never persisted
 	Dialog        bool             // settings dialog open
 	Symbol        string           // chart symbol the armed strategy runs on
@@ -221,6 +227,8 @@ func (a *application) armAutoTrade() {
 	at.Cfg = runCfg
 	at.On, at.Error, at.Wait, at.Orders, at.Entries = true, "", "", 0, 0
 	at.Session, at.Halted = realClientID(), false
+	at.HaltClientID, at.HaltChecking, at.HaltChecked = "", false, time.Time{}
+	at.HaltConfig, at.HaltSymbol = trading.Config{}, ""
 	at.LastMessage = lang.T("已启动")
 	at.Seen = map[string]bool{}
 	at.Queue = nil
@@ -318,6 +326,7 @@ func newBarSignals(signals []pine.StrategySignal, cursor, closed, prev int64) []
 func (a *application) pollAutoTrade() {
 	a.loadAutoOrders()
 	a.refreshAutoAccounts()
+	a.autoReconcileHalted()
 	primary := &a.autoTrade
 	if primary.On {
 		a.pollOneAuto(primary)
@@ -727,7 +736,86 @@ func (a *application) autoResultError(run *autoTradeRuntime, err error, message 
 	var unknown *trading.UnknownOutcome
 	if errors.As(err, &unknown) {
 		run.Halted, run.Queue = true, nil
-		run.Error = lang.F("订单结果不确定，自动交易已暂停；请核对交易所订单与持仓后重新启动：%s", message)
+		// Keep enough context to reconcile automatically: the client id
+		// identifies the write at the exchange, and the frozen account and
+		// native symbol say where to look. A network outage leaves it halted
+		// and retries on the next poll; a successful query clears it without
+		// asking the user to restart.
+		run.HaltClientID, run.HaltConfig, run.HaltSymbol = unknown.ClientID, run.Cfg.Account, run.Native
+		run.HaltChecked, run.HaltChecking = time.Time{}, false
+		run.Error = lang.F("订单结果不确定，等待自动核对交易所订单与持仓：%s", message)
+	}
+}
+
+// autoReconcileHalted resolves an uncertain write as soon as the exchange can
+// be queried. It never guesses: with no answer from the venue the run stays
+// halted, because retrying a write that may already have filled would double
+// the position. A successful query that finds the order (working or filled)
+// means the exposure is known, so the run resumes from the newest closed bar
+// without replaying the old signal. A successful query that finds no order
+// means the write did not take effect; the run also resumes, and its next
+// signal sizes from a freshly refreshed account.
+func (a *application) autoReconcileHalted() {
+	for _, run := range a.allAutoRuns() {
+		if !run.On || !run.Halted || run.HaltChecking || run.HaltClientID == "" {
+			continue
+		}
+		if !run.HaltChecked.IsZero() && time.Since(run.HaltChecked) < 8*time.Second {
+			continue
+		}
+		cfg := run.HaltConfig
+		client, err := a.tradingClient(cfg)
+		if err != nil {
+			run.Error = lang.F("自动核对失败，保持暂停，稍后重试：%s", err)
+			run.HaltChecked = time.Now()
+			continue
+		}
+		run.HaltChecking, run.HaltChecked = true, time.Now()
+		symbol := run.HaltSymbol
+		clientID := run.HaltClientID
+		key, session := run.Key, run.Session
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		a.spawn(func() {
+			defer cancel()
+			open, oe := client.Orders(ctx, symbol, false)
+			done, de := client.Orders(ctx, symbol, true)
+			a.post(func() {
+				// Fall back to the run we started from: a candidate may have no
+				// key yet, while a live run is matched by key and session.
+				target := a.autoResultRun(key, session, run)
+				if target == nil {
+					return
+				}
+				target.HaltChecking = false
+				if !target.Halted || target.HaltClientID != clientID {
+					return
+				}
+				if oe != nil || de != nil {
+					reason := oe
+					if reason == nil {
+						reason = de
+					}
+					target.Error = lang.F("交易所暂时无法核对，保持暂停，网络恢复后自动重试：%s", reason)
+					return
+				}
+				found := false
+				for _, o := range append(open, done...) {
+					if o.ClientID == clientID {
+						found = true
+						break
+					}
+				}
+				if found {
+					target.LastMessage = lang.F("已自动核对不确定订单 %s，恢复运行", clientID)
+				} else {
+					target.LastMessage = lang.F("已自动核对：订单 %s 未生效，恢复运行", clientID)
+				}
+				target.Halted, target.HaltClientID = false, ""
+				target.Error, target.Wait, target.Queue = "", "", nil
+				target.resync = true // do not replay the stale signal on resume
+				a.invalidateAutoAccount(cfg)
+			})
+		})
 	}
 }
 

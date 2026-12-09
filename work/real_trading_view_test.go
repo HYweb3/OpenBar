@@ -201,7 +201,8 @@ func TestRealCrossSymbolChartNeverPricesAccountOrder(t *testing.T) {
 	}
 }
 
-// With an open position the lane adds 平仓 and 止盈止损, still on one line.
+// With an open position the lane adds 平仓; 止盈止损 stays the single control
+// after 买入 / 卖出, which already edits this position's protection.
 func TestRealTradingBarWithPosition(t *testing.T) {
 	a := testApp()
 	a.set.DrawTools = false
@@ -225,8 +226,11 @@ func TestRealTradingBarWithPosition(t *testing.T) {
 	if !tt.HasText("平仓") {
 		t.Fatalf("no 平仓 control in %v", tt.Texts())
 	}
-	if !tt.HasText("给真实持仓设止损和止盈") {
+	if !tt.HasText("设置下单止盈止损或修改持仓保护") {
 		t.Fatalf("no 止盈止损 control in %v", tt.Texts())
+	}
+	if tt.HasText("给真实持仓设止损和止盈") {
+		t.Fatalf("duplicate 止盈止损 control next to 平仓: %v", tt.Texts())
 	}
 
 	// The chart tag shows the live PnL of the open position.
@@ -1271,5 +1275,58 @@ func TestRealReportEmptyProfileNoOrphanBullets(t *testing.T) {
 	}
 	if got := realProfileLabel(trading.Config{Exchange: trading.Binance, Market: trading.Spot, Demo: true}); strings.Contains(got, "binance") || strings.Contains(got, "spot") {
 		t.Fatalf("realProfileLabel exposed raw keys: %q", got)
+	}
+}
+
+// The live bar fits its controls instead of stretching across the plot: on a
+// wide chart it leaves no empty band to the right of the last button.
+func TestRealTradingBarFitsItsControls(t *testing.T) {
+	a := testApp()
+	a.set.DrawTools = false
+	s := &a.realTrade
+	s.On = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Spot}
+	s.Kind, s.Amount = "market", "0.001"
+	s.Updated = time.Now()
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
+
+	tt := newTester(a, true)
+	tt.SetSize(1440, 820)
+	tt.Frame()
+	tt.Frame()
+	bar := findBounds(t, tt, "真实交易工具栏")
+	off := findBounds(t, tt, "关闭真实交易")
+	if bar.W <= 0 || off.X+off.W > bar.X+bar.W {
+		t.Fatalf("bar does not fit its last control: bar=%+v off=%+v", bar, off)
+	}
+	// The old fixed bar spanned min(1060, plotW-20); the content-sized bar
+	// should be noticeably narrower on a wide chart.
+	if bar.W > 900 {
+		t.Fatalf("bar still stretches across the plot: width=%.0f", bar.W)
+	}
+}
+
+// A failed order query must not present an empty exchange book as "没有订单".
+func TestRealReportShowsQueryErrorInsteadOfEmptyBook(t *testing.T) {
+	a := testApp()
+	s := &a.realTrade
+	s.On = true
+	s.ReportOpen = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Bitget, Market: trading.Perpetual}
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "100", Free: "100"}}
+	s.OrderErr = "Exchange request failed: context deadline exceeded"
+	s.HistoryErr = "Exchange request failed: context deadline exceeded"
+
+	tt := newTester(a, true)
+	tt.SetSize(1320, 900)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("查询失败，点刷新重试") {
+		t.Fatalf("query error not shown in empty tables: %v", tt.Texts())
+	}
+	if tt.HasText("没有订单") {
+		t.Fatalf("failed query shown as an empty book: %v", tt.Texts())
 	}
 }

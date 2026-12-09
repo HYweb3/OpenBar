@@ -457,8 +457,18 @@ func (a *application) refreshRealTrading(history bool) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	// Order pages are the slowest Bitget calls (current orders, history and
+	// two plan types). Give them their own longer budget so a slow history
+	// query cannot exhaust the balance/position context and blank both
+	// tables. Writes keep their own short, separate timeouts.
+	orderCtx, orderCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	cancels := []context.CancelFunc{cancel, orderCancel}
 	s.Querying = true
-	s.queryStop = cancel
+	s.queryStop = func() {
+		for _, stop := range cancels {
+			stop()
+		}
+	}
 	needHistory := history || s.ReportOpen && time.Since(s.HistoryAt) > 15*time.Second
 	// Leverage settings change only when the user edits them at the
 	// exchange. Refresh them on an explicit refresh or once a minute so
@@ -478,6 +488,7 @@ func (a *application) refreshRealTrading(history bool) {
 		}
 	}
 	a.spawn(func() {
+		defer orderCancel()
 		defer cancel()
 		balances, be := client.Balances(ctx)
 		// Perpetual positions are read across the whole account: strategy runs
@@ -488,10 +499,10 @@ func (a *application) refreshRealTrading(history bool) {
 			querySymbol = ""
 		}
 		positions, pe := client.Positions(ctx, querySymbol)
-		orders, oe := client.Orders(ctx, id.Symbol, false)
+		orders, oe := client.Orders(orderCtx, id.Symbol, false)
 		if oe == nil {
 			for _, symbol := range orderSymbols[1:] {
-				more, e := client.Orders(ctx, symbol, false)
+				more, e := client.Orders(orderCtx, symbol, false)
 				if e == nil {
 					orders = append(orders, more...)
 				}
@@ -508,7 +519,7 @@ func (a *application) refreshRealTrading(history bool) {
 		var hist []trading.Order
 		var he error
 		if needHistory {
-			hist, he = client.Orders(ctx, id.Symbol, true)
+			hist, he = client.Orders(orderCtx, id.Symbol, true)
 		}
 		a.post(func() {
 			if gen != s.gen || !s.On || s.identity != id {

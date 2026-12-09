@@ -439,3 +439,61 @@ func TestAutoCloseEstimateUsesContractFaceValue(t *testing.T) {
 		})
 	}
 }
+
+// reconcilingAutoAPI answers order lookups differently by phase, so a test
+// can model a venue that is briefly unreachable and then comes back.
+type reconcilingAutoAPI struct {
+	autoFakeAPI
+	fail bool
+}
+
+func (f *reconcilingAutoAPI) Orders(ctx context.Context, symbol string, history bool) ([]trading.Order, error) {
+	if f.fail {
+		return nil, errors.New("network is down")
+	}
+	return f.orders, nil
+}
+
+func TestAutoUnknownOutcomeResumesWhenExchangeIsReachable(t *testing.T) {
+	a, _, _ := liveAuto(t)
+	f := &reconcilingAutoAPI{fail: true}
+	f.balances = a.realTrade.Balances
+	f.orders = []trading.Order{{ID: "entry-1", ClientID: "uncertain-entry", Symbol: "BTCUSDT"}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	at := a.autoState()
+	a.autoResultError(at, &trading.UnknownOutcome{ClientID: "uncertain-entry"}, "uncertain")
+	if !at.Halted || at.HaltClientID != "uncertain-entry" {
+		t.Fatalf("uncertain write not recorded for reconciliation: %+v", at)
+	}
+	// First poll cannot reach the venue: the run stays halted.
+	a.autoReconcileHalted()
+	if !at.Halted || !strings.Contains(at.Error, "保持暂停") {
+		t.Fatalf("network failure resumed the run: halted=%v error=%q", at.Halted, at.Error)
+	}
+	// Network comes back; a retry is allowed once the throttle elapses.
+	f.fail = false
+	at.HaltChecked = time.Time{}
+	a.autoReconcileHalted()
+	if at.Halted || at.HaltClientID != "" || !at.resync {
+		t.Fatalf("reachable exchange did not resume the run: %+v", at)
+	}
+	if !strings.Contains(at.LastMessage, "uncertain-entry") {
+		t.Fatalf("resume did not name the reconciled order: %q", at.LastMessage)
+	}
+}
+
+func TestAutoUnknownOutcomeStaysHaltedWhenOrderAbsentOnReachableExchange(t *testing.T) {
+	a, _, _ := liveAuto(t)
+	f := &reconcilingAutoAPI{}
+	f.balances = a.realTrade.Balances
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	at := a.autoState()
+	a.autoResultError(at, &trading.UnknownOutcome{ClientID: "lost-write"}, "uncertain")
+	a.autoReconcileHalted()
+	if at.Halted {
+		t.Fatalf("reachable venue with no such order kept the run halted: %+v", at)
+	}
+	if !strings.Contains(at.LastMessage, "未生效") {
+		t.Fatalf("missing order result not explained: %q", at.LastMessage)
+	}
+}
