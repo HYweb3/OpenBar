@@ -597,6 +597,7 @@ func (a *application) realOrderControls(c *ui.Context, t *ui.Theme, k palette, c
 							Background(k.bg).Placeholder(lang.T("不设")).Label(lang.T(in.name)).ReadOnly(s.Writing)
 					})
 				}
+				ui.Text(c, lang.T("按交易所与标的分别保存；切换标的不会沿用，切回同一标的会恢复。")).FontSize(10.5).TextColor(t.TextMuted)
 			}
 		})
 	})
@@ -709,6 +710,7 @@ func (a *application) realStopsMenu(c *ui.Context, t *ui.Theme, k palette, p *tr
 		} else {
 			ui.Text(c, lang.T("下单止盈止损")).FontSize(13).FontWeight(600)
 			ui.Text(c, lang.T("填写后随下一笔委托提交，并显示为图表上的虚线。")).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, lang.T("按交易所与标的分别保存；切换标的不会沿用，切回同一标的会恢复。")).FontSize(11).TextColor(t.TextMuted)
 		}
 		for _, in := range []struct {
 			key, name string
@@ -726,6 +728,8 @@ func (a *application) realStopsMenu(c *ui.Context, t *ui.Theme, k palette, p *tr
 		}
 		if ui.Button(c.Key("real-quick-clear"), lang.T("清除预设")).Clicked() {
 			s.SL, s.TP = "", ""
+			a.rememberRealStops()
+			a.save()
 			s.EntryStopsMenu = false
 		}
 	})
@@ -1093,6 +1097,7 @@ func (a *application) editRealStops(p trading.Position) {
 			}
 		}
 	}
+	a.rememberRealStops()
 	copy := p
 	s.Editing = &copy
 }

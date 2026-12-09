@@ -128,6 +128,9 @@ type settings struct {
 	// RealTagsHidden hides the chart's live order/PnL pills while keeping
 	// their price lines. The zero value keeps them visible for old settings.
 	RealTagsHidden bool `json:",omitempty"`
+	// RealStopPresets holds the toolbar's entry stop/target levels per venue
+	// and symbol, so switching charts never borrows another market's prices.
+	RealStopPresets map[string]realStopPreset `json:",omitempty"`
 
 	// AutoTrade mirrors a strategy chart's signals onto the connected live
 	// API account. See strategy_live.go. The webhook is this machine's alone.

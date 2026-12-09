@@ -63,6 +63,46 @@ type realJournal struct {
 	Operations []realOperation
 }
 
+// realStopPreset is the toolbar's entry stop/target pair for one symbol.
+// It is saved in settings so returning to a chart restores what the user
+// configured there instead of inheriting another market's price levels.
+type realStopPreset struct {
+	SL, TP string
+}
+
+// realStopScope keys presets by venue and native symbol. Two accounts on the
+// same exchange and market share a symbol's levels; another contract or
+// exchange never borrows them.
+func realStopScope(id realIdentity) string {
+	if id.Symbol == "" {
+		return ""
+	}
+	return string(id.Config.Exchange) + "|" + string(id.Config.Market) + "|" + id.Symbol
+}
+
+// rememberRealStops saves the values currently shown on the toolbar under the
+// bound symbol. current() calls it before serialising settings, so a chart
+// switch (which saves first) cannot strand the old symbol's levels.
+func (a *application) rememberRealStops() {
+	s := &a.realTrade
+	key := realStopScope(s.identity)
+	if key == "" {
+		return
+	}
+	if a.set.RealStopPresets == nil {
+		a.set.RealStopPresets = make(map[string]realStopPreset)
+	}
+	a.set.RealStopPresets[key] = realStopPreset{strings.TrimSpace(s.SL), strings.TrimSpace(s.TP)}
+}
+
+// loadRealStops parks the outgoing symbol's values, then puts the incoming
+// symbol's own values on the toolbar. A symbol never configured starts blank.
+func (a *application) loadRealStops(id realIdentity) {
+	a.rememberRealStops()
+	preset := a.set.RealStopPresets[realStopScope(id)]
+	a.realTrade.SL, a.realTrade.TP = preset.SL, preset.TP
+}
+
 type realTradingState struct {
 	On, ReportOpen, Writing, Querying                                                  bool
 	Config                                                                             trading.Config
@@ -263,6 +303,7 @@ func (a *application) bindRealIdentity(id realIdentity) {
 	s.Levels = nil
 	s.Pending = nil
 	s.Editing = nil
+	a.loadRealStops(id)
 	s.identity = id
 	s.Config = id.Config
 	s.Symbol = id.Symbol
@@ -319,6 +360,7 @@ func (a *application) realProfilesChanged() {
 
 func (a *application) stopRealTrading() {
 	s := &a.realTrade
+	a.rememberRealStops()
 	s.On = false
 	s.Levels = nil
 	s.Pending = nil

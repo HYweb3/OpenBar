@@ -756,6 +756,70 @@ func TestRealQuickStopsAndChartPresets(t *testing.T) {
 	}
 }
 
+// Entry stops belong to the symbol they were set on. Switching charts must
+// not carry another contract's price levels into the toolbar, and coming back
+// must restore what was configured for that symbol.
+func TestRealQuickStopsArePerSymbol(t *testing.T) {
+	a := testApp()
+	cfg := trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	btc := realIdentity{Config: cfg, Symbol: "BTCUSDT", Chart: "BTCUSDT"}
+	eth := realIdentity{Config: cfg, Symbol: "ETHUSDT", Chart: "ETHUSDT"}
+	s := &a.realTrade
+
+	a.bindRealIdentity(btc)
+	s.SL, s.TP = "78000", "82000"
+	a.rememberRealStops()
+
+	a.bindRealIdentity(eth)
+	if s.SL != "" || s.TP != "" {
+		t.Fatalf("ETH inherited BTC stops: sl=%q tp=%q", s.SL, s.TP)
+	}
+	s.SL, s.TP = "3100", "3400"
+	a.rememberRealStops()
+
+	a.bindRealIdentity(btc)
+	if s.SL != "78000" || s.TP != "82000" {
+		t.Fatalf("BTC stops after returning = %q / %q, want 78000 / 82000", s.SL, s.TP)
+	}
+	a.bindRealIdentity(eth)
+	if s.SL != "3100" || s.TP != "3400" {
+		t.Fatalf("ETH stops after returning = %q / %q, want 3100 / 3400", s.SL, s.TP)
+	}
+
+	// Another venue's same native symbol starts blank instead of borrowing
+	// the levels set on Binance.
+	bitget := realIdentity{Config: trading.Config{Exchange: trading.Bitget, Market: trading.Perpetual}, Symbol: "BTCUSDT", Chart: "BITGET:BTCUSDT.P"}
+	a.bindRealIdentity(bitget)
+	if s.SL != "" || s.TP != "" {
+		t.Fatalf("Bitget BTC inherited Binance stops: sl=%q tp=%q", s.SL, s.TP)
+	}
+
+	// Clearing one symbol leaves the others intact.
+	a.bindRealIdentity(btc)
+	s.SL, s.TP = "", ""
+	a.rememberRealStops()
+	a.bindRealIdentity(eth)
+	if s.SL != "3100" || s.TP != "3400" {
+		t.Fatalf("clearing BTC changed ETH stops: %q / %q", s.SL, s.TP)
+	}
+}
+
+func TestRealQuickStopsPersistPerSymbol(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	id := realIdentity{Config: trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}, Symbol: "BTCUSDT", Chart: "BTCUSDT"}
+
+	a.bindRealIdentity(id)
+	a.realTrade.SL, a.realTrade.TP = "78000", "82000"
+	a.save()
+
+	key := realStopScope(id)
+	got := loadSettings(a.file).RealStopPresets[key]
+	if got.SL != "78000" || got.TP != "82000" {
+		t.Fatalf("saved stops for %q = %+v", key, got)
+	}
+}
+
 func TestRealHistorySortedNewestFirst(t *testing.T) {
 	orders := []trading.Order{
 		{ID: "old", Time: "1700000000000"},
