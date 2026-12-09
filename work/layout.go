@@ -588,6 +588,7 @@ func (a *application) layoutButton(c *ui.Context, t *ui.Theme, k palette) {
 	})
 	if b.Clicked() {
 		a.layoutMenu = !a.layoutMenu
+		a.tabsSub = false // the ways a new tab starts are asked for again
 	}
 	ui.Popover(c, b, &a.layoutMenu, func() { a.layoutChoices(c, t, k) })
 }
