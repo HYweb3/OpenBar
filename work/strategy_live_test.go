@@ -739,6 +739,91 @@ func TestStrategySignalWebhook(t *testing.T) {
 	}
 }
 
+// A close alert must advertise the position actually held in the run's
+// account, not the size the entry would have opened. Without one it must be
+// zero rather than a number a copy bot could use to leave a partial close.
+func TestSignalLiveAmountCloseUsesPosition(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.armAutoTrade()
+	run := &a.autoTrade
+	st := a.autoAccountStateFor(run.Cfg.Account)
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.05", MarkPrice: "80000", MarginMode: "cross", PositionSide: "net"}}
+	sig := pine.StrategySignal{Time: 1, Kind: "exit", ID: "Exit", Side: -1, Price: 80000}
+	e := a.autoRunEntry(run)
+	qty, ok, configured := a.signalLiveAmount(sig, e, run.Symbol, run.Interval)
+	if !configured || !ok || math.Abs(qty-0.05) > 1e-9 {
+		t.Fatalf("close live amount = %v, ok=%v configured=%v, want 0.05", qty, ok, configured)
+	}
+	st.Positions = nil
+	qty, ok, configured = a.signalLiveAmount(sig, e, run.Symbol, run.Interval)
+	if !configured || ok || qty != 0 {
+		t.Fatalf("empty close live amount = %v, ok=%v configured=%v, want 0/false/true", qty, ok, configured)
+	}
+}
+
+// A run that is already trading posts one alert from the order path, with the
+// amount actually submitted. The chart frame must stay silent even though it
+// sees the signal first: its price and balance snapshot can both be stale.
+func TestArmedRunPostsSignalOnlyFromOrderPath(t *testing.T) {
+	a, res := armedAuto(t)
+	a.armAutoTrade()
+	posts := 0
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts++
+		body, _ = io.ReadAll(r.Body)
+	}))
+	defer srv.Close()
+	a.webhookHTTP = srv.Client()
+	a.spawn = func(f func()) { f() }
+	a.set.AutoTrade.SignalHook = true
+	a.set.AutoTrade.SignalWebhook = srv.URL
+
+	last := closeLastBar(a)
+	bars, _ := a.displayBars()
+	at := a.autoState()
+	at.SignalT = bars[len(bars)-2].T
+	res.Signals = []pine.StrategySignal{{Bar: len(bars) - 1, Time: last.T, Kind: "entry", ID: "Long", Side: 1, Price: last.C, Qty: 2}}
+	injectAutoResult(t, a, res)
+	a.strategySignalHook()
+	if posts != 0 {
+		t.Fatalf("chart frame posted %d alerts for an armed run: %s", posts, body)
+	}
+	// The order path supplies the real submitted quantity, not the script's.
+	a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), res.Signals[0], last.T, 0.003)
+	if posts != 1 {
+		t.Fatalf("order path posts = %d, want 1", posts)
+	}
+	var alert struct{ Contracts string }
+	if err := json.Unmarshal(body, &alert); err != nil || alert.Contracts != "0.003" {
+		t.Fatalf("alert = %s (%v), want contracts 0.003", body, err)
+	}
+}
+
+// A locally rejected entry (here a short with 允许做空 off) must never tell a
+// copy bot to open that position: its live amount is explicitly zero.
+func TestRejectedEntryAlertHasZeroAmount(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.armAutoTrade()
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+	}))
+	defer srv.Close()
+	a.webhookHTTP = srv.Client()
+	a.spawn = func(f func()) { f() }
+	a.set.AutoTrade.SignalHook = true
+	a.set.AutoTrade.SignalWebhook = srv.URL
+	a.autoTrade.Cfg.AllowShort = false
+
+	sig := pine.StrategySignal{Time: 99, Kind: "entry", ID: "Short", Side: -1, Price: 80000, Qty: 2}
+	a.autoSignalFailure(&a.autoTrade, sig, lang.T("卖出"), a.autoTrade.Symbol, lang.T("策略出现空头信号，但允许做空未开启"))
+	var alert struct{ Contracts string }
+	if err := json.Unmarshal(body, &alert); err != nil || alert.Contracts != "0" {
+		t.Fatalf("rejected entry alert = %s (%v), want contracts 0", body, err)
+	}
+}
+
 // A custom message template has every {{placeholder}} filled from the signal;
 // the shape is whatever the user wrote, JSON or plain text.
 func TestSignalMessageTemplate(t *testing.T) {

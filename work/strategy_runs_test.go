@@ -17,6 +17,21 @@ import (
 	"candle/trading"
 )
 
+// queuedPoster keeps posted work on the test goroutine, as the UI thread
+// would, instead of running it inside a spawned worker.
+func queuedPoster() (func(func()), func()) {
+	var queue []func()
+	post := func(f func()) { queue = append(queue, f) }
+	flush := func() {
+		for len(queue) > 0 {
+			f := queue[0]
+			queue = queue[1:]
+			f()
+		}
+	}
+	return post, flush
+}
+
 // order logs are written newest-first and survive a reload from disk.
 func TestAutoOrderLogPersistence(t *testing.T) {
 	dir := t.TempDir()
@@ -798,6 +813,40 @@ func TestAutoManagerStartStopButtons(t *testing.T) {
 	shot(t, tt, "auto-manager-stopped")
 }
 
+// Starting a saved row must arm that row's own market, even when the active
+// chart is another market with a strategy of the same indicator number.
+func TestAutoManagerStartKeepsRowBinding(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.armAutoTrade()
+	btcKey := a.autoTrade.Key
+	btcSymbol, btcInterval := a.autoTrade.Symbol, a.autoTrade.Interval
+	a.stopRun(&a.autoTrade)
+
+	a.open("ETHUSDT.P", "4h")
+	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(600, 4*3_600_000), true, live
+	a.addIndicator(kindOfMust(t, "strat_ma_cross"))
+	a.set.AutoTrade.IndID = a.indicators[len(a.indicators)-1].ID
+	a.autoState().Dialog = true
+	a.autoTab = 1
+
+	tt := newTester(a, true)
+	tt.Frame()
+	click(t, tt, "启动")
+	run := a.findAutoRun(btcKey)
+	if run == nil {
+		t.Fatalf("BTC row was replaced instead of restarted: %v", a.allAutoRuns())
+	}
+	if !run.On {
+		t.Fatalf("BTC row did not start: %s", run.Error)
+	}
+	if run.Symbol != btcSymbol || run.Interval != btcInterval || run.Key != btcKey {
+		t.Fatalf("BTC row was retargeted to %s %s (%s)", run.Symbol, run.Interval, run.Key)
+	}
+	if other := a.findAutoRun(autoRunKey(a.set.AutoTrade.IndID, "ETHUSDT.P", "4h")); other != nil {
+		t.Fatalf("starting the BTC row also armed the active ETH chart: %+v", other)
+	}
+}
+
 // When the bound chart's interval disappears, the manager must say the run is
 // paused rather than showing a healthy "已启动" that never trades.
 func TestAutoRunStatusReflectsIntervalSwitch(t *testing.T) {
@@ -845,7 +894,9 @@ func TestAutoRunStateRoundTrip(t *testing.T) {
 	a.startRun(a.findAutoRun(extra.Key))
 
 	set := a.current()
-	b := newApplication(set, "", a.bin, func(f func()) { f() })
+	post, flush := queuedPoster()
+	b := newApplication(set, "", a.bin, post)
+	flush()
 	if b.autoTrade.On || b.autoTrade.Orders != 3 {
 		t.Fatalf("primary not restored stopped: on=%v orders=%d", b.autoTrade.On, b.autoTrade.Orders)
 	}
@@ -877,7 +928,9 @@ func TestAutoRunStateRoundTrip(t *testing.T) {
 func TestRestoredRunWaitsForRearm(t *testing.T) {
 	a, _ := armedAuto(t)
 	a.armAutoTrade()
-	b := newApplication(a.current(), "", a.bin, func(f func()) { f() })
+	post, flush := queuedPoster()
+	b := newApplication(a.current(), "", a.bin, post)
+	flush()
 	if b.autoTrade.On {
 		t.Fatal("restored run must be stopped")
 	}
@@ -909,7 +962,9 @@ func TestAutoRunStateFileRoundTrip(t *testing.T) {
 	if len(set.AutoTrade.Runs) != 1 {
 		t.Fatalf("run state not in settings file: %+v", set.AutoTrade.Runs)
 	}
-	b := newApplication(set, a.file, a.bin, func(f func()) { f() })
+	post, flush := queuedPoster()
+	b := newApplication(set, a.file, a.bin, post)
+	flush()
 	if b.autoTrade.On || b.autoTrade.Symbol != a.autoTrade.Symbol {
 		t.Fatal("run binding not restored from settings file")
 	}

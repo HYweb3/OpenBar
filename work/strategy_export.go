@@ -74,7 +74,7 @@ func strategyReportSheets(e strategyEntry, res *pine.StrategyResult, barCount in
 
 	summary := xlsxSheet{Name: lang.T("绩效摘要"), NumColumns: num(1), Rows: [][]string{
 		{lang.T("指标"), lang.T("数值")},
-		{lang.T("策略"), e.kind.name},
+		{lang.T("策略"), lang.T(e.kind.name)},
 		{lang.T("初始资金"), xlsxFloat(res.InitialCapital)},
 		{lang.T("最终权益"), xlsxFloat(res.Equity)},
 		{lang.T("净利润"), xlsxFloat(res.NetProfit)},

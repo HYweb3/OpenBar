@@ -430,6 +430,7 @@ func (a *application) chartPage(c *ui.Context, t *ui.Theme, k palette) {
 	margin("顶部", &st.TopMargin, 40, "%")
 	margin("底部", &st.BottomMargin, 60, "%")
 	margin("右侧", &st.RightBars, 200, "根K线")
+	checkRow(c, &st.LockEdges, "拖动和缩放不越过首尾K线", nil)
 }
 
 // scalesPage is the price and time axes: how they scale, what they label,

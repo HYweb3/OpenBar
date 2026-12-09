@@ -172,12 +172,15 @@ func (a *application) armAutoTrade() {
 		return
 	}
 	// Only this current-chart entry consumes the settings dialog's input
-	// buffer. Restarting a saved run goes through armRun and keeps its own
-	// MaxOrders, so a stale global value cannot overwrite it.
-	if s := strings.TrimSpace(atMaxOrders); s != "" {
-		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
-			runCfg.MaxOrders = n
-			global.MaxOrders = n
+	// buffer, and only when the run has no edited copy of its own. Restarting
+	// a saved run goes through armRun and keeps its own MaxOrders, so a stale
+	// global value cannot overwrite it.
+	if at.Edit == nil {
+		if s := strings.TrimSpace(atMaxOrders); s != "" {
+			if n, err := strconv.Atoi(s); err == nil && n >= 0 {
+				runCfg.MaxOrders = n
+				global.MaxOrders = n
+			}
 		}
 	}
 	newKey := autoRunKey(global.IndID, a.symbol, a.interval)
@@ -583,7 +586,14 @@ func (a *application) autoSignalFailure(at *autoTradeRuntime, sig pine.StrategyS
 	}
 	at.Error = reason
 	hookOn, hookState := a.signalHookState(at.Key)
-	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time)
+	// A rejected entry never reached the exchange: a copy bot must not open
+	// the position the user disallowed (e.g. a short with AllowShort off).
+	var hookID string
+	if sig.Kind == "entry" {
+		hookID = a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time, 0)
+	} else {
+		hookID = a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time)
+	}
 	// A broken journal must keep blocking entries. appendAutoOrder's write
 	// clears the error on success, so restore a pre-existing failure here.
 	journalErr := a.autoOrdersErr
@@ -1286,11 +1296,6 @@ const defaultSignalMessage = `{"action":"{{strategy.order.action}}","symbol":"{{
 // signalPlaceholders are the template variables shown under the message box.
 const signalPlaceholders = "{{strategy.order.action}} {{ticker}} {{exchange}} {{interval}} {{close}} {{price}} {{time}} {{timenow}} {{timestamp}} {{strategy}} {{signal}} {{id}} {{strategy.order.id}} {{live_amount}} {{live_position_size}} {{strategy.order.contracts}} {{strategy.position_size}} {{strategy.market_position}} {{strategy.market_position_size}} {{strategy.prev_market_position}} {{strategy.prev_market_position_size}} {{sl}} {{tp}}"
 
-// signalLiveAmount sizes a signal exactly as the matching live run would, so
-// a copy bot reading the webhook never acts on the script's backtest quantity.
-// It uses the run's frozen config when one is armed, otherwise the settings
-// and the strategy account's own balance snapshot. ok is false when no trustable
-// account size is available, and the caller falls back to the script quantity.
 // signalLiveAmount sizes a webhook's live_* placeholders from the strategy
 // account. The third return tells the caller whether an account was actually
 // configured: when it was, a sizing failure must never fall back to the
@@ -1321,6 +1326,21 @@ func (a *application) signalLiveAmount(sig pine.StrategySignal, e strategyEntry,
 		return 0, false, true
 	}
 	st := a.autoAccountStateFor(cfg.Account)
+	// An exit closes an existing position, not a new order of the run's
+	// configured size. Use the actual holding from this run's account; with
+	// none to read, advertise 0 so a copy bot cannot leave a partial close.
+	if sig.Kind != "entry" {
+		if st == nil {
+			return 0, false, true
+		}
+		identity := realIdentity{Config: cfg.Account, Symbol: id, Chart: symbol}
+		pos := autoPositionForExit(st.Positions, identity, sig.Side)
+		if pos == nil {
+			return 0, false, true
+		}
+		amount := math.Abs(realValue(pos.Amount))
+		return amount, amount > 0, true
+	}
 	priceText := ""
 	if validPrice(sig.Price) {
 		priceText = strconv.FormatFloat(sig.Price, 'f', -1, 64)
@@ -1389,7 +1409,9 @@ func (a *application) signalAlertMessageOn(sig pine.StrategySignal, e strategyEn
 	// their original script values so existing templates do not change; the
 	// {{live_*}} placeholders carry the account-sized amount for copy bots.
 	liveQty := 0.0
-	if len(liveAmount) > 0 && liveAmount[0] > 0 {
+	// An explicit amount from the order path wins even when it is zero: a
+	// locally rejected entry must not advertise a size the user disabled.
+	if len(liveAmount) > 0 {
 		liveQty = liveAmount[0]
 	} else if sized, ok, configured := a.signalLiveAmount(sig, e, symbol, interval); ok {
 		liveQty = sized
@@ -1663,8 +1685,9 @@ func (a *application) signalHookEnabledFor(key string) bool {
 }
 
 // postSignalAlert posts one signal when the signal webhook is enabled, once
-// per signal key. The chart frame and the order poll share this path so an
-// order's signal is not pushed twice and its result is logged for the table.
+// per signal key. An armed run posts only from the order path with the real
+// submitted amount; chart-only signals still post from the frame. Either way
+// the result is logged for the table.
 func (a *application) postSignalAlert(key, symbol, interval string, e strategyEntry, sig pine.StrategySignal, closedT int64, liveAmount ...float64) string {
 	_, hookURL, _ := a.signalAlertSettings(key, e, symbol, interval)
 	hook := strings.TrimSpace(hookURL)
@@ -1747,6 +1770,15 @@ func (a *application) strategySignalHook() {
 	}
 	closedT, prevT, ok := a.closedBarTimes()
 	if !ok {
+		return
+	}
+	// An armed run posts from the order path, which knows the amount actually
+	// submitted. The chart frame only sees the signal price and a possibly
+	// stale balance snapshot; posting here would win the dedup and leave the
+	// copy bot with the wrong size. Keep the cursor so stopping later does
+	// not replay these bars as alerts.
+	if run := a.findAutoRun(runKey); run != nil && run.On {
+		at.SignalKey, at.SignalT = runKey, closedT
 		return
 	}
 	if at.SignalKey != "" && at.SignalKey != runKey {

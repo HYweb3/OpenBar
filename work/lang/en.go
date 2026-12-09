@@ -1231,6 +1231,7 @@ var en = map[string]string{
 	"回车切换":         "Enter to switch",
 	"没有这个周期":       "No such interval",
 	"警报":           "Alert",
+	"警报内容":         "Alert message",
 	"价格警报":         "Price alerts",
 	"价格警报（Alt+A）":  "Price alerts (Alt+A)",
 	"关闭警报":         "Close alerts",

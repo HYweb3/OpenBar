@@ -343,6 +343,12 @@ func (a *application) invalidateIdleAutoAccounts() {
 // poll but never lets a order trade on a figure older than that.
 const autoBalanceMaxAge = 5 * time.Second
 
+// autoAccountMaxAge is how old an account cache may be for an exit decision.
+// Position snapshots change less often than balances, so exits tolerate a
+// longer window; percent sizing still requires autoBalanceMaxAge. The wait
+// reason shown in the manager uses the same limit as autoAccountReady.
+const autoAccountMaxAge = 12 * time.Second
+
 // autoAccountReady is the run-side equivalent of realAccountReady. It checks
 // the selected account's own cache, never the toolbar's balance or mapping.
 // The shared Writing/Pending lock still serializes every live order. A percent
@@ -356,7 +362,7 @@ func (a *application) autoAccountReady(cfg trading.Config) bool {
 	s := &a.realTrade
 	return s.On && !s.Writing && !s.GuardBusy && s.JournalErr == "" &&
 		st.BalanceErr == "" && st.PositionErr == "" && st.OrderErr == "" &&
-		!st.Updated.IsZero() && time.Since(st.Updated) <= 12*time.Second
+		!st.Updated.IsZero() && time.Since(st.Updated) <= autoAccountMaxAge
 }
 
 // autoAccountWaitReason explains why a queued signal is still waiting. It is
@@ -388,7 +394,7 @@ func (a *application) autoAccountWaitReason(cfg trading.Config) string {
 	if st.Updated.IsZero() {
 		return lang.T("账户数据未就绪，等待刷新")
 	}
-	if time.Since(st.Updated) > autoBalanceMaxAge {
+	if time.Since(st.Updated) > autoAccountMaxAge {
 		return lang.T("账户数据已过期，等待刷新")
 	}
 	return ""
@@ -1295,13 +1301,8 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 		run.Error = lang.T("真实交易工具栏未打开，无法启动")
 		return false
 	}
-	// A run must freeze the account chosen on the strategy settings page. A
-	// missing account must fail here instead of silently falling back to the
-	// toolbar's current identity at order time.
-	if _, err := a.autoAccountConfig(); err != nil {
-		run.Error = err.Error()
-		return false
-	}
+	// runCfg validates the account frozen into this very run. A global account
+	// that was deleted must not reject a run that has its own valid selection.
 	// One run per market: two strategies on the same symbol would fight over
 	// a single position, and either close would flatten the other's portion.
 	cfg, err := a.runCfg(run)
