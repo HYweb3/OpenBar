@@ -74,6 +74,52 @@ func tradingTestApp() (*application, *fakeTradingAPI) {
 	return a, f
 }
 
+// Opening a query page must fetch the selected (default on open) account's
+// data without a manual refresh, and must not re-query on every frame.
+func TestTradeQueryTabsAutoRefresh(t *testing.T) {
+	a, f := tradingTestApp()
+	f.balances = []trading.Balance{{Asset: "USDT", Free: "900", Total: "1000"}}
+	f.orders = []trading.Order{{ID: "order-1", Symbol: "BTCUSDT"}}
+	f.positions = []trading.Position{{Symbol: "BTCUSDT.P", Amount: "0.01"}}
+
+	for _, tab := range []string{"balances", "orders", "positions"} {
+		a.trading.Tab = tab
+		tt := newTester(a, true)
+		tt.Frame()
+		switch tab {
+		case "balances":
+			if !a.trading.BalanceDone || len(a.trading.Balances) != 1 {
+				t.Fatalf("balances page did not auto-query: done=%v data=%+v", a.trading.BalanceDone, a.trading.Balances)
+			}
+		case "orders":
+			if !a.trading.OrderDone || len(a.trading.Orders) != 1 {
+				t.Fatalf("orders page did not auto-query: done=%v data=%+v", a.trading.OrderDone, a.trading.Orders)
+			}
+		case "positions":
+			if !a.trading.PositionDone || len(a.trading.Positions) != 1 {
+				t.Fatalf("positions page did not auto-query: done=%v data=%+v", a.trading.PositionDone, a.trading.Positions)
+			}
+		}
+		// A second frame with the same account must reuse the snapshot.
+		a.trading.Balances, a.trading.Orders, a.trading.Positions = nil, nil, nil
+		tt.Frame()
+		switch tab {
+		case "balances":
+			if len(a.trading.Balances) != 0 {
+				t.Fatal("balances page re-queried on the next frame")
+			}
+		case "orders":
+			if len(a.trading.Orders) != 0 {
+				t.Fatal("orders page re-queried on the next frame")
+			}
+		case "positions":
+			if len(a.trading.Positions) != 0 {
+				t.Fatal("positions page re-queried on the next frame")
+			}
+		}
+	}
+}
+
 func TestExchangeTradingOpensFromToolsAndMasksCredentials(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)

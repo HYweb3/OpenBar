@@ -56,6 +56,7 @@ type tradingState struct {
 	Orders                                                            []trading.Order
 	Positions                                                         []trading.Position
 	BalanceDone, OrderDone, PositionDone                              bool
+	AutoBalance, AutoOrders, AutoPositions                            bool
 	BalanceErr, OrderErr, PositionErr, Message                        string
 	Pending                                                           *tradeAction
 	identity                                                          tradingIdentity
@@ -100,6 +101,7 @@ func (a *application) clearTradingResults() {
 	a.stopTrading()
 	s.Balances, s.Orders, s.Positions = nil, nil, nil
 	s.BalanceDone, s.OrderDone, s.PositionDone = false, false, false
+	s.AutoBalance, s.AutoOrders, s.AutoPositions = false, false, false
 	s.BalanceErr, s.OrderErr, s.PositionErr, s.Message = "", "", "", ""
 	s.Pending = nil
 	s.resultIdentity = tradingIdentity{}
@@ -373,6 +375,49 @@ func tradingProfileLabel(c trading.Config) string {
 	return tradingAccountName(c) + " · " + tradingAccountKind(c)
 }
 
+func tradeQueryKind(tab string) bool {
+	return tab == "balances" || tab == "orders" || tab == "positions"
+}
+
+func (a *application) markTradeAutoQueried(kind string, on bool) {
+	s := &a.trading
+	switch kind {
+	case "balances":
+		s.AutoBalance = on
+	case "orders":
+		s.AutoOrders = on
+	case "positions":
+		s.AutoPositions = on
+	}
+}
+
+// autoRefreshTradeTab queries a balance/order/position page once when it is
+// first opened for the current account. Manual refresh and an account switch
+// still work; a failed automatic query is retried the next time the page opens.
+func (a *application) autoRefreshTradeTab(kind string) {
+	if !tradeQueryKind(kind) {
+		return
+	}
+	s := &a.trading
+	if s.Busy || s.Pending != nil {
+		return
+	}
+	var done, auto bool
+	switch kind {
+	case "balances":
+		done, auto = s.BalanceDone, s.AutoBalance
+	case "orders":
+		done, auto = s.OrderDone, s.AutoOrders
+	case "positions":
+		done, auto = s.PositionDone, s.AutoPositions
+	}
+	if done || auto {
+		return
+	}
+	a.markTradeAutoQueried(kind, true)
+	a.afterBuild(func() { a.refreshTrading(kind) })
+}
+
 func (a *application) refreshTrading(kind string) {
 	a.syncTradingIdentity()
 	s := &a.trading
@@ -383,12 +428,14 @@ func (a *application) refreshTrading(kind string) {
 	client, err := a.tradingClient(id.Config)
 	if err != nil {
 		s.Message = err.Error()
+		a.markTradeAutoQueried(kind, false)
 		return
 	}
 	a.stopTrading()
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	s.stop, s.Busy = cancel, true
 	s.operation = kind
+	a.markTradeAutoQueried(kind, true)
 	gen := s.gen
 	switch kind {
 	case "balances":
@@ -420,6 +467,7 @@ func (a *application) refreshTrading(kind string) {
 			message := ""
 			if e != nil {
 				message = e.Error()
+				a.markTradeAutoQueried(kind, false)
 			}
 			switch kind {
 			case "balances":
@@ -526,8 +574,12 @@ func (a *application) confirmTrade() {
 				}
 			}
 			// A confirmed action invalidates position/order snapshots even when its outcome is unknown.
+			// Keep the auto-query flags set so the already-open page does not race the write
+			// with a fresh query; the user can still press 刷新查询.
 			s.Orders, s.Positions = nil, nil
 			s.OrderDone, s.PositionDone = false, false
+			a.markTradeAutoQueried("orders", true)
+			a.markTradeAutoQueried("positions", true)
 			s.resultIdentity = tradingIdentity{}
 		})
 	})
@@ -539,6 +591,7 @@ func (a *application) tradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 		return
 	}
 	a.syncTradingIdentity()
+	a.autoRefreshTradeTab(s.Tab)
 	ww, wh := c.Size()
 	dialogBase(c.Key("exchange-trading-dialog"), &s.Open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
@@ -941,7 +994,7 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		switch {
 		case !s.BalanceDone:
-			tradeEmpty(c, t, k, lang.T("点击刷新查询账户数据"))
+			tradeEmpty(c, t, k, lang.T("正在查询账户数据，完成后自动显示；也可点刷新查询"))
 		case len(s.Balances) == 0:
 			tradeEmpty(c, t, k, lang.T("没有非零余额"))
 		default:
@@ -962,7 +1015,7 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		switch {
 		case !s.OrderDone:
-			tradeEmpty(c, t, k, lang.T("点击刷新查询账户数据"))
+			tradeEmpty(c, t, k, lang.T("正在查询账户数据，完成后自动显示；也可点刷新查询"))
 		case len(s.Orders) == 0:
 			tradeEmpty(c, t, k, lang.T("没有订单"))
 		default:
@@ -1008,7 +1061,7 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		switch {
 		case !s.PositionDone:
-			tradeEmpty(c, t, k, lang.T("点击刷新查询账户数据"))
+			tradeEmpty(c, t, k, lang.T("正在查询账户数据，完成后自动显示；也可点刷新查询"))
 			return
 		case len(s.Positions) == 0:
 			tradeEmpty(c, t, k, lang.T("没有持仓"))
