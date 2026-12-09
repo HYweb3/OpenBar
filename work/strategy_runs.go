@@ -355,8 +355,11 @@ func (a *application) autoAccountReady(cfg trading.Config) bool {
 		return false
 	}
 	s := &a.realTrade
+	// A pending-order refresh failure must not freeze new risk: the toolbar
+	// keeps its last successful order list and a close transition below still
+	// waits for a clean order read before reopening.
 	return s.On && !s.Writing && !s.GuardBusy && s.JournalErr == "" &&
-		st.BalanceErr == "" && st.PositionErr == "" && st.OrderErr == "" &&
+		st.BalanceErr == "" && st.PositionErr == "" &&
 		!st.Updated.IsZero() && time.Since(st.Updated) <= autoAccountMaxAge
 }
 
@@ -382,9 +385,6 @@ func (a *application) autoAccountWaitReason(cfg trading.Config) string {
 	}
 	if st.PositionErr != "" {
 		return lang.F("持仓刷新失败，等待重试：%s", st.PositionErr)
-	}
-	if st.OrderErr != "" {
-		return lang.F("订单刷新失败，等待重试：%s", st.OrderErr)
 	}
 	if st.Updated.IsZero() {
 		return lang.T("账户数据未就绪，等待刷新")
@@ -448,15 +448,17 @@ func (a *application) refreshAutoAccount(st *autoAccountState, ids []realIdentit
 	}
 	gen, cfg := st.gen, st.Config
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	st.Querying, st.queryStop = true, cancel
+	orderCtx, orderCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	stop := func() { cancel(); orderCancel() }
+	st.Querying, st.queryStop = true, stop
 	a.spawn(func() {
-		defer cancel()
+		defer stop()
 		balances, be := client.Balances(ctx)
 		positions, pe := client.Positions(ctx, "")
 		var orders []trading.Order
 		var oe error
 		for _, sym := range symbols {
-			more, e := client.Orders(ctx, sym, false)
+			more, e := client.Orders(orderCtx, sym, false)
 			if e != nil {
 				if oe == nil {
 					oe = e

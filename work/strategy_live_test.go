@@ -156,6 +156,78 @@ func TestAutoRejectedOrderIsNotCounted(t *testing.T) {
 	}
 }
 
+// A pending-order refresh failure must not freeze new entries: balances and
+// positions are fresh, so the run keeps trading and journals the submission.
+func TestAutoEntryIgnoresOrderRefreshFailure(t *testing.T) {
+	a, _, f := liveAuto(t)
+	st := a.autoAccountStateFor(a.autoState().Cfg.Account)
+	st.OrderErr = "Exchange request failed on GET /api/v2/mix/order/orders-pending"
+	st.Updated = time.Now()
+	at := a.autoState()
+	last := closeLastBar(a)
+	sig := pine.StrategySignal{Time: last.T, Kind: "entry", ID: "L", Side: 1,
+		Price: last.O, SL: math.NaN(), TP: math.NaN()}
+	a.autoEntry(at, sig)
+	if len(f.places) != 1 {
+		t.Fatalf("orders placed = %d, want 1 despite the order refresh error", len(f.places))
+	}
+	if len(a.autoOrders) != 1 || a.autoOrders[0].Signal != "L" {
+		t.Fatalf("submission not journaled: %+v", a.autoOrders)
+	}
+}
+
+// Every signal lands in the audit journal the moment it enters the queue,
+// even when the account is busy and the run cannot place the order yet.
+func TestAutoSignalJournaledWhenAccountBusy(t *testing.T) {
+	a, res := armedAuto(t)
+	at := a.autoState()
+	last := closeLastBar(a)
+	bars, _ := a.displayBars()
+	at.LastBarT = bars[len(bars)-2].T
+	st := a.autoAccountStateFor(at.Cfg.Account)
+	st.BalanceErr = "balance refresh failed"
+	st.Updated = time.Now()
+	res.Signals = []pine.StrategySignal{{Bar: len(bars) - 1, Time: last.T,
+		Kind: "entry", ID: "L", Side: 1, Price: last.C, Qty: 2}}
+	injectAutoResult(t, a, res)
+	a.pollAutoTrade()
+	if len(a.autoOrders) != 1 || a.autoOrders[0].Signal != "L" {
+		t.Fatalf("queued signal not journaled: %+v", a.autoOrders)
+	}
+	if !strings.Contains(a.autoOrders[0].Status, "信号已接收") {
+		t.Fatalf("queued status = %q, want the received placeholder", a.autoOrders[0].Status)
+	}
+	if len(at.Queue) != 1 {
+		t.Fatalf("signal dropped instead of waiting: queue=%d", len(at.Queue))
+	}
+}
+
+// The auto account's pending-order query has its own budget: a slow order
+// endpoint must not consume the 12s balance/position context.
+type orderContextAPI struct {
+	fakeTradingAPI
+	longBudget bool
+}
+
+func (f *orderContextAPI) Orders(ctx context.Context, symbol string, history bool) ([]trading.Order, error) {
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) > 12*time.Second {
+		f.longBudget = true
+	}
+	return f.orders, nil
+}
+
+func TestAutoAccountOrderQueryHasOwnBudget(t *testing.T) {
+	a, _, _ := liveAuto(t)
+	f := &orderContextAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	at := a.autoState()
+	st := a.autoAccountStateFor(at.Cfg.Account)
+	a.refreshAutoAccount(st, []realIdentity{at.Identity})
+	if !f.longBudget {
+		t.Fatal("pending-order query shared the 12s account context")
+	}
+}
+
 // A forming bar must never fire an order: only the last CLOSED bar counts,
 // and only once, even when the same signal is seen on later frames.
 func TestAutoTradeOnlyNewClosedBars(t *testing.T) {

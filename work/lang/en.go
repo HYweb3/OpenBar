@@ -1732,6 +1732,7 @@ var en = map[string]string{
 	"余额刷新失败，等待重试：%s":            "Balance refresh failed; retrying: %s",
 	"持仓刷新失败，等待重试：%s":            "Position refresh failed; retrying: %s",
 	"订单刷新失败，等待重试：%s":            "Order refresh failed; retrying: %s",
+	"信号已接收，等待下单":                  "Signal received; waiting to place the order",
 	"账户数据已过期，等待刷新":              "Account data is stale; waiting for refresh",
 	"修改后需重新启动该策略才会生效；编辑时已停止运行。": "Changes apply after you start this strategy again; editing has stopped it for now.",
 	"通知与信号警报（重新启动后生效）":          "Notifications and signal alerts (apply after restart)",

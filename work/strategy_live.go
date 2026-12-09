@@ -385,7 +385,9 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		fresh := newBarSignals(a.runResultSignals(at), at.LastBarT, closedT, prevT)
 		at.LastBarT = closedT
 		iv, _ := market.ParseInterval(at.Interval)
-		at.Queue, at.QueueUntil = autoQueue(fresh, at.Seen), time.UnixMilli(closedT+iv.Ms()-a.clock).Add(autoSignalLife)
+		queued := autoQueue(fresh, at.Seen)
+		at.Queue, at.QueueUntil = queued, time.UnixMilli(closedT+iv.Ms()-a.clock).Add(autoSignalLife)
+		a.journalAutoSignals(at, queued, id.Symbol)
 	}
 	// The cap limits new risk only. Once it is reached, queued exits still
 	// run so an open position can always be flattened; the run stays armed.
@@ -427,8 +429,15 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		return
 	}
 	at.Wait = ""
+	st := a.autoAccountStateFor(id.Config)
+	// A close transition must not reopen while the pending-order list is
+	// stale: old protective orders could still be live. Other signals may
+	// proceed on fresh balance/position data.
+	if at.ClosingSide != 0 && st.OrderErr != "" {
+		at.Wait = lang.F("订单刷新失败，等待重试：%s", st.OrderErr)
+		return
+	}
 	if at.OpeningSide != 0 {
-		st := a.autoAccountStateFor(id.Config)
 		p := autoPosition(st.Positions, id, at.OpeningSide)
 		if p == nil || math.Abs(realValue(p.Amount))+max(1e-12, at.OpeningAmount*1e-9) < at.OpeningAmount {
 			at.Error = lang.T("开仓已提交，等待交易所持仓确认后继续处理信号")
@@ -438,7 +447,6 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		at.Error = ""
 	}
 	if at.ClosingSide != 0 {
-		st := a.autoAccountStateFor(id.Config)
 		if autoPosition(st.Positions, id, at.ClosingSide) != nil {
 			return
 		}
@@ -526,6 +534,23 @@ func (a *application) autoSignalLogBase(key, strategy, symbol, interval string, 
 		log.Params = a.autoParamsText(cfg)
 	}
 	return log
+}
+
+// journalAutoSignals records a closed bar's signals as soon as they enter the
+// queue. Later submission and result paths update the same signal_key, so a
+// signal is never missing because the account was busy, the run was halted or
+// the app stopped before the order finished.
+func (a *application) journalAutoSignals(at *autoTradeRuntime, signals []pine.StrategySignal, symbol string) {
+	if len(signals) == 0 {
+		return
+	}
+	hookOn, hookState := a.signalHookState(at.Key)
+	for _, sig := range signals {
+		log := a.autoSignalLogBase(at.Key, at.Strategy, symbol, at.Interval, &at.Cfg, sig)
+		log.Status = lang.T("信号已接收，等待下单")
+		log.HookOn, log.HookState = hookOn, hookState
+		a.appendAutoOrder(log)
+	}
 }
 
 // expireAutoSignals journals every signal that will not become an order. The
