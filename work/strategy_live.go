@@ -63,6 +63,7 @@ type autoTradeRuntime struct {
 	Orders        int       // exchange-accepted requests this session, entries and exits
 	Entries       int       // exchange-accepted entries; MaxOrders caps only these
 	Error         string    // last reason a signal was not mirrored
+	Wait          string    // why a queued signal is waiting for the account, shown in the manager
 	LastAt        time.Time // last mirrored signal
 	LastMessage   string    // short status for the toolbar
 	SizeMenu      bool      // size menu open
@@ -159,6 +160,7 @@ func (a *application) armAutoTrade() {
 		if a.autoRunsConflict(candidate, &old) {
 			old.On = false
 			old.Queue = nil
+			old.Wait = ""
 			old.LastMessage = lang.T("已停止（同一品种只允许一个运行）")
 		}
 		found := false
@@ -175,7 +177,7 @@ func (a *application) armAutoTrade() {
 	// Freeze the parameters and account now. Later dialog or toolbar changes
 	// cannot retarget a run that is already live.
 	at.Cfg = a.snapshotAutoRunCfg()
-	at.On, at.Error, at.Orders, at.Entries = true, "", 0, 0
+	at.On, at.Error, at.Wait, at.Orders, at.Entries = true, "", "", 0, 0
 	at.Session, at.Halted = realClientID(), false
 	at.LastMessage = lang.T("已启动")
 	at.Seen = map[string]bool{}
@@ -208,6 +210,7 @@ func (a *application) disarmAutoTrade() {
 	at.On = false
 	at.Dialog = false
 	at.Queue = nil
+	at.Wait = ""
 	at.LastMessage = lang.T("已停止")
 	// The settings page's stop button is the single "stop trading" switch a
 	// user expects: leaving extra runs armed here would keep placing orders
@@ -215,6 +218,7 @@ func (a *application) disarmAutoTrade() {
 	for i := range a.autoRuns {
 		a.autoRuns[i].On = false
 		a.autoRuns[i].Queue = nil
+		a.autoRuns[i].Wait = ""
 		a.autoRuns[i].LastMessage = lang.T("已停止")
 	}
 	a.invalidateIdleAutoAccounts()
@@ -343,18 +347,27 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		at.Error = lang.F("已达到本次会话的开仓上限 %d 笔，仅处理平仓信号", max)
 	}
 	if len(at.Queue) == 0 {
+		at.Wait = "" // nothing waiting on the account any more
 		return
 	}
 	if now.After(at.QueueUntil) {
-		at.Error = lang.F("%d 个信号等待账户就绪超时，已放弃", len(at.Queue))
-		at.Queue = nil
+		msg := lang.F("%d 个信号等待账户就绪超时，已放弃", len(at.Queue))
+		if at.Wait != "" {
+			msg += " · " + at.Wait
+		}
+		at.Error, at.Wait, at.Queue = msg, "", nil
 		return
 	}
 	// The previous order of this bar is still being sent or its result is
-	// not refreshed yet; the next poll tries again.
+	// not refreshed yet; the next poll tries again. Expose the reason so a
+	// failed balance refresh is not mistaken for a stuck strategy.
 	if s := &a.realTrade; s.Writing || s.Pending != nil || !a.autoAccountReady(id.Config) {
+		if reason := a.autoAccountWaitReason(id.Config); reason != "" {
+			at.Wait = reason
+		}
 		return
 	}
+	at.Wait = ""
 	if at.OpeningSide != 0 {
 		st := a.autoAccountStateFor(id.Config)
 		p := autoPosition(st.Positions, id, at.OpeningSide)
@@ -994,7 +1007,7 @@ func (a *application) autoDialog(c *ui.Context, t *ui.Theme, k palette) {
 							ui.TextArea(c.Key("auto-signal-message"), &cfg.SignalMessage).Grow(1).MinWidth(0).Height(78).FontSize(12).Background(k.field).
 								Placeholder(defaultSignalMessage).Label(lang.T("信号内容"))
 							ui.Text(c, lang.F("可用参数：%s", signalPlaceholders)).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
-							ui.Text(c, lang.T("{{live_amount}}/{{live_position_size}} 按真实账户可开仓保证金与杠杆计算；{{strategy.order.contracts}} 是策略脚本回测数量，跟单请用前者。")).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
+							ui.Text(c, lang.T("{{live_amount}}/{{live_position_size}} 按真实账户可开仓保证金与杠杆计算，余额未刷新时输出 0；{{strategy.order.contracts}} 是策略脚本回测数量，跟单请用前者。")).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
 						})
 					})
 					if at.SignalMsg != "" {
@@ -1090,7 +1103,13 @@ const signalPlaceholders = "{{strategy.order.action}} {{ticker}} {{exchange}} {{
 // It uses the run's frozen config when one is armed, otherwise the settings
 // and the strategy account's own balance snapshot. ok is false when no trustable
 // account size is available, and the caller falls back to the script quantity.
-func (a *application) signalLiveAmount(sig pine.StrategySignal, e strategyEntry, symbol, interval string) (float64, bool) {
+// signalLiveAmount sizes a webhook's live_* placeholders from the strategy
+// account. The third return tells the caller whether an account was actually
+// configured: when it was, a sizing failure must never fall back to the
+// script's backtest quantity — a copy bot would act on a number the account
+// cannot fund (the 40762 incident). Alert-only users without an account keep
+// the legacy script quantity.
+func (a *application) signalLiveAmount(sig pine.StrategySignal, e strategyEntry, symbol, interval string) (float64, bool, bool) {
 	var cfg autoRunCfg
 	found := false
 	if e.ind != nil {
@@ -1101,17 +1120,17 @@ func (a *application) signalLiveAmount(sig pine.StrategySignal, e strategyEntry,
 	if !found {
 		account, err := a.autoAccountConfig()
 		if err != nil {
-			return 0, false
+			return 0, false, false
 		}
 		cfg = a.snapshotAutoRunCfg()
 		cfg.Account = account
 	}
 	if cfg.Account.Market != trading.Perpetual {
-		return 0, false
+		return 0, false, false
 	}
 	id, err := realChartSymbol(cfg.Account, symbol)
 	if err != nil {
-		return 0, false
+		return 0, false, true
 	}
 	st := a.autoAccountStateFor(cfg.Account)
 	priceText := ""
@@ -1120,7 +1139,7 @@ func (a *application) signalLiveAmount(sig pine.StrategySignal, e strategyEntry,
 	}
 	amount, _ := a.autoOrderAmount(&cfg, st, id, priceText)
 	qty := realValue(amount)
-	return qty, qty > 0
+	return qty, qty > 0, true
 }
 
 // signalAlertMessage fills a user's message template for sig. TradingView's
@@ -1180,11 +1199,17 @@ func (a *application) signalAlertMessageOn(sig pine.StrategySignal, e strategyEn
 	// the amount the account can fund. The {{strategy.*}} placeholders keep
 	// their original script values so existing templates do not change; the
 	// {{live_*}} placeholders carry the account-sized amount for copy bots.
-	liveQty := qty
+	liveQty := 0.0
 	if len(liveAmount) > 0 && liveAmount[0] > 0 {
 		liveQty = liveAmount[0]
-	} else if sized, ok := a.signalLiveAmount(sig, e, symbol, interval); ok {
+	} else if sized, ok, configured := a.signalLiveAmount(sig, e, symbol, interval); ok {
 		liveQty = sized
+	} else if !configured {
+		// No live account at all: this is an alert-only setup, where the
+		// script quantity is the only meaningful size. With an account set,
+		// a failed/stale balance leaves live_* at 0 instead of silently
+		// advertising an unaffordable backtest size to a copy bot.
+		liveQty = qty
 	}
 	// Position state after the signal, TradingView-style. An entry opens a
 	// long/short position; an exit or close flattens it, so the position before

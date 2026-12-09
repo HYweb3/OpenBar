@@ -2,6 +2,12 @@
 
 应用里「设置 › 关于」显示的更新说明来自这里对应版本的一节；发版前先写好，`mygo build` 找不到这一节会停下。
 
+## 0.16.17
+
+- **余额刷新失败可见**：自动交易的运行管理现在显示真实等待原因，例如「余额刷新失败，等待重试：429 …」「账户数据已过期，等待刷新」，不再只显示含糊的「信号待处理」；超时放弃信号时也会附带最后一次失败原因。账户恢复后自动清除该提示。
+- **Webhook 数量安全回退**：图表发出的信号 Webhook 如果算不出账户可开仓数量（余额刷新失败或快照过期），`{{live_amount}}` / `{{live_position_size}}` 现在输出 0，**不再退回策略脚本的回测数量**——此前正是这个回退会向跟单机器人推送账户无法承受的数量（Bitget 40762）。只有完全没配置交易账户、纯警报用法才继续用脚本数量。
+- 新增回归测试：`TestAutoAccountRefreshFailureVisibleInRunStatus`、`TestSignalAlertStaleBalanceNeverUsesScriptQty`。
+
 ## 0.16.16
 
 - **按可开仓保证金下单**：Bitget 经典合约账户同时返回「钱包可用余额」(`available`) 与「可用来开仓的保证金」(`crossedMaxAvailable`/`isolatedMaxAvailable`)，两者数值不同。此前百分比下单按前者计算，与交易所账户页展示的可用保证金不一致。现在自动交易和工具栏手动下单都按当前品种保证金模式对应的可开仓保证金计算数量：全仓用 `crossedMaxAvailable`、逐仓用 `isolatedMaxAvailable`，持仓自身模式优先；缺少该模式数值时回退钱包余额，不借用另一模式的数值。现货仍按可用余额。

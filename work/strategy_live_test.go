@@ -1057,6 +1057,63 @@ func TestSignalAlertUsesAccountSizedAmount(t *testing.T) {
 	}
 }
 
+// A failed balance refresh must not make a chart-driven webhook advertise the
+// script's backtest size: a copy bot would order an amount the account cannot
+// fund. With an account configured, live_* stays at zero until sizing works;
+// the legacy script quantity remains available under strategy.order.*.
+func TestSignalAlertStaleBalanceNeverUsesScriptQty(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.set.AutoTrade.SignalMessage = `{"contracts":"{{live_amount}}","positionSize":"{{live_position_size}}","script":"{{strategy.order.contracts}}"}`
+	st := a.autoAccountStateFor(a.autoState().Cfg.Account)
+	st.Updated = time.Time{}
+	st.BalanceErr = "connection reset"
+
+	sig := pine.StrategySignal{Kind: "entry", ID: "S", Side: -1, Price: 47400, Qty: 0.20548061791241878}
+	msg := a.signalAlertMessageOn(sig, strategyEntry{}, time.Now().UnixMilli(), "BTCUSDT.P", "1m")
+	var got map[string]string
+	if err := json.Unmarshal([]byte(msg), &got); err != nil {
+		t.Fatalf("alert is not valid JSON: %v (%s)", err, msg)
+	}
+	if got["contracts"] != "0" || got["positionSize"] != "-0" {
+		t.Fatalf("live size from stale balance = %s/%s, want 0", got["contracts"], got["positionSize"])
+	}
+	if got["script"] != "0.20548061791241878" {
+		t.Fatalf("script quantity changed: %s", got["script"])
+	}
+}
+
+// A balance refresh failure must be visible on the run instead of looking
+// like a silently stuck "信号待处理", and must clear once the account recovers.
+func TestAutoAccountRefreshFailureVisibleInRunStatus(t *testing.T) {
+	a, _ := armedAuto(t)
+	at := a.autoState()
+	st := a.autoAccountStateFor(at.Cfg.Account)
+	st.BalanceErr = "429 too many requests"
+	st.Querying = true // keep the poll from replacing this snapshot
+	closedT, _, ok := a.runBarTimes(at)
+	if !ok {
+		t.Fatal("no closed bar for the armed run")
+	}
+	at.LastBarT = closedT // keep the poll from rebuilding the injected queue
+	at.Queue = []pine.StrategySignal{{Kind: "entry", ID: "S", Side: 1, Price: 100}}
+	at.QueueUntil = time.Now().Add(time.Minute)
+
+	a.pollOneAuto(at)
+	if !strings.Contains(at.Wait, "余额刷新失败") || !strings.Contains(at.Wait, "429") {
+		t.Fatalf("wait = %q, want the balance error", at.Wait)
+	}
+	if status := a.autoRunStatus(at); !strings.Contains(status, "429") {
+		t.Fatalf("run status = %q, want the balance error", status)
+	}
+
+	st.BalanceErr, st.Querying, st.Updated = "", false, time.Now()
+	at.Queue = nil
+	a.pollOneAuto(at)
+	if at.Wait != "" {
+		t.Fatalf("wait not cleared after recovery: %q", at.Wait)
+	}
+}
+
 // A percentage order must never be sized from a stale balance snapshot.
 // After a fill, a deposit or a released margin the cached free amount can be
 // minutes old; trading on it produces the wrong size (and Bitget 40762). The

@@ -291,6 +291,41 @@ func (a *application) autoAccountReady(cfg trading.Config) bool {
 		!st.Updated.IsZero() && time.Since(st.Updated) <= 12*time.Second
 }
 
+// autoAccountWaitReason explains why a queued signal is still waiting. It is
+// surfaced in the run manager so an outage such as a rejected balance query
+// is visible instead of looking like a silently stuck "信号待处理".
+func (a *application) autoAccountWaitReason(cfg trading.Config) string {
+	s := &a.realTrade
+	switch {
+	case !s.On:
+		return lang.T("真实交易已关闭，自动交易暂停")
+	case s.Writing || s.Pending != nil:
+		return lang.T("上一笔订单处理中，等待结果")
+	case s.GuardBusy || s.JournalErr != "":
+		return lang.T("正在核对成交保护，暂停下单")
+	}
+	st := a.autoAccounts[trading.ProfileID(cfg)]
+	if st == nil {
+		return lang.T("账户数据未就绪，等待刷新")
+	}
+	if st.BalanceErr != "" {
+		return lang.F("余额刷新失败，等待重试：%s", st.BalanceErr)
+	}
+	if st.PositionErr != "" {
+		return lang.F("持仓刷新失败，等待重试：%s", st.PositionErr)
+	}
+	if st.OrderErr != "" {
+		return lang.F("订单刷新失败，等待重试：%s", st.OrderErr)
+	}
+	if st.Updated.IsZero() {
+		return lang.T("账户数据未就绪，等待刷新")
+	}
+	if time.Since(st.Updated) > autoBalanceMaxAge {
+		return lang.T("账户数据已过期，等待刷新")
+	}
+	return ""
+}
+
 // autoBalanceFresh reports whether the account's balance snapshot is recent
 // enough to size an order from. Percent sizing calls this; a stale snapshot
 // defers the signal until the next poll refreshes it instead of trading on an
@@ -1048,6 +1083,9 @@ func (a *application) autoRunStatus(run *autoTradeRuntime) string {
 	if run.Error != "" {
 		return run.Error
 	}
+	if run.Wait != "" {
+		return run.Wait
+	}
 	if len(run.Queue) > 0 {
 		return lang.T("信号待处理")
 	}
@@ -1176,7 +1214,7 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	run.Native, run.Identity = id.Symbol, id
 	// Entries are the cap counter. Leaving a previous session's value behind
 	// would make a freshly started run refuse every new position forever.
-	run.On, run.Error, run.Orders, run.Entries = true, "", 0, 0
+	run.On, run.Error, run.Wait, run.Orders, run.Entries = true, "", "", 0, 0
 	run.Session, run.ClosingSide = realClientID(), 0
 	run.Halted = false
 	run.ClosingOrders = nil
@@ -1259,7 +1297,7 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 						ink = k.up
 					}
 					status := a.autoRunStatus(run)
-					if run.On && run.Error == "" && logMsg != "" {
+					if run.On && run.Error == "" && run.Wait == "" && logMsg != "" {
 						status = logMsg
 					}
 					shownOrders, shownAt := run.Orders, run.LastAt
@@ -1581,10 +1619,12 @@ func (a *application) stopRun(run *autoTradeRuntime) {
 	if run == &a.autoTrade || (run.Key == a.autoTrade.Key && a.autoTrade.Key != "") {
 		a.autoTrade.On = false
 		a.autoTrade.Queue = nil
+		a.autoTrade.Wait = ""
 		a.autoTrade.LastMessage = lang.T("已停止")
 	} else {
 		run.On = false
 		run.Queue = nil
+		run.Wait = ""
 		run.LastMessage = lang.T("已停止")
 	}
 	// No other armed run may use this account's snapshot any more: cancel a
