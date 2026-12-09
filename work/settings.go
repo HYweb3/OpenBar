@@ -69,6 +69,7 @@ type settings struct {
 	BrushTool    string  `json:",omitempty"`
 	FibTool      string  `json:",omitempty"`
 	OrderBook    bool    `json:",omitempty"`
+	GEX          bool    `json:",omitempty"` // the options gamma panel open
 	NotesAll     bool    `json:",omitempty"`
 	AlertsEvery  bool    `json:",omitempty"`
 	ReplaySpeed  float64 `json:",omitempty"`

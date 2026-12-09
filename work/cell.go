@@ -158,6 +158,7 @@ func (a *application) setActive(i int) {
 	}
 	a.active = i
 	a.syncOrderBook()
+	a.syncGEX()
 	a.save()
 }
 

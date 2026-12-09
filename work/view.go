@@ -94,6 +94,9 @@ func (a *application) render(c *ui.Context) {
 			if a.set.OrderBook {
 				a.orderBookPanel(c, t, k)
 			}
+			if a.set.GEX {
+				a.gexPanel(c, t, k)
+			}
 			if a.set.Chart.Watchlist == "" {
 				a.watchlist(c, t, k)
 				if !a.set.Chart.WatchFolded {
@@ -1116,6 +1119,9 @@ func (a *application) watchMaxWidth() float32 {
 	room := a.winW - chartMinW
 	if a.set.OrderBook {
 		room -= orderBookWidth
+	}
+	if a.set.GEX {
+		room -= gexWidth
 	}
 	return min(watchMaxW, max(room, watchMinW))
 }
