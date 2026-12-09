@@ -402,30 +402,37 @@ func (a *application) autoBalance(st *autoAccountState) (float64, float64, float
 	return total, free, pnl
 }
 
-func (a *application) autoLeverage(st *autoAccountState, symbol string) float64 {
+// autoLeverage returns the leverage to use for a percent-sized auto order and
+// whether it came from the exchange. A guessed leverage must never inflate an
+// order: on a 1x account, assuming 10x makes the margin equal the whole
+// available balance, which the venue rejects (Bitget 40762). When the exchange
+// did not report a leverage, fall back to 1x — the venue's own default — so
+// sizing stays conservative and the note tells the user the value is a guess.
+func (a *application) autoLeverage(st *autoAccountState, symbol string) (float64, bool) {
 	for _, p := range st.Positions {
 		if p.Symbol != symbol {
 			continue
 		}
 		if v := realValue(p.Leverage); v > 0 {
-			return v
+			return v, true
 		}
 	}
+	mode := autoMarginMode(st, symbol)
 	for _, l := range st.AccountLeverages {
 		if !strings.EqualFold(l.Symbol, symbol) {
 			continue
 		}
-		if st.MarginMode != "" && l.MarginMode != "" && !strings.EqualFold(st.MarginMode, l.MarginMode) {
+		if mode != "" && l.MarginMode != "" && !strings.EqualFold(mode, l.MarginMode) {
 			continue
 		}
 		if l.Value > 0 {
-			return l.Value
+			return l.Value, true
 		}
 	}
 	if st.Config.Market == trading.Perpetual {
-		return defaultRealLeverage
+		return 1, false
 	}
-	return 0
+	return 0, false
 }
 
 func autoMarginMode(st *autoAccountState, symbol string) string {

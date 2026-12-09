@@ -482,7 +482,7 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 		action = lang.T("卖出")
 	}
 	hookOn := a.signalHookEnabledFor(at.Key)
-	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time)
+	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time, logAmt)
 	log := autoOrderLog{
 		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: action,
 		Symbol: id.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
@@ -580,10 +580,17 @@ func (a *application) autoOrderAmount(cfg *autoRunCfg, st *autoAccountState, sym
 		return "", lang.T("可用计价币余额不足，无法按百分比下单")
 	}
 	money := func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) + " USDT" }
-	lev := 1.0
+	lev, levKnown := 1.0, false
+	levText := "1"
 	if st.Config.Market == trading.Perpetual {
-		if v := a.autoLeverage(st, symbol); v > 0 {
-			lev = v
+		lev, levKnown = a.autoLeverage(st, symbol)
+		if lev <= 0 {
+			lev, levKnown = 1, false
+		}
+		if !levKnown {
+			levText = lang.T("未知（按 1x 保守估算）")
+		} else {
+			levText = leverageText(lev)
 		}
 	}
 	px := realValue(price)
@@ -610,10 +617,10 @@ func (a *application) autoOrderAmount(cfg *autoRunCfg, st *autoAccountState, sym
 		case trading.ErrBelowNotional:
 			return "", lang.F("按百分比估算的名义金额 %s 低于交易所最低 %s，请提高百分比或改用固定数量", money(notional), money(sp.MinValue(px)))
 		}
-		return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s（约 %s）", lang.T("按"), money(free), sizeText(pct), leverageText(lev), amount, unit, money(notional))
+		return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s（约 %s）", lang.T("按"), money(free), sizeText(pct), levText, amount, unit, money(notional))
 	}
 	amount := floorText(free * pct * lev / px)
-	return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s", lang.T("按"), money(free), sizeText(pct), leverageText(lev), amount, lang.T("基础币"))
+	return amount, lang.F("%s 可用 %s × %s × 杠杆 %s ÷ 市价估算为 %s %s", lang.T("按"), money(free), sizeText(pct), levText, amount, lang.T("基础币"))
 }
 
 // reviewAutoEntry builds an entry pending action for the run's own market,
@@ -701,7 +708,7 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	pnl, hasPnL := autoOrderPnL(entry, logPrice, pnlQty, side)
 	hasPnL = hasPnL && pnlKnown
 	hookOn := a.signalHookEnabledFor(at.Key)
-	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time)
+	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time, math.Abs(logAmt))
 	log := autoOrderLog{
 		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: lang.T("平仓"),
 		Symbol: pos.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
@@ -972,6 +979,7 @@ func (a *application) autoDialog(c *ui.Context, t *ui.Theme, k palette) {
 							ui.TextArea(c.Key("auto-signal-message"), &cfg.SignalMessage).Grow(1).MinWidth(0).Height(78).FontSize(12).Background(k.field).
 								Placeholder(defaultSignalMessage).Label(lang.T("信号内容"))
 							ui.Text(c, lang.F("可用参数：%s", signalPlaceholders)).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
+							ui.Text(c, lang.T("{{live_amount}}/{{live_position_size}} 按真实账户可用余额与杠杆计算；{{strategy.order.contracts}} 是策略脚本回测数量，跟单请用前者。")).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
 						})
 					})
 					if at.SignalMsg != "" {
@@ -1052,13 +1060,53 @@ func (a *application) webhookStrategyEntry() (strategyEntry, bool) {
 	return strategyEntry{}, false
 }
 
-// defaultSignalMessage is the starting message template: the TradingView
-// alert shape most webhooks expect. Users may edit it freely; every
-// {{placeholder}} is filled from the signal when the webhook is sent.
-const defaultSignalMessage = `{"action":"{{strategy.order.action}}","symbol":"{{ticker}}","time":"{{timenow}}","price":"{{close}}","positionSize":"{{strategy.position_size}}","prevMarketPosition":"{{strategy.prev_market_position}}","contracts":"{{strategy.order.contracts}}","marketPosition":"{{strategy.market_position}}"}`
+// defaultSignalMessage is the starting message template. contracts and
+// positionSize use the account-sized amount: a copy bot reading the alert must
+// order what the available balance can fund, not the strategy script's
+// backtest quantity. {{strategy.order.contracts}} stays available for users
+// who explicitly want the script's simulated size.
+const defaultSignalMessage = `{"action":"{{strategy.order.action}}","symbol":"{{ticker}}","time":"{{timenow}}","price":"{{close}}","positionSize":"{{live_position_size}}","prevMarketPosition":"{{strategy.prev_market_position}}","contracts":"{{live_amount}}","marketPosition":"{{strategy.market_position}}"}`
 
 // signalPlaceholders are the template variables shown under the message box.
-const signalPlaceholders = "{{strategy.order.action}} {{ticker}} {{exchange}} {{interval}} {{close}} {{price}} {{time}} {{timenow}} {{timestamp}} {{strategy}} {{signal}} {{id}} {{strategy.order.id}} {{strategy.order.contracts}} {{strategy.position_size}} {{strategy.market_position}} {{strategy.market_position_size}} {{strategy.prev_market_position}} {{strategy.prev_market_position_size}} {{sl}} {{tp}}"
+const signalPlaceholders = "{{strategy.order.action}} {{ticker}} {{exchange}} {{interval}} {{close}} {{price}} {{time}} {{timenow}} {{timestamp}} {{strategy}} {{signal}} {{id}} {{strategy.order.id}} {{live_amount}} {{live_position_size}} {{strategy.order.contracts}} {{strategy.position_size}} {{strategy.market_position}} {{strategy.market_position_size}} {{strategy.prev_market_position}} {{strategy.prev_market_position_size}} {{sl}} {{tp}}"
+
+// signalLiveAmount sizes a signal exactly as the matching live run would, so
+// a copy bot reading the webhook never acts on the script's backtest quantity.
+// It uses the run's frozen config when one is armed, otherwise the settings
+// and the strategy account's own balance snapshot. ok is false when no trustable
+// account size is available, and the caller falls back to the script quantity.
+func (a *application) signalLiveAmount(sig pine.StrategySignal, e strategyEntry, symbol, interval string) (float64, bool) {
+	var cfg autoRunCfg
+	found := false
+	if e.ind != nil {
+		if run := a.findAutoRun(autoRunKey(e.ind.ID, symbol, interval)); run != nil {
+			cfg, found = run.Cfg, true
+		}
+	}
+	if !found {
+		account, err := a.autoAccountConfig()
+		if err != nil {
+			return 0, false
+		}
+		cfg = a.snapshotAutoRunCfg()
+		cfg.Account = account
+	}
+	if cfg.Account.Market != trading.Perpetual {
+		return 0, false
+	}
+	id, err := realChartSymbol(cfg.Account, symbol)
+	if err != nil {
+		return 0, false
+	}
+	st := a.autoAccountStateFor(cfg.Account)
+	priceText := ""
+	if validPrice(sig.Price) {
+		priceText = strconv.FormatFloat(sig.Price, 'f', -1, 64)
+	}
+	amount, _ := a.autoOrderAmount(&cfg, st, id, priceText)
+	qty := realValue(amount)
+	return qty, qty > 0
+}
 
 // signalAlertMessage fills a user's message template for sig. TradingView's
 // placeholders are mixed with the strategy's own position state; numbers are
@@ -1069,7 +1117,7 @@ func (a *application) signalAlertMessage(sig pine.StrategySignal, e strategyEntr
 
 // signalAlertMessageOn renders a run's own market into the template, so a
 // background strategy pushes its symbol and interval, not the active chart's.
-func (a *application) signalAlertMessageOn(sig pine.StrategySignal, e strategyEntry, closedT int64, symbol, interval string) string {
+func (a *application) signalAlertMessageOn(sig pine.StrategySignal, e strategyEntry, closedT int64, symbol, interval string, liveAmount ...float64) string {
 	msg := a.set.AutoTrade.SignalMessage
 	if strings.TrimSpace(msg) == "" {
 		msg = defaultSignalMessage
@@ -1113,6 +1161,16 @@ func (a *application) signalAlertMessageOn(sig pine.StrategySignal, e strategyEn
 	if validPrice(sig.TP) {
 		tp = sig.TP
 	}
+	// The script's quantity is backtest equity; a copy bot must instead act on
+	// the amount the account can fund. The {{strategy.*}} placeholders keep
+	// their original script values so existing templates do not change; the
+	// {{live_*}} placeholders carry the account-sized amount for copy bots.
+	liveQty := qty
+	if len(liveAmount) > 0 && liveAmount[0] > 0 {
+		liveQty = liveAmount[0]
+	} else if sized, ok := a.signalLiveAmount(sig, e, symbol, interval); ok {
+		liveQty = sized
+	}
 	// Position state after the signal, TradingView-style. An entry opens a
 	// long/short position; an exit or close flattens it, so the position before
 	// the signal is the exited side.
@@ -1136,6 +1194,10 @@ func (a *application) signalAlertMessageOn(sig pine.StrategySignal, e strategyEn
 		// The exit closes the old position: its size existed before, not after.
 		prevMarketPositionSize = qty
 	}
+	livePositionSize := 0.0
+	if sig.Kind == "entry" {
+		livePositionSize = float64(sig.Side) * liveQty
+	}
 	num := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 	return strings.NewReplacer(
 		"{{strategy.order.action}}", action,
@@ -1152,6 +1214,8 @@ func (a *application) signalAlertMessageOn(sig pine.StrategySignal, e strategyEn
 		"{{signal}}", sig.Kind,
 		"{{id}}", sig.ID,
 		"{{strategy.order.id}}", sig.ID,
+		"{{live_amount}}", num(liveQty),
+		"{{live_position_size}}", num(livePositionSize),
 		"{{strategy.order.contracts}}", num(qty),
 		"{{strategy.position_size}}", num(positionSize),
 		"{{strategy.market_position}}", marketPosition,
@@ -1345,7 +1409,7 @@ func (a *application) signalHookEnabledFor(key string) bool {
 // postSignalAlert posts one signal when the signal webhook is enabled, once
 // per signal key. The chart frame and the order poll share this path so an
 // order's signal is not pushed twice and its result is logged for the table.
-func (a *application) postSignalAlert(key, symbol, interval string, e strategyEntry, sig pine.StrategySignal, closedT int64) string {
+func (a *application) postSignalAlert(key, symbol, interval string, e strategyEntry, sig pine.StrategySignal, closedT int64, liveAmount ...float64) string {
 	cfg := &a.set.AutoTrade
 	hook := strings.TrimSpace(cfg.SignalWebhook)
 	if !a.signalHookEnabledFor(key) {
@@ -1358,7 +1422,7 @@ func (a *application) postSignalAlert(key, symbol, interval string, e strategyEn
 	if a.autoHookSeen[id] {
 		return id
 	}
-	payload := a.signalAlertMessageOn(sig, e, closedT, symbol, interval)
+	payload := a.signalAlertMessageOn(sig, e, closedT, symbol, interval, liveAmount...)
 	name := ""
 	if e.kind != nil {
 		name = lang.T(e.kind.name)

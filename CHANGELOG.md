@@ -2,6 +2,13 @@
 
 应用里「设置 › 关于」显示的更新说明来自这里对应版本的一节；发版前先写好，`mygo build` 找不到这一节会停下。
 
+## 0.16.14
+
+- 修复按百分比下单时的杠杆口径：此前读不到交易所杠杆会静默按 10x 估算，1x 账户会算出 10 倍数量并被交易所拒绝（`bitget 40762 The order amount exceeds the balance`）。现在优先使用持仓/账户杠杆设置，读不到时按 1x 保守估算，并在数量说明中明确标注「未知（按 1x 保守估算）」。
+- 信号 Webhook 的数量口径改为按真实账户可用余额与杠杆估算：默认模板的 `contracts` / `positionSize` 使用新增的 `{{live_amount}}` / `{{live_position_size}}`，跟单机器人不再按策略脚本的回测数量下单；原有 `{{strategy.order.contracts}}` 等占位符保持脚本数量不变。有真实订单时推送实际提交数量，确保推送与下单记录一致。
+- 设置页新增说明：`{{live_amount}}` 按真实账户计算，跟单应使用前者；Webhook 与直接下单仍是两个独立出口。
+- 新增回归测试：`TestAutoPercentSizingUsesRealLeverage`、`TestSignalAlertUsesAccountSizedAmount`。
+
 ## 0.16.13
 
 - 运行管理中「运行中的策略」的笔数与最后活动信息不再把被拒绝/未提交的订单算作已成交；这类订单仍完整保留在「自动交易记录」中供核对。

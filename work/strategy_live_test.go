@@ -981,3 +981,77 @@ func TestToolbarAccountSwitchKeepsManualOrdersWorking(t *testing.T) {
 		t.Fatalf("toolbar switch changed the strategy account cache: %q", got)
 	}
 }
+
+// A percentage order must use the exchange's real leverage. Assuming 10x on
+// a 1x account would size an order at the full available balance and get
+// rejected (Bitget 40762). When leverage is unknown, sizing falls back to 1x
+// and the note discloses the guess.
+func TestAutoPercentSizingUsesRealLeverage(t *testing.T) {
+	a, _ := armedAuto(t)
+	run := a.autoState()
+	st := a.autoAccountStateFor(run.Cfg.Account)
+	run.Cfg.SizePct = 0.01
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "47400", Free: "47400"}}
+	st.AccountLeverages = nil
+	st.Positions = nil
+
+	amount, note := a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if got := realValue(amount); math.Abs(got-0.01) > 1e-9 {
+		t.Fatalf("unknown leverage amount = %s (%v), want 0.01 at 1x", amount, got)
+	}
+	if !strings.Contains(note, "未知") {
+		t.Fatalf("note does not disclose the leverage guess: %q", note)
+	}
+
+	st.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 1}}
+	amount, note = a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if got := realValue(amount); math.Abs(got-0.01) > 1e-9 {
+		t.Fatalf("1x leverage amount = %s (%v), want 0.01", amount, got)
+	}
+	if strings.Contains(note, "未知") {
+		t.Fatalf("known 1x leverage still flagged unknown: %q", note)
+	}
+
+	st.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 10}}
+	amount, _ = a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if got := realValue(amount); math.Abs(got-0.1) > 1e-9 {
+		t.Fatalf("10x leverage amount = %s (%v), want 0.1", amount, got)
+	}
+}
+
+// The default signal alert must carry an account-sized quantity, not the
+// strategy script's backtest quantity. A copy bot reading contracts=0.2054
+// would try to open ~9700 USDT on a 180 USDT account and be rejected.
+func TestSignalAlertUsesAccountSizedAmount(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.set.AutoTrade.SignalMessage = defaultSignalMessage
+	a.set.AutoTrade.SizePct = 0.01
+	run := a.autoState()
+	st := a.autoAccountStateFor(run.Cfg.Account)
+	run.Cfg.SizePct = 0.01
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "47400", Free: "47400"}}
+	st.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 1}}
+	st.Positions = nil
+
+	sig := pine.StrategySignal{Kind: "entry", ID: "S", Side: -1, Price: 47400, Qty: 0.20548061791241878}
+	msg := a.signalAlertMessageOn(sig, strategyEntry{}, time.Now().UnixMilli(), "BTCUSDT.P", "1m")
+	var got map[string]string
+	if err := json.Unmarshal([]byte(msg), &got); err != nil {
+		t.Fatalf("alert is not valid JSON: %v (%s)", err, msg)
+	}
+	if got["contracts"] != "0.01" {
+		t.Fatalf("alert contracts = %s, want account-sized 0.01", got["contracts"])
+	}
+	if got["positionSize"] != "-0.01" || got["marketPosition"] != "short" {
+		t.Fatalf("alert position = %s/%s, want -0.01/short", got["positionSize"], got["marketPosition"])
+	}
+
+	// An exact submitted amount wins, so the alert always matches the order.
+	msg = a.signalAlertMessageOn(sig, strategyEntry{}, time.Now().UnixMilli(), "BTCUSDT.P", "1m", 0.0004)
+	if err := json.Unmarshal([]byte(msg), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["contracts"] != "0.0004" {
+		t.Fatalf("alert ignored the submitted amount: %s", got["contracts"])
+	}
+}
