@@ -178,12 +178,7 @@ func paperTradeSheets(sim *paperAccount, symbol string, st paperStats) []xlsxShe
 func sortRealOrdersForExport(orders []trading.Order) []trading.Order {
 	out := append([]trading.Order(nil), orders...)
 	sort.SliceStable(out, func(i, j int) bool {
-		ti, ei := time.Parse(time.RFC3339, out[i].Time)
-		tj, ej := time.Parse(time.RFC3339, out[j].Time)
-		if ei != nil || ej != nil {
-			return ei == nil && ej != nil
-		}
-		return ti.After(tj)
+		return trading.OrderTimeValue(out[i].Time) > trading.OrderTimeValue(out[j].Time)
 	})
 	return out
 }

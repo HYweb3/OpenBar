@@ -120,7 +120,11 @@ func TestRealReportExportExcelButton(t *testing.T) {
 	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
 	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
 	s.Balances = []trading.Balance{{Asset: "USDT", Total: "102.00", Free: "100.00"}}
-	s.History = []trading.Order{{ID: "1", Symbol: "BTCUSDT", Side: "buy", Filled: "1", AvgPrice: "100", Status: "filled", Time: "1700000000000"}}
+	s.History = []trading.Order{
+		{ID: "o0", Symbol: "BTCUSDT", Side: "buy", Amount: "1", Filled: "1", AvgPrice: "100", Status: "filled", Time: "1700000000000"},
+		{ID: "o1", Symbol: "BTCUSDT", Side: "sell", Amount: "0.5", Filled: "0.5", AvgPrice: "110", Status: "filled", Time: "1700000200000"},
+		{ID: "o2", Symbol: "BTCUSDT", Side: "sell", Amount: "0.5", Filled: "0.5", AvgPrice: "105", Status: "filled", Time: "1700000100000"},
+	}
 	var savedName string
 	var saved []byte
 	a.saveXLSX = func(name string, data []byte) (string, error) {
@@ -142,6 +146,14 @@ func TestRealReportExportExcelButton(t *testing.T) {
 	zr, err := zip.NewReader(bytes.NewReader(saved), int64(len(saved)))
 	if err != nil || len(zr.File) != 9 {
 		t.Fatalf("bad workbook: files=%d err=%v", len(zr.File), err)
+	}
+	// Orders newest first, their amounts numbers.
+	orders := readXLSXSheet(t, saved, 2)
+	if ids := []string{orders["A2"].text, orders["A3"].text, orders["A4"].text}; fmt.Sprint(ids) != "[o1 o2 o0]" {
+		t.Fatalf("order ids = %v, want newest first [o1 o2 o0]", ids)
+	}
+	if orders["F2"] != (xlsxTestCell{"0.5", true}) {
+		t.Fatalf("amount F2 = %v, want the number 0.5", orders["F2"])
 	}
 }
 
