@@ -54,10 +54,11 @@ var (
 type fpRow struct{ Bid, Ask float64 }
 
 // fpBar is a bar's trades by price, rows keyed by price/step floored, and
-// in all.
+// in all, and its oldest trade.
 type fpBar struct {
 	rows      map[int64]fpRow
 	Buy, Sell float64
+	first     market.Trade
 }
 
 // fpIsland is a stretch of bars all of whose trades came in at once, a
@@ -81,6 +82,13 @@ type footprint struct {
 	// islands are the stretches whose bars came whole. since reaches over
 	// one once it reaches into it; trades in one are counted already.
 	islands []fpIsland
+	newest  int64 // the newest trade's time
+	// The cache the complete bars are kept in, "" for none: bars ivMs long,
+	// which divide a day. saved is the stretch last written, at savedAt.
+	cache   string
+	ivMs    int64
+	saved   [2]int64
+	savedAt time.Time
 	// need is the open time the trades should reach back to, the oldest
 	// bar's in sight; the backfill reads it, and wake tells it it moved.
 	need atomic.Int64
@@ -145,6 +153,7 @@ next:
 			}
 		}
 		fp.count(t, barOpen(bars, ivMs, t.T))
+		fp.newest = max(fp.newest, t.T)
 	}
 }
 
@@ -165,6 +174,9 @@ func (fp *footprint) count(t market.Trade, open int64) {
 		b.Sell += t.Qty
 	}
 	b.rows[key] = r
+	if b.first.ID == 0 || t.ID < b.first.ID {
+		b.first = t
+	}
 }
 
 // barOpen is the open time of the bar t falls in: one of bars, or of those
@@ -272,6 +284,7 @@ func (a *application) syncFootprint() {
 		tf, want = a.tradesOf(a.symbol)
 	}
 	if a.fp != nil && (!want || a.fp.gen != a.gen) {
+		a.saveFootprint(a.fp)
 		a.fp.stop()
 		a.fp = nil
 	}
@@ -281,12 +294,18 @@ func (a *application) syncFootprint() {
 	if a.fp == nil {
 		a.startFootprint(tf)
 	}
-	if need := a.fpNeed(); need != a.fp.need.Load() {
-		a.fp.need.Store(need)
+	fp := a.fp
+	if need := a.fpNeed(); need != fp.need.Load() {
+		fp.need.Store(need)
 		select {
-		case a.fp.wake <- struct{}{}:
+		case fp.wake <- struct{}{}:
 		default:
 		}
+	}
+	// Cached once the backfill has caught up, then a minute at most apart
+	// as bars close, as long as the footprint is shown.
+	if fp.complete(fp.need.Load(), a.intervalMs()) && time.Since(fp.savedAt) >= time.Minute {
+		a.saveFootprint(fp)
 	}
 }
 
@@ -338,10 +357,15 @@ func (a *application) startFootprint(tf tradeFeed) {
 		})
 	}
 	ivMs := a.intervalMs()
+	// A day's archive is summed into bars that open at multiples of their
+	// length, and cached ones are kept by them: Binance's within a day, as
+	// the bars shown are.
+	dayIv := ivMs > 0 && dayMs%ivMs == 0 && live[0].T%ivMs == 0
+	if dayIv {
+		fp.cache, fp.ivMs = a.footprintCache(sym, ivMs, fp.step), ivMs
+	}
 	fill := &fpFill{tf: tf, sym: sym, pace: pace, step: fp.step, need: &fp.need, wake: fp.wake, deliver: deliver,
-		// A day's archive is summed into bars that open at multiples of their
-		// length: Binance's within a day, as the bars shown are.
-		dayIv: ivMs > 0 && dayMs%ivMs == 0 && live[0].T%ivMs == 0, ivMs: ivMs}
+		dayIv: dayIv, ivMs: ivMs, cache: fp.cache}
 	anchor := make(chan market.Trade, 1)
 	a.spawn(func() { streamTrades(ctx, tf, sym, pace, anchor, deliver) })
 	a.spawn(func() { fill.run(ctx, anchor) })
@@ -429,7 +453,8 @@ type fpFill struct {
 	pace    *pacer
 	step    float64
 	ivMs    int64
-	dayIv   bool // the bars divide a day and open at its divisions: archives are summed into them
+	dayIv   bool   // the bars divide a day and open at its divisions: archives are summed into them
+	cache   string // the file the bars are cached in, "" for none
 	need    *atomic.Int64
 	wake    <-chan struct{}
 	deliver fpDeliver
@@ -452,6 +477,10 @@ func (f *fpFill) run(ctx context.Context, anchor <-chan market.Trade) {
 	since := low.T // as the footprint's: every trade after it is in
 	today := low.T - low.T%dayMs
 	var islands []fpIsland
+	if s, bars, ok := readFootprintCache(f.cache, f.ivMs, f.step); ok {
+		islands = append(islands, s)
+		f.deliver(nil, func(fp *footprint) { fp.merge(s, bars) })
+	}
 	days := map[int64]*fpDay{}
 	fetch := func(day int64) *fpDay {
 		d := days[day]
@@ -461,6 +490,14 @@ func (f *fpFill) run(ctx context.Context, anchor <-chan market.Trade) {
 			go func() { d.isl, d.err = f.day(ctx, day); close(d.done) }()
 		}
 		return d
+	}
+	// prefetch starts reading the archive of a day to come, unless what is
+	// needed of it is in already.
+	prefetch := func(day int64) {
+		need := max(day, f.need.Load())
+		if !slices.ContainsFunc(islands, func(s fpIsland) bool { return s.from <= need && day+dayMs <= s.to }) {
+			fetch(day)
+		}
 	}
 	retry, dayRetry := time.Second, time.Second
 	for {
@@ -486,7 +523,7 @@ func (f *fpFill) run(ctx context.Context, anchor <-chan market.Trade) {
 		}
 		if day := since - since%dayMs; f.dayIv && day < today {
 			if day > need {
-				fetch(day - dayMs)
+				prefetch(day - dayMs)
 			}
 			d := fetch(day)
 			select {
@@ -508,7 +545,7 @@ func (f *fpFill) run(ctx context.Context, anchor <-chan market.Trade) {
 			}
 			// Not archived yet: paged back as the stream's first day.
 		} else if f.dayIv && need < today {
-			fetch(today - dayMs)
+			prefetch(today - dayMs)
 		}
 		if f.pace.wait(ctx) != nil {
 			return
