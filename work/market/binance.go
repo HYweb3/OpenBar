@@ -23,7 +23,24 @@ const (
 
 // Binance reads spot markets. A client Timeout bounds REST requests and, for
 // streams, only the handshake.
-type Binance struct{ HTTP *http.Client }
+type Binance struct {
+	HTTP     *http.Client
+	Base, WS string // the hosts, "" for Binance's; for the tests
+}
+
+func (b Binance) rest() string {
+	if b.Base != "" {
+		return b.Base
+	}
+	return binanceREST
+}
+
+func (b Binance) ws() string {
+	if b.WS != "" {
+		return b.WS
+	}
+	return binanceWS
+}
 
 // Klines returns up to limit (at most 1000) bars opening at or before end, oldest
 // first. end is Unix ms, 0 for now. To page back, pass the first bar's T-1.
@@ -38,7 +55,7 @@ func (b Binance) Klines(ctx context.Context, symbol, interval string, end int64,
 	if end > 0 {
 		q.Set("endTime", strconv.FormatInt(end, 10))
 	}
-	body, err := get(ctx, b.HTTP, binanceREST+"/api/v3/klines?"+q.Encode())
+	body, err := get(ctx, b.HTTP, b.rest()+"/api/v3/klines?"+q.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("binance klines: %w", err)
 	}
@@ -48,7 +65,7 @@ func (b Binance) Klines(ctx context.Context, symbol, interval string, end int64,
 // ServerTime is Binance's clock in Unix ms, for lining a bar-close countdown up
 // with the exchange instead of this machine's clock.
 func (b Binance) ServerTime(ctx context.Context) (int64, error) {
-	body, err := get(ctx, b.HTTP, binanceREST+"/api/v3/time")
+	body, err := get(ctx, b.HTTP, b.rest()+"/api/v3/time")
 	if err != nil {
 		return 0, fmt.Errorf("binance time: %w", err)
 	}
@@ -76,7 +93,7 @@ func (b Binance) Symbols(ctx context.Context, names ...string) ([]Symbol, error)
 		list, _ := json.Marshal(names)
 		q.Set("symbols", string(list))
 	}
-	body, err := get(ctx, b.HTTP, binanceREST+"/api/v3/exchangeInfo?"+q.Encode())
+	body, err := get(ctx, b.HTTP, b.rest()+"/api/v3/exchangeInfo?"+q.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("binance symbols: %w", err)
 	}
@@ -128,7 +145,7 @@ func (t Ticker) Change() float64 {
 
 // Tickers returns every market traded in the last two days, about 1 MB.
 func (b Binance) Tickers(ctx context.Context) ([]Ticker, error) {
-	body, err := get(ctx, b.HTTP, binanceREST+"/api/v3/ticker/24hr?type=MINI")
+	body, err := get(ctx, b.HTTP, b.rest()+"/api/v3/ticker/24hr?type=MINI")
 	if err != nil {
 		return nil, fmt.Errorf("binance tickers: %w", err)
 	}
@@ -246,7 +263,7 @@ func (b Binance) Watch(ctx context.Context, symbols []string, fn func(Ticker)) e
 const silence = 60 * time.Second
 
 func (b Binance) stream(ctx context.Context, path string, fn func([]byte) error) error {
-	return streamFrom(ctx, b.HTTP, binanceWS+path, fn)
+	return streamFrom(ctx, b.HTTP, b.ws()+path, fn)
 }
 
 // streamFrom reads the WebSocket at u, handing each message to fn, until ctx
