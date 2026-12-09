@@ -253,9 +253,9 @@ func (a *application) microTrades(fp *footprint, trades []market.Trade) {
 }
 
 // microBook follows the book of sym on the charts of it with trades
-// streaming, and confirms their icebergs.
+// streaming, the tabs not shown's too, and confirms their icebergs.
 func (a *application) microBook(sym string, f *bookFeed) {
-	for _, c := range a.cells {
+	for _, c := range a.allCells() {
 		if c.fp == nil || c.symbol != sym {
 			continue
 		}

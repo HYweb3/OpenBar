@@ -160,7 +160,7 @@ func findWalls(b *market.Book, step float64) (wall float64, walls []bookWall) {
 
 // syncBooks streams the books wanted, and stops those no longer: the
 // panel's market's, and those of the charts showing an order book kind,
-// for the markets that stream theirs. Each frame.
+// the tabs not shown's too, for the markets that stream theirs. Each frame.
 func (a *application) syncBooks() {
 	want := map[string]bool{}
 	if a.set.OrderBook && a.ob.fetchFn == nil {
@@ -169,7 +169,7 @@ func (a *application) syncBooks() {
 		}
 	}
 	depth := map[string]bool{}
-	for _, c := range a.cells {
+	for _, c := range a.allCells() {
 		if w := c.wanted(); w.book {
 			if _, ok := a.booksOf(c.symbol); ok {
 				want[c.symbol] = true

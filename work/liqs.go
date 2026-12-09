@@ -52,7 +52,8 @@ type liqFeed struct {
 type liqReader interface{ readsLiqs() }
 
 // liqsWanted are the markets something reads the liquidations of: the
-// charts' with a 爆仓 pane, and the large-liquidation alerts'.
+// charts' with a 爆仓 pane, the tabs not shown's too, and the
+// large-liquidation alerts'.
 func (a *application) liqsWanted() []string {
 	var out []string
 	add := func(sym string) {
@@ -60,7 +61,7 @@ func (a *application) liqsWanted() []string {
 			out = append(out, sym)
 		}
 	}
-	for _, c := range a.cells {
+	for _, c := range a.allCells() {
 		for _, ind := range c.indicators {
 			if k, ok := kindOf(ind.Kind); ok {
 				if _, reads := k.live.(liqReader); reads {

@@ -59,6 +59,46 @@ func bookApp(t *testing.T) (a *application, tt *ui.Tester, drain func(cond func(
 	return a, tt, drain
 }
 
+// A tab not shown keeps recording what its charts read from streams with no
+// history: the book behind 盘口不平衡, and the liquidations behind 爆仓. Shown
+// again, the record goes back to before it was hidden.
+func TestHiddenTabKeepsItsStreams(t *testing.T) {
+	a, tt, drain := bookApp(t)
+	a.booksOf = func(sym string) (bookStreamer, bool) {
+		return fakeBooks{&market.Book{Bids: map[float64]float64{79990: 6}, Asks: map[float64]float64{80010: 2}}}, sym == "BTCUSDT.P"
+	}
+	feed := fakeLiqs{make(chan market.ForceOrder)}
+	a.liqsOf = func(sym string) (liqSource, bool) { return feed, binancePerp(sym) }
+	t.Cleanup(func() {
+		for _, f := range a.liqs {
+			f.stop()
+		}
+	})
+	a.on(a.activeCell(), func() { a.open("BTCUSDT.P", "1m") })
+	for _, key := range []string{"obi", "liq"} {
+		k, _ := kindOf(key)
+		a.addIndicator(k)
+	}
+	tt.Frame()
+	book, liqs := a.books["BTCUSDT.P"], a.liqs["BTCUSDT.P"]
+	if book == nil || liqs == nil {
+		t.Fatalf("the chart streams no book (%v) or liquidations (%v)", book != nil, liqs != nil)
+	}
+	drain(func() bool { return book.rev > 0 })
+
+	quickTab(a)
+	a.on(a.activeCell(), func() { a.open("ETHUSDT", "1m") })
+	tt.Frame()
+	tt.Frame()
+	if a.books["BTCUSDT.P"] != book || a.liqs["BTCUSDT.P"] != liqs {
+		t.Fatal("hiding the tab stopped its chart's book or liquidations")
+	}
+	click(t, tt, "显示标签 BTC")
+	if a.books["BTCUSDT.P"] != book || a.liqs["BTCUSDT.P"] != liqs {
+		t.Fatal("showing the tab again started its streams over")
+	}
+}
+
 // The panel of a market that streams its book shows it from the stream,
 // polling nothing, its wall named and its row marked; closed, the stream
 // stops.

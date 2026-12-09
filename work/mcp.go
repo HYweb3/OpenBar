@@ -407,7 +407,7 @@ func mcpDerivatives(ctx context.Context, a *application, raw json.RawMessage) (a
 	}
 	var pts []deriv.Point
 	a.callMain(ctx, func() { // the polls a chart of it has, if one does
-		for _, c := range a.cells {
+		for _, c := range a.allCells() {
 			if f := c.deriv; f != nil && f.sym == sym && len(f.live) > len(pts) {
 				pts = slices.Clone(f.live)
 			}
