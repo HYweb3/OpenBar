@@ -11,3 +11,4 @@ golang.org/x/image               v0.46.0    golang.org/x/image/
 golang.org/x/net                 v0.59.0    golang.org/x/net/（只在 Windows 版里）
 golang.org/x/sys                 v0.49.0    golang.org/x/sys/（只在 Windows 版里）
 golang.org/x/text                v0.43.0    golang.org/x/text/
+https://github.com/zadescoxp/order-flow-screener d65197f    ported/order-flow-screener/（移植的代码，由 TypeScript 改写为 Go 并有修改）

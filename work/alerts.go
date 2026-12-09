@@ -400,7 +400,7 @@ func (a *application) evalIndAlertSeries(al *priceAlert, kind *indKind, bars []m
 		a.indAlertSeries[al.ID] = s
 	}
 	env, envKey := a.indEnvFor(al.Symbol, cmp.Or(al.Interval, a.interval), bars, closed)
-	s.update(kind, decodeIndParams(al.IndParams), al.IndSource, bars, 1, env, envKey)
+	s.update(kind, decodeIndParams(al.IndParams), al.IndSource, bars, 1, env, envKey, nil)
 	return s
 }
 
