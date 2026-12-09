@@ -71,6 +71,7 @@ type paperOrder struct {
 // paperTrade is a position opened and closed.
 type paperTrade struct {
 	ID        int
+	Symbol    string `json:",omitempty"` // the live account's market; the replay's is the chart's
 	Side      int
 	Qty       float64
 	Entry     float64
@@ -194,7 +195,7 @@ func (a *paperAccount) close(price float64, t int64, why paperExit) bool {
 	fee := p.Qty * price * paperFeeRate
 	a.Cash += gross - fee
 	a.Trades = append(a.Trades, paperTrade{
-		ID: len(a.Trades) + 1, Side: p.Side, Qty: p.Qty, Entry: p.Entry, Exit: price,
+		ID: len(a.Trades) + 1, Symbol: a.Symbol, Side: p.Side, Qty: p.Qty, Entry: p.Entry, Exit: price,
 		Fee: p.Fee + fee, PnL: gross - p.Fee - fee, ReturnPct: float64(p.Side) * (price/p.Entry - 1) * 100,
 		EntryTime: p.Time, ExitTime: t, Why: why,
 	})
