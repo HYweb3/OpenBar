@@ -125,6 +125,8 @@ type application struct {
 	trading    tradingState
 	realTrade  realTradingState
 
+	autoAccounts map[string]*autoAccountState // strategy accounts, keyed by profile ID
+
 	searchIdx         int
 	searchReveal      bool
 	searchShown       searchFilter
@@ -199,7 +201,7 @@ type application struct {
 	// skip flags; they are written back only when 确认 keeps the settings.
 	confirmAll, confirmBuy, confirmSell, confirmClose, confirmStop, confirmCancel bool
 	signalHookBefore                                                              bool
-	signalWebhookBefore                                                           string
+	signalWebhookBefore, signalMessageBefore                                      string
 	langBefore                                                                    string
 	lang                                                                          language
 	page                                                                          int
@@ -257,15 +259,19 @@ type application struct {
 
 	// Strategy → live auto trading: see strategy_live.go. The arm flag is
 	// per session only; seen holds the signal ids already mirrored.
-	autoTrade        autoTradeRuntime
-	autoRuns         []autoTradeRuntime // additional armed strategies (the primary is autoTrade)
-	autoOrders       []autoOrderLog     // persisted strategy-mirrored orders, newest first
-	autoOrdersLoaded bool
-	autoHooks        []autoHookLog // persisted webhook pushes, newest first
-	autoHooksLoaded  bool
-	autoHookSeen     map[string]bool // signals already posted, deduped across frame and poll
-	autoTab          int             // active tab of the strategy auto-trade dialog
-	tradeNotifyOn    bool
+	autoTrade         autoTradeRuntime
+	autoRuns          []autoTradeRuntime // additional armed strategies (the primary is autoTrade)
+	autoOrders        []autoOrderLog     // persisted strategy-mirrored orders, newest first
+	autoOrdersLoaded  bool
+	autoOrdersErr     string
+	autoOrdersReadErr bool
+	autoHooks         []autoHookLog // persisted webhook pushes, newest first
+	autoHooksLoaded   bool
+	autoHooksErr      string
+	autoHooksReadErr  bool
+	autoHookSeen      map[string]bool // signals already posted, deduped across frame and poll
+	autoTab           int             // active tab of the strategy auto-trade dialog
+	tradeNotifyOn     bool
 
 	// What leaves the window, main.go's: a desktop notification, a PNG
 	// put on the clipboard, and files saved where the user picks, name
@@ -273,6 +279,7 @@ type application struct {
 	notifyDesktop func(title, body string)
 	copyImage     func(png []byte) error
 	saveImage     func(name string, png []byte) (string, error)
+	saveXLSX      func(name string, data []byte) (string, error)
 	saveCSV       func(name string, data []byte) (string, error)
 	syncer        syncer
 }
@@ -306,6 +313,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		copyImage:      func([]byte) error { return errors.New("no clipboard") },
 		saveImage:      func(string, []byte) (string, error) { return "", nil },
 		saveCSV:        func(string, []byte) (string, error) { return "", nil },
+		saveXLSX:       func(string, []byte) (string, error) { return "", nil },
 		icons:          newIcons("", bin.Icons, bin.Icon),
 		lang:           ownLanguage(),
 		menuPrice:      math.NaN(),

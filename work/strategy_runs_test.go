@@ -180,7 +180,7 @@ func TestAutoManagerStatusUsesOrderLogAfterRearm(t *testing.T) {
 		t.Fatalf("re-armed orders = %d, want session reset to 0", a.autoTrade.Orders)
 	}
 	orders, lastAt, msg := a.autoRunActivity(&a.autoTrade)
-	if orders != 1 || lastAt.IsZero() || !strings.Contains(msg, "已按 L 信号买入") {
+	if orders != 1 || lastAt.IsZero() || !strings.Contains(msg, "已提交 L 信号买入请求") {
 		t.Fatalf("derived activity = %d %v %q", orders, lastAt, msg)
 	}
 
@@ -191,7 +191,7 @@ func TestAutoManagerStatusUsesOrderLogAfterRearm(t *testing.T) {
 	if !tt.HasText("1 笔") {
 		t.Fatalf("manager status missing logged order count: %v", tt.Texts())
 	}
-	if !tt.HasText("已按 L 信号买入 BTCUSDT") {
+	if !tt.HasText("已提交 L 信号买入请求 BTCUSDT") {
 		t.Fatalf("manager status missing last order message: %v", tt.Texts())
 	}
 	if tt.HasText("已启动 · 0 笔") {
@@ -296,6 +296,7 @@ func TestAutoMultiSymbolOrdersAndHistory(t *testing.T) {
 		t.Fatalf("BTC order = %+v (error %q)", f.places, btcRun.Error)
 	}
 
+	a.refreshAutoAccounts() // the account cache is refreshed between orders
 	ethBars := a.cells[1].live()
 	ethRun.LastBarT = ethBars[len(ethBars)-2].T
 	sig2 := pine.StrategySignal{Time: ethBars[len(ethBars)-1].T, Kind: "entry", ID: "L2", Side: 1, Price: 200, SL: math.NaN(), TP: math.NaN()}
@@ -321,6 +322,8 @@ func TestAutoMultiSymbolOrdersAndHistory(t *testing.T) {
 	pos := trading.Position{Symbol: "ETHUSDT", Side: "long", Amount: "0.002", MarkPrice: "200", PositionSide: "net", MarginMode: "cross"}
 	a.realTrade.Positions = []trading.Position{pos}
 	f.positions = []trading.Position{pos}
+	a.invalidateAutoAccount(ethRun.Cfg.Account)
+	a.refreshAutoAccounts()
 	exit := pine.StrategySignal{Time: ethBars[len(ethBars)-1].T, Kind: "exit", ID: "S2", Side: 1, Price: 210}
 	a.autoExit(ethRun, exit)
 	if len(f.closes) != 1 || f.closes[0].Symbol != "ETHUSDT" {
@@ -375,6 +378,7 @@ func TestAutoRunsUseTheirOwnConfig(t *testing.T) {
 
 	btcBars := a.cells[0].live()
 	a.autoEntry(btc, pine.StrategySignal{Time: btcBars[len(btcBars)-1].T, Kind: "entry", ID: "L", Side: 1, Price: 100, SL: math.NaN(), TP: math.NaN()})
+	a.refreshAutoAccounts() // the shared account cache refreshes between runs
 	ethBars := a.cells[1].live()
 	a.autoEntry(eth, pine.StrategySignal{Time: ethBars[len(ethBars)-1].T, Kind: "entry", ID: "L", Side: 1, Price: 200, SL: math.NaN(), TP: math.NaN()})
 
@@ -510,7 +514,7 @@ func TestExportAutoOrdersCSV(t *testing.T) {
 		t.Fatalf("bad CSV name %q", savedName)
 	}
 	text := string(saved)
-	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,hook_on,hook_status,hook_payload\n") {
+	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n") {
 		t.Fatalf("bad CSV header: %q", text)
 	}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
@@ -548,8 +552,7 @@ func TestAutoDialogTradeLogTab(t *testing.T) {
 	shot(t, tt, "auto-trade-log-tab")
 }
 
-// Every mirrored order records whether its signal went to the webhook, and
-// the trade log shows the actual payload and result on that order.
+// Direct API execution suppresses the signal webhook even when configured.
 func TestAutoOrderSignalWebhookStatus(t *testing.T) {
 	a, f := multiAuto(t)
 	a.file = filepath.Join(t.TempDir(), "settings.json")
@@ -574,25 +577,18 @@ func TestAutoOrderSignalWebhookStatus(t *testing.T) {
 		t.Fatalf("order/log = %d/%d", len(f.places), len(a.autoOrders))
 	}
 	o := a.autoOrders[0]
-	if !o.HookOn || o.HookID == "" {
-		t.Fatalf("order did not record webhook state: %+v", o)
+	if o.HookOn || o.HookID != "" || len(a.autoHooks) != 0 {
+		t.Fatalf("direct API order also used the signal webhook: %+v", o)
 	}
-	if body != "BTCUSDT.P entry L" {
-		t.Fatalf("pushed body = %q", body)
-	}
-	h := a.findAutoHook(o.HookID)
-	if h == nil || !h.Done || h.Status != "" || h.Kind != "signal" {
-		t.Fatalf("hook log = %+v", h)
-	}
-	if h.Payload != body || h.Symbol != "BTCUSDT.P" || h.Interval != "1h" {
-		t.Fatalf("hook log payload/binding = %+v", h)
+	if body != "" {
+		t.Fatalf("direct API sent an execution webhook: %q", body)
 	}
 
 	a.autoState().Dialog = true
 	a.autoTab = 2
 	tt := newTester(a, true)
 	tt.Frame()
-	for _, want := range []string{"Webhook 已推送", "推送内容：BTCUSDT.P entry L", "信号 Webhook：已启用"} {
+	for _, want := range []string{"运行中策略占用信号通道，Webhook 已暂停", "信号 Webhook：直接 API 运行中，信号 Webhook 已暂停"} {
 		if !tt.HasText(want) {
 			t.Fatalf("trade log missing %q: %v", want, tt.Texts())
 		}
@@ -626,9 +622,9 @@ func TestAutoOrderSignalWebhookDisabled(t *testing.T) {
 	}
 }
 
-// A failed POST is kept on the order so the user can see it was not delivered.
-func TestAutoOrderSignalWebhookFailure(t *testing.T) {
-	a, _ := multiAuto(t)
+// A standalone signal webhook records delivery failures without API orders.
+func TestAutoStandaloneSignalWebhookFailure(t *testing.T) {
+	a, f := multiAuto(t)
 	a.file = filepath.Join(t.TempDir(), "settings.json")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -639,19 +635,23 @@ func TestAutoOrderSignalWebhookFailure(t *testing.T) {
 	a.set.AutoTrade.SignalWebhook = srv.URL
 	a.armAutoTrade()
 	run := a.autoState()
+	a.stopRun(run)
 	bars := a.cells[0].live()
 	sig := pine.StrategySignal{Time: bars[len(bars)-1].T, Kind: "entry", ID: "L", Side: 1,
 		Price: 100, SL: math.NaN(), TP: math.NaN()}
-	a.autoEntry(run, sig)
-	h := a.findAutoHook(a.autoOrders[0].HookID)
+	hookID := a.postSignalAlert(run.Key, run.Symbol, run.Interval, a.autoRunEntry(run), sig, sig.Time)
+	h := a.findAutoHook(hookID)
 	if h == nil || !h.Done || h.Status != "HTTP 500 Internal Server Error" {
 		t.Fatalf("failed push not recorded: %+v", h)
+	}
+	if len(f.places) != 0 || len(a.autoOrders) != 0 {
+		t.Fatal("standalone webhook also submitted an API order")
 	}
 	a.autoState().Dialog = true
 	a.autoTab = 2
 	tt := newTester(a, true)
 	tt.Frame()
-	if !tt.HasText("Webhook 推送失败：HTTP 500") {
+	if !tt.HasText("推送失败：HTTP 500") {
 		t.Fatalf("trade log did not report push failure: %v", tt.Texts())
 	}
 }
@@ -875,5 +875,398 @@ func TestAutoRunStateFileRoundTrip(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("已停止") {
 		t.Fatalf("manager does not show restored status: %v", tt.Texts())
+	}
+}
+
+// A run keeps working after its chart moves to a hidden tab. The poll looks
+// up the run's own cell across every tab instead of the visible a.cells, so
+// switching tabs cannot pause a live strategy or drop its signals.
+func TestAutoRunSurvivesTabSwitch(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	run := a.autoState()
+	btcBars := a.tabs[a.set.Tab].cells[0].live()
+	closed := btcBars[len(btcBars)-1].T
+
+	// The ETH chart on the second cell carries a different strategy. Add a
+	// new tab and switch to it: the BTC run's chart is now on a hidden tab.
+	a.newTab()
+	if len(a.tabs) < 2 || a.set.Tab == 0 {
+		t.Fatalf("tab switch not set up: tabs=%d shown=%d", len(a.tabs), a.set.Tab)
+	}
+	// Drop every chart from the visible tab so a.cells cannot hold the run's
+	// market at all; only allCells can find it now.
+	a.cells = nil
+
+	gotClosed, gotPrev, ok := a.runBarTimes(run)
+	if !ok {
+		t.Fatal("run lost its bars after the tab switch")
+	}
+	// The newest bar may still be forming; runBarTimes reports the last
+	// closed one, which can be the bar before it.
+	if gotClosed <= 0 || gotClosed > closed {
+		t.Fatalf("closed bar %d out of range (newest %d)", gotClosed, closed)
+	}
+	_ = gotPrev
+	// The run's strategy is still found on the hidden tab's chart.
+	cl := a.autoRunCell(run)
+	if cl == nil || cl.symbol != run.Symbol || cl.interval != run.Interval {
+		t.Fatalf("run cell lost after tab switch: %+v", cl)
+	}
+	e := a.autoRunEntry(run)
+	if e.ind == nil || e.ind.ID != run.IndID {
+		t.Fatalf("run strategy lost after tab switch: %+v", e)
+	}
+}
+
+// Two charts of the same market and interval can carry different strategies.
+// A run must follow the chart holding its own indicator, not the first chart
+// of that market: otherwise the first chart's missing script yields no signal
+// even though the run's strategy is on the second.
+func TestAutoRunPicksChartByIndicator(t *testing.T) {
+	a, _ := multiAuto(t)
+	// A second BTC 1h chart with a different indicator id, placed first.
+	dup := newCell(a.cells[0].saved(), a.set.Chart)
+	dup.symbol, dup.interval = a.cells[0].symbol, a.cells[0].interval
+	dup.bars = a.cells[0].bars
+	dup.indicators = []indicator{{ID: a.cells[0].indicators[0].ID + 100, Kind: "strat_ma_cross"}}
+	a.cells = append([]*cell{dup}, a.cells...)
+	a.set.Tab = 0
+	if len(a.tabs) > 0 {
+		a.tabs[0].cells = a.cells
+	}
+
+	run := a.autoState()
+	run.IndID = a.cells[1].indicators[0].ID // the original chart's strategy
+	run.Symbol, run.Interval = a.cells[1].symbol, a.cells[1].interval
+
+	cl := a.autoRunCell(run)
+	if cl != a.cells[1] {
+		t.Fatalf("run bound to the wrong chart: want the second, got %p (cells %p %p)", cl, a.cells[0], a.cells[1])
+	}
+	bars := cl.live()
+	if len(bars) == 0 {
+		t.Fatal("bound chart has no bars")
+	}
+	signals := a.runSignals(run)
+	if len(signals) == 0 {
+		t.Fatal("run's strategy on the second chart produced no signals")
+	}
+	entry := a.autoRunEntry(run)
+	if entry.ind == nil || entry.ind.ID != run.IndID {
+		t.Fatalf("autoRunEntry picked the wrong strategy: %+v", entry)
+	}
+}
+
+// A query that started before an order must not overwrite the post-order
+// account snapshot when it finally returns. Without a generation bump a slow
+// balances reply can put the old free balance back and make the next signal
+// size against money that is already committed.
+func TestStaleAutoAccountSnapshotDiscardedAfterOrder(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	cfg := a.autoState().Cfg.Account
+	st := a.autoAccountStateFor(cfg)
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "500", Free: "500"}}
+	st.Updated = time.Time{}
+
+	var query func()
+	a.spawn = func(fn func()) { query = fn }
+	a.refreshAutoAccounts()
+	if query == nil {
+		t.Fatal("no account query was started")
+	}
+	a.invalidateAutoAccount(cfg)
+	query() // the pre-order reply arrives after the order callback
+	if !st.Updated.IsZero() {
+		t.Fatalf("stale query refreshed the account: updated=%v", st.Updated)
+	}
+	if len(st.Balances) != 1 || st.Balances[0].Free != "500" {
+		t.Fatalf("stale balances overwrote post-order state: %+v", st.Balances)
+	}
+	if st.Querying {
+		t.Fatal("invalidation left the account cache permanently querying")
+	}
+}
+
+// Starting a run from the manager must honour the dialog's order cap and
+// zero the entry counter; a stale counter would silently block every entry.
+func TestArmRunAppliesCapAndResetsEntries(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	cand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	a.addCandidate(*cand)
+	run := a.findAutoRun(cand.Key)
+	if run == nil {
+		t.Fatal("candidate was not registered")
+	}
+	run.Entries = 7
+	atMaxOrders = "2"
+	defer func() { atMaxOrders = "" }()
+	if !a.armRun(run) {
+		t.Fatalf("re-arm failed: %s", run.Error)
+	}
+	if run.Entries != 0 {
+		t.Fatalf("entry counter not reset: %d", run.Entries)
+	}
+	if run.Cfg.MaxOrders != 2 || a.set.AutoTrade.MaxOrders != 2 {
+		t.Fatalf("order cap not frozen: run=%d settings=%d", run.Cfg.MaxOrders, a.set.AutoTrade.MaxOrders)
+	}
+}
+
+// An edited run must use its own parameters on the next arm, not the global
+// dialog values, and must pick up a second edit after it is re-armed.
+func TestEditedRunUsesNewSettingsOnRearm(t *testing.T) {
+	a, _ := multiAuto(t)
+	cand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	a.addCandidate(*cand)
+	run := a.findAutoRun(cand.Key)
+	if run == nil {
+		t.Fatal("candidate was not registered")
+	}
+	run.Edit = &autoRunSettings{SizeMode: "fixed", Amount: "0.004", SL: "100", MaxOrders: 3, AccountID: "acct"}
+	if !a.armRun(run) {
+		t.Fatalf("first arm failed: %s", run.Error)
+	}
+	if run.Cfg.Amount != "0.004" || run.Cfg.MaxOrders != 3 || run.Cfg.SL != "100" {
+		t.Fatalf("first arm ignored edit: %+v", run.Cfg)
+	}
+	if run.Cfg.Account.ID != "acct" {
+		t.Fatalf("edited account not frozen: %+v", run.Cfg.Account)
+	}
+	a.stopRun(run)
+
+	edited := *run.Edit
+	edited.Amount, edited.MaxOrders, edited.SL = "0.006", 5, ""
+	run.Edit = &edited
+	if !a.armRun(run) {
+		t.Fatalf("second arm failed: %s", run.Error)
+	}
+	if run.Cfg.Amount != "0.006" || run.Cfg.MaxOrders != 5 || run.Cfg.SL != "" {
+		t.Fatalf("second arm ignored edit: %+v", run.Cfg)
+	}
+	if run.Entries != 0 {
+		t.Fatal("re-arm did not reset entries")
+	}
+}
+
+// Edit settings and deletions survive a settings round-trip; a run that is
+// still armed cannot be removed from the manager.
+func TestRunEditPersistsAndDeleteRequiresStop(t *testing.T) {
+	a, _ := multiAuto(t)
+	cand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	a.addCandidate(*cand)
+	run := a.findAutoRun(cand.Key)
+	run.Edit = &autoRunSettings{SizeMode: "fixed", Amount: "0.007", AccountID: "acct"}
+	a.armRun(run)
+
+	a.deleteAutoRun(run)
+	if a.findAutoRun(cand.Key) == nil {
+		t.Fatal("armed run was deleted")
+	}
+	a.stopRun(run)
+	saved := a.current()
+	a.set = saved
+	a.restoreAutoRuns()
+	restored := a.findAutoRun(cand.Key)
+	if restored == nil || restored.Edit == nil || restored.Edit.Amount != "0.007" || restored.Edit.AccountID != "acct" {
+		t.Fatalf("edited settings lost after restore: %+v", restored)
+	}
+	a.deleteAutoRun(restored)
+	if a.findAutoRun(cand.Key) != nil {
+		t.Fatal("stopped run was not deleted")
+	}
+	if len(saved.AutoTrade.Runs) == 0 {
+		t.Fatal("save did not capture any runs")
+	}
+}
+
+// "Apply to live" used to change the bound indicator id without stopping an
+// armed run, so the old run silently switched to the new script's signals.
+func TestApplyToLiveStopsArmedRun(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.addIndicator(kindOfMust(t, "strat_ma_cross"))
+	second := a.indicators[len(a.indicators)-1].ID
+	a.stratOpen, a.stratID = true, second
+	tt := newTester(a, true)
+	tt.Frame()
+	click(t, tt, "应用到实盘")
+	if a.autoTrade.On {
+		t.Fatal("armed run stayed on after applying a different strategy")
+	}
+	if a.set.AutoTrade.IndID != second {
+		t.Fatalf("new strategy not bound: %d, want %d", a.set.AutoTrade.IndID, second)
+	}
+	if !strings.Contains(a.autoTrade.LastMessage, "策略已切换") {
+		t.Fatalf("no explanation for the stopped run: %q", a.autoTrade.LastMessage)
+	}
+}
+
+// The settings page's stop button must stop every run, not only the primary:
+// leaving a background run armed while the dialog says "stopped" would keep
+// placing real orders.
+func TestDisarmStopsAllRuns(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	cand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	a.addCandidate(*cand)
+	if n := len(a.runningAutoRuns()); n != 2 {
+		t.Fatalf("running runs before stop = %d, want 2", n)
+	}
+	a.disarmAutoTrade()
+	if n := len(a.runningAutoRuns()); n != 0 {
+		t.Fatalf("running runs after stop = %d, want 0", n)
+	}
+}
+
+// A rejected order stays in the records tab for audit, but the manager must
+// not show it as a filled trade in the run's count or last-activity message.
+func TestAutoRunActivityIgnoresRejectedOrders(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.armAutoTrade()
+	run := &a.autoTrade
+
+	a.appendAutoOrder(autoOrderLog{
+		Key: run.Key, Strategy: run.Strategy, Signal: "bad", Action: lang.T("买入"),
+		Symbol: run.Symbol, Interval: run.Interval, Amount: 1, Price: 100,
+		Status: lang.T("账户尚未就绪，订单未提交"),
+	})
+	acceptedAt := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
+	a.appendAutoOrder(autoOrderLog{
+		Time: acceptedAt, Key: run.Key, Strategy: run.Strategy, Signal: "good", Action: lang.T("买入"),
+		Symbol: run.Symbol, Interval: run.Interval, Amount: 1, Price: 100,
+	})
+
+	orders, lastAt, msg := a.autoRunActivity(run)
+	if orders != 1 {
+		t.Fatalf("manager order count = %d, want only the accepted order", orders)
+	}
+	if lastAt.IsZero() || lastAt.Format(time.RFC3339) != acceptedAt {
+		t.Fatalf("last activity time = %v, want %s", lastAt, acceptedAt)
+	}
+	if !strings.Contains(msg, "已提交 good 信号买入请求") || strings.Contains(msg, "bad") {
+		t.Fatalf("last activity message = %q, want the accepted signal only", msg)
+	}
+	if len(a.autoOrders) != 2 {
+		t.Fatalf("rejected order dropped from records: %d", len(a.autoOrders))
+	}
+}
+
+// Percent sizing must use the exchange's available-to-open margin for the
+// symbol's margin mode, not the wallet-style "available" amount. On Bitget
+// classic these differ: the wallet figure can be smaller because it excludes
+// margin released from unrealized PnL, which is what the account page shows.
+func TestAutoBalanceUsesOpenMargin(t *testing.T) {
+	a, _ := armedAuto(t)
+	run := a.autoState()
+	st := a.autoAccountStateFor(run.Cfg.Account)
+	st.Config.Market = trading.Perpetual
+	st.MarginMode = "cross"
+	st.Balances = []trading.Balance{{
+		Asset: "USDT", Free: "180", Total: "180.5", CrossOpen: "10580.56", IsoOpen: "9400.25",
+	}}
+
+	_, free, _ := a.autoBalance(st, "BTCUSDT")
+	if math.Abs(free-10580.56) > 1e-6 {
+		t.Fatalf("cross free = %v, want 10580.56", free)
+	}
+	st.MarginMode = "isolated"
+	_, free, _ = a.autoBalance(st, "BTCUSDT")
+	if math.Abs(free-9400.25) > 1e-6 {
+		t.Fatalf("isolated free = %v, want 9400.25", free)
+	}
+
+	// A position's own mode takes precedence over the account-level setting.
+	st.MarginMode = "cross"
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", MarginMode: "isolated"}}
+	_, free, _ = a.autoBalance(st, "BTCUSDT")
+	if math.Abs(free-9400.25) > 1e-6 {
+		t.Fatalf("position mode free = %v, want 9400.25", free)
+	}
+	// A different symbol must not borrow that position's mode.
+	_, free, _ = a.autoBalance(st, "ETHUSDT")
+	if math.Abs(free-10580.56) > 1e-6 {
+		t.Fatalf("other symbol free = %v, want 10580.56", free)
+	}
+
+	// A missing figure for the selected mode falls back to the wallet amount,
+	// never to the other mode's (cross margin may include position offset).
+	st.Positions = nil
+	st.Balances = []trading.Balance{{Asset: "USDT", Free: "180", CrossOpen: "10580.56"}}
+	st.MarginMode = "isolated"
+	_, free, _ = a.autoBalance(st, "BTCUSDT")
+	if math.Abs(free-180) > 1e-6 {
+		t.Fatalf("isolated fallback free = %v, want wallet 180", free)
+	}
+
+	// Spot has no separate open-able figure: always use the wallet amount.
+	st.Config.Market = trading.Spot
+	_, free, _ = a.autoBalance(st, "BTCUSDT")
+	if math.Abs(free-180) > 1e-6 {
+		t.Fatalf("spot free = %v, want wallet available 180", free)
+	}
+}
+
+func TestOpenMarginTextShowsBothModes(t *testing.T) {
+	b := trading.Balance{Asset: "USDT", Free: "180", CrossOpen: "10580.56", IsoOpen: "9400.25"}
+	got := balanceOpenMarginText(b)
+	if !strings.Contains(got, "10580.56") || !strings.Contains(got, "9400.25") {
+		t.Fatalf("open margin text = %q, want both modes", got)
+	}
+	if got := balanceOpenMarginText(trading.Balance{Free: "180"}); got != "180" {
+		t.Fatalf("wallet fallback = %q, want 180", got)
+	}
+}
+
+// A run's edited notification and signal-alert settings must be frozen at
+// arm time and used by its own alerts, even after the global dialog changes.
+func TestRunEditFreezesNotificationAndSignalAlerts(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+	}))
+	defer srv.Close()
+
+	a, _ := multiAuto(t)
+	cand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	a.addCandidate(*cand)
+	run := a.findAutoRun(cand.Key)
+	run.Edit = &autoRunSettings{
+		SizeMode: "fixed", Amount: "0.007", AccountID: "acct",
+		NotifyOn: true, NotifyWebhook: srv.URL,
+		SignalHook: true, SignalWebhook: "https://hook.invalid/run",
+		SignalMessage: `{"run":"eth","contracts":"{{live_amount}}"}`,
+	}
+	if !a.armRun(run) {
+		t.Fatalf("arm failed: %s", run.Error)
+	}
+	if !run.Cfg.NotifyOn || run.Cfg.NotifyWebhook != srv.URL ||
+		!run.Cfg.SignalHook || run.Cfg.SignalWebhook != "https://hook.invalid/run" {
+		t.Fatalf("run did not freeze its alerts: %+v", run.Cfg)
+	}
+	// A later global edit must not retarget this run's alerts.
+	a.set.TradeNotify.On, a.set.TradeNotify.Webhook = false, "https://notify.invalid/global"
+	a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = false, "https://hook.invalid/global"
+	if enabled, _ := a.signalHookState(run.Key); enabled {
+		t.Fatal("running strategy unexpectedly opened the signal-webhook channel")
+	}
+	a.stopRun(run)
+	if enabled, why := a.signalHookState(run.Key); !enabled {
+		t.Fatalf("run's own signal webhook not used after stop: %s", why)
+	}
+	msg := a.signalAlertMessageOn(pine.StrategySignal{Kind: "entry", Side: 1, Price: 100},
+		a.autoRunEntry(run), time.Now().UnixMilli(), run.Symbol, run.Interval)
+	if !strings.Contains(msg, `"run":"eth"`) {
+		t.Fatalf("run's message template not used: %q", msg)
+	}
+
+	a.webhookHTTP, a.spawn = srv.Client(), func(fn func()) { fn() }
+	a.notifyRealTrade(realAction{
+		Kind: "entry", Auto: true, RunKey: run.Key,
+		Notify: notifySettings{On: true, Webhook: run.Cfg.NotifyWebhook}, NotifyCustom: true,
+	}, "filled", nil)
+	if hits != 1 {
+		t.Fatalf("notification webhook hits = %d, want 1 (must not use the global URL)", hits)
 	}
 }

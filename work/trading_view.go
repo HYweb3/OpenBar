@@ -945,13 +945,15 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 		case len(s.Balances) == 0:
 			tradeEmpty(c, t, k, lang.T("没有非零余额"))
 		default:
-			cols := []tradeCol{{"资产", 0, false}, {"可用", 160, true}, {"冻结", 160, true}, {"总额", 160, true}}
+			cols := []tradeCol{{"资产", 0, false}, {"可用", 120, true}, {"可开仓保证金", 240, true}, {"冻结", 120, true}, {"总额", 130, true}}
 			tradeTable(c, t, k, "trade-balance", cols, len(s.Balances), func(i int, cell func(int, func())) {
 				b := s.Balances[i]
+				openMargin := balanceOpenMarginText(b)
 				cell(0, func() { ui.Text(c, b.Asset).FontSize(13).FontWeight(600).SingleLine() })
-				cell(1, func() { tradeCellText(c, b.Free, t.Text) })
-				cell(2, func() { tradeCellText(c, b.Locked, t.TextMuted) })
-				cell(3, func() { tradeCellText(c, b.Total, t.Text) })
+				cell(1, func() { tradeCellText(c, b.Free, t.TextMuted) })
+				cell(2, func() { tradeCellText(c, openMargin, t.Text) })
+				cell(3, func() { tradeCellText(c, b.Locked, t.TextMuted) })
+				cell(4, func() { tradeCellText(c, b.Total, t.Text) })
 			})
 		}
 	case "orders":

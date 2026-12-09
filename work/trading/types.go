@@ -36,7 +36,17 @@ type Config struct {
 	Demo        bool
 }
 
-type Balance struct{ Asset, Free, Locked, Total string }
+// Balance is one asset row from an exchange account query.
+// Free is the wallet-type available amount (Bitget "available"), which can
+// differ from what the venue actually allows to open a position: Bitget
+// reports that separately as crossedMaxAvailable/isolatedMaxAvailable.
+// CrossOpen / IsoOpen carry those per-mode "max available to open" figures;
+// spot rows leave them empty. Sizing picks the figure matching the symbol's
+// margin mode and falls back to Free, so it matches the account page.
+type Balance struct {
+	Asset, Free, Locked, Total string
+	CrossOpen, IsoOpen         string // max balance usable to open positions (cross / isolated); empty on spot
+}
 type Order struct {
 	ID, ClientID, Symbol, Side, Type, Amount, Price, Filled, Status, TriggerPrice string
 	PositionSide                                                                  string

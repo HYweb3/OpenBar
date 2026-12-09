@@ -49,6 +49,10 @@ func armedAuto(t *testing.T) (*application, *pine.StrategyResult) {
 	a.bindRealIdentity(id)
 	s.Updated = time.Now()
 	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
+	st := a.autoAccountStateFor(id.Config)
+	st.Balances = s.Balances
+	st.MarginMode = "cross"
+	st.Updated = time.Now() // the account poll has refreshed this snapshot
 	// The series is fake: inject a result by replacing the vm's strategy.
 	at := a.autoState()
 	at.On = true
@@ -119,7 +123,12 @@ func liveAuto(t *testing.T) (*application, *pine.StrategyResult, *autoFakeAPI) {
 	a.spawn = func(fn func()) { fn() }
 	a.realTrade.schedule = func(context.Context, func()) {}
 	a.set.AutoTrade.SizeMode, a.set.AutoTrade.Amount = "fixed", "0.002"
-	a.autoState().Cfg = a.snapshotAutoRunCfg()
+	run := a.autoState()
+	run.Cfg = a.snapshotAutoRunCfg()
+	st := a.autoAccountStateFor(run.Cfg.Account)
+	st.Balances, st.Positions, st.Orders = f.balances, f.positions, f.orders
+	st.AccountLeverages, st.PositionMode, st.MarginMode = f.leverages, f.positionMode, "cross"
+	st.Updated = time.Now()
 	return a, res, f
 }
 
@@ -219,11 +228,14 @@ func TestAutoTradeArmingGuards(t *testing.T) {
 	}
 	a.disarmAutoTrade()
 
+	// The toolbar may be bound to another market: the auto account is chosen
+	// in the strategy settings and is derived from the armed chart instead.
 	bind(trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}, "ETHUSDT.P")
 	a.armAutoTrade()
-	if a.autoState().On {
-		t.Fatal("armed across a different live symbol")
+	if !a.autoState().On {
+		t.Fatalf("different toolbar market blocked the auto account: %q", a.autoState().Error)
 	}
+	a.disarmAutoTrade()
 
 	a.open("BTCUSDT", "1h")
 	bind(trading.Config{Exchange: trading.Binance, Market: trading.Spot}, "BTCUSDT")
@@ -242,6 +254,7 @@ func TestAutoTradeReversalClosesFirst(t *testing.T) {
 		a.autoState().Cfg.AllowShort = allowShort // a run trades with its frozen config
 		long := trading.Position{Symbol: "BTCUSDT", Side: "long", Amount: "0.002", MarkPrice: "80000", MarginMode: "cross", PositionSide: "net"}
 		a.realTrade.Positions, f.positions = []trading.Position{long}, []trading.Position{long}
+		a.invalidateAutoAccount(a.autoState().Cfg.Account)
 		last := closeLastBar(a)
 		bars, _ := a.displayBars()
 		a.autoState().LastBarT = bars[len(bars)-2].T
@@ -305,6 +318,96 @@ func TestAutoTradeKeepsManualToolbar(t *testing.T) {
 	}
 	if s.SizeMode != "percent" || s.Amount != "" || s.SL != "" || s.TP != "" {
 		t.Fatalf("toolbar changed to mode=%q amount=%q sl=%q tp=%q", s.SizeMode, s.Amount, s.SL, s.TP)
+	}
+}
+
+// The auto account is selected in the strategy settings, frozen into a run,
+// and unaffected by switching the trading toolbar to another API account.
+func TestAutoAccountIgnoresToolbarSwitch(t *testing.T) {
+	a, _, f := liveAuto(t)
+	cfgA := a.trading.Profiles[0]
+	cfgB := cfgA
+	cfgB.ID, cfgB.Name, cfgB.APIKey = "acct-b", "acct-b", "key-b"
+	a.trading.Profiles = append(a.trading.Profiles, cfgB)
+	a.realTrade.Config = cfgB // the toolbar now points at B
+
+	var used trading.Config
+	a.trading.makeClient = func(cfg trading.Config, _ *http.Client) (tradingAPI, error) {
+		used = cfg
+		return f, nil
+	}
+	st := a.autoAccountStateFor(cfgA)
+	st.Balances = []trading.Balance{{Asset: "USDT", Free: "900", Total: "900"}}
+	st.Updated = time.Now()
+	at := a.autoState()
+	last := closeLastBar(a)
+	a.autoEntry(at, pine.StrategySignal{Time: last.T, Kind: "entry", ID: "L", Side: 1, Price: 1000})
+	if used.APIKey != cfgA.APIKey {
+		t.Fatalf("order went to %q, want the auto account %q", used.APIKey, cfgA.APIKey)
+	}
+	if at.Cfg.Account.APIKey != cfgA.APIKey || at.Entries != 1 || at.Orders != 1 {
+		t.Fatalf("run identity/count changed: key=%q entries=%d orders=%d", at.Cfg.Account.APIKey, at.Entries, at.Orders)
+	}
+}
+
+// A close matches the position from the auto account's own cache, not a
+// same-symbol position cached by the trading toolbar for another account.
+func TestAutoExitUsesAutoAccountPositions(t *testing.T) {
+	a, _, f := liveAuto(t)
+	st := a.autoAccountStateFor(a.autoState().Cfg.Account)
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.002", MarkPrice: "80000", MarginMode: "cross"}}
+	st.Updated = time.Now()
+	a.realTrade.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "9", MarkPrice: "80000"}}
+	at := a.autoState()
+	last := closeLastBar(a)
+	a.autoExit(at, pine.StrategySignal{Time: last.T, Kind: "exit", ID: "S", Side: 1, Price: 80000})
+	if len(f.closes) != 1 || f.closes[0].Amount != "0.002" {
+		t.Fatalf("closed %+v, want the auto account's 0.002 position", f.closes)
+	}
+	if at.Orders != 1 || at.Entries != 0 {
+		t.Fatalf("exit counted as an entry: orders=%d entries=%d", at.Orders, at.Entries)
+	}
+}
+
+// The entry cap drops new entries but keeps queued exits so an open position
+// can always be flattened; reaching the cap does not disarm the run.
+func TestAutoEntryCapKeepsExits(t *testing.T) {
+	a, res, f := liveAuto(t)
+	long := trading.Position{Symbol: "BTCUSDT", Side: "long", Amount: "0.002", MarkPrice: "80000", MarginMode: "cross"}
+	f.positions = []trading.Position{long}
+	st := a.autoAccountStateFor(a.autoState().Cfg.Account)
+	st.Positions = []trading.Position{long}
+	st.Updated = time.Now()
+	at := a.autoState()
+	at.Cfg.MaxOrders, at.Entries, at.Orders = 1, 1, 1
+	last := closeLastBar(a)
+	at.LastBarT, at.PolledAt, at.QueueUntil = last.T, time.Now(), time.Now().Add(time.Minute)
+	at.Queue = []pine.StrategySignal{
+		{Time: last.T, Kind: "exit", ID: "S", Side: 1, Price: last.O},
+		{Time: last.T, Kind: "entry", ID: "L", Side: -1, Price: last.O},
+	}
+	injectAutoResult(t, a, res)
+	a.pollAutoTrade()
+	if !at.On {
+		t.Fatalf("entry cap disarmed the run: %q", at.Error)
+	}
+	if strings.Join(f.sent, "; ") != "close long" {
+		t.Fatalf("sent %q, want only the exit (error %q)", f.sent, at.Error)
+	}
+	if len(at.Queue) != 0 {
+		t.Fatalf("queue after exit = %+v, want empty", at.Queue)
+	}
+}
+
+func TestAutoAccountIDPersists(t *testing.T) {
+	set := defaultSettings()
+	set.AutoTrade.AccountID = "acct-b"
+	b, err := json.Marshal(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parseSettings(b).AutoTrade.AccountID; got != "acct-b" {
+		t.Fatalf("account id = %q, want acct-b", got)
 	}
 }
 
@@ -506,8 +609,8 @@ func TestNotifyRealTrade(t *testing.T) {
 	if desk == "" || !strings.Contains(desk, "BTCUSDT") {
 		t.Fatalf("no desktop notification: %q", desk)
 	}
-	if !strings.Contains(desk, "成功") {
-		t.Fatalf("no success status: %q", desk)
+	if !strings.Contains(desk, "已提交") {
+		t.Fatalf("no submitted status: %q", desk)
 	}
 	// Failure is reported too.
 	desk = ""
@@ -830,5 +933,241 @@ func TestSkippedConfirmationSubmitsDirectly(t *testing.T) {
 	}
 	if !s.Writing {
 		t.Fatalf("order was not submitted: writing=%v msg=%q", s.Writing, s.Message)
+	}
+}
+
+// Switching the toolbar account must keep manual orders fully working: the
+// toolbar rebinds to the new account and reloads its own balance cache, while
+// the strategy's isolated account cache stays untouched.
+func TestToolbarAccountSwitchKeepsManualOrdersWorking(t *testing.T) {
+	a, _ := armedAuto(t)
+	s := &a.realTrade
+	cfgA := s.Config
+	autoSt := a.autoAccountStateFor(cfgA)
+	autoSt.Balances = []trading.Balance{{Asset: "USDT", Total: "1234", Free: "1234"}}
+	autoSt.Updated = time.Now()
+
+	cfgB := cfgA
+	cfgB.ID, cfgB.Name, cfgB.APIKey, cfgB.Secret, cfgB.Default = "acct-b", "acct-b", "key-b", "secret-b", false
+	a.trading.Profiles = []trading.Config{cfgA, cfgB}
+	for i := range a.trading.Profiles {
+		a.trading.Profiles[i].Default = a.trading.Profiles[i].ID == "acct-b"
+	}
+	a.spawn = func(fn func()) { fn() }
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) {
+		return &fakeTradingAPI{balances: []trading.Balance{{Asset: "USDT", Total: "5000", Free: "5000"}}}, nil
+	}
+
+	a.realProfilesChanged()
+	if got := trading.ProfileID(s.Config); got != trading.ProfileID(cfgB) {
+		t.Fatalf("toolbar did not rebind to account B: %q", got)
+	}
+	_, free, _ := a.realBalance()
+	if free != 5000 {
+		t.Fatalf("manual sizing used stale cache: free=%v, want 5000", free)
+	}
+
+	s.SizeMode, s.Amount = "fixed", "0.001"
+	a.reviewRealEntry("buy")
+	if s.Pending == nil {
+		t.Fatalf("manual order after account switch was not prepared: msg=%q", s.Message)
+	}
+	if s.Pending.Auto {
+		t.Fatal("toolbar order must not be flagged as an auto order")
+	}
+	if got := s.Pending.Identity.Config.APIKey; got != "key-b" {
+		t.Fatalf("manual order went to %q, want account B", got)
+	}
+	if got := a.autoAccountStateFor(cfgA).Balances[0].Free; got != "1234" {
+		t.Fatalf("toolbar switch changed the strategy account cache: %q", got)
+	}
+}
+
+// A percentage order must use the exchange's real leverage. Assuming 10x on
+// a 1x account would size an order at the full available balance and get
+// rejected (Bitget 40762). When leverage is unknown, sizing falls back to 1x
+// and the note discloses the guess.
+func TestAutoPercentSizingUsesRealLeverage(t *testing.T) {
+	a, _ := armedAuto(t)
+	run := a.autoState()
+	st := a.autoAccountStateFor(run.Cfg.Account)
+	run.Cfg.SizePct = 0.01
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "47400", Free: "47400"}}
+	st.AccountLeverages = nil
+	st.Positions = nil
+
+	amount, note := a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if got := realValue(amount); math.Abs(got-0.01) > 1e-9 {
+		t.Fatalf("unknown leverage amount = %s (%v), want 0.01 at 1x", amount, got)
+	}
+	if !strings.Contains(note, "未知") {
+		t.Fatalf("note does not disclose the leverage guess: %q", note)
+	}
+
+	st.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 1}}
+	amount, note = a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if got := realValue(amount); math.Abs(got-0.01) > 1e-9 {
+		t.Fatalf("1x leverage amount = %s (%v), want 0.01", amount, got)
+	}
+	if strings.Contains(note, "未知") {
+		t.Fatalf("known 1x leverage still flagged unknown: %q", note)
+	}
+
+	st.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 10}}
+	amount, _ = a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if got := realValue(amount); math.Abs(got-0.1) > 1e-9 {
+		t.Fatalf("10x leverage amount = %s (%v), want 0.1", amount, got)
+	}
+}
+
+// The default signal alert must carry an account-sized quantity, not the
+// strategy script's backtest quantity. A copy bot reading contracts=0.2054
+// would try to open ~9700 USDT on a 180 USDT account and be rejected.
+func TestSignalAlertUsesAccountSizedAmount(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.set.AutoTrade.SignalMessage = defaultSignalMessage
+	a.set.AutoTrade.SizePct = 0.01
+	run := a.autoState()
+	st := a.autoAccountStateFor(run.Cfg.Account)
+	run.Cfg.SizePct = 0.01
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "47400", Free: "47400"}}
+	st.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 1}}
+	st.Positions = nil
+
+	sig := pine.StrategySignal{Kind: "entry", ID: "S", Side: -1, Price: 47400, Qty: 0.20548061791241878}
+	msg := a.signalAlertMessageOn(sig, strategyEntry{}, time.Now().UnixMilli(), "BTCUSDT.P", "1m")
+	var got map[string]string
+	if err := json.Unmarshal([]byte(msg), &got); err != nil {
+		t.Fatalf("alert is not valid JSON: %v (%s)", err, msg)
+	}
+	if got["contracts"] != "0.01" {
+		t.Fatalf("alert contracts = %s, want account-sized 0.01", got["contracts"])
+	}
+	if got["positionSize"] != "-0.01" || got["marketPosition"] != "short" {
+		t.Fatalf("alert position = %s/%s, want -0.01/short", got["positionSize"], got["marketPosition"])
+	}
+
+	// An exact submitted amount wins, so the alert always matches the order.
+	msg = a.signalAlertMessageOn(sig, strategyEntry{}, time.Now().UnixMilli(), "BTCUSDT.P", "1m", 0.0004)
+	if err := json.Unmarshal([]byte(msg), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["contracts"] != "0.0004" {
+		t.Fatalf("alert ignored the submitted amount: %s", got["contracts"])
+	}
+}
+
+// The records tab must say why a webhook was not sent. The common case is
+// direct API trading suppressing the chart alert, not a missing setting.
+func TestSignalHookStateReasons(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = true, "https://hook.invalid/signal"
+	at := a.autoState()
+	at.On, at.Key = true, autoRunKey(at.IndID, at.Symbol, at.Interval)
+	if on, why := a.signalHookState(at.Key); on || !strings.Contains(why, "运行中策略") {
+		t.Fatalf("armed run hook = %v/%q, want suppressed with a reason", on, why)
+	}
+	at.On = false
+	if on, why := a.signalHookState(at.Key); !on || why != "" {
+		t.Fatalf("stopped run hook = %v/%q, want enabled", on, why)
+	}
+	a.set.AutoTrade.SignalWebhook = ""
+	if on, why := a.signalHookState(at.Key); on || !strings.Contains(why, "地址未配置") {
+		t.Fatalf("empty URL hook = %v/%q", on, why)
+	}
+	a.set.AutoTrade.SignalHook = false
+	if on, why := a.signalHookState(at.Key); on || !strings.Contains(why, "Webhook 未启用") {
+		t.Fatalf("disabled hook = %v/%q", on, why)
+	}
+}
+
+// A failed balance refresh must not make a chart-driven webhook advertise the
+// script's backtest size: a copy bot would order an amount the account cannot
+// fund. With an account configured, live_* stays at zero until sizing works;
+// the legacy script quantity remains available under strategy.order.*.
+func TestSignalAlertStaleBalanceNeverUsesScriptQty(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.set.AutoTrade.SignalMessage = `{"contracts":"{{live_amount}}","positionSize":"{{live_position_size}}","script":"{{strategy.order.contracts}}"}`
+	st := a.autoAccountStateFor(a.autoState().Cfg.Account)
+	st.Updated = time.Time{}
+	st.BalanceErr = "connection reset"
+
+	sig := pine.StrategySignal{Kind: "entry", ID: "S", Side: -1, Price: 47400, Qty: 0.20548061791241878}
+	msg := a.signalAlertMessageOn(sig, strategyEntry{}, time.Now().UnixMilli(), "BTCUSDT.P", "1m")
+	var got map[string]string
+	if err := json.Unmarshal([]byte(msg), &got); err != nil {
+		t.Fatalf("alert is not valid JSON: %v (%s)", err, msg)
+	}
+	if got["contracts"] != "0" || got["positionSize"] != "-0" {
+		t.Fatalf("live size from stale balance = %s/%s, want 0", got["contracts"], got["positionSize"])
+	}
+	if got["script"] != "0.20548061791241878" {
+		t.Fatalf("script quantity changed: %s", got["script"])
+	}
+}
+
+// A balance refresh failure must be visible on the run instead of looking
+// like a silently stuck "信号待处理", and must clear once the account recovers.
+func TestAutoAccountRefreshFailureVisibleInRunStatus(t *testing.T) {
+	a, _ := armedAuto(t)
+	at := a.autoState()
+	st := a.autoAccountStateFor(at.Cfg.Account)
+	st.BalanceErr = "429 too many requests"
+	st.Querying = true // keep the poll from replacing this snapshot
+	closedT, _, ok := a.runBarTimes(at)
+	if !ok {
+		t.Fatal("no closed bar for the armed run")
+	}
+	at.LastBarT = closedT // keep the poll from rebuilding the injected queue
+	at.Queue = []pine.StrategySignal{{Kind: "entry", ID: "S", Side: 1, Price: 100}}
+	at.QueueUntil = time.Now().Add(time.Minute)
+
+	a.pollOneAuto(at)
+	if !strings.Contains(at.Wait, "余额刷新失败") || !strings.Contains(at.Wait, "429") {
+		t.Fatalf("wait = %q, want the balance error", at.Wait)
+	}
+	if status := a.autoRunStatus(at); !strings.Contains(status, "429") {
+		t.Fatalf("run status = %q, want the balance error", status)
+	}
+
+	st.BalanceErr, st.Querying, st.Updated = "", false, time.Now()
+	at.Queue = nil
+	a.pollOneAuto(at)
+	if at.Wait != "" {
+		t.Fatalf("wait not cleared after recovery: %q", at.Wait)
+	}
+}
+
+// A percentage order must never be sized from a stale balance snapshot.
+// After a fill, a deposit or a released margin the cached free amount can be
+// minutes old; trading on it produces the wrong size (and Bitget 40762). The
+// sizing path must refuse the order until the account poll refreshes it.
+func TestAutoPercentSizingRequiresFreshBalance(t *testing.T) {
+	a, _ := armedAuto(t)
+	run := a.autoState()
+	st := a.autoAccountStateFor(run.Cfg.Account)
+	run.Cfg.SizePct = 0.1
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "4740", Free: "4740"}}
+	st.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 1}}
+	st.Positions = nil
+
+	// Fresh snapshot: sizing proceeds and records the basis.
+	st.Updated = time.Now()
+	amount, note := a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if got := realValue(amount); math.Abs(got-0.01) > 1e-9 {
+		t.Fatalf("fresh amount = %s (%v), want 0.01", amount, got)
+	}
+	if !strings.Contains(note, "4740") {
+		t.Fatalf("basis does not disclose the available balance: %q", note)
+	}
+
+	// Stale snapshot: refuse rather than trade on an outdated balance.
+	st.Updated = time.Now().Add(-time.Minute)
+	amount, note = a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if amount != "" {
+		t.Fatalf("stale balance still produced an order: %s", amount)
+	}
+	if !strings.Contains(note, "刷新") {
+		t.Fatalf("stale balance note does not explain the skip: %q", note)
 	}
 }

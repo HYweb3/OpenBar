@@ -369,7 +369,7 @@ func (a *application) jumpToStrategyBar(barIdx int) {
 	} else {
 		right := float32(i) + (a.plotW/2-a.view.spacing/2)/a.view.spacing
 		a.view.offset = right - float32(n-1)
-		a.clampView(&a.view, a.plotW, n)
+		a.view.clamp(a.plotW, n)
 	}
 	a.scale = prices{}
 	a.syncTime()
@@ -569,7 +569,10 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Row(c).FillWidth().Height(54).Shrink(0).Padding(0, 24).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
 				indID := active.ind.ID
 				if ui.PrimaryButton(c.Key("strat-auto"), lang.T("应用到实盘")).Clicked() {
-					a.set.AutoTrade.IndID = indID
+					// Go through the same binding path as the dialog's picker:
+					// changing a live strategy must stop an armed run instead
+					// of swapping signals under a still-running instance.
+					a.chooseStrategy(strategyChoice{indID: indID}, true)
 					a.autoState().Dialog = true
 					a.stratOpen = false
 				}
@@ -578,6 +581,9 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 						a.stratOpen = false
 						a.openIndicator(indID)
 					})
+				}
+				if ui.Button(c.Key("strat-export-excel"), lang.T("导出 Excel")).Label(lang.T("把当前回测报告导出为 Excel 文件")).Clicked() {
+					a.later = append(a.later, func() { a.exportStrategyExcel() })
 				}
 				ui.Box(c).Grow(1)
 				if ui.PrimaryButton(c.Key("strat-close"), lang.T("关闭")).Clicked() {

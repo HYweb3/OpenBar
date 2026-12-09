@@ -96,7 +96,7 @@ func TestPrivateBalancesAndSignatures(t *testing.T) {
 		{Binance, Perpetual, `[{"asset":"USDT","availableBalance":"80.25","balance":"100.25"}]`, "USDT", "80.25", "100.25"},
 		{OKX, Spot, `[{"details":[{"ccy":"USDT","availBal":"80.25","cashBal":"100.25","frozenBal":"20"}]}]`, "USDT", "80.25", "100.25"},
 		{Bitget, Spot, `[{"coin":"USDT","available":"80.25","frozen":"10","locked":"10"}]`, "USDT", "80.25", "100.25"},
-		{Bitget, Perpetual, `[{"marginCoin":"USDT","available":"80.25","accountEquity":"100.25","locked":"20"}]`, "USDT", "80.25", "100.25"},
+		{Bitget, Perpetual, `[{"marginCoin":"USDT","available":"80.25","accountEquity":"100.25","locked":"20","crossedMaxAvailable":"106.5","isolatedMaxAvailable":"72.25"}]`, "USDT", "80.25", "100.25"},
 	} {
 		t.Run(string(tc.ex)+"/"+string(tc.market), func(t *testing.T) {
 			var c *Client
@@ -107,6 +107,11 @@ func TestPrivateBalancesAndSignatures(t *testing.T) {
 			bs, e := c.Balances(context.Background())
 			if e != nil || len(bs) != 1 || bs[0].Asset != tc.asset || bs[0].Free != tc.free || bs[0].Total != tc.total {
 				t.Fatalf("balances=%+v err=%v", bs, e)
+			}
+			if tc.ex == Bitget && tc.market == Perpetual {
+				if bs[0].CrossOpen != "106.5" || bs[0].IsoOpen != "72.25" {
+					t.Fatalf("open margin = cross %q / isolated %q, want 106.5 / 72.25", bs[0].CrossOpen, bs[0].IsoOpen)
+				}
 			}
 		})
 	}
@@ -511,5 +516,28 @@ func TestDemoHostsAndMarginModeMismatch(t *testing.T) {
 	_, e := c.Place(context.Background(), OrderRequest{Symbol: "BTCUSDT", Type: "market", Side: "buy", Amount: "1", MarginMode: "isolated"})
 	if e == nil || writes != 0 {
 		t.Fatalf("mode mismatch write %v %d", e, writes)
+	}
+}
+
+// Spot and venues without a separate figure keep reporting the wallet amount;
+// the open-margin fields must only be set for contract accounts that actually
+// returned them.
+func TestBalanceOpenMarginOnlyForPerpetual(t *testing.T) {
+	for _, ex := range []Exchange{Binance, OKX, Bitget} {
+		var c *Client
+		c = wireClient(t, ex, Spot, func(r *http.Request) (*http.Response, error) {
+			signed(t, c, r)
+			if ex == Bitget {
+				return wireResponse(envelope(ex, `[{"coin":"USDT","available":"80","frozen":"1","locked":"1","crossedMaxAvailable":"999","isolatedMaxAvailable":"999"}]`)), nil
+			}
+			if ex == OKX {
+				return wireResponse(envelope(ex, `[{"details":[{"ccy":"USDT","availBal":"80","cashBal":"81","frozenBal":"1"}]}]`)), nil
+			}
+			return wireResponse(`{"balances":[{"asset":"USDT","free":"80","locked":"1"}]}`), nil
+		})
+		bs, e := c.Balances(context.Background())
+		if e != nil || len(bs) != 1 || bs[0].CrossOpen != "" || bs[0].IsoOpen != "" {
+			t.Fatalf("%s spot open margin = %q / %q, want empty (err %v)", ex, bs[0].CrossOpen, bs[0].IsoOpen, e)
+		}
 	}
 }
