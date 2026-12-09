@@ -115,7 +115,11 @@ func historyLimit(history bool) string {
 }
 
 func (c *Client) binancePositions(ctx context.Context, symbol string) ([]Position, error) {
-	v, e := c.request(ctx, "GET", "/fapi/v2/positionRisk", values("symbol", symbol), nil, "")
+	q := values()
+	if symbol != "" {
+		q.Set("symbol", symbol)
+	}
+	v, e := c.request(ctx, "GET", "/fapi/v2/positionRisk", q, nil, "")
 	if e != nil {
 		return nil, e
 	}

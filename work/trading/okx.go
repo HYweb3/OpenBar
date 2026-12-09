@@ -127,7 +127,11 @@ func (c *Client) okxOrders(ctx context.Context, symbol string, history bool) ([]
 	return out, nil
 }
 func (c *Client) okxPositions(ctx context.Context, symbol string) ([]Position, error) {
-	v, e := c.request(ctx, "GET", "/api/v5/account/positions", values("instType", "SWAP", "instId", symbol), nil, "")
+	q := values("instType", "SWAP")
+	if symbol != "" {
+		q.Set("instId", symbol)
+	}
+	v, e := c.request(ctx, "GET", "/api/v5/account/positions", q, nil, "")
 	if e != nil {
 		return nil, e
 	}

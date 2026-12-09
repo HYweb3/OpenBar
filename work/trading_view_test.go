@@ -22,7 +22,7 @@ type fakeTradingAPI struct {
 	orders                            []trading.Order
 	positions                         []trading.Position
 	leverages                         []trading.LeverageSetting
-	positionMode                      string
+	positionMode, positionSymbol      string
 	places, cancels, closes, protects int
 	request                           trading.OrderRequest
 	placeResult                       *trading.Order
@@ -35,7 +35,11 @@ func (f *fakeTradingAPI) Balances(context.Context) ([]trading.Balance, error) {
 func (f *fakeTradingAPI) Orders(context.Context, string, bool) ([]trading.Order, error) {
 	return f.orders, f.err
 }
-func (f *fakeTradingAPI) Positions(context.Context, string) ([]trading.Position, error) {
+func (f *fakeTradingAPI) Positions(_ context.Context, symbol string) ([]trading.Position, error) {
+	f.positionSymbol = symbol
+	if symbol == "bad-symbol" {
+		return f.positions, errors.New("invalid symbol")
+	}
 	return f.positions, f.err
 }
 func (f *fakeTradingAPI) AccountLeverages(context.Context, string) ([]trading.LeverageSetting, error) {
@@ -99,6 +103,9 @@ func TestTradeQueryTabsAutoRefresh(t *testing.T) {
 			if !a.trading.PositionDone || len(a.trading.Positions) != 1 {
 				t.Fatalf("positions page did not auto-query: done=%v data=%+v", a.trading.PositionDone, a.trading.Positions)
 			}
+			if f.positionSymbol != "" {
+				t.Fatalf("positions page should query every symbol by default, asked for %q", f.positionSymbol)
+			}
 		}
 		// A second frame with the same account must reuse the snapshot.
 		a.trading.Balances, a.trading.Orders, a.trading.Positions = nil, nil, nil
@@ -117,6 +124,27 @@ func TestTradeQueryTabsAutoRefresh(t *testing.T) {
 				t.Fatal("positions page re-queried on the next frame")
 			}
 		}
+	}
+}
+
+func TestPositionsFilterQueriesOnlySelectedSymbol(t *testing.T) {
+	a, f := tradingTestApp()
+	a.trading.Tab = "positions"
+	a.trading.PositionSymbol = "ETHUSDT"
+	tt := newTester(a, true)
+	tt.Frame()
+	if f.positionSymbol != "ETHUSDT" {
+		t.Fatalf("positions filter not used: asked for %q", f.positionSymbol)
+	}
+	if !tt.HasText("持仓品种筛选") || !tt.HasText("留空显示所有持仓") {
+		t.Fatalf("positions filter hint missing: %v", tt.Texts())
+	}
+}
+
+func TestFriendlyTradeErrorForBitgetModeMismatch(t *testing.T) {
+	got := friendlyTradeError(&trading.APIError{Exchange: trading.Bitget, Code: "40084", Message: "You are in Classic Account mode"})
+	if !strings.Contains(got, "账户模式不匹配") || !strings.Contains(got, "Classic") {
+		t.Fatalf("unhelpful Bitget mode error: %q", got)
 	}
 }
 

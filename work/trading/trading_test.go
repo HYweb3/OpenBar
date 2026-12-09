@@ -519,6 +519,88 @@ func TestDemoHostsAndMarginModeMismatch(t *testing.T) {
 	}
 }
 
+// A dropped socket through a proxy must not blank a read-only query page.
+// Writes are never replayed, because the first attempt may have reached the
+// venue even though the response was lost.
+func TestReadOnlyRequestRetriesAndWritesDoNot(t *testing.T) {
+	calls := 0
+	c := wireClient(t, Binance, Perpetual, func(r *http.Request) (*http.Response, error) {
+		calls++
+		if calls < 3 {
+			return nil, errors.New("proxy connect: connection reset by peer")
+		}
+		return wireResponse(`[{"asset":"USDT","availableBalance":"10","balance":"10"}]`), nil
+	})
+	bs, err := c.Balances(context.Background())
+	if err != nil || len(bs) != 1 || calls != 3 {
+		t.Fatalf("retry read: balances=%+v err=%v calls=%d", bs, err, calls)
+	}
+
+	writes := 0
+	w := wireClient(t, Binance, Spot, func(*http.Request) (*http.Response, error) {
+		writes++
+		return nil, errors.New("proxy connect: connection reset by peer")
+	})
+	_, err = w.Place(context.Background(), OrderRequest{Symbol: "BTCUSDT", Type: "market", Side: "buy", Amount: "1", ClientID: "retry123"})
+	var unknown *UnknownOutcome
+	if !errors.As(err, &unknown) || writes != 1 {
+		t.Fatalf("write was replayed: err=%v calls=%d", err, writes)
+	}
+}
+
+func TestReadErrorNamesEndpointAndCause(t *testing.T) {
+	c := wireClient(t, Binance, Perpetual, func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("dial tcp: i/o timeout")
+	})
+	_, err := c.Balances(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "/fapi/v2/balance") || !strings.Contains(err.Error(), "i/o timeout") {
+		t.Fatalf("diagnostic error = %v", err)
+	}
+}
+
+// An empty position filter asks the venue for every position instead of
+// sending an empty symbol that some exchanges reject.
+func TestPositionsWithoutSymbolQueryAll(t *testing.T) {
+	for _, tc := range []struct {
+		ex     Exchange
+		market Market
+		path   string
+		data   string
+	}{
+		{Binance, Perpetual, "/fapi/v2/positionRisk", `[{"symbol":"BTCUSDT","positionAmt":"0.01","entryPrice":"1","markPrice":"1","unRealizedProfit":"0","marginType":"CROSSED","positionSide":"BOTH","leverage":"1"}]`},
+		{OKX, Perpetual, "/api/v5/account/positions", `[{"instId":"BTC-USDT-SWAP","pos":"1","avgPx":"1","markPx":"1","upl":"0","mgnMode":"crossed","posSide":"net","lever":"1"}]`},
+	} {
+		var c *Client
+		c = wireClient(t, tc.ex, tc.market, func(r *http.Request) (*http.Response, error) {
+			signed(t, c, r)
+			if r.URL.Path != tc.path {
+				t.Fatalf("unexpected path %s", r.URL.Path)
+			}
+			for _, k := range []string{"symbol", "instId"} {
+				if r.URL.Query().Has(k) {
+					t.Fatalf("empty filter still sent %s: %s", k, r.URL.RawQuery)
+				}
+			}
+			return wireResponse(envelope(tc.ex, tc.data)), nil
+		})
+		ps, err := c.Positions(context.Background(), "")
+		if err != nil || len(ps) != 1 {
+			t.Fatalf("%s all positions = %+v, err=%v", tc.ex, ps, err)
+		}
+	}
+	c := wireClient(t, Bitget, Perpetual, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Query().Has("symbol") {
+			t.Fatalf("Bitget UTA empty filter still sent symbol: %s", r.URL.RawQuery)
+		}
+		return wireResponse(envelope(Bitget, `{"list":[{"symbol":"BTCUSDT","total":"1","posSide":"long","holdMode":"one_way_mode","marginMode":"crossed","avgPrice":"1","markPrice":"1","unrealisedPnl":"0"}]}`)), nil
+	})
+	c.cfg.AccountMode = "unified"
+	ps, err := c.Positions(context.Background(), "")
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("Bitget UTA all positions = %+v, err=%v", ps, err)
+	}
+}
+
 // Spot and venues without a separate figure keep reporting the wallet amount;
 // the open-margin fields must only be set for contract accounts that actually
 // returned them.

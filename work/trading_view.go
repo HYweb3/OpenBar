@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -30,9 +31,10 @@ type tradingAPI interface {
 }
 
 type tradingIdentity struct {
-	Config  trading.Config
-	Symbol  string
-	History bool
+	Config         trading.Config
+	Symbol         string
+	PositionSymbol string
+	History        bool
 }
 
 type tradeAction struct {
@@ -48,7 +50,7 @@ type tradingState struct {
 	Open, Enabled, Busy                                               bool
 	Config                                                            trading.Config
 	Profiles                                                          []trading.Config
-	Symbol, Tab                                                       string
+	Symbol, PositionSymbol, Tab                                       string
 	History                                                           bool
 	Side, Kind, Amount, Price, MarginMode, PositionSide, QuantityUnit string
 	SL, TP                                                            string
@@ -68,7 +70,23 @@ type tradingState struct {
 }
 
 func (s *tradingState) currentIdentity() tradingIdentity {
-	return tradingIdentity{s.Config, strings.TrimSpace(s.Symbol), s.History}
+	return tradingIdentity{
+		Config:         s.Config,
+		Symbol:         strings.TrimSpace(s.Symbol),
+		PositionSymbol: strings.TrimSpace(s.PositionSymbol),
+		History:        s.History,
+	}
+}
+
+// friendlyTradeError turns a venue's raw rejection into an action the user can
+// take in this panel. Bitget 40084 means the API key belongs to a classic
+// account while the profile is set to unified (or vice versa).
+func friendlyTradeError(e error) string {
+	var api *trading.APIError
+	if errors.As(e, &api) && api.Exchange == trading.Bitget && api.Code == "40084" {
+		return lang.F("Bitget 账户模式不匹配：这组 API 属于经典账户，请把此账户的账户模式改为 Classic（经典）后重试。原始返回：%s", api.Message)
+	}
+	return e.Error()
 }
 
 func tradingAccountMode(cfg trading.Config) string {
@@ -132,6 +150,7 @@ func (a *application) openTrading() {
 	if s.Config.Exchange == "" {
 		s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Spot, Demo: true}
 		s.Symbol, s.Side, s.Kind = "BTCUSDT", "buy", "market"
+		s.PositionSymbol = "" // the positions page starts unfiltered and shows every market
 		s.MarginMode, s.PositionSide, s.QuantityUnit = "cross", "net", "base"
 	}
 	s.Open, s.Enabled, s.Tab = true, false, "config"
@@ -199,6 +218,7 @@ func (a *application) selectTradingProfile(cfg trading.Config) {
 	} else {
 		s.Symbol = "BTCUSDT"
 	}
+	s.PositionSymbol = ""
 	s.PositionSide, s.QuantityUnit = "net", "base"
 	a.syncTradingIdentity()
 }
@@ -457,7 +477,7 @@ func (a *application) refreshTrading(kind string) {
 		case "orders":
 			orders, e = client.Orders(ctx, id.Symbol, id.History)
 		case "positions":
-			positions, e = client.Positions(ctx, id.Symbol)
+			positions, e = client.Positions(ctx, id.PositionSymbol)
 		}
 		a.post(func() {
 			if gen != s.gen || !s.Open || s.currentIdentity() != id {
@@ -466,7 +486,7 @@ func (a *application) refreshTrading(kind string) {
 			s.Busy, s.stop = false, nil
 			message := ""
 			if e != nil {
-				message = e.Error()
+				message = friendlyTradeError(e)
 				a.markTradeAutoQueried(kind, false)
 			}
 			switch kind {
@@ -890,6 +910,15 @@ func (a *application) tradeSymbolInput(c *ui.Context, t *ui.Theme, k palette) {
 	ui.Text(c, lang.F("代码示例：%s", example)).FontSize(12).TextColor(t.TextMuted).SingleLine()
 }
 
+// tradePositionSymbolInput filters only the positions page. An empty field
+// queries every open position instead of one native symbol.
+func (a *application) tradePositionSymbolInput(c *ui.Context, t *ui.Theme, k palette) {
+	s := &a.trading
+	tradeTextInput(c, k, "trade-position-symbol", "持仓品种筛选", &s.PositionSymbol, false, s.Busy).
+		Width(200).Placeholder(lang.T("留空查询全部持仓"))
+	ui.Text(c, lang.T("留空显示所有持仓；填写交易所原生品种代码则只显示该标的")).FontSize(12).TextColor(t.TextMuted).SingleLine()
+}
+
 // tradeWords are the exchanges' words for sides, order types and margin, as
 // the dialog shows them.
 var tradeWords = map[string]string{
@@ -968,7 +997,9 @@ func tradeEmpty(c *ui.Context, t *ui.Theme, k palette, text string) {
 func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 	s := &a.trading
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-		if s.Tab != "balances" {
+		if s.Tab == "positions" {
+			a.tradePositionSymbolInput(c, t, k)
+		} else if s.Tab != "balances" {
 			a.tradeSymbolInput(c, t, k)
 		}
 		if s.Tab == "orders" {

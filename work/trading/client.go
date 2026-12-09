@@ -81,10 +81,20 @@ func (c *Client) redact(s string) string {
 	return s
 }
 
+// cloneValues keeps each retry's signed URL independent of the caller's query.
+func cloneValues(src url.Values) url.Values {
+	dst := make(url.Values, len(src))
+	for k, vs := range src {
+		dst[k] = append([]string(nil), vs...)
+	}
+	return dst
+}
+
 func (c *Client) request(ctx context.Context, method, path string, q url.Values, body any, id string) (any, error) {
 	if q == nil {
 		q = url.Values{}
 	}
+	original := cloneValues(q)
 	var raw []byte
 	var e error
 	if body != nil {
@@ -93,133 +103,160 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 			return nil, e
 		}
 	}
-	stamp := c.now().UTC()
-	headers := http.Header{}
-	headers.Set("Content-Type", "application/json")
-	if c.cfg.Exchange == Binance {
-		q.Set("timestamp", strconv.FormatInt(stamp.UnixMilli(), 10))
-		q.Set("recvWindow", "5000")
-		q.Set("signature", hex.EncodeToString(mac(c.cfg.Secret, q.Encode())))
-		headers.Set("X-MBX-APIKEY", c.cfg.APIKey)
-	}
-	if len(q) > 0 {
-		path += "?" + q.Encode()
-	}
-	if c.cfg.Exchange == OKX {
-		ts := stamp.Format("2006-01-02T15:04:05.000Z")
-		headers.Set("OK-ACCESS-KEY", c.cfg.APIKey)
-		headers.Set("OK-ACCESS-PASSPHRASE", c.cfg.Passphrase)
-		headers.Set("OK-ACCESS-TIMESTAMP", ts)
-		headers.Set("OK-ACCESS-SIGN", base64.StdEncoding.EncodeToString(mac(c.cfg.Secret, ts+method+path+string(raw))))
-		if c.cfg.Demo {
-			headers.Set("x-simulated-trading", "1")
-		}
-	}
-	if c.cfg.Exchange == Bitget {
-		ts := strconv.FormatInt(stamp.UnixMilli(), 10)
-		headers.Set("ACCESS-KEY", c.cfg.APIKey)
-		headers.Set("ACCESS-PASSPHRASE", c.cfg.Passphrase)
-		headers.Set("ACCESS-TIMESTAMP", ts)
-		headers.Set("ACCESS-SIGN", base64.StdEncoding.EncodeToString(mac(c.cfg.Secret, ts+method+path+string(raw))))
-		headers.Set("locale", "en-US")
-		if c.cfg.Demo {
-			headers.Set("paptrading", "1")
-		}
-	}
-	r, e := http.NewRequestWithContext(ctx, method, c.host+path, bytes.NewReader(raw))
-	if e != nil {
-		return nil, errors.New("Could not construct exchange request")
-	}
-	r.Header = headers
-	resp, e := c.http.Do(r)
 	write := method != "GET"
-	if e != nil {
-		if write {
-			return nil, &UnknownOutcome{ClientID: id}
-		}
-		return nil, errors.New("Exchange request failed; check connection, proxy and API permissions")
+	attempts := 1
+	if !write {
+		// Balance/order/position pages are read-only. A brief proxy or socket
+		// failure should not blank the whole page; retry with a fresh signature.
+		attempts = 3
 	}
-	defer resp.Body.Close()
-	b, e := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
-	if e != nil || len(b) > 4*1024*1024 {
-		if write {
-			return nil, &UnknownOutcome{ClientID: id}
+	var networkErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		q := cloneValues(original)
+		requestPath := path
+		stamp := c.now().UTC()
+		headers := http.Header{}
+		headers.Set("Content-Type", "application/json")
+		if c.cfg.Exchange == Binance {
+			q.Set("timestamp", strconv.FormatInt(stamp.UnixMilli(), 10))
+			q.Set("recvWindow", "5000")
+			q.Set("signature", hex.EncodeToString(mac(c.cfg.Secret, q.Encode())))
+			headers.Set("X-MBX-APIKEY", c.cfg.APIKey)
 		}
-		return nil, errors.New("Invalid exchange response")
-	}
-	var result any
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.UseNumber()
-	e = d.Decode(&result)
-	if e == nil {
-		var extra any
-		if d.Decode(&extra) != io.EOF {
-			e = errors.New("Trailing response content")
+		if len(q) > 0 {
+			requestPath += "?" + q.Encode()
 		}
-	}
-	if e != nil {
-		if write {
-			return nil, &UnknownOutcome{ClientID: id}
+		if c.cfg.Exchange == OKX {
+			ts := stamp.Format("2006-01-02T15:04:05.000Z")
+			headers.Set("OK-ACCESS-KEY", c.cfg.APIKey)
+			headers.Set("OK-ACCESS-PASSPHRASE", c.cfg.Passphrase)
+			headers.Set("OK-ACCESS-TIMESTAMP", ts)
+			headers.Set("OK-ACCESS-SIGN", base64.StdEncoding.EncodeToString(mac(c.cfg.Secret, ts+method+requestPath+string(raw))))
+			if c.cfg.Demo {
+				headers.Set("x-simulated-trading", "1")
+			}
 		}
-		return nil, fmt.Errorf("Exchange returned HTTP %d with an invalid JSON response", resp.StatusCode)
-	}
-	if _, ok := result.([]any); !ok {
-		if m, ok := result.(map[string]any); !ok || len(m) == 0 {
+		if c.cfg.Exchange == Bitget {
+			ts := strconv.FormatInt(stamp.UnixMilli(), 10)
+			headers.Set("ACCESS-KEY", c.cfg.APIKey)
+			headers.Set("ACCESS-PASSPHRASE", c.cfg.Passphrase)
+			headers.Set("ACCESS-TIMESTAMP", ts)
+			headers.Set("ACCESS-SIGN", base64.StdEncoding.EncodeToString(mac(c.cfg.Secret, ts+method+requestPath+string(raw))))
+			headers.Set("locale", "en-US")
+			if c.cfg.Demo {
+				headers.Set("paptrading", "1")
+			}
+		}
+		r, e := http.NewRequestWithContext(ctx, method, c.host+requestPath, bytes.NewReader(raw))
+		if e != nil {
+			return nil, errors.New("Could not construct exchange request")
+		}
+		r.Header = headers
+		resp, e := c.http.Do(r)
+		if e != nil {
 			if write {
 				return nil, &UnknownOutcome{ClientID: id}
 			}
-			return nil, errors.New("Invalid exchange response shape")
-		}
-	}
-	m, _ := result.(map[string]any)
-	code := str(m, "code")
-	failed := resp.StatusCode < 200 || resp.StatusCode >= 300
-	if c.cfg.Exchange == Binance {
-		failed = failed || strings.HasPrefix(code, "-")
-	} else {
-		success := "0"
-		if c.cfg.Exchange == Bitget {
-			success = "00000"
-		}
-		failed = failed || code != success
-	}
-	if failed {
-		if write && (resp.StatusCode >= 500 || code == "-1007" || code == "40010" || code == "40725" || code == "45001" || code == "50004") {
-			return nil, &UnknownOutcome{ClientID: id}
-		}
-		if code == "" {
-			code = strconv.Itoa(resp.StatusCode)
-		}
-		msg := str(m, "msg")
-		if msg == "" {
-			msg = "Exchange rejected request"
-		}
-		return nil, &APIError{Exchange: c.cfg.Exchange, Code: c.redact(code), Message: c.redact(msg)}
-	}
-	if c.cfg.Exchange == Binance {
-		return result, nil
-	}
-	data := m["data"]
-	if data == nil {
-		if c.cfg.Exchange == Bitget && method == "POST" && strings.HasPrefix(path, "/api/v3/trade/cancel-strategy-order") {
-			return nil, nil
-		}
-		if write {
-			return nil, &UnknownOutcome{ClientID: id}
-		}
-		return nil, errors.New("Exchange response is missing data")
-	}
-	if c.cfg.Exchange == OKX {
-		for _, row := range rows(data) {
-			if s := str(row, "sCode"); s != "" && s != "0" {
-				if write && s == "50004" {
-					return nil, &UnknownOutcome{ClientID: id}
+			networkErr = e
+			if attempt+1 < attempts && ctx.Err() == nil {
+				timer := time.NewTimer(time.Duration(attempt+1) * 150 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return nil, fmt.Errorf("Exchange request cancelled on %s %s: %v", method, path, ctx.Err())
+				case <-timer.C:
 				}
-				return nil, &APIError{Exchange: c.cfg.Exchange, Code: c.redact(s), Message: c.redact(str(row, "sMsg"))}
+				continue
+			}
+			break
+		}
+		defer resp.Body.Close()
+		b, e := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
+		if e != nil || len(b) > 4*1024*1024 {
+			if write {
+				return nil, &UnknownOutcome{ClientID: id}
+			}
+			return nil, errors.New("Invalid exchange response")
+		}
+		var result any
+		d := json.NewDecoder(bytes.NewReader(b))
+		d.UseNumber()
+		e = d.Decode(&result)
+		if e == nil {
+			var extra any
+			if d.Decode(&extra) != io.EOF {
+				e = errors.New("Trailing response content")
 			}
 		}
+		if e != nil {
+			if write {
+				return nil, &UnknownOutcome{ClientID: id}
+			}
+			return nil, fmt.Errorf("Exchange returned HTTP %d with an invalid JSON response", resp.StatusCode)
+		}
+		if _, ok := result.([]any); !ok {
+			if m, ok := result.(map[string]any); !ok || len(m) == 0 {
+				if write {
+					return nil, &UnknownOutcome{ClientID: id}
+				}
+				return nil, errors.New("Invalid exchange response shape")
+			}
+		}
+		m, _ := result.(map[string]any)
+		code := str(m, "code")
+		failed := resp.StatusCode < 200 || resp.StatusCode >= 300
+		if c.cfg.Exchange == Binance {
+			failed = failed || strings.HasPrefix(code, "-")
+		} else {
+			success := "0"
+			if c.cfg.Exchange == Bitget {
+				success = "00000"
+			}
+			failed = failed || code != success
+		}
+		if failed {
+			if write && (resp.StatusCode >= 500 || code == "-1007" || code == "40010" || code == "40725" || code == "45001" || code == "50004") {
+				return nil, &UnknownOutcome{ClientID: id}
+			}
+			if code == "" {
+				code = strconv.Itoa(resp.StatusCode)
+			}
+			msg := str(m, "msg")
+			if msg == "" {
+				msg = "Exchange rejected request"
+			}
+			return nil, &APIError{Exchange: c.cfg.Exchange, Code: c.redact(code), Message: c.redact(msg)}
+		}
+		if c.cfg.Exchange == Binance {
+			return result, nil
+		}
+		data := m["data"]
+		if data == nil {
+			if c.cfg.Exchange == Bitget && method == "POST" && strings.HasPrefix(path, "/api/v3/trade/cancel-strategy-order") {
+				return nil, nil
+			}
+			if write {
+				return nil, &UnknownOutcome{ClientID: id}
+			}
+			return nil, errors.New("Exchange response is missing data")
+		}
+		if c.cfg.Exchange == OKX {
+			for _, row := range rows(data) {
+				if s := str(row, "sCode"); s != "" && s != "0" {
+					if write && s == "50004" {
+						return nil, &UnknownOutcome{ClientID: id}
+					}
+					return nil, &APIError{Exchange: c.cfg.Exchange, Code: c.redact(s), Message: c.redact(str(row, "sMsg"))}
+				}
+			}
+		}
+		return data, nil
 	}
-	return data, nil
+	cause := "unknown network error"
+	if networkErr != nil {
+		cause = c.redact(networkErr.Error())
+	}
+	return nil, fmt.Errorf("Exchange request failed on %s %s: %s; check connection, proxy and API permissions", method, path, cause)
 }
 
 func str(m map[string]any, k string) string {

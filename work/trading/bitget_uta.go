@@ -164,7 +164,11 @@ func (c *Client) utaOrders(ctx context.Context, symbol string, history bool) ([]
 }
 
 func (c *Client) utaPositions(ctx context.Context, symbol string) ([]Position, error) {
-	v, err := c.request(ctx, "GET", "/api/v3/position/current-position", values("category", "USDT-FUTURES", "symbol", symbol), nil, "")
+	q := values("category", "USDT-FUTURES")
+	if symbol != "" {
+		q.Set("symbol", symbol)
+	}
+	v, err := c.request(ctx, "GET", "/api/v3/position/current-position", q, nil, "")
 	if err != nil {
 		return nil, err
 	}
