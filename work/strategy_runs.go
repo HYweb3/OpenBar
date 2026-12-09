@@ -70,9 +70,37 @@ func (a *application) autoRunsConflict(left, right *autoTradeRuntime) bool {
 // snapshotAutoRunCfg freezes the current auto-trade settings and the connected
 // account into a run. Normalizing here means a run always has a usable config,
 // and later edits to the dialog cannot reach it.
-func (a *application) snapshotAutoRunCfg() autoRunCfg {
+func (a *application) autoSettingsFromGlobal() autoRunSettings {
 	src := &a.set.AutoTrade
-	account, _ := a.autoAccountConfig()
+	return autoRunSettings{
+		SizeMode: src.SizeMode, SizePct: src.SizePct, Amount: src.Amount,
+		SL: src.SL, TP: src.TP, AllowShort: src.AllowShort,
+		MaxOrders: src.MaxOrders, AccountID: strings.TrimSpace(src.AccountID),
+	}
+}
+
+// autoSettingsFor returns the parameters a run will use the next time it is
+// armed. An explicitly edited run keeps its own settings; a run that was only
+// armed earlier keeps the parameters and account it was armed with, so a
+// later global edit cannot retarget it on restart.
+func (a *application) autoSettingsFor(run *autoTradeRuntime) autoRunSettings {
+	if run == nil {
+		return a.autoSettingsFromGlobal()
+	}
+	if run.Edit != nil {
+		return *run.Edit
+	}
+	if run.Cfg.Account.ID != "" {
+		return autoRunSettings{
+			SizeMode: run.Cfg.SizeMode, SizePct: run.Cfg.SizePct, Amount: run.Cfg.Amount,
+			SL: run.Cfg.SL, TP: run.Cfg.TP, AllowShort: run.Cfg.AllowShort,
+			MaxOrders: run.Cfg.MaxOrders, AccountID: run.Cfg.Account.ID,
+		}
+	}
+	return a.autoSettingsFromGlobal()
+}
+
+func normalizeAutoSettings(src autoRunSettings, account trading.Config) autoRunCfg {
 	cfg := autoRunCfg{
 		SizeMode: src.SizeMode, SizePct: src.SizePct, Amount: src.Amount,
 		SL: src.SL, TP: src.TP, AllowShort: src.AllowShort,
@@ -87,6 +115,23 @@ func (a *application) snapshotAutoRunCfg() autoRunCfg {
 	if cfg.MaxOrders < 0 {
 		cfg.MaxOrders = 0
 	}
+	return cfg
+}
+
+// runCfg freezes a run's settings and resolves its account at arm time. A
+// missing saved account is an error: never quietly move the run to another
+// profile after the user edited it.
+func (a *application) runCfg(run *autoTradeRuntime) (autoRunCfg, error) {
+	src := a.autoSettingsFor(run)
+	account, err := a.autoAccountByID(src.AccountID)
+	if err != nil {
+		return autoRunCfg{}, err
+	}
+	return normalizeAutoSettings(src, account), nil
+}
+
+func (a *application) snapshotAutoRunCfg() autoRunCfg {
+	cfg, _ := a.runCfg(nil)
 	return cfg
 }
 
@@ -148,8 +193,14 @@ type autoAccountState struct {
 // toolbar account at that instant, and later toolbar switches do not change
 // the run.
 func (a *application) autoAccountConfig() (trading.Config, error) {
-	id := strings.TrimSpace(a.set.AutoTrade.AccountID)
-	if id == "" {
+	return a.autoAccountByID(a.set.AutoTrade.AccountID)
+}
+
+// autoAccountByID resolves a saved account ID without ever taking credentials
+// from settings. An empty ID follows the toolbar only at arm time; a missing
+// saved account is an error so no run silently trades a different profile.
+func (a *application) autoAccountByID(id string) (trading.Config, error) {
+	if strings.TrimSpace(id) == "" {
 		cfg := a.realTrade.Config
 		if err := cfg.Validate(); err != nil {
 			return trading.Config{}, err
@@ -762,6 +813,7 @@ type autoOrderLog struct {
 	Params    string  `json:"params,omitempty"`     // settings snapshot used for this order
 	SizeBasis string  `json:"size_basis,omitempty"` // how the order amount was sized from the account
 	HookOn    bool    `json:"hook_on,omitempty"`    // signal webhook enabled when mirrored
+	HookState string  `json:"hook_state,omitempty"` // suppression reason when hook_on is false
 	HookID    string  `json:"hook_id,omitempty"`    // the signal push recorded for this order
 }
 
@@ -977,6 +1029,7 @@ func (a *application) captureAutoRuns() {
 			Key: at.Key, IndID: at.IndID, Symbol: at.Symbol, Interval: at.Interval,
 			Strategy: at.Strategy, Native: at.Native, Orders: at.Orders,
 			LastAt: at.LastAt, LastMessage: at.LastMessage, Primary: true,
+			Edit: at.Edit,
 		})
 	}
 	for _, r := range a.autoRuns {
@@ -984,6 +1037,7 @@ func (a *application) captureAutoRuns() {
 			Key: r.Key, IndID: r.IndID, Symbol: r.Symbol, Interval: r.Interval,
 			Strategy: r.Strategy, Native: r.Native,
 			Orders: r.Orders, LastAt: r.LastAt, LastMessage: r.LastMessage,
+			Edit: r.Edit,
 		})
 	}
 	a.set.AutoTrade.Runs = runs
@@ -1000,7 +1054,7 @@ func (a *application) restoreAutoRuns() {
 			Key: st.Key, IndID: st.IndID, Symbol: st.Symbol, Interval: st.Interval,
 			Strategy: st.Strategy, Native: st.Native, Orders: st.Orders,
 			LastAt: st.LastAt, LastMessage: lang.T("已停止"),
-			Seen: map[string]bool{}, resync: true,
+			Edit: st.Edit, Seen: map[string]bool{}, resync: true,
 		}
 		if st.Primary {
 			a.autoTrade = run
@@ -1187,8 +1241,13 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	}
 	// One run per market: two strategies on the same symbol would fight over
 	// a single position, and either close would flatten the other's portion.
+	cfg, err := a.runCfg(run)
+	if err != nil {
+		run.Error = err.Error()
+		return false
+	}
 	candidate := *run
-	candidate.Cfg = a.snapshotAutoRunCfg()
+	candidate.Cfg = cfg
 	for _, other := range a.allAutoRuns() {
 		if other == run || !other.On || !a.autoRunsConflict(other, &candidate) {
 			continue
@@ -1199,13 +1258,13 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	// The manager starts runs from the same settings tab as the primary, so
 	// the dialog's order cap has to be applied here as well. Carry it into the
 	// snapshot together with the rest of the frozen parameters.
-	cfg := &a.set.AutoTrade
 	if s := strings.TrimSpace(atMaxOrders); s != "" {
 		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
 			cfg.MaxOrders = n
+			a.set.AutoTrade.MaxOrders = n // keep the settings dialog in sync, as before
 		}
 	}
-	run.Cfg = a.snapshotAutoRunCfg()
+	run.Cfg = cfg
 	id, err := a.autoIdentityFor(run)
 	if err != nil {
 		run.Error = err.Error()
@@ -1257,6 +1316,103 @@ func nonEmpty(parts ...string) string {
 
 // autoManagerView is the "运行管理" tab: the strategies armed this session
 // with start/stop controls, and the persisted strategy order records.
+// autoRunEditor is the manager's inline settings editor. It edits a draft only;
+// Save promotes the draft to run.Edit, which is read at the next arm. The run
+// is already stopped when the editor opens, so no live order can pick up the
+// new numbers halfway through a signal.
+func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *autoTradeRuntime) {
+	field := func(label string, controls func()) {
+		ui.Row(c).FillWidth().MinHeight(34).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, lang.T(label)).FontSize(12.5).TextColor(t.TextMuted).Width(76).Shrink(0).SingleLine()
+			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(controls)
+		})
+	}
+	label := lang.F("账户已移除（%s）", run.EditDraft.AccountID)
+	if cfg, err := a.autoAccountByID(run.EditDraft.AccountID); err == nil {
+		label = tradingProfileLabel(cfg)
+	}
+	ui.Column(c).FillWidth().Padding(10, 12, 12, 12).Gap(6).Margin(10, 0, 4, 0).Background(k.field).Radius(8).Children(func() {
+		ui.Text(c, lang.T("修改后需重新启动该策略才会生效；编辑时已停止运行。")).FontSize(11.5).TextColor(t.TextMuted)
+		field("API 账户", func() {
+			a.paperMenuButton(c, t, k, "run-account-"+run.Key, label, lang.T("选择自动交易 API 账户"), &run.AccountMenu, nil, func() {
+				ui.Column(c).Width(320).Padding(6).Gap(2).Children(func() {
+					if paperChoice(c, t, k, "run-account-toolbar-"+run.Key, lang.T("跟随交易工具栏（启动时冻结）"), strings.TrimSpace(run.EditDraft.AccountID) == "", false) {
+						run.EditDraft.AccountID, run.AccountMenu = "", false
+					}
+					for _, p := range a.realAccountProfiles() {
+						id := trading.ProfileID(p)
+						if paperChoice(c, t, k, "run-account-"+run.Key+"-"+id, tradingProfileLabel(p), run.EditDraft.AccountID == id, false) {
+							run.EditDraft.AccountID, run.AccountMenu = id, false
+						}
+					}
+				})
+			})
+		})
+		field("方式", func() {
+			modes := []tradeOption{{"percent", lang.T("百分比")}, {"fixed", lang.T("固定数量")}}
+			cur := "percent"
+			if run.EditDraft.SizeMode == "fixed" {
+				cur = "fixed"
+			}
+			if m, ok := tradeSegments(c, t, k, "run-size-"+run.Key, modes, cur, false); ok {
+				run.EditDraft.SizeMode = m
+			}
+		})
+		if run.EditDraft.SizeMode == "fixed" {
+			field("数量", func() {
+				ui.TextInput(c.Key("run-amount-"+run.Key), &run.EditDraft.Amount).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Label(lang.T("数量"))
+			})
+		} else {
+			field("仓位", func() {
+				var opts []tradeOption
+				cur := ""
+				for _, p := range realSizes {
+					id := sizeText(p)
+					opts = append(opts, tradeOption{id, id})
+					if autoAbs(run.EditDraft.SizePct-p) < 1e-9 {
+						cur = id
+					}
+				}
+				if picked, ok := tradeSegments(c, t, k, "run-pct-"+run.Key, opts, cur, false); ok {
+					for _, p := range realSizes {
+						if sizeText(p) == picked {
+							run.EditDraft.SizePct = p
+						}
+					}
+				}
+			})
+		}
+		field("止损", func() {
+			ui.TextInput(c.Key("run-sl-"+run.Key), &run.EditDraft.SL).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Label(lang.T("止损"))
+		})
+		field("止盈", func() {
+			ui.TextInput(c.Key("run-tp-"+run.Key), &run.EditDraft.TP).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Label(lang.T("止盈"))
+		})
+		field("开仓上限", func() {
+			ui.TextInput(c.Key("run-max-"+run.Key), &run.EditMax).Width(96).Height(32).FontSize(13).FontFeatures("tnum").Background(k.field).Label(lang.T("开仓上限（平仓不计）"))
+		})
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Checkbox(c.Key("run-short-"+run.Key), &run.EditDraft.AllowShort, lang.T("允许做空")).Shrink(0)
+			if ui.PrimaryButton(c.Key("run-save-"+run.Key), lang.T("保存")).Clicked() {
+				if n, err := strconv.Atoi(strings.TrimSpace(run.EditMax)); err == nil && n >= 0 {
+					run.EditDraft.MaxOrders = n
+				} else {
+					run.EditDraft.MaxOrders = 0
+				}
+				saved := run.EditDraft
+				run.Edit, run.EditOpen, run.AccountMenu = &saved, false, false
+				a.afterBuild(func() {
+					a.save()
+					a.notify(lang.T("策略设置已保存，重新启动后生效"), "")
+				})
+			}
+			if ui.Button(c.Key("run-cancel-"+run.Key), lang.T("取消")).Clicked() {
+				run.EditOpen, run.AccountMenu = false, false
+			}
+		})
+	})
+}
+
 func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 	a.loadAutoOrders()
 	// Same page rhythm as the Settings tab: a thin rule above each heading,
@@ -1288,33 +1444,51 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 			// same source as the records tab. Session counters on the run are
 			// reset on arm/restart and would otherwise show stale 0 笔 here.
 			logOrders, logAt, logMsg := a.autoRunActivity(run)
-			ui.Row(c.Key("auto-run-"+run.Key)).FillWidth().MinHeight(44).Padding(6, 8).Gap(8).
-				AlignItems(ui.Center).Background(k.field).Radius(6).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, nonEmpty(run.Strategy, run.Symbol, run.Interval)).FontSize(12.5).SingleLine()
-					ink := t.TextMuted
+			ui.Column(c).FillWidth().Gap(0).Children(func() {
+				ui.Row(c.Key("auto-run-"+run.Key)).FillWidth().MinHeight(44).Padding(6, 8).Gap(8).
+					AlignItems(ui.Center).Background(k.field).Radius(6).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, nonEmpty(run.Strategy, run.Symbol, run.Interval)).FontSize(12.5).SingleLine()
+						ink := t.TextMuted
+						if run.On {
+							ink = k.up
+						}
+						status := a.autoRunStatus(run)
+						if run.On && run.Error == "" && run.Wait == "" && logMsg != "" {
+							status = logMsg
+						}
+						shownOrders, shownAt := run.Orders, run.LastAt
+						if logOrders > 0 {
+							shownOrders, shownAt = logOrders, logAt
+						}
+						ui.Text(c, lang.F("%s · %s · %s", status,
+							lang.F("%d 笔", shownOrders), runTimeText(shownAt))).FontSize(10.5).TextColor(ink).SingleLine()
+					})
+					if ui.Button(c.Key("auto-run-edit-"+run.Key), lang.T("编辑")).Clicked() {
+						a.afterBuild(func() {
+							if run.On {
+								a.stopRun(run)
+							}
+							run.EditDraft = a.autoSettingsFor(run)
+							run.EditMax = strconv.Itoa(run.EditDraft.MaxOrders)
+							run.EditOpen, run.AccountMenu = true, false
+						})
+					}
 					if run.On {
-						ink = k.up
+						if ui.Button(c.Key("auto-run-stop-"+run.Key), lang.T("停止")).Clicked() {
+							a.afterBuild(func() { a.stopRun(run) })
+						}
+					} else {
+						if ui.PrimaryButton(c.Key("auto-run-start-"+run.Key), lang.T("启动")).Clicked() {
+							a.afterBuild(func() { a.startRun(run) })
+						}
+						if ui.Button(c.Key("auto-run-delete-"+run.Key), lang.T("删除")).Clicked() {
+							a.afterBuild(func() { a.deleteAutoRun(run) })
+						}
 					}
-					status := a.autoRunStatus(run)
-					if run.On && run.Error == "" && run.Wait == "" && logMsg != "" {
-						status = logMsg
-					}
-					shownOrders, shownAt := run.Orders, run.LastAt
-					if logOrders > 0 {
-						shownOrders, shownAt = logOrders, logAt
-					}
-					ui.Text(c, lang.F("%s · %s · %s", status,
-						lang.F("%d 笔", shownOrders), runTimeText(shownAt))).FontSize(10.5).TextColor(ink).SingleLine()
 				})
-				if run.On {
-					if ui.Button(c.Key("auto-run-stop-"+run.Key), lang.T("停止")).Clicked() {
-						a.afterBuild(func() { a.stopRun(run) })
-					}
-				} else {
-					if ui.PrimaryButton(c.Key("auto-run-start-"+run.Key), lang.T("启动")).Clicked() {
-						a.afterBuild(func() { a.startRun(run) })
-					}
+				if run.EditOpen {
+					a.autoRunEditor(c, t, k, run)
 				}
 			})
 		}
@@ -1418,7 +1592,11 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 								ui.Text(c, lang.F("数量依据：%s", o.SizeBasis)).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
 							}
 							if !o.HookOn {
-								ui.Text(c, lang.T("Webhook 未启用")).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+								state := o.HookState
+								if state == "" {
+									state = lang.T("Webhook 未启用")
+								}
+								ui.Text(c, state).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
 							} else if h := a.findAutoHook(o.HookID); h == nil {
 								ui.Text(c, lang.T("Webhook 未推送")).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
 							} else {
@@ -1520,7 +1698,7 @@ func (a *application) exportAutoOrdersCSV() {
 	}
 	quote := a.realQuote()
 	var buf bytes.Buffer
-	buf.WriteString("time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_status,hook_payload\n")
+	buf.WriteString("time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n")
 	for _, o := range a.autoOrders {
 		pnl, currency := "", ""
 		if o.HasPnL {
@@ -1545,7 +1723,7 @@ func (a *application) exportAutoOrdersCSV() {
 		row := []string{
 			o.Time, o.Symbol, o.Interval, o.Strategy, o.Signal, o.Action, o.Side,
 			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, o.Account, o.Status, o.Params, o.SizeBasis,
-			hookOn, hookStatus, hookPayload,
+			hookOn, o.HookState, hookStatus, hookPayload,
 		}
 		buf.WriteString(strings.Join(quoteCSVFields(row), ","))
 		buf.WriteByte('\n')
@@ -1633,6 +1811,29 @@ func (a *application) stopRun(run *autoTradeRuntime) {
 	a.invalidateIdleAutoAccounts()
 	a.notify(lang.T("策略自动交易已停止"), "")
 	a.save()
+}
+
+// deleteAutoRun removes a stopped strategy binding from the manager and from
+// the saved settings. Running runs are never removable here: stop first, so a
+// deletion cannot orphan an order source that is still placing trades. The
+// order history is left untouched and remains visible in 自动交易记录.
+func (a *application) deleteAutoRun(run *autoTradeRuntime) {
+	if run == nil || run.On {
+		return
+	}
+	if run == &a.autoTrade || (run.Key == a.autoTrade.Key && a.autoTrade.Key != "") {
+		a.autoTrade = autoTradeRuntime{}
+	} else {
+		for i := range a.autoRuns {
+			if &a.autoRuns[i] == run || (run.Key != "" && a.autoRuns[i].Key == run.Key) {
+				a.autoRuns = append(a.autoRuns[:i], a.autoRuns[i+1:]...)
+				break
+			}
+		}
+	}
+	a.invalidateIdleAutoAccounts()
+	a.save()
+	a.notify(lang.T("已删除停止的策略运行记录"), "")
 }
 
 // fmtFloat renders a log number compactly for display.

@@ -71,7 +71,7 @@ func (a *application) openSettings() {
 	c := a.set.OrderConfirm
 	a.confirmAll, a.confirmBuy, a.confirmSell = !c.SkipAll, !c.SkipBuy, !c.SkipSell
 	a.confirmClose, a.confirmStop, a.confirmCancel = !c.SkipClose, !c.SkipStop, !c.SkipCancel
-	a.signalHookBefore, a.signalWebhookBefore = a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook
+	a.signalHookBefore, a.signalWebhookBefore, a.signalMessageBefore = a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook, a.set.AutoTrade.SignalMessage
 	a.langBefore = a.lang.chosen()
 }
 
@@ -126,7 +126,7 @@ func (a *application) closeSettings(keep bool) {
 		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
 		a.set.LocalAPI, a.set.LocalAPIPort = a.beforeAPI, a.beforeAPIPort
 		a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
-		a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = a.signalHookBefore, a.signalWebhookBefore
+		a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook, a.set.AutoTrade.SignalMessage = a.signalHookBefore, a.signalWebhookBefore, a.signalMessageBefore
 		if a.lang.chosen() != a.langBefore {
 			a.lang.choose(a.langBefore)
 		}

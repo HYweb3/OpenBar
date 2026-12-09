@@ -1057,6 +1057,30 @@ func TestSignalAlertUsesAccountSizedAmount(t *testing.T) {
 	}
 }
 
+// The records tab must say why a webhook was not sent. The common case is
+// direct API trading suppressing the chart alert, not a missing setting.
+func TestSignalHookStateReasons(t *testing.T) {
+	a, _ := armedAuto(t)
+	a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = true, "https://hook.invalid/signal"
+	at := a.autoState()
+	at.On, at.Key = true, autoRunKey(at.IndID, at.Symbol, at.Interval)
+	if on, why := a.signalHookState(at.Key); on || !strings.Contains(why, "运行中策略") {
+		t.Fatalf("armed run hook = %v/%q, want suppressed with a reason", on, why)
+	}
+	at.On = false
+	if on, why := a.signalHookState(at.Key); !on || why != "" {
+		t.Fatalf("stopped run hook = %v/%q, want enabled", on, why)
+	}
+	a.set.AutoTrade.SignalWebhook = ""
+	if on, why := a.signalHookState(at.Key); on || !strings.Contains(why, "地址未配置") {
+		t.Fatalf("empty URL hook = %v/%q", on, why)
+	}
+	a.set.AutoTrade.SignalHook = false
+	if on, why := a.signalHookState(at.Key); on || !strings.Contains(why, "Webhook 未启用") {
+		t.Fatalf("disabled hook = %v/%q", on, why)
+	}
+}
+
 // A failed balance refresh must not make a chart-driven webhook advertise the
 // script's backtest size: a copy bot would order an amount the account cannot
 // fund. With an account configured, live_* stays at zero until sizing works;

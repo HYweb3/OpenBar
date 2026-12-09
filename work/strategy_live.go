@@ -37,21 +37,38 @@ type autoRunCfg struct {
 	Account    trading.Config // credentials live in memory only, never in settings
 }
 
+// autoRunSettings is one strategy run's editable parameters. Only the
+// account ID is stored, never credentials; a run armed with it freezes the
+// resolved account in its own autoRunCfg at arm time.
+type autoRunSettings struct {
+	SizeMode   string  `json:",omitempty"`
+	SizePct    float64 `json:",omitempty"`
+	Amount     string  `json:",omitempty"`
+	SL, TP     string  `json:",omitempty"`
+	AllowShort bool    `json:",omitempty"`
+	MaxOrders  int     `json:",omitempty"`
+	AccountID  string  `json:",omitempty"`
+}
+
 type autoTradeRuntime struct {
-	Key           string          // unique id: indID|symbol|interval
-	Session       string          // distinguishes a restarted run from an older in-flight request
-	IndID         int64           // strategy indicator id this run follows
-	Native        string          // exchange-native symbol of Symbol, for orders
-	Identity      realIdentity    // account identity used when this run trades
-	Cfg           autoRunCfg      // frozen parameters and account for this run
-	Halted        bool            // ambiguous exchange write requires reconciliation before rearming
-	On            bool            // armed for this session, never persisted
-	Dialog        bool            // settings dialog open
-	Symbol        string          // chart symbol the armed strategy runs on
-	Interval      string          // chart interval it runs on
-	Strategy      string          // display name
-	LastBarT      int64           // newest closed bar already checked
-	Seen          map[string]bool // signal keys mirrored, deduped across frames
+	Key           string           // unique id: indID|symbol|interval
+	Session       string           // distinguishes a restarted run from an older in-flight request
+	IndID         int64            // strategy indicator id this run follows
+	Native        string           // exchange-native symbol of Symbol, for orders
+	Identity      realIdentity     // account identity used when this run trades
+	Cfg           autoRunCfg       // frozen parameters and account for this run
+	Edit          *autoRunSettings // per-run settings for the next arm; nil uses the global settings
+	EditOpen      bool             // inline editor shown in the manager
+	EditDraft     autoRunSettings  // editor's working copy; cancelled edits never touch Edit
+	EditMax       string           // max-orders text input in the inline editor
+	Halted        bool             // ambiguous exchange write requires reconciliation before rearming
+	On            bool             // armed for this session, never persisted
+	Dialog        bool             // settings dialog open
+	Symbol        string           // chart symbol the armed strategy runs on
+	Interval      string           // chart interval it runs on
+	Strategy      string           // display name
+	LastBarT      int64            // newest closed bar already checked
+	Seen          map[string]bool  // signal keys mirrored, deduped across frames
 	Queue         []pine.StrategySignal
 	ClosingSide   int // accepted close must disappear from refreshed positions before another order
 	ClosingOrders []trading.Order
@@ -111,17 +128,18 @@ func (a *application) autoStrategy() (strategyEntry, bool) {
 // signal can never be sent for another market's account.
 func (a *application) armAutoTrade() {
 	at := a.autoState()
-	cfg := &a.set.AutoTrade
+	global := &a.set.AutoTrade
 	e, ok := a.autoStrategy()
 	if !ok || !a.realTrade.On {
 		at.Error = lang.T("请先选择策略，并打开真实交易工具栏")
 		return
 	}
-	account, err := a.autoAccountConfig()
+	runCfg, err := a.runCfg(at)
 	if err != nil {
 		at.Error = err.Error()
 		return
 	}
+	account := runCfg.Account
 	// A spot account has no position to close on an exit signal, so the
 	// bridge would only ever buy.
 	if account.Market != trading.Perpetual {
@@ -138,10 +156,11 @@ func (a *application) armAutoTrade() {
 	}
 	if s := strings.TrimSpace(atMaxOrders); s != "" {
 		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
-			cfg.MaxOrders = n
+			runCfg.MaxOrders = n
+			global.MaxOrders = n
 		}
 	}
-	newKey := autoRunKey(cfg.IndID, a.symbol, a.interval)
+	newKey := autoRunKey(global.IndID, a.symbol, a.interval)
 	candidate := &autoTradeRuntime{Symbol: a.symbol, Cfg: autoRunCfg{Account: account}}
 	// Another run already trading this market would share its position: one
 	// run's close would flatten the other. Refuse instead of doubling up.
@@ -176,7 +195,7 @@ func (a *application) armAutoTrade() {
 	}
 	// Freeze the parameters and account now. Later dialog or toolbar changes
 	// cannot retarget a run that is already live.
-	at.Cfg = a.snapshotAutoRunCfg()
+	at.Cfg = runCfg
 	at.On, at.Error, at.Wait, at.Orders, at.Entries = true, "", "", 0, 0
 	at.Session, at.Halted = realClientID(), false
 	at.LastMessage = lang.T("已启动")
@@ -190,7 +209,7 @@ func (a *application) armAutoTrade() {
 	// of us, so the cursor sits one bar back and catches it when it closes.
 	at.Symbol, at.Interval = a.symbol, a.interval
 	at.Strategy = lang.T(e.kind.name)
-	at.IndID, at.Key = cfg.IndID, autoRunKey(cfg.IndID, a.symbol, a.interval)
+	at.IndID, at.Key = global.IndID, newKey
 	closed, _, baselineOK := a.runBarTimes(at)
 	at.LastBarT = closed
 	at.PolledAt, at.resync = time.Now(), !baselineOK
@@ -494,14 +513,14 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 	if sig.Side < 0 {
 		action = lang.T("卖出")
 	}
-	hookOn := a.signalHookEnabledFor(at.Key)
+	hookOn, hookState := a.signalHookState(at.Key)
 	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time, logAmt)
 	log := autoOrderLog{
 		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: action,
 		Symbol: id.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
 		Account: tradingProfileLabel(id.Config), Params: a.autoParamsText(cfg),
 		SizeBasis: s.Pending.SizeNote,
-		HookOn:    hookOn, HookID: hookID,
+		HookOn:    hookOn, HookState: hookState, HookID: hookID,
 	}
 	if at.Session == "" {
 		at.Session = realClientID()
@@ -735,14 +754,14 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	}
 	pnl, hasPnL := autoOrderPnL(entry, logPrice, pnlQty, side)
 	hasPnL = hasPnL && pnlKnown
-	hookOn := a.signalHookEnabledFor(at.Key)
+	hookOn, hookState := a.signalHookState(at.Key)
 	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time, math.Abs(logAmt))
 	log := autoOrderLog{
 		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: lang.T("平仓"),
 		Symbol: pos.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
 		Account: tradingProfileLabel(id.Config), Params: a.autoParamsText(&at.Cfg),
 		Entry: entry, Side: side, PnL: pnl, HasPnL: hasPnL,
-		HookOn: hookOn, HookID: hookID,
+		HookOn: hookOn, HookState: hookState, HookID: hookID,
 	}
 	if at.Session == "" {
 		at.Session = realClientID()
@@ -1434,16 +1453,27 @@ func (a *application) autoRunEntry(at *autoTradeRuntime) strategyEntry {
 	return strategyEntry{}
 }
 
-// signalHookEnabledFor keeps strategy execution on a single channel.
-func (a *application) signalHookEnabledFor(key string) bool {
+// signalHookState explains why a signal webhook is or is not sent. The reason
+// is recorded with each order so the records tab can say "suppressed because
+// direct API trading is running" instead of the ambiguous "Webhook 未启用".
+func (a *application) signalHookState(key string) (bool, string) {
 	cfg := &a.set.AutoTrade
-	if !cfg.SignalHook || strings.TrimSpace(cfg.SignalWebhook) == "" {
-		return false
+	if !cfg.SignalHook {
+		return false, lang.T("Webhook 未启用")
+	}
+	if strings.TrimSpace(cfg.SignalWebhook) == "" {
+		return false, lang.T("Webhook 地址未配置")
 	}
 	if run := a.findAutoRun(key); run != nil && run.On {
-		return false
+		return false, lang.T("运行中策略占用信号通道，Webhook 已暂停")
 	}
-	return true
+	return true, ""
+}
+
+// signalHookEnabledFor keeps strategy execution on a single channel.
+func (a *application) signalHookEnabledFor(key string) bool {
+	enabled, _ := a.signalHookState(key)
+	return enabled
 }
 
 // postSignalAlert posts one signal when the signal webhook is enabled, once

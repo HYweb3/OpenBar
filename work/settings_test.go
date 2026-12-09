@@ -694,3 +694,25 @@ func TestSettingsPagesGroupTheirSettings(t *testing.T) {
 		click(t, tt, "取消")
 	}
 }
+
+// Cancelling the settings dialog must also roll back the signal message
+// template; leaving it edited while the toggle and URL are restored would
+// send an unexpected payload on the next signal.
+func TestCancelRestoresSignalMessage(t *testing.T) {
+	a := testApp()
+	original := defaultSignalMessage
+	a.set.AutoTrade.SignalMessage = original
+	a.set.AutoTrade.SignalHook = true
+	a.set.AutoTrade.SignalWebhook = "https://hook.invalid/original"
+	a.openSettings()
+	a.set.AutoTrade.SignalMessage = `{"contracts":"{{strategy.order.contracts}}"}`
+	a.set.AutoTrade.SignalHook = false
+	a.set.AutoTrade.SignalWebhook = "https://hook.invalid/changed"
+	a.closeSettings(false)
+	if a.set.AutoTrade.SignalMessage != original {
+		t.Fatalf("message not restored: %q", a.set.AutoTrade.SignalMessage)
+	}
+	if !a.set.AutoTrade.SignalHook || a.set.AutoTrade.SignalWebhook != "https://hook.invalid/original" {
+		t.Fatalf("hook toggle/url not restored: %v %q", a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook)
+	}
+}

@@ -514,7 +514,7 @@ func TestExportAutoOrdersCSV(t *testing.T) {
 		t.Fatalf("bad CSV name %q", savedName)
 	}
 	text := string(saved)
-	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_status,hook_payload\n") {
+	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n") {
 		t.Fatalf("bad CSV header: %q", text)
 	}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
@@ -588,7 +588,7 @@ func TestAutoOrderSignalWebhookStatus(t *testing.T) {
 	a.autoTab = 2
 	tt := newTester(a, true)
 	tt.Frame()
-	for _, want := range []string{"Webhook 未启用", "信号 Webhook：直接 API 运行中，信号 Webhook 已暂停"} {
+	for _, want := range []string{"运行中策略占用信号通道，Webhook 已暂停", "信号 Webhook：直接 API 运行中，信号 Webhook 已暂停"} {
 		if !tt.HasText(want) {
 			t.Fatalf("trade log missing %q: %v", want, tt.Texts())
 		}
@@ -1011,6 +1011,73 @@ func TestArmRunAppliesCapAndResetsEntries(t *testing.T) {
 	}
 	if run.Cfg.MaxOrders != 2 || a.set.AutoTrade.MaxOrders != 2 {
 		t.Fatalf("order cap not frozen: run=%d settings=%d", run.Cfg.MaxOrders, a.set.AutoTrade.MaxOrders)
+	}
+}
+
+// An edited run must use its own parameters on the next arm, not the global
+// dialog values, and must pick up a second edit after it is re-armed.
+func TestEditedRunUsesNewSettingsOnRearm(t *testing.T) {
+	a, _ := multiAuto(t)
+	cand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	a.addCandidate(*cand)
+	run := a.findAutoRun(cand.Key)
+	if run == nil {
+		t.Fatal("candidate was not registered")
+	}
+	run.Edit = &autoRunSettings{SizeMode: "fixed", Amount: "0.004", SL: "100", MaxOrders: 3, AccountID: "acct"}
+	if !a.armRun(run) {
+		t.Fatalf("first arm failed: %s", run.Error)
+	}
+	if run.Cfg.Amount != "0.004" || run.Cfg.MaxOrders != 3 || run.Cfg.SL != "100" {
+		t.Fatalf("first arm ignored edit: %+v", run.Cfg)
+	}
+	if run.Cfg.Account.ID != "acct" {
+		t.Fatalf("edited account not frozen: %+v", run.Cfg.Account)
+	}
+	a.stopRun(run)
+
+	edited := *run.Edit
+	edited.Amount, edited.MaxOrders, edited.SL = "0.006", 5, ""
+	run.Edit = &edited
+	if !a.armRun(run) {
+		t.Fatalf("second arm failed: %s", run.Error)
+	}
+	if run.Cfg.Amount != "0.006" || run.Cfg.MaxOrders != 5 || run.Cfg.SL != "" {
+		t.Fatalf("second arm ignored edit: %+v", run.Cfg)
+	}
+	if run.Entries != 0 {
+		t.Fatal("re-arm did not reset entries")
+	}
+}
+
+// Edit settings and deletions survive a settings round-trip; a run that is
+// still armed cannot be removed from the manager.
+func TestRunEditPersistsAndDeleteRequiresStop(t *testing.T) {
+	a, _ := multiAuto(t)
+	cand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	a.addCandidate(*cand)
+	run := a.findAutoRun(cand.Key)
+	run.Edit = &autoRunSettings{SizeMode: "fixed", Amount: "0.007", AccountID: "acct"}
+	a.armRun(run)
+
+	a.deleteAutoRun(run)
+	if a.findAutoRun(cand.Key) == nil {
+		t.Fatal("armed run was deleted")
+	}
+	a.stopRun(run)
+	saved := a.current()
+	a.set = saved
+	a.restoreAutoRuns()
+	restored := a.findAutoRun(cand.Key)
+	if restored == nil || restored.Edit == nil || restored.Edit.Amount != "0.007" || restored.Edit.AccountID != "acct" {
+		t.Fatalf("edited settings lost after restore: %+v", restored)
+	}
+	a.deleteAutoRun(restored)
+	if a.findAutoRun(cand.Key) != nil {
+		t.Fatal("stopped run was not deleted")
+	}
+	if len(saved.AutoTrade.Runs) == 0 {
+		t.Fatal("save did not capture any runs")
 	}
 }
 

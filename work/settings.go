@@ -191,16 +191,17 @@ type autoTradeSettings struct {
 // absent: a restart never re-arms a run, and the user must arm it again with
 // the account and settings they want at that time.
 type autoRunState struct {
-	Key         string    `json:",omitempty"`
-	IndID       int64     `json:",omitempty"`
-	Symbol      string    `json:",omitempty"`
-	Interval    string    `json:",omitempty"`
-	Strategy    string    `json:",omitempty"`
-	Native      string    `json:",omitempty"`
-	Orders      int       `json:",omitempty"`
-	LastAt      time.Time `json:",omitzero"`
-	LastMessage string    `json:",omitempty"`
-	Primary     bool      `json:",omitempty"`
+	Key         string           `json:",omitempty"`
+	IndID       int64            `json:",omitempty"`
+	Symbol      string           `json:",omitempty"`
+	Interval    string           `json:",omitempty"`
+	Strategy    string           `json:",omitempty"`
+	Native      string           `json:",omitempty"`
+	Orders      int              `json:",omitempty"`
+	LastAt      time.Time        `json:",omitzero"`
+	LastMessage string           `json:",omitempty"`
+	Primary     bool             `json:",omitempty"`
+	Edit        *autoRunSettings `json:",omitempty"` // per-run settings for the next arm; credentials are never stored
 }
 
 // chartSettings are a chart's: its market, its bars, its indicators and its comparisons.
