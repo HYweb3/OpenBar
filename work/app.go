@@ -138,6 +138,12 @@ type application struct {
 	// tradesOf is where a footprint's trades come from: false for a market
 	// without them. A field, for the tests.
 	tradesOf func(sym string) (tradeFeed, bool)
+	// booksOf is where a market's whole order book streams from: false for
+	// one without, whose panel polls. A field, for the tests.
+	booksOf func(sym string) (bookStreamer, bool)
+	// books are the order books streaming, by market: the panel's, and
+	// those of the charts showing an order book kind.
+	books map[string]*bookFeed
 
 	// The drawings: the tool in hand, what is copied and on which market.
 	tool    string
@@ -328,6 +334,11 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		tf, ok := a.feedOf(sym).(tradeFeed)
 		return tf, ok
 	}
+	a.booksOf = func(sym string) (bookStreamer, bool) {
+		bs, ok := a.feedOf(sym).(bookStreamer)
+		return bs, ok
+	}
+	a.books = map[string]*bookFeed{}
 	for _, ts := range set.Tabs {
 		t := &tab{tabSettings: ts}
 		if len(ts.Charts) == 0 { // a tab the file left empty

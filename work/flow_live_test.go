@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -109,4 +111,79 @@ func TestFlowLive(t *testing.T) {
 	tt.Frame()
 	shot(t, tt, "flow-live")
 	fp.stop()
+}
+
+// countBooks counts the books a streamer hands on, and the snapshots they
+// came from: a gap takes another.
+type countBooks struct {
+	bookStreamer
+	msgs, books, crossed atomic.Int64
+}
+
+func (c *countBooks) StreamBook(ctx context.Context, sym string, fn func(*market.Book)) error {
+	var last *market.Book
+	return c.bookStreamer.StreamBook(ctx, sym, func(b *market.Book) {
+		c.msgs.Add(1)
+		if b != last {
+			last = b
+			c.books.Add(1)
+		}
+		if bid, ask := bestOf(b); bid >= ask {
+			c.crossed.Add(1)
+		}
+		fn(b)
+	})
+}
+
+// TestBookLive streams Binance's BTC book, spot and perpetual, for the
+// panel and the imbalance a minute each: every diff must follow on, the
+// book never crossed. CANDLE_LIVE=1 turns it on.
+func TestBookLive(t *testing.T) {
+	if os.Getenv("CANDLE_LIVE") == "" {
+		t.Skip("CANDLE_LIVE is not set")
+	}
+	for _, sym := range []string{"BTCUSDT", "BTCUSDT.P"} {
+		t.Run(sym, func(t *testing.T) {
+			a, run := liveApp(t)
+			counts := map[string]*countBooks{}
+			booksOf := a.booksOf
+			a.booksOf = func(s string) (bookStreamer, bool) {
+				bs, ok := booksOf(s)
+				if !ok {
+					return nil, false
+				}
+				if counts[s] == nil {
+					counts[s] = &countBooks{bookStreamer: bs}
+				}
+				return counts[s], true
+			}
+			a.start()
+			a.open(sym, "1m")
+			run("1m bars", 30*time.Second, func() bool { return len(a.bars) > 0 && a.symbol == sym && a.stream == live })
+			a.toggleOrderBook()
+			k, _ := kindOf("obi")
+			a.addIndicator(k)
+			ind := &a.indicators[len(a.indicators)-1]
+			t0 := time.Now()
+			run("a minute of the book", 90*time.Second, func() bool {
+				a.syncBooks()
+				return time.Since(t0) > time.Minute
+			})
+			c, f := counts[sym], a.books[sym]
+			secs := time.Since(t0).Seconds()
+			t.Logf("%.1f messages/s, %d snapshots, crossed %d; book %d bids %d asks; best %.2f / %.2f",
+				float64(c.msgs.Load())/secs, c.books.Load(), c.crossed.Load(), len(f.top.Bids), len(f.top.Asks), f.top.Bids[0].Price, f.top.Asks[0].Price)
+			t.Logf("OBI on the newest bar %.3f, %d seconds sampled; wall ≥ %.3f: %d walls, nearest %+v",
+				a.seriesFor(ind).at(0, len(a.bars)-1), len(f.obi), f.wall, len(f.walls), f.walls[:min(3, len(f.walls))])
+			if c.msgs.Load() < 100 || c.books.Load() != 1 || c.crossed.Load() != 0 || a.ob.Err != "" {
+				t.Fatalf("messages %d, snapshots %d, crossed %d, panel error %q", c.msgs.Load(), c.books.Load(), c.crossed.Load(), a.ob.Err)
+			}
+			tt := newTester(a, true)
+			tt.Frame()
+			shot(t, tt, "book-live-"+sym)
+			a.toggleOrderBook()
+			a.indicators = nil
+			a.syncBooks()
+		})
+	}
 }

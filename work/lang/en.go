@@ -1857,4 +1857,11 @@ var en = map[string]string{
 	"卖出金额":      "Sold value",
 	"需要逐笔成交：只支持币安现货和永续": "Needs every trade: Binance spot and perpetuals only",
 	"载入成交中…": "Loading trades…",
+	"盘口不平衡":  "Order book imbalance",
+	"买墙":     "Bid wall",
+	"卖墙":     "Ask wall",
+	"大单墙：挂单量至少 %s 的价位（中位数 4 倍且在前 10%%），主图右侧标出": "Walls: price rows with at least %s resting (4× the median and in the top 10%%), marked at the chart's right",
+	"接收盘口中…": "Receiving the order book…",
+	"盘口记录自 %s，币安不提供历史盘口": "Book recorded since %s; Binance keeps no book history",
+	"需要实时盘口：只支持币安现货和永续":  "Needs the live order book: Binance spot and perpetuals only",
 }

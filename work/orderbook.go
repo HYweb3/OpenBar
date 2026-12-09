@@ -109,6 +109,10 @@ func (a *application) refreshOrderBook() {
 		return
 	}
 	a.stopOrderBook()
+	if f := a.books[a.ob.Symbol]; f != nil { // streamed: syncBooks starts it again
+		f.stop()
+		delete(a.books, a.ob.Symbol)
+	}
 	a.ob.Symbol = ""
 	a.syncOrderBook()
 }
@@ -131,6 +135,15 @@ func (a *application) syncOrderBook() {
 		return
 	}
 	a.ob.Loading = true
+	if _, ok := a.booksOf(sym); ok && a.ob.fetchFn == nil {
+		// Streamed whole: syncBooks keeps its feed, which hands the panel
+		// the top of the book as it changes.
+		a.ob.stop = func() {}
+		if f := a.books[sym]; f != nil && f.rev != 0 {
+			a.ob.Book, a.ob.Loading = f.top, false
+		}
+		return
+	}
 	gen := a.ob.Gen
 	ctx, stop := context.WithCancel(context.Background())
 	a.ob.stop = stop
@@ -268,6 +281,12 @@ func (a *application) orderBookPanel(c *ui.Context, t *ui.Theme, k palette) {
 
 		// Bid/Ask Imbalance Meter.
 		a.orderBookImbalance(c, t, k, metrics)
+		feed := a.books[a.ob.Symbol]
+		wall := 0.0
+		if feed != nil {
+			wall = feed.wall
+			a.orderBookWalls(c, t, k, feed)
+		}
 
 		// Column Headers.
 		ui.Row(c.Key("ob-col-header")).FillWidth().Height(24).Shrink(0).Padding(0, 10).Gap(4).
@@ -292,7 +311,7 @@ func (a *application) orderBookPanel(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Column(c).FillWidth().Children(func() {
 				// Asks: highest-to-lowest so best ask sits closest to the spread.
 				for i := len(asks) - 1; i >= 0; i-- {
-					a.orderBookRow(c, t, k, fmt.Sprintf("ob-ask-%d", i), asks[i], ladderMaxCum, false)
+					a.orderBookRow(c, t, k, fmt.Sprintf("ob-ask-%d", i), asks[i], ladderMaxCum, false, wall > 0 && asks[i].Qty >= wall)
 				}
 
 				// Spread Strip.
@@ -300,7 +319,7 @@ func (a *application) orderBookPanel(c *ui.Context, t *ui.Theme, k palette) {
 
 				// Bids: highest-to-lowest so best bid sits closest to the spread.
 				for i := range bids {
-					a.orderBookRow(c, t, k, fmt.Sprintf("ob-bid-%d", i), bids[i], ladderMaxCum, true)
+					a.orderBookRow(c, t, k, fmt.Sprintf("ob-bid-%d", i), bids[i], ladderMaxCum, true, wall > 0 && bids[i].Qty >= wall)
 				}
 			})
 		})
@@ -426,7 +445,9 @@ func (a *application) orderBookSpread(c *ui.Context, t *ui.Theme, k palette, m b
 	})
 }
 
-func (a *application) orderBookRow(c *ui.Context, t *ui.Theme, k palette, key string, lvl market.DepthLevel, maxCum float64, isBid bool) {
+// A wall's row has its quantity bold in its side's color, and a bar at its
+// left.
+func (a *application) orderBookRow(c *ui.Context, t *ui.Theme, k palette, key string, lvl market.DepthLevel, maxCum float64, isBid, wall bool) {
 	priceStr := a.commaPrice(a.symbol, lvl.Price)
 	qtyStr := formatOrderQty(lvl.Qty)
 	totStr := formatOrderQty(lvl.Total)
@@ -457,8 +478,12 @@ func (a *application) orderBookRow(c *ui.Context, t *ui.Theme, k palette, key st
 		}
 		ui.Text(c, priceStr).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(priceCol).
 			Grow(1).MinWidth(0).SingleLine()
-		ui.Text(c, qtyStr).FontSize(11.5).FontFeatures("tnum").TextColor(t.Text).
+		qty := ui.Text(c, qtyStr).FontSize(11.5).FontFeatures("tnum").TextColor(t.Text).
 			Width(68).Shrink(0).TextAlign(ui.End).SingleLine()
+		if wall {
+			qty.FontWeight(700).TextColor(priceCol)
+			ui.Box(c).Absolute().Top(2).Bottom(2).Left(0).Width(3).Background(priceCol).PassThrough()
+		}
 		ui.Text(c, totStr).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).
 			Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
 	})

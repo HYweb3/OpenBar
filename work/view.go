@@ -68,6 +68,7 @@ func (a *application) render(c *ui.Context) {
 	a.pal = k
 	t := &theme
 	a.cell = a.activeCell()
+	a.syncBooks()
 	a.replayShortcuts(c) // window-wide: declared before anything is built in
 	a.drawingShortcuts(c)
 	a.zoomShortcuts(c)

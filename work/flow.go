@@ -350,5 +350,9 @@ func init() {
 			plots: []plotDef{line("买入", "#2962ff"), line("卖出", barDown),
 				{name: "买入金额", hidden: true}, {name: "卖出金额", hidden: true}},
 			live: tradeFlowKind{session: true, calc: calcBigTrades}, paint: paintBigTrades},
+		indKind{key: "obi", short: "OBI", name: "盘口不平衡", alias: "订单流 Order book imbalance 买卖盘 挂单",
+			pane: true, decimals: 3, category: "订单流", levels: []float64{0},
+			plots: []plotDef{{name: "OBI", color: barUp, down: barDown, style: plotHist}},
+			live:  bookKind{calc: calcOBI}},
 	)
 }
