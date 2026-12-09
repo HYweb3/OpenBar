@@ -1093,7 +1093,7 @@ var en = map[string]string{
 	"新标签页":         "New tab",
 	"显示标签 %s":      "Show tab %s",
 	"关闭标签 %s":      "Close tab %s",
-	"点击换品种":        "Click for another market",
+	"点击换品种，拖动调整顺序": "Click for another market, drag to reorder",
 	"全新空白图表":       "Blank chart",
 	"默认空白图表，随后选品种": "A blank chart; the market comes next",
 	"快速创建":         "Quick chart",

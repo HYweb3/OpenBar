@@ -218,6 +218,23 @@ func (a *application) closeTab(i int) {
 	a.watchQuotes()
 }
 
+// moveTab puts tab from where tab to is, as a tab dragged onto another
+// lands: the tab shown stays shown.
+func (a *application) moveTab(from, to int) {
+	if from == to || min(from, to) < 0 || max(from, to) >= len(a.tabs) {
+		return
+	}
+	shown := a.tabs[a.set.Tab]
+	t, ts := a.tabs[from], a.set.Tabs[from]
+	a.tabs = slices.Insert(slices.Delete(a.tabs, from, from+1), to, t)
+	a.set.Tabs = slices.Insert(slices.Delete(slices.Clone(a.set.Tabs), from, from+1), to, ts)
+	a.set.Tab = slices.Index(a.tabs, shown)
+	a.save()
+}
+
+// tabDrag is tab i being dragged to another place in the strip.
+type tabDrag struct{ i int }
+
 // openSymbolForTab has the symbol search pick the market tab i shows: a click
 // on the tab shown, or the + of a new one.
 func (a *application) openSymbolForTab(i int) {
@@ -332,7 +349,19 @@ func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int) {
 	shown := i == a.set.Tab
 	row := ui.Row(c.Key(fmt.Sprintf("tab-%d", i))).Height(26).Padding(2, 9).Gap(6).Radius(5).
 		AlignItems(ui.Center).Shrink(0).MaxWidth(280).ClipX().Cursor(ui.CursorPointer).
-		Label(lang.F("显示标签 %s", label)).Tooltip(lang.T("点击换品种"))
+		Label(lang.F("显示标签 %s", label)).Tooltip(lang.T("点击换品种，拖动调整顺序")).Drag(tabDrag{i})
+	if over, ok := ui.DragOver[tabDrag](row); ok && over.i != i {
+		// A bar on the side the tab dragged lands on.
+		if over.i < i {
+			row.BorderWidth(0, 2, 0, 0)
+		} else {
+			row.BorderWidth(0, 0, 0, 2)
+		}
+		row.BorderColor(k.accent)
+	}
+	if got, ok := ui.Drop[tabDrag](row); ok {
+		a.afterBuild(func() { a.moveTab(got.i, i) })
+	}
 	switch {
 	case shown:
 		row.Background(k.chosen)

@@ -101,6 +101,71 @@ func TestTabStripClicks(t *testing.T) {
 	}
 }
 
+// TestTabDragReorders drags a tab onto another in the strip: it takes that
+// tab's place, the tab shown stays shown, a click still shows a tab, and the
+// order is the one the file keeps.
+func TestTabDragReorders(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	tt := newTester(a, true)
+	for _, sym := range []string{"ETHUSDT", "SOLUSDT"} {
+		quickTab(a)
+		a.on(a.activeCell(), func() { a.open(sym, "1h") })
+	}
+	tt.Frame()
+	tt.Frame()
+	order := func() (out []string) {
+		for i := range a.tabs {
+			out = append(out, a.tabSymbol(i))
+		}
+		return out
+	}
+	drag := func(from, onto string) {
+		t.Helper()
+		f, ok1 := tt.Find("显示标签 " + from)
+		o, ok2 := tt.Find("显示标签 " + onto)
+		if !ok1 || !ok2 {
+			t.Fatalf("the strip has no tab %s or %s", from, onto)
+		}
+		tt.Press(f.X+f.W/2, f.Y+f.H/2)
+		for s := float32(0); s <= 1; s += 0.25 {
+			tt.Move(f.X+f.W/2+(o.X-f.X)*s, f.Y+f.H/2)
+		}
+		tt.Frame()
+		shot(t, tt, "tab-drag-over")
+		tt.Release(o.X+o.W/2, o.Y+o.H/2)
+		tt.Frame()
+		tt.Frame()
+	}
+
+	drag("BTC", "SOL")
+	if want := []string{"ETHUSDT", "SOLUSDT", "BTCUSDT"}; !slices.Equal(order(), want) {
+		t.Fatalf("BTC dragged onto SOL: %v, want %v", order(), want)
+	}
+	if a.set.Tab != 1 || a.symbol != "SOLUSDT" {
+		t.Fatalf("the tab shown moved off SOL: showing %d, %s", a.set.Tab, a.symbol)
+	}
+	drag("BTC", "ETH")
+	if want := []string{"BTCUSDT", "ETHUSDT", "SOLUSDT"}; !slices.Equal(order(), want) || a.set.Tab != 2 {
+		t.Fatalf("BTC dragged back onto ETH: %v showing %d, want %v showing 2", order(), a.set.Tab, want)
+	}
+	click(t, tt, "显示标签 ETH")
+	if a.set.Tab != 1 || a.symbol != "ETHUSDT" {
+		t.Fatalf("a click after the drags shows %d, %s", a.set.Tab, a.symbol)
+	}
+
+	drag("SOL", "BTC")
+	set := loadSettings(a.file)
+	b := newApplication(set, "", market.Binance{}, func(f func()) { f() })
+	var back []string
+	for i := range b.tabs {
+		back = append(back, b.tabSymbol(i))
+	}
+	if want := []string{"SOLUSDT", "BTCUSDT", "ETHUSDT"}; !slices.Equal(back, want) || b.set.Tab != 2 {
+		t.Fatalf("back from the file: %v showing %d, want %v showing 2", back, b.set.Tab, want)
+	}
+}
+
 // TestTabsShareFeeds keeps the tab not shown fed: its chart is on the same
 // market and bars as the one shown, so the one feed brings both.
 func TestTabsShareFeeds(t *testing.T) {
