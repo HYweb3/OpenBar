@@ -1,0 +1,391 @@
+package main
+
+import (
+	"context"
+	"image"
+	"math"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/market"
+)
+
+func TestFootprintAggregates(t *testing.T) {
+	const iv = 60_000
+	bars := []market.Bar{{T: 0}, {T: iv}, {T: 2 * iv}}
+	fp := newFootprint(0, 10)
+	fp.add([]market.Trade{
+		{T: iv + 5, Price: 100, Qty: 1, Buy: true},
+		{T: iv + 6, Price: 109.99, Qty: 2, Buy: false}, // the same row as 100
+		{T: iv + 7, Price: 100, Qty: 0.5, Buy: true},
+		{T: 2*iv - 1, Price: 110, Qty: 3, Buy: false}, // the bar's last ms, the row above
+		{T: 2 * iv, Price: 110, Qty: 4, Buy: true},    // the next bar's first
+		{T: 5*iv + 1, Price: 120, Qty: 1, Buy: true},  // past the bars loaded
+		{T: -iv - 1, Price: 90, Qty: 1, Buy: true},    // before them
+	}, bars, iv)
+	b := fp.bars[iv]
+	if b.rows[10] != (fpRow{Bid: 2, Ask: 1.5}) || b.rows[11] != (fpRow{Bid: 3}) || b.Buy != 1.5 || b.Sell != 5 {
+		t.Fatalf("bar at %d: %+v", iv, b)
+	}
+	if fp.bars[2*iv].rows[11] != (fpRow{Ask: 4}) || fp.bars[5*iv] == nil || fp.bars[-2*iv] == nil || len(fp.bars) != 4 {
+		t.Fatalf("bars %v", fp.bars)
+	}
+}
+
+// A bar shows only once every trade from its open on is in.
+func TestFootprintComplete(t *testing.T) {
+	const iv = 60_000
+	fp := newFootprint(0, 1)
+	if fp.complete(iv, iv) {
+		t.Fatal("complete before any trade")
+	}
+	fp.cover(iv + 30) // the stream's first trade, half a bar in
+	if fp.complete(iv, iv) || !fp.complete(2*iv, iv) {
+		t.Fatal("anchored mid bar: that bar complete or the next not")
+	}
+	fp.cover(iv) // a trade at the open itself: another may precede it in the same ms
+	if fp.complete(iv, iv) {
+		t.Fatal("complete with the open's ms reached")
+	}
+	fp.cover(iv - 1)
+	if !fp.complete(iv, iv) {
+		t.Fatal("incomplete with the bar before reached")
+	}
+	fp.openHole(3*iv + 10) // the stream dropped
+	fp.openHole(4*iv + 10) // and again, before the first gap filled
+	if !fp.complete(2*iv, iv) || fp.complete(3*iv, iv) || fp.complete(5*iv, iv) {
+		t.Fatal("a hole's bars")
+	}
+	fp.closeHole()
+	if fp.complete(3*iv, iv) {
+		t.Fatal("complete with one hole still open")
+	}
+	fp.closeHole()
+	if !fp.complete(3*iv, iv) || !fp.complete(5*iv, iv) {
+		t.Fatal("incomplete with the holes filled")
+	}
+}
+
+func TestFootprintLevels(t *testing.T) {
+	b := &fpBar{rows: map[int64]fpRow{
+		100: {Bid: 1, Ask: 2},
+		101: {Bid: 2, Ask: 9}, // bought 9 against 1 sold a row below: buy imbalance
+		102: {Bid: 6, Ask: 1}, // sold 6, against 1 bought a row above
+		103: {Bid: 0, Ask: 1},
+		105: {Bid: 1, Ask: 0},
+	}}
+	lv, poc := b.levels(1)
+	if len(lv) != 5 || lv[poc].key != 101 {
+		t.Fatalf("levels %+v, poc %d", lv, poc)
+	}
+	hot := map[int64][2]bool{}
+	for _, l := range lv {
+		hot[l.key] = [2]bool{l.buyHot, l.sellHot}
+	}
+	if hot[101] != [2]bool{true, false} || hot[102] != [2]bool{false, true} || hot[100] != [2]bool{} || hot[103] != [2]bool{} || hot[105] != [2]bool{} {
+		t.Fatalf("imbalances %v", hot)
+	}
+	// Two rows a level: 100-101, 102-103, 104-105.
+	lv, poc = b.levels(2)
+	if len(lv) != 3 || lv[0].fpRow != (fpRow{Bid: 3, Ask: 11}) || lv[1].fpRow != (fpRow{Bid: 6, Ask: 2}) || lv[2].key != 52 || poc != 0 {
+		t.Fatalf("merged %+v, poc %d", lv, poc)
+	}
+}
+
+func TestRowStep(t *testing.T) {
+	for _, c := range []struct{ tick, price, want float64 }{
+		{0.01, 90000, 10}, {0.01, 3000, 0.5}, {0.00001, 0.4, 0.00005}, {0, 90000, 10},
+	} {
+		if got := rowStep(c.tick, c.price); math.Abs(got-c.want) > c.want*1e-9 {
+			t.Errorf("rowStep(%v, %v) = %v, want %v", c.tick, c.price, got, c.want)
+		}
+	}
+}
+
+// fakeTape is a market's trades, ids 1 on, every trade feed method serving
+// them: the stream sends the newest, then waits.
+type fakeTape struct {
+	mu     sync.Mutex
+	trades []market.Trade
+	asked  int
+}
+
+func (f *fakeTape) page(lo, hi int64) []market.Trade {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked++
+	var out []market.Trade
+	for _, t := range f.trades {
+		if t.ID >= lo && t.ID < hi {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (f *fakeTape) TradesBefore(_ context.Context, _ string, before int64) ([]market.Trade, error) {
+	return f.page(before-1000, before), nil
+}
+
+func (f *fakeTape) TradesFrom(_ context.Context, _ string, from int64) ([]market.Trade, error) {
+	return f.page(from, from+1000), nil
+}
+
+func (f *fakeTape) StreamTrades(ctx context.Context, _ string, fn func(market.Trade)) error {
+	f.mu.Lock()
+	last := f.trades[len(f.trades)-1]
+	f.mu.Unlock()
+	fn(last)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// tapeFor is 200 trades in each of the last n bars, spread over each bar's
+// range, every third bought.
+func tapeFor(bars []market.Bar, n int) *fakeTape {
+	f := &fakeTape{}
+	id := int64(1)
+	for _, b := range bars[len(bars)-n:] {
+		for j := range 200 {
+			f.trades = append(f.trades, market.Trade{ID: id, T: b.T + int64(j)*1000,
+				Price: b.L + (b.H-b.L)*float64(j*37%200)/200, Qty: 0.1 + float64(j%7)*0.3, Buy: j%3 == 0})
+			id++
+		}
+	}
+	return f
+}
+
+// droppingTape's first connection sends trade 1000 and drops; the next
+// sends 2500 and 2501 and stays.
+type droppingTape struct {
+	fakeTape
+	conns int
+}
+
+func (f *droppingTape) StreamTrades(ctx context.Context, _ string, fn func(market.Trade)) error {
+	f.conns++
+	if f.conns == 1 {
+		fn(f.trades[999])
+		return context.DeadlineExceeded
+	}
+	fn(f.trades[2499])
+	fn(f.trades[2500])
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A dropped stream's missed trades are asked for up to the next
+// connection's first, and its hole closes once they are in.
+func TestStreamTradesFillsDrops(t *testing.T) {
+	tape := &droppingTape{}
+	for id := int64(1); id <= 3000; id++ {
+		tape.trades = append(tape.trades, market.Trade{ID: id, T: id, Price: 100, Qty: 1})
+	}
+	var mu sync.Mutex
+	fp := newFootprint(0, 1)
+	bars := []market.Bar{{T: 0}}
+	deliver := func(trades []market.Trade, then func(*footprint)) {
+		mu.Lock()
+		defer mu.Unlock()
+		fp.add(trades, bars, 60_000)
+		if then != nil {
+			then(fp)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	anchor := make(chan market.Trade, 1)
+	go streamTrades(ctx, tape, "BTCUSDT", spotTradePace, anchor, deliver)
+	if a := <-anchor; a.ID != 1000 {
+		t.Fatalf("anchor %d", a.ID)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		sold, holes := 0.0, fp.holes
+		if b := fp.bars[0]; b != nil {
+			sold = b.Sell
+		}
+		mu.Unlock()
+		if sold == 1502 && holes == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sold %v (want 1502: 1000, 1001-2499, 2500, 2501), holes %d", sold, holes)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// footprintApp is testApp with its trades on a fake tape, handed to the
+// main thread through posts, which drain runs.
+func footprintApp(t *testing.T) (a *application, tt *ui.Tester, tape *fakeTape, drain func(cond func() bool)) {
+	a = testApp()
+	tape = tapeFor(a.bars, 8)
+	a.tradesOf = func(sym string) (tradeFeed, bool) { return tape, sym == "BTCUSDT" }
+	posts := make(chan func(), 256)
+	a.post = func(f func()) { posts <- f }
+	a.spawn = func(f func()) { go f() }
+	t.Cleanup(func() {
+		for _, c := range a.cells {
+			if c.fp != nil {
+				c.fp.stop()
+			}
+		}
+	})
+	tt = newTester(a, true)
+	drain = func(cond func() bool) {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for !cond() {
+			select {
+			case f := <-posts:
+				f()
+				tt.Frame()
+			case <-deadline:
+				t.Fatal("timed out waiting for the trades")
+			}
+		}
+	}
+	return a, tt, tape, drain
+}
+
+// plotDiff counts the pixels that differ between two frames in the candles'
+// pane, below the legend.
+func plotDiff(a *application, x, y *image.RGBA) int {
+	n := 0
+	left, top := int(chartLeft(a)), int(chartTop(a))+60
+	for py := top; py < top+int(a.plotH)-90; py++ {
+		for px := left; px < left+int(a.plotW); px++ {
+			if x.RGBAAt(px, py) != y.RGBAAt(px, py) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// Picking 足迹图 widens the bars, pages the trades back from the stream's
+// first, and draws each bar in sight as its footprint once all of its
+// trades are in; narrow bars, or bars missing trades, stay candles.
+func TestFootprintChart(t *testing.T) {
+	a, tt, _, drain := footprintApp(t)
+	click(t, tt, "图表类型")
+	click(t, tt, "足迹图")
+	if a.set.Chart.Type != "footprint" || a.view.spacing < fpMinSpacing {
+		t.Fatalf("picked: type %q, spacing %v", a.set.Chart.Type, a.view.spacing)
+	}
+	drain(func() bool { return a.fp != nil && a.fp.since == math.MinInt64 })
+	tt.Frame()
+	if tt.HasText(lang.T("足迹图载入成交中…")) {
+		t.Fatal("still loading with every trade in")
+	}
+	shot(t, tt, "footprint-dark")
+	drawn := tt.Image()
+
+	// The same bars, their trades not all in: candles.
+	since := a.fp.since
+	a.fp.since = math.MaxInt64
+	tt.Frame()
+	if d := plotDiff(a, drawn, tt.Image()); d < 2000 {
+		t.Fatalf("the footprint differs from candles in %d pixels", d)
+	}
+	if !tt.HasText(lang.T("足迹图载入成交中…")) {
+		t.Fatal("no word of the trades coming")
+	}
+	a.fp.since = since
+
+	// Too narrow for the numbers: candles, as with the trades missing.
+	a.view.spacing = 40
+	tt.Frame()
+	narrow := tt.Image()
+	a.fp.since = math.MaxInt64
+	tt.Frame()
+	if d := plotDiff(a, narrow, tt.Image()); d != 0 {
+		t.Fatalf("narrow bars differ from candles in %d pixels", d)
+	}
+	if !tt.HasText(lang.T("放大后显示足迹")) {
+		t.Fatal("no word to zoom in")
+	}
+}
+
+func TestFootprintLight(t *testing.T) {
+	a, tt, _, drain := footprintApp(t)
+	tt.SetDark(false)
+	a.set.Chart.Type = "footprint"
+	a.fpWiden()
+	a.view.spacing = 150
+	tt.Frame()
+	drain(func() bool { return a.fp != nil && a.fp.complete(a.fp.need.Load(), a.intervalMs()) })
+	tt.Frame()
+	shot(t, tt, "footprint-light-wide")
+}
+
+// The backfill reaches back only as far as the bars in sight, and on as
+// the chart scrolls back.
+func TestFootprintBackfillFollowsView(t *testing.T) {
+	a := testApp()
+	tape := tapeFor(a.bars, 40) // 8000 trades, 8 pages
+	a.tradesOf = func(string) (tradeFeed, bool) { return tape, true }
+	posts := make(chan func(), 256)
+	a.post = func(f func()) { posts <- f }
+	a.spawn = func(f func()) { go f() }
+	a.set.Chart.Type = "footprint"
+	a.fpWiden()
+	tt := newTester(a, true)
+	defer func() { a.fp.stop() }()
+	settle := func() {
+		quiet := time.After(1500 * time.Millisecond)
+		for {
+			select {
+			case f := <-posts:
+				f()
+				tt.Frame()
+			case <-quiet:
+				return
+			}
+		}
+	}
+	settle()
+	need := a.fp.need.Load()
+	if a.fp.since >= need || a.fp.since == math.MinInt64 {
+		t.Fatalf("since %d, need %d: not stopped at the bars in sight", a.fp.since, need)
+	}
+	a.view.offset -= 20 // twenty bars back
+	tt.Frame()
+	if a.fp.need.Load() >= need {
+		t.Fatal("need did not move back")
+	}
+	settle()
+	if a.fp.since >= a.fp.need.Load() {
+		t.Fatalf("since %d, need %d: not caught up", a.fp.since, a.fp.need.Load())
+	}
+}
+
+// A market without trades: the menu's item off, with why, and a chart left
+// on the footprint says so over candles.
+func TestFootprintUnsupported(t *testing.T) {
+	a := testApp()
+	a.tradesOf = func(string) (tradeFeed, bool) { return nil, false }
+	tt := newTester(a, true)
+	click(t, tt, "图表类型")
+	info, ok := tt.Access(lang.T("足迹图"))
+	if !ok || !info.Disabled {
+		t.Fatalf("menu item: %+v, %v", info, ok)
+	}
+	tt.Click(lang.T("足迹图"))
+	tt.Frame()
+	if a.set.Chart.Type != "" {
+		t.Fatalf("picked %q", a.set.Chart.Type)
+	}
+	a.typeMenu = false
+	a.set.Chart.Type = "footprint"
+	tt.Frame()
+	if a.fp != nil || !tt.HasText(lang.T("足迹图目前只支持币安现货和永续")) {
+		t.Fatalf("fp %v, hint shown %v", a.fp, tt.HasText(lang.T("足迹图目前只支持币安现货和永续")))
+	}
+}

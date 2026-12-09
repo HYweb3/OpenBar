@@ -88,7 +88,7 @@ func TestLive(t *testing.T) {
 	// Scrolled to the first bar, the page before it comes in, the view staying on the same bars.
 	a.plotW = 900
 	a.view.pan(1e6)
-	a.view.clamp(a.plotW, len(a.bars))
+	a.view.clamp(a.plotW, len(a.bars), maxSpacing)
 	first := a.bars[0].T
 	at := a.view.index(100, a.plotW, len(a.bars))
 	a.loadOlder()
@@ -191,7 +191,7 @@ func TestLiveYahoo(t *testing.T) {
 	// Scrolled to the first bar, the page before it comes in.
 	a.plotW = 900
 	a.view.pan(1e6)
-	a.view.clamp(a.plotW, len(a.bars))
+	a.view.clamp(a.plotW, len(a.bars), maxSpacing)
 	first := a.bars[0].T
 	a.loadOlder()
 	run("older page", 30*time.Second, func() bool { return !a.older })

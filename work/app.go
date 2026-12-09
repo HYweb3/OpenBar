@@ -62,26 +62,27 @@ type application struct {
 	*cell
 	cells       []*cell
 	active      int
-	maxed       int                      // the chart maximized, -1 for none
-	feeds       map[string]*sharedFeed   // by feedKey
-	compareFeed func(string) market.Feed // optional feed override for compare tests
-	cross       crossPoint               // where the crosshair is, this frame
-	splitHeld   string                   // the line between charts being dragged
-	layoutMenu  bool                     // the layout menu is open
-	tabMenu     bool                     // the menu a new tab starts from is open
-	tabsSub     bool                     // the layout menu shows the ways a new tab starts
-	pendTab     *tabSettings             // the tab the search makes once it picks a market
-	watchMenu   bool                     // the menu of where the watchlist goes is open
-	ivMenu      bool                     // the menu of every bar size is open
-	typeMenu    bool                     // the menu of chart types is open
-	zoneMenu    bool                     // the bottom bar's menu of time zones is open
-	shotMenu    bool                     // the snapshot's menu is open
-	toolsMenu   bool                     // the tools popover menu is open
-	pal         palette                  // the colors the last frame drew with, for a snapshot
-	ivq         ivQuick                  // the box a digit typed opens, to switch the bar size
-	ivNew       ivNew                    // the bar size being made at the foot of the menu of them
-	naming      naming                   // a list's or a section's name being typed
-	reveal      string                   // the market the watchlist scrolls to, stepped to by the keys
+	maxed       int                                // the chart maximized, -1 for none
+	feeds       map[string]*sharedFeed             // by feedKey
+	compareFeed func(string) market.Feed           // optional feed override for compare tests
+	tradesOf    func(sym string) (tradeFeed, bool) // where a footprint's trades come from; false for a market without
+	cross       crossPoint                         // where the crosshair is, this frame
+	splitHeld   string                             // the line between charts being dragged
+	layoutMenu  bool                               // the layout menu is open
+	tabMenu     bool                               // the menu a new tab starts from is open
+	tabsSub     bool                               // the layout menu shows the ways a new tab starts
+	pendTab     *tabSettings                       // the tab the search makes once it picks a market
+	watchMenu   bool                               // the menu of where the watchlist goes is open
+	ivMenu      bool                               // the menu of every bar size is open
+	typeMenu    bool                               // the menu of chart types is open
+	zoneMenu    bool                               // the bottom bar's menu of time zones is open
+	shotMenu    bool                               // the snapshot's menu is open
+	toolsMenu   bool                               // the tools popover menu is open
+	pal         palette                            // the colors the last frame drew with, for a snapshot
+	ivq         ivQuick                            // the box a digit typed opens, to switch the bar size
+	ivNew       ivNew                              // the bar size being made at the foot of the menu of them
+	naming      naming                             // a list's or a section's name being typed
+	reveal      string                             // the market the watchlist scrolls to, stepped to by the keys
 	// The symbol search over the charts: open, shown last frame, and whether
 	// it is adding a comparison overlay instead of switching the main symbol.
 	symSearch, symShown, symSearchCompare bool
@@ -319,6 +320,10 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		return market.Exchanges[0].Perp(a.bin.HTTP).Tickers(ctx)
 	}
 	a.othersFetch = func(ctx context.Context) ([]market.Ticker, error) { return fetchOtherTickers(ctx, a.bin.HTTP) }
+	a.tradesOf = func(sym string) (tradeFeed, bool) {
+		tf, ok := a.feedOf(sym).(tradeFeed)
+		return tf, ok
+	}
 	for _, ts := range set.Tabs {
 		t := &tab{tabSettings: ts}
 		if len(ts.Charts) == 0 { // a tab the file left empty
@@ -1455,7 +1460,7 @@ func (a *application) home() float32 { return float32(a.set.Chart.RightBars) }
 // clampView is clamp for the chart's view v in a plot w wide, its edges
 // locked when the settings say.
 func (a *application) clampView(v *view, w float32, n int) {
-	v.clamp(w, n)
+	v.clamp(w, n, a.widest())
 	if a.set.Chart.LockEdges && n > 0 && w > 0 {
 		v.lock(w, n, a.home(), a.atStart)
 	}

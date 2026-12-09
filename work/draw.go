@@ -825,6 +825,50 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 	st := &a.set.Chart
 	n := len(bars)
 	barCol := a.scriptBarColors()
+	// candles draws bars from..to as candles, hollow or not.
+	candles := func(from, to int) {
+		for i := from; i <= to; {
+			xc := mid(plot.X + v.x(i, plot.W, n))
+			b, j := bars[i], i
+			if v.spacing < px {
+				for j+1 <= to && mid(plot.X+v.x(j+1, plot.W, n)) == xc {
+					j++
+					b.H, b.L, b.C = max(b.H, bars[j].H), min(b.L, bars[j].L), bars[j].C
+				}
+			}
+			up := b.C >= b.O
+			if a.set.Chart.PrevClose && st.Type != "heikin" && st.Type != "renko" && i > 0 {
+				up = b.C >= bars[i-1].C
+			}
+			filled, edged := st.Body, st.Borders
+			if st.Type == "hollow" { // colored by the last close, hollow when it closed higher than it opened
+				up = i == 0 || b.C >= bars[i-1].C
+				filled, edged = b.C < b.O, true
+			}
+			body, edge, wick := k.down, st.BorderDown.or(k.down), st.WickDown.or(k.down)
+			if up {
+				body, edge, wick = k.up, st.BorderUp.or(k.up), st.WickUp.or(k.up)
+			}
+			if barCol != nil {
+				if c, ok := barCol(j); ok {
+					body, edge, wick = c, c, c
+				}
+			}
+			t, bt := snap(y(max(b.O, b.C))), snap(y(min(b.O, b.C)))
+			box := ui.Rect{X: xc - bw/2, Y: t, W: bw, H: max(bt-t, px)}
+			if st.Wick {
+				p.Line(xc, snap(y(b.H)), xc, box.Y, px, wick)
+				p.Line(xc, box.Y+box.H, xc, snap(y(b.L)), px, wick)
+			}
+			if filled {
+				p.Fill(box, body, 0)
+			}
+			if edged {
+				outline(p, box, px, edge)
+			}
+			i = j + 1
+		}
+	}
 	switch st.Type {
 	case "line", "area":
 		col := st.Line.or(k.accent)
@@ -890,48 +934,10 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 			p.Line(xc, mid(y(b.C)), xc+tick, mid(y(b.C)), px, c)
 			i = j + 1
 		}
+	case "footprint":
+		a.drawFootprint(p, plot, k, bars, v, from, to, y, px, snap, candles)
 	default:
-		for i := from; i <= to; {
-			xc := mid(plot.X + v.x(i, plot.W, n))
-			b, j := bars[i], i
-			if v.spacing < px {
-				for j+1 <= to && mid(plot.X+v.x(j+1, plot.W, n)) == xc {
-					j++
-					b.H, b.L, b.C = max(b.H, bars[j].H), min(b.L, bars[j].L), bars[j].C
-				}
-			}
-			up := b.C >= b.O
-			if a.set.Chart.PrevClose && st.Type != "heikin" && st.Type != "renko" && i > 0 {
-				up = b.C >= bars[i-1].C
-			}
-			filled, edged := st.Body, st.Borders
-			if st.Type == "hollow" { // colored by the last close, hollow when it closed higher than it opened
-				up = i == 0 || b.C >= bars[i-1].C
-				filled, edged = b.C < b.O, true
-			}
-			body, edge, wick := k.down, st.BorderDown.or(k.down), st.WickDown.or(k.down)
-			if up {
-				body, edge, wick = k.up, st.BorderUp.or(k.up), st.WickUp.or(k.up)
-			}
-			if barCol != nil {
-				if c, ok := barCol(j); ok {
-					body, edge, wick = c, c, c
-				}
-			}
-			t, bt := snap(y(max(b.O, b.C))), snap(y(min(b.O, b.C)))
-			box := ui.Rect{X: xc - bw/2, Y: t, W: bw, H: max(bt-t, px)}
-			if st.Wick {
-				p.Line(xc, snap(y(b.H)), xc, box.Y, px, wick)
-				p.Line(xc, box.Y+box.H, xc, snap(y(b.L)), px, wick)
-			}
-			if filled {
-				p.Fill(box, body, 0)
-			}
-			if edged {
-				outline(p, box, px, edge)
-			}
-			i = j + 1
-		}
+		candles(from, to)
 	}
 }
 
@@ -971,6 +977,11 @@ func (a *application) legendSpans(k palette, i int) (title, spans []ui.Span) {
 		}
 		if st.Type == "renko" && brickSize > 0 {
 			title = append(title, ui.Span{Text: "  ·  " + lang.T("砖形图") + " " + formatPrice(brickSize, d), Size: 12, Color: k.muted})
+		}
+		if st.Type == "footprint" {
+			if hint := a.fpHint(); hint != "" {
+				title = append(title, ui.Span{Text: "  ·  " + hint, Size: 12, Color: k.muted})
+			}
 		}
 	}
 	if st.Values {

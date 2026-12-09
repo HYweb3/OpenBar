@@ -149,7 +149,7 @@ func (a *application) fitRange(p rangePreset) {
 		from := p.start(end).UnixMilli()
 		i0 = sort.Search(n, func(i int) bool { return bars[i].T >= from })
 	}
-	a.view.spacing = min(max(a.plotW/(float32(n-i0)+a.home()), minSpacing), maxSpacing)
+	a.view.spacing = min(max(a.plotW/(float32(n-i0)+a.home()), minSpacing), a.widest())
 	a.view.offset = a.home()
 	a.clampView(&a.view, a.plotW, n)
 	a.scale = prices{}

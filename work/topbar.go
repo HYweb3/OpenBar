@@ -16,14 +16,15 @@ import (
 
 // The chart types' icons, by style.Type.
 var chartTypeIcons = map[string]*ui.SVG{
-	"":         candleIcon,
-	"hollow":   svg("<path d='M5 1.5v3M5 11v3.5M11 3v3M11 10.5V13'/><rect x='3' y='4.5' width='4' height='6.5' rx='.6'/><rect x='9' y='6' width='4' height='4.5' rx='.6'/>"),
-	"heikin":   svg("<path d='M3.5 7v2M8 4v2M12.5 1.5v2'/><rect x='2' y='9' width='3' height='4.5' rx='.5' fill='currentColor'/><rect x='6.5' y='6' width='3' height='5' rx='.5' fill='currentColor'/><rect x='11' y='3.5' width='3' height='5' rx='.5' fill='currentColor'/>"),
-	"renko":    svg("<rect x='2' y='9' width='4' height='4.5' rx='.4' fill='currentColor'/><rect x='6' y='4.5' width='4' height='4.5' rx='.4' fill='currentColor'/><rect x='10' y='9' width='4' height='4.5' rx='.4'/>"),
-	"bars":     svg("<path d='M5 2v12M3 5h2M5 11h2M11 3v10M9 9h2M11 5h2'/>"),
-	"line":     svg("<path d='M1.5 12l4-5 3 3 6-7'/>"),
-	"area":     svg("<path d='M1.5 12l4-5 3 3 6-7v11.5h-13z' fill='currentColor' opacity='.25' stroke='none'/><path d='M1.5 12l4-5 3 3 6-7'/>"),
-	"baseline": svg("<path d='M1.5 8.5h1.5M5 8.5h1.5M8.5 8.5h1.5M12 8.5h2.5' opacity='.55'/><path d='M1.5 8.5 5 3 8.5 8.5z' fill='currentColor' opacity='.25' stroke='none'/><path d='M8.5 8.5 11.5 13 14.5 8.5z' fill='currentColor' opacity='.18' stroke='none'/><path d='M1.5 8.5 5 3l3.5 5.5 3 4.5 3-4.5'/>"),
+	"":          candleIcon,
+	"hollow":    svg("<path d='M5 1.5v3M5 11v3.5M11 3v3M11 10.5V13'/><rect x='3' y='4.5' width='4' height='6.5' rx='.6'/><rect x='9' y='6' width='4' height='4.5' rx='.6'/>"),
+	"heikin":    svg("<path d='M3.5 7v2M8 4v2M12.5 1.5v2'/><rect x='2' y='9' width='3' height='4.5' rx='.5' fill='currentColor'/><rect x='6.5' y='6' width='3' height='5' rx='.5' fill='currentColor'/><rect x='11' y='3.5' width='3' height='5' rx='.5' fill='currentColor'/>"),
+	"renko":     svg("<rect x='2' y='9' width='4' height='4.5' rx='.4' fill='currentColor'/><rect x='6' y='4.5' width='4' height='4.5' rx='.4' fill='currentColor'/><rect x='10' y='9' width='4' height='4.5' rx='.4'/>"),
+	"bars":      svg("<path d='M5 2v12M3 5h2M5 11h2M11 3v10M9 9h2M11 5h2'/>"),
+	"line":      svg("<path d='M1.5 12l4-5 3 3 6-7'/>"),
+	"area":      svg("<path d='M1.5 12l4-5 3 3 6-7v11.5h-13z' fill='currentColor' opacity='.25' stroke='none'/><path d='M1.5 12l4-5 3 3 6-7'/>"),
+	"footprint": svg("<path d='M4 1.5v13'/><rect x='6.5' y='3' width='8' height='10' rx='.6'/><path d='M10.5 3v10M6.5 6.3h8M6.5 9.7h8'/>"),
+	"baseline":  svg("<path d='M1.5 8.5h1.5M5 8.5h1.5M8.5 8.5h1.5M12 8.5h2.5' opacity='.55'/><path d='M1.5 8.5 5 3 8.5 8.5z' fill='currentColor' opacity='.25' stroke='none'/><path d='M8.5 8.5 11.5 13 14.5 8.5z' fill='currentColor' opacity='.18' stroke='none'/><path d='M1.5 8.5 5 3l3.5 5.5 3 4.5 3-4.5'/>"),
 }
 
 var (
@@ -60,12 +61,17 @@ func (a *application) chartTypeButton(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	ui.Popover(c, b, &a.typeMenu, func() {
 		ui.Column(c).Width(184).Padding(4).Gap(2).Children(func() {
+			_, hasTrades := a.tradesOf(a.symbol)
 			for _, o := range chartTypes {
 				chosen := st.Type == o.key
+				off := o.key == "footprint" && !hasTrades
 				row := ui.Row(c.Key("chart-type-"+o.key)).FillWidth().Height(32).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(4).
 					Cursor(ui.CursorPointer).Label(lang.T(o.label))
 				col := t.Text
 				switch {
+				case off:
+					row.Cursor(ui.CursorDefault).Tooltip(lang.T("足迹图目前只支持币安现货和永续")).AccessDisabled(true)
+					col = t.TextMuted.Alpha(0.6)
 				case chosen:
 					row.Background(k.chosen)
 					col = k.accent
@@ -79,9 +85,12 @@ func (a *application) chartTypeButton(c *ui.Context, t *ui.Theme, k palette) {
 						ui.Icon(c, checkIcon).Size(14, 14).TextColor(col)
 					}
 				})
-				if row.Clicked() {
+				if row.Clicked() && !off {
 					a.typeMenu = false
 					st.Type = o.key
+					if o.key == "footprint" {
+						a.fpWiden()
+					}
 					a.save()
 				}
 			}

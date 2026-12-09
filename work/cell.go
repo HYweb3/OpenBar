@@ -95,6 +95,9 @@ type cell struct {
 	// Cached transformed bars (Heikin Ashi / Renko) so displayBars() stays O(1)
 	// across per-bar draw loops and legend readouts within a frame.
 	dispCache displayBarCache
+
+	// The footprint chart's trades, while it shows one.
+	fp *footprint
 }
 
 func newCell(cs chartSettings, st style) *cell {
