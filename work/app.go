@@ -344,23 +344,21 @@ func maxDrawingID(all map[string][]drawing) (id int64) {
 }
 
 func (a *application) start() {
+	// A day-old price step is still right. Load them before the charts and
+	// the quotes start so neither asks the exchange for symbols we know.
+	if refresh := a.loadSymbolInfoCache(); len(refresh) > 0 {
+		a.spawn(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			a.lookup(ctx, refresh)
+		})
+	}
 	a.opening = true // the charts ask for their bars: nothing new to keep yet
 	for _, t := range a.tabs {
 		a.openTab(t)
 	}
 	a.opening = false
-	// A day-old tick step is still right. Load it before the quotes start so
-	// the watcher does not ask the exchange for symbols we already know.
-	refresh := a.loadSymbolInfoCache()
 	a.watchQuotes()
-	if len(refresh) > 0 {
-		names := append([]string(nil), refresh...)
-		a.spawn(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			a.refreshSymbolInfo(ctx, names)
-		})
-	}
 	a.loadAll()
 	a.loadPerps()
 	a.loadExchanges()
@@ -860,36 +858,6 @@ func (a *application) loadSymbolInfoCache() []string {
 	return refresh
 }
 
-// refreshSymbolInfo updates cached price steps without holding up startup.
-func (a *application) refreshSymbolInfo(ctx context.Context, names []string) {
-	if len(names) == 0 {
-		return
-	}
-	got := a.fetchSymbols(ctx, names)
-	if len(got) == 0 {
-		return
-	}
-	byName := make(map[string]market.Symbol, len(got))
-	for _, s := range got {
-		byName[s.Name] = s
-	}
-	a.post(func() {
-		for name, sym := range byName {
-			a.infos[name] = sym
-		}
-		a.searchGen++
-	})
-	file := a.marketCacheFile("symbol-info.json")
-	cached, ok, _ := a.readSymbolCache(file)
-	if !ok {
-		cached = map[string]market.Symbol{}
-	}
-	for name, sym := range byName {
-		cached[name] = sym
-	}
-	a.writeSymbolCache(file, cached)
-}
-
 // loadUS reads the list of US stocks from the cache folder or, a week old or
 // missing, from Nasdaq, keeping the old one if Nasdaq does not answer.
 func (a *application) loadUS() {
@@ -1201,9 +1169,10 @@ func byFeed(names []string) (groups [][]string) {
 	return groups
 }
 
-// fetchSymbols asks the exchanges for names and price steps. One delisted
-// name fails a batch, so then it asks one by one.
-func (a *application) fetchSymbols(ctx context.Context, names []string) []market.Symbol {
+// lookup fetches names and price steps. One delisted name fails a batch, so
+// then it asks one by one. The UI thread alone keeps a.infos and its copy on
+// disk, so lookups running at once never write the file over each other.
+func (a *application) lookup(ctx context.Context, names []string) {
 	var syms []market.Symbol
 	for _, group := range byFeed(names) {
 		feed := a.feedOf(group[0])
@@ -1217,56 +1186,16 @@ func (a *application) fetchSymbols(ctx context.Context, names []string) []market
 		}
 		syms = append(syms, got...)
 	}
-	return syms
-}
-
-// lookup fills price steps from the day-old cache first, then asks only for
-// what is still missing. A stale cache is used while the exchange answers.
-func (a *application) lookup(ctx context.Context, names []string) {
-	file := a.marketCacheFile("symbol-info.json")
-	cached, ok, fresh := a.readSymbolCache(file)
-	if ok {
-		a.post(func() {
-			for name, sym := range cached {
-				a.infos[name] = sym
-			}
-			a.searchGen++
-		})
-	}
-	var missing []string
-	if fresh {
-		for _, name := range names {
-			if _, ok := cached[name]; !ok {
-				missing = append(missing, name)
-			}
-		}
-	} else {
-		missing = names
-	}
-	if len(missing) == 0 {
+	if len(syms) == 0 {
 		return
-	}
-	got := a.fetchSymbols(ctx, missing)
-	if len(got) == 0 {
-		return
-	}
-	byName := make(map[string]market.Symbol, len(got))
-	for _, s := range got {
-		byName[s.Name] = s
 	}
 	a.post(func() {
-		for name, sym := range byName {
-			a.infos[name] = sym
+		for _, s := range syms {
+			a.infos[s.Name] = s
 		}
 		a.searchGen++
+		a.writeSymbolCache(a.marketCacheFile("symbol-info.json"), a.infos)
 	})
-	if !ok {
-		cached = map[string]market.Symbol{}
-	}
-	for name, sym := range byName {
-		cached[name] = sym
-	}
-	a.writeSymbolCache(file, cached)
 }
 
 // loadPerps fetches every perpetual once, for the search, the last

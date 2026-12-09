@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -123,5 +127,59 @@ func TestSearchShowsNoCachedPrice(t *testing.T) {
 				t.Fatalf("search does not show the fetched 24h change %s", tc.want)
 			}
 		})
+	}
+}
+
+// barrierRT answers Binance's exchangeInfo for any one symbol, once all n
+// requests are in flight together.
+type barrierRT struct{ arrived *sync.WaitGroup }
+
+func (b barrierRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	b.arrived.Done()
+	b.arrived.Wait()
+	name := r.URL.Query().Get("symbol")
+	body := fmt.Sprintf(`{"symbols":[{"symbol":%q,"baseAsset":%q,"quoteAsset":"USDT","filters":[{"filterType":"PRICE_FILTER","tickSize":"0.01"}]}]}`,
+		name, strings.TrimSuffix(name, "USDT"))
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+}
+
+// Charts, compares and the watchlist look symbols up at once; the next
+// session knows the price step of every one of them.
+func TestConcurrentLookupsAllReachNextSession(t *testing.T) {
+	const n = 8
+	dir := t.TempDir()
+	a := testApp()
+	a.icons.dir = dir
+	var arrived sync.WaitGroup
+	arrived.Add(n)
+	a.bin.HTTP = &http.Client{Transport: barrierRT{&arrived}}
+	main := make(chan func(), 100) // the UI thread
+	a.post = func(f func()) { main <- f }
+	ran := make(chan struct{})
+	go func() {
+		for f := range main {
+			f()
+		}
+		close(ran)
+	}()
+	var lookups sync.WaitGroup
+	for i := range n {
+		lookups.Add(1)
+		go func() {
+			defer lookups.Done()
+			a.lookup(context.Background(), []string{fmt.Sprintf("C%dUSDT", i)})
+		}()
+	}
+	lookups.Wait()
+	close(main)
+	<-ran
+
+	next := testApp()
+	next.icons.dir = dir
+	next.loadSymbolInfoCache()
+	for i := range n {
+		if name := fmt.Sprintf("C%dUSDT", i); next.infos[name].Tick != 0.01 {
+			t.Errorf("next session does not know %s's price step", name)
+		}
 	}
 }
