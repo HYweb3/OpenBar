@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"candle/deriv"
 	"candle/market"
 )
 
@@ -82,4 +83,31 @@ func TestOpenInterestLive(t *testing.T) {
 		}
 	}
 	t.Logf("  funding %+.5f%% every %gh; %s", f.Rate*100, f.Hours, fundingText(f))
+}
+
+// TestLiquidationMapLive runs the model over BTCUSDT.P's 24 hours and 7
+// days and prints its strongest bands. CANDLE_LIVE=1 turns it on.
+func TestLiquidationMapLive(t *testing.T) {
+	perp := market.Perp{HTTP: liveHTTP(t)}
+	for _, win := range []int{1, 3} {
+		w := liqMapWindows[win]
+		t0 := time.Now()
+		m, err := loadLiqMap(t.Context(), perp, "BTCUSDT.P", w)
+		if err != nil || len(m.Times) < w.bars || m.Scale <= 0 {
+			t.Fatalf("%s: %d columns, scale %v, %v", w.name, len(m.Times), m.Scale, err)
+		}
+		f, err := perp.Funding(t.Context(), "BTCUSDT.P")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := deriv.SummarizeClusters(m, f.Mark, 2)
+		t.Logf("%s (%s bars): %d columns in %v, prices %.0f–%.0f, mark %.1f", w.name, w.period, len(m.Times), time.Since(t0).Round(time.Millisecond), m.Range.Min, m.Range.Max, f.Mark)
+		if c.Above != nil {
+			t.Logf("  shorts above: $%s at ≈ %.0f (%+.2f%%)", formatVolume(c.Above.Notional), c.Above.Price, (c.Above.Price/f.Mark-1)*100)
+		}
+		if c.Below != nil {
+			t.Logf("  longs below:  $%s at ≈ %.0f (%+.2f%%)", formatVolume(c.Below.Notional), c.Below.Price, (c.Below.Price/f.Mark-1)*100)
+		}
+		t.Logf("  waiting: longs $%s, shorts $%s", formatVolume(c.LongTotal), formatVolume(c.ShortTotal))
+	}
 }

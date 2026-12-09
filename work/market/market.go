@@ -11,11 +11,13 @@ import (
 	"time"
 )
 
-// Bar is one candle. T is the open time in Unix milliseconds.
+// Bar is one candle. T is the open time in Unix milliseconds. Buy is the
+// volume of the trades taking an ask, where Binance tells it, else 0.
 type Bar struct {
 	T          int64
 	O, H, L, C float64
 	V          float64
+	Buy        float64
 }
 
 // A Feed is where a market's bars and quotes come from: Binance for its spot

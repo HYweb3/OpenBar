@@ -13,7 +13,7 @@ func TestParseKlines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Bar{T: 1502928000000, O: 4261.48, H: 4485.39, L: 4200.74, C: 4285.08, V: 795.150377}
+	want := Bar{T: 1502928000000, O: 4261.48, H: 4485.39, L: 4200.74, C: 4285.08, V: 795.150377, Buy: 616.248541}
 	if len(bars) != 1 || bars[0] != want {
 		t.Fatalf("got %+v, want %+v", bars, want)
 	}
@@ -29,7 +29,7 @@ func TestParseKlineEventKeepsCasePairsApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Bar{T: 1672515780000, O: 0.001, H: 0.0025, L: 0.0015, C: 0.002, V: 1000}
+	want := Bar{T: 1672515780000, O: 0.001, H: 0.0025, L: 0.0015, C: 0.002, V: 1000, Buy: 500}
 	if bar != want || closed || at != 1672515782136 {
 		t.Fatalf("got %+v closed=%v at=%d, want %+v closed=false at=1672515782136", bar, closed, at, want)
 	}

@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,7 +45,7 @@ func (f *fakeDerivs) serve(t *testing.T) market.Perp {
 		case "/fapi/v1/openInterest":
 			out = row{"symbol": q.Get("symbol"), "openInterest": strconv.FormatFloat(oiNow, 'f', -1, 64), "time": now}
 		case "/futures/data/openInterestHist":
-			period := map[string]int64{"5m": 300_000, "1h": 3_600_000}[q.Get("period")]
+			period := map[string]int64{"5m": 300_000, "15m": 900_000, "1h": 3_600_000}[q.Get("period")]
 			limit, _ := strconv.Atoi(q.Get("limit"))
 			end, _ := strconv.ParseInt(q.Get("endTime"), 10, 64)
 			if end == 0 {
@@ -67,11 +68,12 @@ func (f *fakeDerivs) serve(t *testing.T) market.Perp {
 			out = rows
 		case "/fapi/v1/klines":
 			var rows [][]any
-			end := now / 60_000 * 60_000
+			iv := map[string]int64{"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}[q.Get("interval")]
+			end := now / iv * iv
 			limit, _ := strconv.Atoi(q.Get("limit"))
 			for i := limit - 1; i >= 0; i-- {
 				c := strconv.FormatFloat(price*(1-float64(i)*0.0002), 'f', -1, 64)
-				rows = append(rows, []any{end - int64(i)*60_000, c, c, c, c, "10", 0, "0", 1, "5", "0", "0"})
+				rows = append(rows, []any{end - int64(i)*iv, c, c, c, c, "10", 0, "0", 1, "5", "0", "0"})
 			}
 			out = rows
 		default:
@@ -220,5 +222,49 @@ func TestOpenInterestPane(t *testing.T) {
 	}
 	if hist != 2 {
 		t.Errorf("asked for %d pages of history, want 2: %v", hist, fake.asked)
+	}
+}
+
+// 订单流 › 爆仓价位热力图（估算） on a Binance perpetual: it reads the
+// window's own bars and open interest, at the window's period, runs the
+// model and draws it behind the candles; its legend says it is a model's
+// and where the strongest bands are. Another window reads again.
+func TestLiquidationMap(t *testing.T) {
+	fake := &fakeDerivs{}
+	a, posts := derivApp(t, fake)
+	tt := newTester(a, true)
+	click(t, tt, "指标")
+	click(t, tt, "搜索指标")
+	tt.Type("热力")
+	tt.Frame()
+	click(t, tt, "添加 LIQMAP")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	until(t, tt, posts, func() bool { return a.lmap != nil && a.lmap.rev > 0 })
+	tt.Frame()
+	m := a.lmap.m
+	if a.lmap.err != "" || len(m.Times) != 289 || m.Scale <= 0 || m.Bins != liqMapBins {
+		t.Fatalf("map: %d columns, scale %v, err %q", len(m.Times), m.Scale, a.lmap.err)
+	}
+	for _, want := range []string{"估算模型", "上方空头", "下方多头"} {
+		if !tt.HasText(want) {
+			t.Errorf("no %q in the legend", want)
+		}
+	}
+	shot(t, tt, "liq-map")
+	ind := &a.indicators[len(a.indicators)-1]
+	ind.Params[0] = 3 // 7d
+	tt.Frame()
+	until(t, tt, posts, func() bool { return a.lmap != nil && a.lmap.win == 3 && a.lmap.rev > 0 })
+	if n := len(a.lmap.m.Times); n != 169 {
+		t.Fatalf("7d: %d columns", n)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	for _, want := range []string{"/fapi/v1/klines?interval=5m&limit=289&symbol=BTCUSDT", "/futures/data/openInterestHist?limit=289&period=5m&symbol=BTCUSDT",
+		"/fapi/v1/klines?interval=1h&limit=169&symbol=BTCUSDT"} {
+		if !slices.Contains(fake.asked, want) {
+			t.Errorf("not asked %s: %v", want, fake.asked)
+		}
 	}
 }

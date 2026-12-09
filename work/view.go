@@ -509,6 +509,7 @@ func (a *application) cellBox(c *ui.Context, t *ui.Theme, k palette, i int, box 
 		a.loadOlder()
 		a.syncFootprint()
 		a.syncDerivs()
+		a.syncLiqMap()
 	})
 	return outside
 }

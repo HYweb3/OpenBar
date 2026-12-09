@@ -100,6 +100,8 @@ type cell struct {
 	fp *footprint
 	// A perpetual's open interest, while something on the chart reads it.
 	deriv *derivFeed
+	// The estimated liquidation levels' map, while the chart has one.
+	lmap *liqMapState
 }
 
 func newCell(cs chartSettings, st style) *cell {

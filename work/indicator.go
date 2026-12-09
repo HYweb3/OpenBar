@@ -194,6 +194,9 @@ var indKinds = []indKind{
 		params: []paramDef{pnum("气泡门槛 USDT", 100_000, 0, 1e9, 10_000)},
 		plots:  []plotDef{{name: "空头爆仓", color: barUp, down: barUp, style: plotHist}, {name: "多头爆仓", color: barDown, down: barDown, style: plotHist}},
 		live:   liqKind{}},
+	{key: "liqmap", short: "LIQMAP", name: "爆仓价位热力图（估算）", alias: "Liquidation heatmap levels 清算 强平 热力图 衍生品 永续", decimals: -1, category: "订单流",
+		params: []paramDef{{name: "窗口", def: 1, kind: paramChoice, opts: []option{{"0", "12h"}, {"1", "24h"}, {"2", "3d"}, {"3", "7d"}}}},
+		live:   liqMapKind{}},
 }
 
 // lineColors take turns among the instances of a one-line kind.

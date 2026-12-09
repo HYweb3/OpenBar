@@ -32,6 +32,13 @@ func init() {
 		"大额爆仓":   "Large liquidation",
 		"单笔爆仓金额不小于阈值（币安每秒只推一笔）": "One liquidation at least the threshold (Binance sends one a second)",
 		"金额要是大于 0 的数字":          "The amount must be a number above 0",
+		"爆仓价位热力图（估算）":           "Liquidation levels (estimated)",
+		"窗口":                    "Window",
+		"估算模型":                  "Estimated model",
+		"计算中…":                  "Working out…",
+		"未取得：%s":                "Not loaded: %s",
+		"上方空头":                  "Shorts above",
+		"下方多头":                  "Longs below",
 		"  ·  基差 %+.1f bp":      "  ·  Basis %+.1f bp",
 	} {
 		en[zh] = enText
