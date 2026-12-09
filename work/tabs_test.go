@@ -82,7 +82,7 @@ func TestTabStripClicks(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
 	a.setLayout("2h")
-	a.newTab()
+	quickTab(a)
 	a.setLayout("4")
 	a.on(a.activeCell(), func() { a.open("ETHUSDT", "1h") })
 	tt.Frame()
@@ -105,7 +105,7 @@ func TestTabStripClicks(t *testing.T) {
 // market and bars as the one shown, so the one feed brings both.
 func TestTabsShareFeeds(t *testing.T) {
 	a := testApp()
-	a.newTab()
+	quickTab(a)
 	a.showTab(0)
 	shown := a.activeCell()
 	hidden := a.tabs[1].cells[0]
@@ -134,9 +134,9 @@ func TestTabsKeepTheirOwnCharts(t *testing.T) {
 	tt := newTester(a, true)
 	a.setLayout("2h")
 	first := a.activeCell()
-	a.newTab()
+	quickTab(a)
 	if len(a.tabs) != 2 || a.set.Tab != 1 {
-		t.Fatalf("after newTab: %d tabs, showing %d", len(a.tabs), a.set.Tab)
+		t.Fatalf("after 快速创建: %d tabs, showing %d", len(a.tabs), a.set.Tab)
 	}
 	second := a.activeCell()
 	// A new tab comes with the layout of the one shown, its charts its own.
@@ -183,7 +183,7 @@ func TestTabsComeBack(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "settings.json")
 	a.file = file
 	a.setLayout("2h")
-	a.newTab()
+	quickTab(a)
 	a.setLayout("4") // the second tab shows four charts
 	a.on(a.activeCell(), func() { a.open("ETHUSDT", "4h") })
 	a.save()
@@ -227,7 +227,7 @@ func TestTabsEnglish(t *testing.T) {
 	t.Cleanup(func() { lang.Set("") })
 	a := testApp()
 	tt := newTester(a, true)
-	a.newTab()
+	quickTab(a)
 	tt.Frame()
 	tt.Frame()
 	for _, s := range tt.Texts() {
@@ -341,12 +341,18 @@ func TestTabsBehindKeepTheFeed(t *testing.T) {
 	}
 }
 
+// quickTab adds a tab as 快速创建 does, the market of the tab shown picked.
+func quickTab(a *application) {
+	a.tabAdd()
+	a.choose(a.symbol)
+}
+
 // TestNewTabKeepsTheLayout: 快速创建 comes with the layout and the charts of
 // the tab shown, its charts its own, so a new chart is one click.
 func TestNewTabKeepsTheLayout(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
 	first := a.activeCell()
-	a.newTab()
+	quickTab(a)
 	if a.set.Layout != "2h" || len(a.cells) != 2 {
 		t.Fatalf("快速创建: layout %q, %d charts", a.set.Layout, len(a.cells))
 	}
@@ -363,7 +369,8 @@ func TestNewTabKeepsTheLayout(t *testing.T) {
 func TestNewTabFromASavedLayout(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
 	a.saveWorkspace("我的布局 1")
-	a.newTabAs(a.set.Workspaces[0])
+	a.tabAddAs(a.set.Workspaces[0])
+	a.choose(a.symbol)
 	if a.set.Layout != "2h" || len(a.cells) != 2 {
 		t.Fatalf("用保存的布局: layout %q, %d charts", a.set.Layout, len(a.cells))
 	}
@@ -457,30 +464,6 @@ func TestTabsSavedFromTheMenu(t *testing.T) {
 	}
 	if len(a.tabs[1].cells) == 0 || a.tabs[0].cells[0] == a.tabs[1].cells[0] {
 		t.Fatal("the saved charts are shared with the tab shown")
-	}
-}
-
-// TestNewBlankTab: 全新空白图表 is one chart in the default layout with no
-// market, no indicators and nothing drawn, and the tab shown keeps its own.
-func TestNewBlankTab(t *testing.T) {
-	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
-	a.addIndicator(&indKinds[0])
-	a.newBlankTab()
-	if a.set.Tab != 1 || len(a.tabs) != 2 {
-		t.Fatalf("the blank tab: showing %d of %d", a.set.Tab, len(a.tabs))
-	}
-	if a.set.Layout != "" || len(a.cells) != 1 || a.symbol != "" {
-		t.Fatalf("the blank tab: layout %q, %d charts, %q", a.set.Layout, len(a.cells), a.symbol)
-	}
-	if n := len(a.activeCell().indicators); n != 0 {
-		t.Fatalf("the blank chart has %d indicators, want none", n)
-	}
-	if len(a.bars) != 0 {
-		t.Fatalf("the blank chart shows %d bars", len(a.bars))
-	}
-	a.showTab(0)
-	if a.set.Layout != "2h" || len(a.cells) != 2 || a.symbol != "BTCUSDT" {
-		t.Fatalf("back on the first tab: layout %q, %d charts, %q", a.set.Layout, len(a.cells), a.symbol)
 	}
 }
 

@@ -1097,8 +1097,7 @@ var en = map[string]string{
 	"用保存的布局新建":     "New from a saved layout",
 	"还没有保存的布局":     "No saved layouts yet",
 	"用布局 %s 新建":    "New tab from layout %s",
-	"加一个与当前标签同一套布局的标签":           "Add a tab with this tab's layout",
-	"点开选空白或沿用当前标签":              "Opens: a blank chart, or this tab's layout",
+	"点开选空白或沿用当前标签": "Opens: a blank chart, or this tab's layout",
 	"设置没存上，正在重试；现在关掉会丢掉刚才的改动：%s": "Couldn't save the settings, retrying. Quitting now loses the latest changes: %s",
 
 	// The high and low beside their bars.

@@ -151,30 +151,6 @@ func (a *application) allCells() []*cell {
 	return all
 }
 
-// newBlankTab adds a tab and shows it as a blank chart: the default layout,
-// one chart, no market on it and nothing drawn. The market is asked for
-// right after, and the tab stays blank if that ask is dropped.
-func (a *application) newBlankTab() int {
-	a.captureTab()
-	return a.addTab(tabSettings{Sync: a.set.Sync, Charts: []chartSettings{{Interval: a.interval}}})
-}
-
-// newTab adds a tab and shows it, as 快速创建 does: the layout, the splits
-// and the charts of the tab shown, so a new chart comes in one click. Its
-// charts join the feeds of the same market and bars, so they come with bars
-// already. It answers the tab's number.
-func (a *application) newTab() int {
-	a.captureTab()
-	return a.addTab(a.tabShown())
-}
-
-// newTabAs adds a tab and shows it as the saved layout w is: its layout, the
-// splits as dragged and its charts, with the markets they kept.
-func (a *application) newTabAs(w workspace) int {
-	a.captureTab()
-	return a.addTab(a.tabFrom(w))
-}
-
 // tabShown is the tab shown as a new one starts: its layout, the splits as
 // dragged and its charts.
 func (a *application) tabShown() tabSettings {
