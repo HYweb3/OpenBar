@@ -494,6 +494,14 @@ func TestRealOrderAmountPercentRounding(t *testing.T) {
 	check(trading.Binance, "BTCUSDT", "1000.05", "0.899", 900)
 	// Bitget BTC: step 0.0001.
 	check(trading.Bitget, "BTCUSDT", "1000.05", "0.8999", 900)
+	// Equity perpetuals: step 0.01 on both Binance and Bitget.
+	check(trading.Binance, "QQQUSDT", "647", "1.39", 900)
+	check(trading.Bitget, "SPYUSDT", "647", "1.39", 900)
+	// Common coins: step differs by exchange (Binance SOL 0.01, Bitget 0.1).
+	check(trading.Binance, "SOLUSDT", "180", "5.00", 900)
+	check(trading.Bitget, "SOLUSDT", "180", "5.0", 900)
+	check(trading.Binance, "BNBUSDT", "600", "1.50", 900)
+	check(trading.Bitget, "BNBUSDT", "600", "1.50", 900)
 	// OKX BTC: face 0.01, 900/1000/0.01 = 90 contracts, step 0.01.
 	check(trading.OKX, "BTC-USDT-SWAP", "1000", "90.00", 900)
 	// OKX XRP: face 100 -> 900/2/100 = 4.5 contracts (formatted at step 0.01).
