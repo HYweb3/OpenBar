@@ -904,39 +904,44 @@ func (a *application) watchDetail(c *ui.Context, t *ui.Theme, k palette) {
 		if !st.WatchDetail {
 			return
 		}
-		ui.Text(c, a.describe(a.symbol)).FontSize(12).TextColor(t.TextMuted).SingleLine().FillWidth().Padding(0, 14)
-		last, from, _, ok, moved := a.lastPrice()
-		ui.Row(c).FillWidth().Padding(6, 14, 0, 14).Gap(6).AlignItems(ui.End).Children(func() {
-			if !ok {
-				ui.Text(c, "—").FontSize(26).FontWeight(700).TextColor(t.TextMuted)
-				return
-			}
-			ui.Text(c, a.commaPrice(a.symbol, last)).FontSize(26).FontWeight(700).FontFeatures("tnum").TextColor(k.text).SingleLine().Shrink(0)
-			if quote != "" {
-				ui.Text(c, quote).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0).Margin(0, 0, 5, 0)
-			}
-			if moved && from > 0 { // counted from the price shown, the bar's or the quote's
-				chg := last/from - 1
-				ui.Text(c, a.signedPrice(a.symbol, last-from)+"  "+fmt.Sprintf("%+.2f%%", chg*100)).FontSize(13.5).FontWeight(600).
-					FontFeatures("tnum").TextColor(k.move(chg)).SingleLine().Shrink(0).Margin(0, 0, 4, 4)
-			}
-		})
-		a.extDetail(c, t, k)
-		text, col := a.streamState(t, k)
-		ui.Row(c).Padding(4, 14, 0, 14).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(col)
-			ui.Text(c, text).FontSize(12).TextColor(col).SingleLine()
-		})
-		if stats := a.detailStats(from, moved); len(stats) > 0 {
-			ui.Grid(c).Columns(2).GapX(16).GapY(8).FillWidth().Padding(12, 14, 12, 14).Children(func() {
-				for _, s := range stats {
-					ui.Column(c).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, s[0]).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-						ui.Text(c, s[1]).FontSize(13).FontWeight(500).FontFeatures("tnum").TextColor(k.text).SingleLine()
+		// Below the name, what does not fit the height dragged scrolls.
+		ui.Scroll(c.Key("watch-detail-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
+				ui.Text(c, a.describe(a.symbol)).FontSize(12).TextColor(t.TextMuted).SingleLine().FillWidth().Padding(0, 14)
+				last, from, _, ok, moved := a.lastPrice()
+				ui.Row(c).FillWidth().Padding(6, 14, 0, 14).Gap(6).AlignItems(ui.End).Children(func() {
+					if !ok {
+						ui.Text(c, "—").FontSize(26).FontWeight(700).TextColor(t.TextMuted)
+						return
+					}
+					ui.Text(c, a.commaPrice(a.symbol, last)).FontSize(26).FontWeight(700).FontFeatures("tnum").TextColor(k.text).SingleLine().Shrink(0)
+					if quote != "" {
+						ui.Text(c, quote).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0).Margin(0, 0, 5, 0)
+					}
+					if moved && from > 0 { // counted from the price shown, the bar's or the quote's
+						chg := last/from - 1
+						ui.Text(c, a.signedPrice(a.symbol, last-from)+"  "+fmt.Sprintf("%+.2f%%", chg*100)).FontSize(13.5).FontWeight(600).
+							FontFeatures("tnum").TextColor(k.move(chg)).SingleLine().Shrink(0).Margin(0, 0, 4, 4)
+					}
+				})
+				a.extDetail(c, t, k)
+				text, col := a.streamState(t, k)
+				ui.Row(c).Padding(4, 14, 0, 14).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(7, 7).Radius(3.5).Background(col)
+					ui.Text(c, text).FontSize(12).TextColor(col).SingleLine()
+				})
+				if stats := a.detailStats(from, moved); len(stats) > 0 {
+					ui.Grid(c).Columns(2).GapX(16).GapY(8).FillWidth().Padding(12, 14, 12, 14).Children(func() {
+						for _, s := range stats {
+							ui.Column(c).MinWidth(0).Gap(2).Children(func() {
+								ui.Text(c, s[0]).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+								ui.Text(c, s[1]).FontSize(13).FontWeight(500).FontFeatures("tnum").TextColor(k.text).SingleLine()
+							})
+						}
 					})
 				}
 			})
-		}
+		})
 		// Last, over what it covers: the top edge, dragged.
 		grip := ui.Box(c.Key("detail-grip")).Absolute().Left(0).Right(0).Top(0).Height(5).Cursor(ui.CursorResizeRow).
 			Label(lang.T("拖动调整商品详情的高度"))
