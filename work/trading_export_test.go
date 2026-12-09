@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -49,17 +50,29 @@ func TestRealTradeSheets(t *testing.T) {
 	if sheets[1].Name != "订单记录" || len(sheets[1].Rows) != 2 {
 		t.Fatalf("order sheet wrong: %+v", sheets[1])
 	}
-	if !strings.Contains(strings.Join(sheets[1].Rows[1], "|"), "BTCUSDT") {
+	if !strings.Contains(fmt.Sprint(sheets[1].Rows[1]), "BTCUSDT") {
 		t.Fatalf("order row missing symbol: %v", sheets[1].Rows[1])
 	}
-	if sheets[2].Name != "成交盈亏" || len(sheets[2].Rows) != 2 || !strings.Contains(strings.Join(sheets[2].Rows[1], "|"), "82000") {
+	if sheets[2].Name != "成交盈亏" || len(sheets[2].Rows) != 2 || !strings.Contains(fmt.Sprint(sheets[2].Rows[1]), "82000") {
 		t.Fatalf("closed sheet wrong: %+v", sheets[2])
 	}
 	if sheets[3].Name != "当前持仓" || len(sheets[3].Rows) != 2 {
 		t.Fatalf("position sheet wrong: %+v", sheets[3])
 	}
-	if _, err := buildXLSX(sheets); err != nil {
+	data, err := buildXLSX(sheets)
+	if err != nil {
 		t.Fatal(err)
+	}
+	// The exchange's decimal strings land as numbers, a missing one blank.
+	orderCells, posCells := readXLSXSheet(t, data, 2), readXLSXSheet(t, data, 4)
+	if orderCells["F2"] != (xlsxTestCell{"0.001", true}) || orderCells["I2"] != (xlsxTestCell{"80000", true}) {
+		t.Fatalf("order amounts not numbers: %v", orderCells)
+	}
+	if _, ok := orderCells["H2"]; ok {
+		t.Fatalf("missing price written as %v, want blank", orderCells["H2"])
+	}
+	if posCells["C2"] != (xlsxTestCell{"1", true}) || posCells["E2"] != (xlsxTestCell{"3100", true}) {
+		t.Fatalf("position amounts not numbers: %v", posCells)
 	}
 }
 
@@ -76,7 +89,7 @@ func TestPaperTradeSheets(t *testing.T) {
 	if len(sheets) != 5 {
 		t.Fatalf("sheets = %d, want 5", len(sheets))
 	}
-	if sheets[1].Name != "成交明细" || len(sheets[1].Rows) != 2 || !strings.Contains(strings.Join(sheets[1].Rows[1], "|"), "多") {
+	if sheets[1].Name != "成交明细" || len(sheets[1].Rows) != 2 || !strings.Contains(fmt.Sprint(sheets[1].Rows[1]), "多") {
 		t.Fatalf("trade sheet wrong: %+v", sheets[1])
 	}
 	if sheets[2].Name != "当前挂单" || len(sheets[2].Rows) != 2 {
