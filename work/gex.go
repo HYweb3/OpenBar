@@ -22,6 +22,10 @@ const (
 	gexBuckets
 )
 
+// gexNear is how far from the price a strike counts: the table lists those
+// within it, and the key levels are picked from them.
+const gexNear = 0.15
+
 var gexBucketNames = [gexBuckets]string{"0DTE", "1DTE", "2-7DTE", "8-30", "31-90", "90+"}
 
 func gexBucketOf(left time.Duration) int {
@@ -167,6 +171,9 @@ func buildGEX(currency string, opts []market.Option, now time.Time) gexReport {
 // put support (the largest put GEX below), the magnet (the largest positive
 // net) and GEX 1..4 (the largest net either way, not already picked).
 func gexLevels(strikes []gexStrike, spot float64) []gexLevel {
+	// A level far from the price says nothing of where it goes next: today's
+	// largest positive strike may be 40% away.
+	strikes = slices.DeleteFunc(slices.Clone(strikes), func(st gexStrike) bool { return math.Abs(st.strike/spot-1) > gexNear })
 	var out []gexLevel
 	taken := map[float64]bool{}
 	pick := func(kind gexLevelKind, score func(gexStrike) float64, val func(gexStrike) float64) {
@@ -196,7 +203,7 @@ func gexLevels(strikes []gexStrike, spot float64) []gexLevel {
 		return -st.put
 	}, func(st gexStrike) float64 { return st.put })
 	pick(gexMagnet, net, net)
-	rest := slices.DeleteFunc(slices.Clone(strikes), func(st gexStrike) bool { return taken[st.strike] || st.net == 0 })
+	rest := slices.DeleteFunc(strikes, func(st gexStrike) bool { return taken[st.strike] || st.net == 0 })
 	slices.SortStableFunc(rest, func(a, b gexStrike) int { return cmp.Compare(math.Abs(b.net), math.Abs(a.net)) })
 	for i, st := range rest[:min(len(rest), 4)] {
 		out = append(out, gexLevel{kind: gexRank, rank: i + 1, price: st.strike, gex: st.net})

@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -90,8 +91,8 @@ func TestBuildGEX(t *testing.T) {
 		t.Errorf("magnet = %v, want 100 (the 0DTE at-the-money calls)", got)
 	}
 	ranks := levels[gexRank]
-	if len(ranks) != 3 {
-		t.Fatalf("GEX ranks = %v, want the three strikes left", ranks)
+	if len(ranks) != 2 || slices.Contains(ranks, 120) {
+		t.Fatalf("GEX ranks = %v, want 105 and 95: 120 is past ±15%%", ranks)
 	}
 	for _, p := range ranks {
 		if p == 110 || p == 90 || p == 100 {

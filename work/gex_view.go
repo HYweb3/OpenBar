@@ -19,7 +19,6 @@ import (
 const (
 	gexWidth        = 380
 	gexPollInterval = 60 * time.Second
-	gexTableRange   = 0.15 // the table lists strikes within ±15% of the price
 )
 
 var gexIcon = svg("<path d='M1.5 13.5h13'/><path d='M2 12.5C5 12.5 5.5 3 8 3s3 9.5 6 9.5'/>")
@@ -329,7 +328,7 @@ func (a *application) gexRegime(c *ui.Context, t *ui.Theme, k palette, r gexRepo
 func (a *application) gexTable(c *ui.Context, t *ui.Theme, k palette, r gexReport) {
 	var rows []gexStrike
 	for _, st := range r.strikes {
-		if math.Abs(st.strike/r.spot-1) <= gexTableRange && (st.call != 0 || st.put != 0) {
+		if math.Abs(st.strike/r.spot-1) <= gexNear && (st.call != 0 || st.put != 0) {
 			rows = append(rows, st)
 		}
 	}
@@ -433,15 +432,18 @@ func (a *application) drawGEXLevels(p *ui.Painter, plot ui.Rect, y func(float64)
 		return
 	}
 	var placed []ui.Rect
+	var above, below []gexLevel // out of sight: marked at the edge they lie past
 	for _, l := range r.levels {
 		yy := mid(y(l.price))
-		if yy < plot.Y || yy > plot.Y+plot.H {
+		switch {
+		case yy < plot.Y:
+			above = append(above, l)
+			continue
+		case yy > plot.Y+plot.H:
+			below = append(below, l)
 			continue
 		}
-		col := gexInk(l.gex, k)
-		if l.kind == gexMagnet {
-			col = k.accent
-		}
+		col := gexLevelInk(l, k)
 		w := px
 		if l.kind != gexRank {
 			w = 1
@@ -468,6 +470,43 @@ func (a *application) drawGEXLevels(p *ui.Painter, plot ui.Rect, y func(float64)
 		p.Fill(box, k.bg.Alpha(0.75), 3)
 		label(p, box.X+4, box.Y+box.H/2, sp, alignStart)
 	}
+	// The nearest first, stacked in from the edge.
+	slices.SortFunc(above, func(x, y gexLevel) int { return cmp.Compare(x.price, y.price) })
+	slices.SortFunc(below, func(x, y gexLevel) int { return cmp.Compare(y.price, x.price) })
+	edge := func(levels []gexLevel, arrow string, top bool) {
+		at := plot.Y + 4
+		if !top {
+			at = plot.Y + plot.H - 4
+		}
+		for _, l := range levels {
+			sp := span(fmt.Sprintf("%s %s %s %s", arrow, gexLevelName(l), a.commaPrice(a.symbol, l.price), pctText((l.price/r.spot-1)*100, 1)), 10.5, gexLevelInk(l, k), 600)
+			tw, th := p.MeasureText(0, sp)
+			box := ui.Rect{X: plot.X + plot.W - 8 - tw - 8, Y: at, W: tw + 8, H: th + 2}
+			if !top {
+				box.Y = at - box.H
+			}
+			if box.Y < plot.Y || box.Y+box.H > plot.Y+plot.H || box.X < plot.X {
+				return
+			}
+			p.Fill(box, k.bg.Alpha(0.75), 3)
+			label(p, box.X+4, box.Y+box.H/2, sp, alignStart)
+			if top {
+				at += box.H + 2
+			} else {
+				at -= box.H + 2
+			}
+		}
+	}
+	edge(above, "↑", true)
+	edge(below, "↓", false)
+}
+
+// gexLevelInk is a level's color: its GEX's, the magnet the accent.
+func gexLevelInk(l gexLevel, k palette) ui.Color {
+	if l.kind == gexMagnet {
+		return k.accent
+	}
+	return gexInk(l.gex, k)
 }
 
 // gexOnChart is the report to draw on the chart being drawn: the panel's,
