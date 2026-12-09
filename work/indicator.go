@@ -114,7 +114,7 @@ type liveKind interface {
 }
 
 // The sections of the list of indicators, in order.
-var categories = []string{"自定义", "策略", "形态", "均线", "通道", "趋势", "震荡", "波动", "成交量"}
+var categories = []string{"自定义", "策略", "形态", "均线", "通道", "趋势", "震荡", "波动", "成交量", "订单流"}
 
 // sources are what a kind can be worked out from, after TradingView's.
 var sources = []option{{"", "收盘价"}, {"open", "开盘价"}, {"high", "最高价"}, {"low", "最低价"},
@@ -183,6 +183,20 @@ var indKinds = []indKind{
 			line("价值区", "#2962ff"),
 		},
 		calc: calcVPVR},
+	{key: "oi", short: "OI", name: "持仓量", alias: "Open Interest 未平仓 持仓 衍生品 永续", pane: true, decimals: -2, category: "订单流",
+		params: []paramDef{
+			{name: "显示", kind: paramChoice, opts: []option{{"0", "持仓量"}, {"1", "持仓量变化"}}},
+			{name: "单位", kind: paramChoice, opts: []option{{"0", "币"}, {"1", "USDT"}}},
+		},
+		plots: []plotDef{line("持仓量", "#f0b90b"), {name: "变化", color: barUp, down: barDown, style: plotHist}},
+		live:  oiKind{}},
+	{key: "liq", short: "LIQ", name: "爆仓", alias: "Liquidations 强平 清算 衍生品 永续", pane: true, decimals: -2, category: "订单流",
+		params: []paramDef{pnum("气泡门槛 USDT", 100_000, 0, 1e9, 10_000)},
+		plots:  []plotDef{{name: "空头爆仓", color: barUp, down: barUp, style: plotHist}, {name: "多头爆仓", color: barDown, down: barDown, style: plotHist}},
+		live:   liqKind{}},
+	{key: "liqmap", short: "LIQMAP", name: "爆仓价位热力图（估算）", alias: "Liquidation heatmap levels 清算 强平 热力图 衍生品 永续", decimals: -1, category: "订单流",
+		params: []paramDef{{name: "窗口", def: 1, kind: paramChoice, opts: []option{{"0", "12h"}, {"1", "24h"}, {"2", "3d"}, {"3", "7d"}}}},
+		live:   liqMapKind{}},
 }
 
 // lineColors take turns among the instances of a one-line kind.

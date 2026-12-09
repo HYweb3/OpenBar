@@ -151,6 +151,9 @@ func TestSeriesUpdatesOnlyTheTail(t *testing.T) {
 	bars := append([]market.Bar(nil), all[1000:2999]...)
 	for _, ind := range allIndicators() {
 		k, _ := kindOf(ind.Kind)
+		if k.live != nil { // worked out whole as its data comes: TestLiveKindFollowsItsData
+			continue
+		}
 		var s series
 		check := func(what string, from int) {
 			t.Helper()

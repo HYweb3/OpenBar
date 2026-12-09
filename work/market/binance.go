@@ -216,6 +216,10 @@ func parseKlines(body []byte) ([]Bar, error) {
 		if err != nil {
 			return nil, fmt.Errorf("kline %d: %w", int64(t), err)
 		}
+		if len(r) > 9 { // the taker buy base volume
+			buy, _ := r[9].(string)
+			bar.Buy, _ = strconv.ParseFloat(buy, 64)
+		}
 		bars = append(bars, bar)
 	}
 	return bars, nil
@@ -353,6 +357,7 @@ func parseKlineEvent(data []byte) (Bar, bool, int64, error) {
 	}
 	k := m.K
 	bar, err := ohlcv(k.Open, [5]string{k.O, k.H, k.L, k.C, k.V})
+	bar.Buy, _ = strconv.ParseFloat(k.TakerV, 64)
 	return bar, k.Final, m.Event, err
 }
 

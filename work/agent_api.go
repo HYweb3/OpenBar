@@ -152,6 +152,7 @@ func (a *application) startLocalAPIOn(addr string) error {
 	mux.HandleFunc("/api/alert", a.handleAPIAlert)
 	mux.HandleFunc("/api/drawing", a.handleAPIDrawing)
 	mux.HandleFunc("/api/notes", a.handleAPINotes)
+	mux.HandleFunc("/mcp", a.handleMCP)
 	s := &localAPIServer{
 		srv: &http.Server{
 			Handler:           localAPIGuard(mux),
@@ -256,23 +257,35 @@ func (a *application) handleAPIState(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	type stateResp struct {
-		Symbol        string   `json:"symbol"`
-		Interval      string   `json:"interval"`
-		ChartType     string   `json:"chartType"`
-		Scale         string   `json:"scale"`
-		LastPrice     float64  `json:"lastPrice"`
-		BarCount      int      `json:"barCount"`
-		ReplayActive  bool     `json:"replayActive"`
-		Watchlist     []string `json:"watchlist"`
-		Indicators    []string `json:"indicators"`
-		Compares      []string `json:"compares"`
-		AlertsCount   int      `json:"alertsCount"`
-		DrawingsCount int      `json:"drawingsCount"`
-		NotesCount    int      `json:"notesCount"`
+	resp, err := a.apiState(r.Context())
+	if err != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, err.Error())
+		return
 	}
-	var resp stateResp
-	if err := a.callMain(r.Context(), func() {
+	writeAPIJSON(w, http.StatusOK, resp)
+}
+
+// apiState is the active chart's state, as GET /api/state and MCP's
+// chart_state answer.
+type apiState struct {
+	Symbol        string   `json:"symbol"`
+	Interval      string   `json:"interval"`
+	ChartType     string   `json:"chartType"`
+	Scale         string   `json:"scale"`
+	LastPrice     float64  `json:"lastPrice"`
+	BarCount      int      `json:"barCount"`
+	ReplayActive  bool     `json:"replayActive"`
+	Watchlist     []string `json:"watchlist"`
+	Indicators    []string `json:"indicators"`
+	Compares      []string `json:"compares"`
+	AlertsCount   int      `json:"alertsCount"`
+	DrawingsCount int      `json:"drawingsCount"`
+	NotesCount    int      `json:"notesCount"`
+}
+
+func (a *application) apiState(ctx context.Context) (apiState, error) {
+	var resp apiState
+	err := a.callMain(ctx, func() {
 		cl := a.activeCell()
 		a.on(cl, func() {
 			last, _, _, ok, _ := a.lastPrice()
@@ -291,7 +304,7 @@ func (a *application) handleAPIState(w http.ResponseWriter, r *http.Request) {
 			for _, cs := range cl.compares {
 				cmps = append(cmps, cs.Symbol)
 			}
-			resp = stateResp{
+			resp = apiState{
 				Symbol:        cl.symbol,
 				Interval:      cl.interval,
 				ChartType:     cmp.Or(a.set.Chart.Type, "candles"),
@@ -307,11 +320,8 @@ func (a *application) handleAPIState(w http.ResponseWriter, r *http.Request) {
 				NotesCount:    len(a.set.Notes[cl.symbol]),
 			}
 		})
-	}); err != nil {
-		writeAPIError(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-	writeAPIJSON(w, http.StatusOK, resp)
+	})
+	return resp, err
 }
 
 func (a *application) handleAPIBars(w http.ResponseWriter, r *http.Request) {
@@ -328,22 +338,35 @@ func (a *application) handleAPIBars(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = min(max(n, 1), 5000)
 	}
-	type apiBar struct {
-		T int64   `json:"t"`
-		O float64 `json:"o"`
-		H float64 `json:"h"`
-		L float64 `json:"l"`
-		C float64 `json:"c"`
-		V float64 `json:"v"`
+	resp, err := a.apiBars(r.Context(), limit)
+	if err != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, err.Error())
+		return
 	}
-	type barsResp struct {
-		Symbol   string   `json:"symbol"`
-		Interval string   `json:"interval"`
-		Count    int      `json:"count"`
-		Bars     []apiBar `json:"bars"`
-	}
-	var resp barsResp
-	if err := a.callMain(r.Context(), func() {
+	writeAPIJSON(w, http.StatusOK, resp)
+}
+
+type apiBar struct {
+	T int64   `json:"t"`
+	O float64 `json:"o"`
+	H float64 `json:"h"`
+	L float64 `json:"l"`
+	C float64 `json:"c"`
+	V float64 `json:"v"`
+}
+
+// apiBars are the active chart's newest limit bars, as GET /api/bars and
+// MCP's chart_bars answer.
+type apiBars struct {
+	Symbol   string   `json:"symbol"`
+	Interval string   `json:"interval"`
+	Count    int      `json:"count"`
+	Bars     []apiBar `json:"bars"`
+}
+
+func (a *application) apiBars(ctx context.Context, limit int) (apiBars, error) {
+	var resp apiBars
+	err := a.callMain(ctx, func() {
 		cl := a.activeCell()
 		src := cl.bars
 		if len(src) > limit {
@@ -353,17 +376,14 @@ func (a *application) handleAPIBars(w http.ResponseWriter, r *http.Request) {
 		for _, b := range src {
 			out = append(out, apiBar{T: b.T, O: b.O, H: b.H, L: b.L, C: b.C, V: b.V})
 		}
-		resp = barsResp{
+		resp = apiBars{
 			Symbol:   cl.symbol,
 			Interval: cl.interval,
 			Count:    len(out),
 			Bars:     out,
 		}
-	}); err != nil {
-		writeAPIError(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-	writeAPIJSON(w, http.StatusOK, resp)
+	})
+	return resp, err
 }
 
 func (a *application) handleAPIExportCSV(w http.ResponseWriter, r *http.Request) {

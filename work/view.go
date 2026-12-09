@@ -85,6 +85,7 @@ func (a *application) render(c *ui.Context) {
 			}
 			ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
 				a.chartArea(c, t, k)
+				a.syncLiqs()
 				a.strategySignalHook()
 				a.bottomBar(c, t, k)
 				if a.set.Chart.Watchlist == "bottom" {
@@ -507,6 +508,8 @@ func (a *application) cellBox(c *ui.Context, t *ui.Theme, k palette, i int, box 
 		outside = box.PressedOutside()
 		a.loadOlder()
 		a.syncFootprint()
+		a.syncDerivs()
+		a.syncLiqMap()
 	})
 	return outside
 }

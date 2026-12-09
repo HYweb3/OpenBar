@@ -138,6 +138,13 @@ type application struct {
 	// tradesOf is where a footprint's trades come from: false for a market
 	// without them. A field, for the tests.
 	tradesOf func(sym string) (tradeFeed, bool)
+	// derivsOf is where a perpetual's open interest comes from: false for a
+	// market without it. A field, for the tests.
+	derivsOf func(sym string) (derivSource, bool)
+	// liqsOf is where a perpetual's liquidations come from, as derivsOf; liqs
+	// are those followed, by market.
+	liqsOf func(sym string) (liqSource, bool)
+	liqs   map[string]*liqFeed
 
 	// The drawings: the tool in hand, what is copied and on which market.
 	tool    string
@@ -303,6 +310,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		alertID:        maxAlertID(set.Alerts),
 		noteID:         maxNoteID(set.Notes),
 		alertPrev:      map[string]float64{},
+		liqs:           map[string]*liqFeed{},
 		indAlertPrev:   map[int64]float64{},
 		indAlertSeen:   map[int64]bool{},
 		indAlertSeries: map[int64]*series{},
@@ -327,6 +335,18 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	a.tradesOf = func(sym string) (tradeFeed, bool) {
 		tf, ok := a.feedOf(sym).(tradeFeed)
 		return tf, ok
+	}
+	a.derivsOf = func(sym string) (derivSource, bool) {
+		if !binancePerp(sym) {
+			return nil, false
+		}
+		return market.Perp{HTTP: a.bin.HTTP}, true
+	}
+	a.liqsOf = func(sym string) (liqSource, bool) {
+		if !binancePerp(sym) {
+			return nil, false
+		}
+		return market.Perp{HTTP: a.bin.HTTP}, true
 	}
 	for _, ts := range set.Tabs {
 		t := &tab{tabSettings: ts}
@@ -509,8 +529,15 @@ func (a *application) park() {
 // followFunding asks for the perpetual's mark price and funding every half
 // minute while it is on a chart.
 func (a *application) followFunding(ctx context.Context, f *sharedFeed, perp market.Funder, sym string) {
+	var hours float64 // how many hours apart it settles, where the exchange tells it
+	if fh, ok := perp.(interface {
+		FundingHours(context.Context, string) (float64, error)
+	}); ok {
+		hours, _ = fh.FundingHours(ctx, sym)
+	}
 	for {
 		got, err := perp.Funding(ctx, sym)
+		got.Hours = hours
 		if err == nil {
 			a.post(func() {
 				a.each(f, func() { a.funding, a.fundingOf = got, sym })

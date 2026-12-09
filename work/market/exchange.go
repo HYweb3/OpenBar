@@ -123,7 +123,7 @@ func lengthsOf(name func(barLength) string) []string {
 }
 
 func joinBar(o, b Bar) Bar {
-	o.H, o.L, o.C, o.V = max(o.H, b.H), min(o.L, b.L), b.C, o.V+b.V
+	o.H, o.L, o.C, o.V, o.Buy = max(o.H, b.H), min(o.L, b.L), b.C, o.V+b.V, o.Buy+b.Buy
 	return o
 }
 

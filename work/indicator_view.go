@@ -318,6 +318,9 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 			}
 			spans = append(spans, span(text, 12, col, 0))
 		}
+		if ll, ok := kind.live.(liveLegend); ok {
+			spans = append(spans, ll.legend(a, k)...)
+		}
 		if len(spans) > 0 {
 			fixedText(c, spans...).Margin(0, 4)
 		}
@@ -514,8 +517,15 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 			count++
 		}
 	}
+	var off string // why it cannot read this market, which greys it out
+	if lo, ok := kind.live.(liveOnly); ok {
+		off = lo.unavailable(a.symbol)
+	}
 	row := ui.Row(c.Key("kind-"+kind.key)).FillWidth().Height(44).Shrink(0).Padding(0, 12).Gap(12).AlignItems(ui.Center).
 		Radius(6).Cursor(ui.CursorPointer).Label(lang.F("添加 %s", kind.short))
+	if off != "" {
+		row.Cursor(ui.CursorDefault).Tooltip(off)
+	}
 	if selected {
 		row.Background(k.accent.Alpha(0.25)).AccessSelected(true)
 		if a.indReveal {
@@ -527,9 +537,12 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 	}
 	row.Children(func() {
 		ui.Text(c, kind.short).FontSize(13).FontWeight(600).Width(88).Shrink(0).SingleLine()
-		if kind.broken != "" {
+		switch {
+		case kind.broken != "":
 			ui.Text(c, kind.broken).FontSize(12).TextColor(k.down).Grow(1).MinWidth(0).SingleLine()
-		} else {
+		case off != "":
+			ui.Text(c, lang.T(kind.name)+" · "+off).FontSize(13).TextColor(t.TextMuted.Alpha(0.6)).Grow(1).MinWidth(0).SingleLine()
+		default:
 			ui.Text(c, lang.T(kind.name)).FontSize(13).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 			fixedText(c, span(map[bool]string{false: lang.T("主图"), true: lang.T("副图")}[kind.pane], 11, t.TextMuted, 0))
 		}
@@ -551,7 +564,7 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 				a.later = append(a.later, func() { a.openEditor(kind.key, "") })
 			}
 		}
-		if kind.broken == "" {
+		if kind.broken == "" && off == "" {
 			ui.Icon(c, plusIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 		}
 	})
@@ -561,6 +574,9 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 }
 
 func (a *application) chooseKind(kind *indKind) {
+	if lo, ok := kind.live.(liveOnly); ok && lo.unavailable(a.symbol) != "" {
+		return
+	}
 	a.afterBuild(func() {
 		if kind.broken != "" {
 			a.openEditor(kind.key, "")

@@ -418,6 +418,9 @@ func formatSigned(v float64, d int) string {
 }
 
 func formatVolume(v float64) string {
+	if v < 0 { // a change, or what lies below zero: the longs' liquidations
+		return "-" + formatVolume(-v)
+	}
 	for _, u := range []struct {
 		n      float64
 		suffix string
