@@ -69,6 +69,8 @@ type application struct {
 	splitHeld   string                   // the line between charts being dragged
 	layoutMenu  bool                     // the layout menu is open
 	tabMenu     bool                     // the menu a new tab starts from is open
+	tabsSub     bool                     // the layout menu shows the ways a new tab starts
+	pendTab     *tabSettings             // the tab the search makes once it picks a market
 	watchMenu   bool                     // the menu of where the watchlist goes is open
 	ivMenu      bool                     // the menu of every bar size is open
 	typeMenu    bool                     // the menu of chart types is open
@@ -1306,6 +1308,15 @@ func (a *application) choose(sym string) {
 	a.clearSearch()
 	if compare {
 		a.addCompare(sym)
+		return
+	}
+	if ts := a.pendTab; ts != nil { // the new tab the search was asked for, made now
+		a.pendTab = nil
+		a.addTab(*ts)
+		if sym != a.symbol {
+			a.openSynced(sym, a.interval)
+		}
+		a.watchQuotes()
 		return
 	}
 	if tab >= 0 && tab < len(a.tabs) {

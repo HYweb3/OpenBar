@@ -178,6 +178,7 @@ func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 		if a.symShown { // closed by Escape or a click beside it
 			a.symShown = false
 			a.symSearchCompare, a.symTab = false, -1
+			a.pendTab = nil // a tab left unpicked is not made
 			a.clearSearch()
 		}
 		return
