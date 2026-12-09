@@ -573,10 +573,7 @@ func TestEastmoneyGap(t *testing.T) {
 	}
 	slices.SortFunc(at, func(x, y time.Time) int { return x.Compare(y) })
 	for i := 1; i < len(at); i++ {
-		// Timers under the race detector, especially on CI runners, can fire
-		// a little early; allow enough slack without losing the point of the
-		// test (requests must still be spaced well apart).
-		if d := at[i].Sub(at[i-1]); d < eastGap-25*time.Millisecond {
+		if d := at[i].Sub(at[i-1]); d < eastGap-10*time.Millisecond {
 			t.Errorf("request %d came %v after the one before, want %v at least", i, d, eastGap)
 		}
 	}
