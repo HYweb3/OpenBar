@@ -99,6 +99,7 @@ type indKind struct {
 	// paint draws a kind over the candles in place of its lines, as the big
 	// trades' bubbles.
 	paint func(a *application, cv canvas, ind *indicator, k *indKind, s *series)
+	under bool // paint draws behind the candles
 
 	category string       // the section of the list of indicators it is in
 	script   *pine.Script // a Pine script's, which works it out in place of calc

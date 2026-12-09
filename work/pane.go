@@ -346,7 +346,9 @@ func (a *application) drawOverlays(cv canvas) {
 			return
 		}
 		if k.paint != nil {
-			k.paint(a, cv, ind, k, s)
+			if !k.under {
+				k.paint(a, cv, ind, k, s)
+			}
 			return
 		}
 		off := ind.shift()
@@ -357,6 +359,15 @@ func (a *application) drawOverlays(cv canvas) {
 			if !ind.plotHidden(k, j) {
 				strokeSeries(p, x, y, s.out[j], from, to, off, ind.width(j), ind.color(k, j))
 			}
+		}
+	})
+}
+
+// drawUnderlays draws the kinds painted behind the candles.
+func (a *application) drawUnderlays(cv canvas) {
+	a.overlays(func(ind *indicator, k *indKind, s *series) {
+		if k.paint != nil && k.under {
+			k.paint(a, cv, ind, k, s)
 		}
 	})
 }

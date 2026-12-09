@@ -354,5 +354,8 @@ func init() {
 			pane: true, decimals: 3, category: "订单流", levels: []float64{0},
 			plots: []plotDef{{name: "OBI", color: barUp, down: barDown, style: plotHist}},
 			live:  bookKind{calc: calcOBI}},
+		indKind{key: "heatmap", short: "Heatmap", name: "挂单热力图", alias: "订单流 Liquidity heatmap Bookmap 挂单 深度",
+			category: "订单流", live: bookKind{calc: func(*application, []market.Bar, *bookFeed, []float64, [][]float64) {}},
+			paint: paintHeatmap, under: true},
 	)
 }

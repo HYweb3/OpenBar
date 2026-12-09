@@ -187,3 +187,43 @@ func TestBookLive(t *testing.T) {
 		})
 	}
 }
+
+// TestHeatmapLive records BTC perpetual's book behind its 1-minute candles
+// for two minutes and times a frame with it. CANDLE_LIVE=1 turns it on.
+func TestHeatmapLive(t *testing.T) {
+	if os.Getenv("CANDLE_LIVE") == "" {
+		t.Skip("CANDLE_LIVE is not set")
+	}
+	a, run := liveApp(t)
+	a.start()
+	a.open("BTCUSDT.P", "1m")
+	run("1m bars", 30*time.Second, func() bool { return len(a.bars) > 0 && a.symbol == "BTCUSDT.P" && a.stream == live })
+	k, _ := kindOf("heatmap")
+	a.addIndicator(k)
+	t0 := time.Now()
+	run("two minutes of the book", 150*time.Second, func() bool {
+		a.syncBooks()
+		return time.Since(t0) > 2*time.Minute
+	})
+	f := a.books["BTCUSDT.P"]
+	tt := newTester(a, true)
+	tt.Frame()
+	start := time.Now()
+	for range 20 {
+		tt.Frame()
+	}
+	frame := time.Since(start) / 20
+	h := &f.heat
+	nonzero := 0
+	for _, q := range f.depth[len(f.depth)-1].q {
+		if q > 0 {
+			nonzero++
+		}
+	}
+	t.Logf("%d columns of %d rows of %v (%d with orders in the newest), drawn %d rows, scale %.3f; a frame %v",
+		len(f.depth), len(f.depth[len(f.depth)-1].q), f.step, nonzero, h.hi-h.lo+1, h.scale, frame.Round(time.Microsecond))
+	if len(f.depth) < 100 {
+		t.Fatalf("%d columns in two minutes", len(f.depth))
+	}
+	shot(t, tt, "heatmap-live")
+}

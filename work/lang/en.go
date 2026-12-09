@@ -1864,4 +1864,5 @@ var en = map[string]string{
 	"接收盘口中…": "Receiving the order book…",
 	"盘口记录自 %s，币安不提供历史盘口": "Book recorded since %s; Binance keeps no book history",
 	"需要实时盘口：只支持币安现货和永续":  "Needs the live order book: Binance spot and perpetuals only",
+	"挂单热力图": "Order book heatmap",
 }

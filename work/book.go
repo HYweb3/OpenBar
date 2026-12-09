@@ -51,6 +51,12 @@ type bookFeed struct {
 	since int64            // when the stream began, Unix ms
 	err   string
 	rev   int64
+	// The heatmap's: its columns, while wantDepth, the rows' height, and
+	// its picture.
+	wantDepth atomic.Bool
+	depth     []depthCol
+	step      float64
+	heat      heatmap
 }
 
 // bookWall is a row of the book, a footprint row high, with a wall's
@@ -162,12 +168,14 @@ func (a *application) syncBooks() {
 			want[a.symbol] = true
 		}
 	}
+	depth := map[string]bool{}
 	for _, c := range a.cells {
 		for _, ind := range c.indicators {
 			k, _ := kindOf(ind.Kind)
 			if _, ok := k.live.(bookKind); ok && !ind.Hidden {
 				if _, ok := a.booksOf(c.symbol); ok {
 					want[c.symbol] = true
+					depth[c.symbol] = depth[c.symbol] || k.paint != nil
 				}
 			}
 		}
@@ -181,6 +189,10 @@ func (a *application) syncBooks() {
 	for sym := range want {
 		if a.books[sym] == nil {
 			a.startBook(sym)
+		}
+		f := a.books[sym]
+		if f.wantDepth.Store(depth[sym]); !depth[sym] && f.depth != nil {
+			f.depth, f.heat = nil, heatmap{}
 		}
 	}
 }
@@ -206,6 +218,7 @@ func (a *application) streamBook(ctx context.Context, bs bookStreamer, sym strin
 	var have bool
 	var cur obiPoint // the second being sampled
 	var points []obiPoint
+	var cols []depthCol
 	var step float64
 	var sent time.Time
 	deliver := func(fn func()) {
@@ -224,6 +237,9 @@ func (a *application) streamBook(ctx context.Context, bs bookStreamer, sym strin
 				return
 			}
 			mid := (bid + ask) / 2
+			if step == 0 {
+				step = rowStep(tick, mid)
+			}
 			v := obi(b, mid)
 			if !have {
 				ema, have = v, true
@@ -234,6 +250,9 @@ func (a *application) streamBook(ctx context.Context, bs bookStreamer, sym strin
 			if sec := now - now%1000; sec != cur.t {
 				if cur.t != 0 {
 					points = append(points, cur)
+					if f.wantDepth.Load() { // the book as the second ended
+						cols = append(cols, depthColumn(b, mid, step, cur.t))
+					}
 				}
 				cur.t = sec
 			}
@@ -242,19 +261,20 @@ func (a *application) streamBook(ctx context.Context, bs bookStreamer, sym strin
 				return
 			}
 			sent = time.Now()
-			if step == 0 {
-				step = rowStep(tick, mid)
-			}
 			bids, asks := b.Top(orderBookFetchLimit)
 			top := market.OrderBook{Symbol: sym, Bids: bids, Asks: asks, UpdatedAt: now}
 			wall, walls := findWalls(b, step)
 			slices.SortFunc(walls, func(x, y bookWall) int { return cmp.Compare(math.Abs(x.price-mid), math.Abs(y.price-mid)) })
-			pts := append(points, cur)
-			points = nil
+			pts, depth := append(points, cur), cols
+			points, cols = nil, nil
 			pause = time.Second
+			st := step
 			deliver(func() {
-				f.top, f.wall, f.walls, f.err = top, wall, walls, ""
+				f.top, f.wall, f.walls, f.err, f.step = top, wall, walls, "", st
 				f.add(pts)
+				if len(depth) > 0 && f.wantDepth.Load() {
+					f.addDepth(depth)
+				}
 				if a.set.OrderBook && a.ob.Symbol == sym && a.ob.fetchFn == nil {
 					a.ob.Book, a.ob.Loading, a.ob.Err = top, false, ""
 				}
