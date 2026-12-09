@@ -138,6 +138,10 @@ func (f *fakeTape) TradesFrom(_ context.Context, _ string, from int64) ([]market
 	return f.page(from, from+1000), nil
 }
 
+func (f *fakeTape) DayTrades(context.Context, string, int64, func(market.Trade)) error {
+	return market.ErrNoArchive
+}
+
 func (f *fakeTape) StreamTrades(ctx context.Context, _ string, fn func(market.Trade)) error {
 	f.mu.Lock()
 	last := f.trades[len(f.trades)-1]
@@ -414,5 +418,173 @@ func TestFootprintUnsupported(t *testing.T) {
 	tt.Frame()
 	if a.fp != nil || !tt.HasText(lang.T("足迹图目前只支持币安现货和永续")) {
 		t.Fatalf("fp %v, hint shown %v", a.fp, tt.HasText(lang.T("足迹图目前只支持币安现货和永续")))
+	}
+}
+
+// dayTape is a tape whose days have archives, all but noArchive's.
+type dayTape struct {
+	fakeTape
+	noArchive map[int64]bool
+	days      []int64 // the archives asked for
+}
+
+func (f *dayTape) DayTrades(_ context.Context, _ string, day int64, fn func(market.Trade)) error {
+	f.mu.Lock()
+	f.days = append(f.days, day)
+	trades := f.trades
+	f.mu.Unlock()
+	if f.noArchive[day] {
+		return market.ErrNoArchive
+	}
+	for _, t := range trades {
+		if t.T >= day && t.T < day+dayMs {
+			fn(t)
+		}
+	}
+	return nil
+}
+
+const fillDay = 20_000 * dayMs // a UTC day's start: the stream's first trade is 6h into it
+
+// tapeOfDays is a trade every 30s from two days before fillDay to 6h into it.
+func tapeOfDays() *dayTape {
+	f := &dayTape{noArchive: map[int64]bool{}}
+	for i, at := int64(0), fillDay-2*dayMs; at < fillDay+6*3_600_000; i, at = i+1, at+30_000 {
+		f.trades = append(f.trades, market.Trade{ID: i + 1, T: at, Price: 100 + float64(i%17), Qty: 0.5 + float64(i%5), Buy: i%3 == 0})
+	}
+	return f
+}
+
+// fillFrom runs the stream and the backfill on tf until every trade of the
+// hourly bars from need on is in, and returns the footprint they made.
+func fillFrom(t *testing.T, tf tradeFeed, need int64) *footprint {
+	t.Helper()
+	var mu sync.Mutex
+	fp := newFootprint(0, 1)
+	bars := []market.Bar{{T: fillDay - 3*dayMs}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	deliver := func(trades []market.Trade, then func(*footprint)) {
+		mu.Lock()
+		defer mu.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+		fp.add(trades, bars, 3_600_000)
+		if then != nil {
+			then(fp)
+		}
+	}
+	fp.need.Store(need)
+	pace := &pacer{}
+	fill := &fpFill{tf: tf, sym: "BTCUSDT", pace: pace, step: 1, ivMs: 3_600_000, dayIv: true, need: &fp.need, wake: fp.wake, deliver: deliver}
+	anchor := make(chan market.Trade, 1)
+	go streamTrades(ctx, tf, "BTCUSDT", pace, anchor, deliver)
+	go fill.run(ctx, anchor)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		done := fp.complete(need, 3_600_000)
+		mu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the bars from %d did not fill in: since %d", need, fp.since)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(fpFlushEvery + 50*time.Millisecond) // the stream's batch
+	mu.Lock()
+	defer mu.Unlock()
+	cancel()
+	out := newFootprint(0, 1)
+	out.since, out.bars = fp.since, fp.bars
+	return out
+}
+
+// sameBars fails unless fp's bars from need on are those of every trade.
+func sameBars(t *testing.T, fp *footprint, trades []market.Trade, need int64) {
+	t.Helper()
+	want := newFootprint(0, 1)
+	want.add(trades, []market.Bar{{T: fillDay - 3*dayMs}}, 3_600_000)
+	for open, w := range want.bars {
+		if open < need {
+			continue
+		}
+		g := fp.bars[open]
+		if g == nil || len(g.rows) != len(w.rows) || math.Abs(g.Buy-w.Buy) > 1e-6 || math.Abs(g.Sell-w.Sell) > 1e-6 {
+			t.Fatalf("bar %d: %+v, want %+v", open, g, w)
+		}
+		for k, r := range w.rows {
+			if math.Abs(g.rows[k].Bid-r.Bid) > 1e-6 || math.Abs(g.rows[k].Ask-r.Ask) > 1e-6 {
+				t.Fatalf("bar %d row %d: %+v, want %+v", open, k, g.rows[k], r)
+			}
+		}
+	}
+}
+
+// The days before the stream's come from their archives, the newest first:
+// only the stream's own day is paged, and every trade counts once.
+func TestFootprintArchivesPastDays(t *testing.T) {
+	tape := tapeOfDays()
+	need := fillDay - 2*dayMs + 3*3_600_000
+	fp := fillFrom(t, tape, need)
+	sameBars(t, fp, tape.trades, need)
+	if tape.asked != 1 {
+		t.Fatalf("%d pages asked for, want the stream's day's one", tape.asked)
+	}
+	if len(tape.days) != 2 || tape.days[0] != fillDay-dayMs && tape.days[1] != fillDay-dayMs {
+		t.Fatalf("archives asked for %v", tape.days)
+	}
+}
+
+// A day not archived yet is paged back instead, and the archived day
+// before it follows on.
+func TestFootprintUnarchivedDayIsPaged(t *testing.T) {
+	tape := tapeOfDays()
+	tape.noArchive[fillDay-dayMs] = true
+	need := fillDay - 2*dayMs + 3*3_600_000
+	fp := fillFrom(t, tape, need)
+	sameBars(t, fp, tape.trades, need)
+	if tape.asked < 3 { // the day's 2880 trades
+		t.Fatalf("%d pages asked for: the unarchived day not paged", tape.asked)
+	}
+}
+
+// An archived day counts as in only once the trades in reach it: one that
+// came before the day between them did leaves that day's bars, and its own,
+// incomplete.
+func TestFootprintIslandsWaitForTheGap(t *testing.T) {
+	const h = 3_600_000
+	bars := []market.Bar{{T: fillDay - 3*dayMs}}
+	day := func(from int64) map[int64]*fpBar {
+		f := newFootprint(0, 1)
+		f.count(market.Trade{T: from + h, Price: 100, Qty: 1, Buy: true}, from+h)
+		return f.bars
+	}
+	fp := newFootprint(0, 1)
+	fp.cover(fillDay + 5*h) // the stream's day paged back to 05:00
+	fp.add([]market.Trade{{T: fillDay - dayMs + h, Price: 100, Qty: 7}}, bars, h)
+	fp.merge(fpIsland{from: fillDay - 2*dayMs, to: fillDay - dayMs}, day(fillDay-2*dayMs))
+	if fp.complete(fillDay-2*dayMs+h, h) || fp.complete(fillDay-dayMs+h, h) || fp.complete(fillDay+h, h) {
+		t.Fatal("bars past the gap complete")
+	}
+	fp.merge(fpIsland{from: fillDay - dayMs, to: fillDay}, day(fillDay-dayMs))
+	if fp.complete(fillDay+h, h) || fp.complete(fillDay-dayMs+h, h) {
+		t.Fatal("the day before the stream's complete before the pages reach it")
+	}
+	if b := fp.bars[fillDay-dayMs+h]; b.Sell != 0 || b.Buy != 1 {
+		t.Fatalf("the archived bar kept the paged trade: %+v", b)
+	}
+	// The pages reach past midnight; their trades from before it are the
+	// archive's already.
+	fp.add([]market.Trade{{T: fillDay - 1, Price: 100, Qty: 3}, {T: fillDay + 1, Price: 100, Qty: 2}}, bars, h)
+	fp.cover(fillDay - 1)
+	if fp.since != fillDay-2*dayMs-1 || !fp.complete(fillDay-2*dayMs, h) {
+		t.Fatalf("since %d: not carried over both days", fp.since)
+	}
+	if fp.bars[fillDay-h] != nil || fp.bars[fillDay].Sell != 2 {
+		t.Fatal("a paged trade counted twice, or the stream's day's lost")
 	}
 }

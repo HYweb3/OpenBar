@@ -26,6 +26,7 @@ const (
 type Binance struct {
 	HTTP     *http.Client
 	Base, WS string // the hosts, "" for Binance's; for the tests
+	Archive  string // the daily archives' host, as Base
 }
 
 func (b Binance) rest() string {

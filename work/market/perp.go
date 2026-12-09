@@ -35,6 +35,7 @@ func perpSymbol(id string) string { return strings.TrimSuffix(id, ".P") }
 type Perp struct {
 	HTTP     *http.Client
 	Base, WS string // the hosts, "" for Binance's; for the tests
+	Archive  string // the daily archives' host, as Base
 }
 
 func (p Perp) rest() string {

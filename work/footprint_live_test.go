@@ -62,7 +62,8 @@ func TestFootprintLive(t *testing.T) {
 			anchor := make(chan market.Trade, 1)
 			start := time.Now()
 			go streamTrades(ctx, tc.feed, tc.sym, tc.pace, anchor, deliver)
-			go backfillTrades(ctx, tc.feed, tc.sym, tc.pace, &need, make(chan struct{}), anchor, deliver)
+			fill := &fpFill{tf: tc.feed, sym: tc.sym, pace: tc.pace, step: fp.step, ivMs: 60_000, need: &need, wake: make(chan struct{}), deliver: deliver}
+			go fill.run(ctx, anchor)
 			for {
 				mu.Lock()
 				done := fp.complete(bar.T, 60_000)
