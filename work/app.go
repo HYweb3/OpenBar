@@ -117,10 +117,9 @@ type application struct {
 	usLoading  bool
 	usFailed   time.Time // when the list last did not come
 	usFetch    func(context.Context) ([]byte, error)
-	// Slow instrument lists, cached on disk for marketCacheAge. The fetchers
-	// are fields so the cache can be tested without a network.
+	// The search's instrument lists, cached on disk so it works before they
+	// come. The fetchers are fields so it can be tested without a network.
 	allFetch, perpFetch, othersFetch func(context.Context) ([]market.Ticker, error)
-	othersLoading, othersDone        bool
 	searchGen                        int // grows as what the search looks through changes
 	watchList                        ui.ListState
 	found                            foundCache
@@ -1270,22 +1269,18 @@ func (a *application) lookup(ctx context.Context, names []string) {
 	a.writeSymbolCache(file, cached)
 }
 
-// loadPerps fetches every perpetual once, for the search. A cached list
-// shows at once; a day-old one is refreshed in the background. It takes a
-// proxy from mainland China; without one the search has no perpetuals.
+// loadPerps fetches every perpetual once, for the search, the last
+// session's list searchable until it comes. It takes a proxy from mainland
+// China; without one the search has no perpetuals' prices.
 func (a *application) loadPerps() {
 	if a.perpState == 1 || a.perpState == 2 {
 		return
 	}
 	a.perpState = 1
 	file := a.marketCacheFile("search-perps.json")
-	cached, ok, fresh := a.readTickerCache(file)
-	if ok {
-		a.perpState = 2
-		a.post(func() { a.perps = cached; a.searchGen++ })
-		if fresh {
-			return
-		}
+	if cached, ok := a.readTickerCache(file); ok {
+		a.perps = cached
+		a.searchGen++
 	}
 	a.spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -1293,9 +1288,7 @@ func (a *application) loadPerps() {
 		all, err := a.perpFetch(ctx)
 		a.post(func() {
 			if err != nil {
-				if !ok {
-					a.perpState = 3
-				}
+				a.perpState = 3
 				return
 			}
 			a.perps, a.perpState = all, 2
@@ -1335,52 +1328,41 @@ func fetchOtherTickers(ctx context.Context, h *http.Client) ([]market.Ticker, er
 }
 
 // loadExchanges fetches every market of the exchanges after Binance once,
-// for the search, as one cached list. Binance's are loadAll's and
-// loadPerps'. Without a proxy the other venues may not answer.
+// for the search, the last session's list searchable until it comes.
+// Binance's are loadAll's and loadPerps'. Without a proxy the other venues
+// may not answer.
 func (a *application) loadExchanges() {
-	if a.othersLoading || a.othersDone {
-		return
-	}
 	file := a.marketCacheFile("search-others.json")
-	cached, ok, fresh := a.readTickerCache(file)
-	if ok {
-		a.othersDone = true
-		a.post(func() { a.others = cached; a.searchGen++ })
-		if fresh {
-			return
-		}
+	if cached, ok := a.readTickerCache(file); ok {
+		a.others = cached
+		a.searchGen++
 	}
-	a.othersLoading = true
 	a.spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		all, err := a.othersFetch(ctx)
 		a.post(func() {
-			a.othersLoading = false
 			if err != nil {
-				return // the old list stays until the venues answer
+				return // the old list stays, without prices, until the venues answer
 			}
-			a.others, a.othersDone = all, true
+			a.others = all
 			a.searchGen++
 			a.writeTickerCache(file, all)
 		})
 	})
 }
 
-// loadAll fetches every Binance market once, for the search.
+// loadAll fetches every Binance market once, for the search, the last
+// session's list searchable until it comes.
 func (a *application) loadAll() {
 	if a.allState == 1 || a.allState == 2 {
 		return
 	}
 	a.allState = 1
 	file := a.marketCacheFile("search-all.json")
-	cached, ok, fresh := a.readTickerCache(file)
-	if ok {
-		a.allState = 2
-		a.post(func() { a.all = cached; a.searchGen++ })
-		if fresh {
-			return
-		}
+	if cached, ok := a.readTickerCache(file); ok {
+		a.all = cached
+		a.searchGen++
 	}
 	a.spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -1388,9 +1370,7 @@ func (a *application) loadAll() {
 		all, err := a.allFetch(ctx)
 		a.post(func() {
 			if err != nil {
-				if !ok {
-					a.allState = 3
-				}
+				a.allState = 3
 				return
 			}
 			a.all, a.allState = all, 2

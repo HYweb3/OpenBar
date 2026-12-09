@@ -9,15 +9,15 @@ import (
 	"candle/market"
 )
 
-// marketCacheAge is how long the exchange's instrument lists stay good.
-// They are the slow, low-frequency part of startup: names, price steps and
-// which symbols exist. Live quotes still come from the streams, so a day-old
-// list only decides what can be searched, not what price is shown.
+// marketCacheAge is how long cached price steps stay good enough to skip
+// asking the exchange for them.
 const marketCacheAge = 24 * time.Hour
 
+// cachedTickers is the search's instrument lists from the last session:
+// which symbols exist and how much they trade, to rank them. It makes the
+// search work at once; the lists are fetched again every session for prices.
 type cachedTickers struct {
 	Cache string          `json:"cache"`
-	At    time.Time       `json:"at"`
 	List  []market.Ticker `json:"list"`
 }
 
@@ -51,29 +51,31 @@ func marketCacheFresh(at time.Time) bool {
 	return !at.IsZero() && time.Since(at) < marketCacheAge && time.Since(at) > -time.Minute
 }
 
-// readTickerCache returns the list, whether it is usable, and whether it is
-// young enough to skip the network. A stale list is still returned so the UI
-// can show it while a refresh is in flight.
-func (a *application) readTickerCache(file string) ([]market.Ticker, bool, bool) {
+// readTickerCache returns the last session's list without its prices: they
+// are as old as the file, and the search shows a list's own price.
+func (a *application) readTickerCache(file string) ([]market.Ticker, bool) {
 	if file == "" {
-		return nil, false, false
+		return nil, false
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return nil, false, false
+		return nil, false
 	}
 	var c cachedTickers
 	if json.Unmarshal(data, &c) != nil || c.Cache != marketCacheKey() || len(c.List) == 0 {
-		return nil, false, false
+		return nil, false
 	}
-	return c.List, true, marketCacheFresh(c.At)
+	for i := range c.List {
+		c.List[i].Open, c.List[i].Last = 0, 0
+	}
+	return c.List, true
 }
 
 func (a *application) writeTickerCache(file string, list []market.Ticker) {
 	if file == "" || len(list) == 0 {
 		return
 	}
-	if data, err := json.Marshal(cachedTickers{Cache: marketCacheKey(), At: time.Now(), List: list}); err == nil {
+	if data, err := json.Marshal(cachedTickers{Cache: marketCacheKey(), List: list}); err == nil {
 		writeFile(file, data)
 	}
 }
