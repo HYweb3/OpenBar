@@ -360,6 +360,9 @@ func (a *application) startFootprint(tf tradeFeed) {
 	fp.stop = stop
 	fp.onStream = func(trades []market.Trade) {
 		a.microTrades(fp, trades)
+		if a.sp != nil {
+			a.sp.add(trades, market.IsPerp(a.symbol))
+		}
 	}
 	fp.need.Store(a.tradesNeed())
 	a.fp = fp

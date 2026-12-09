@@ -97,8 +97,10 @@ type cell struct {
 	dispCache displayBarCache
 
 	// The footprint chart's trades, while it shows one or an order flow
-	// kind.
+	// kind; the paired market's flow, while the spot against perpetual
+	// kind is shown.
 	fp *footprint
+	sp *spotPerp
 }
 
 func newCell(cs chartSettings, st style) *cell {

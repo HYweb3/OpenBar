@@ -508,6 +508,7 @@ func (a *application) cellBox(c *ui.Context, t *ui.Theme, k palette, i int, box 
 		outside = box.PressedOutside()
 		a.loadOlder()
 		a.syncFootprint()
+		a.syncSpotPerp()
 	})
 	return outside
 }

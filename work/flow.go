@@ -101,6 +101,7 @@ type liveWant struct {
 	session bool // and the start of that bar's UTC day
 	book    bool // its whole order book
 	depth   bool // and its columns, for the heatmap
+	paired  bool // the trades of the market it is paired with, spot or perpetual
 }
 
 // A wanter is a live kind that says what it needs streaming.
@@ -114,7 +115,7 @@ func (c *cell) wanted() (w liveWant) {
 		if kw, ok := k.live.(wanter); ok && !ind.Hidden {
 			x := kw.wants()
 			w = liveWant{trades: w.trades || x.trades, history: w.history || x.history, session: w.session || x.session,
-				book: w.book || x.book, depth: w.depth || x.depth}
+				book: w.book || x.book, depth: w.depth || x.depth, paired: w.paired || x.paired}
 		}
 	}
 	return w
@@ -380,6 +381,9 @@ func init() {
 		indKind{key: "micro", short: "Absorb", name: "吸收与冰山（实验）", alias: "订单流 Absorption iceberg 冰山单 吸收 微观结构 实验",
 			category: "订单流", params: []paramDef{{name: "警报", def: 0, kind: paramBool}},
 			live: microKind{}, paint: paintMicro},
+		indKind{key: "spcvd", short: "SpotPerp", name: "现货 vs 永续 CVD", alias: "订单流 Spot perp CVD 现货 永续 合约 领先",
+			pane: true, decimals: -2, category: "订单流",
+			plots: []plotDef{line("现货", "#f0b90b"), line("永续", "#2962ff")}, live: spotPerpKind{}},
 		indKind{key: "heatmap", short: "Heatmap", name: "挂单热力图", alias: "订单流 Liquidity heatmap Bookmap 挂单 深度",
 			category: "订单流", live: bookKind{depth: true, calc: func(*application, []market.Bar, *bookFeed, []float64, [][]float64) {}},
 			paint: paintHeatmap, under: true},

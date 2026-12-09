@@ -421,3 +421,43 @@ func TestMicroReplay(t *testing.T) {
 		}
 	}
 }
+
+// TestSpotPerpLive follows BTC's spot and perpetual flow side by side for
+// three minutes on the perpetual's 1-minute chart. CANDLE_LIVE=1 turns it
+// on.
+func TestSpotPerpLive(t *testing.T) {
+	if os.Getenv("CANDLE_LIVE") == "" {
+		t.Skip("CANDLE_LIVE is not set")
+	}
+	a, run := liveApp(t)
+	a.start()
+	a.open("BTCUSDT.P", "1m")
+	run("1m bars", 30*time.Second, func() bool { return len(a.bars) > 0 && a.symbol == "BTCUSDT.P" && a.stream == live })
+	k, _ := kindOf("spcvd")
+	a.addIndicator(k)
+	ind := &a.indicators[len(a.indicators)-1]
+	t0 := time.Now()
+	run("three minutes", 4*time.Minute, func() bool {
+		if a.fp != nil {
+			a.on(a.activeCell(), a.syncSpotPerp)
+		}
+		return time.Since(t0) > 3*time.Minute
+	})
+	s := a.sp
+	var spotVol, perpVol float64
+	for _, b := range s.bars {
+		spotVol, perpVol = spotVol+b.spotVol, perpVol+b.perpVol
+	}
+	hint, _ := a.liveHint(k)
+	t.Logf("%d seconds paired with %s: spot %s, perpetual %s traded; %s", len(s.bars), s.paired, formatVolume(spotVol), formatVolume(perpVol), hint)
+	ser, n := a.seriesFor(ind), len(a.bars)
+	for i := n - 4; i < n; i++ {
+		t.Logf("%s spot CVD %s perpetual CVD %s", time.UnixMilli(a.bars[i].T).UTC().Format("15:04"), formatVolume(ser.at(0, i)), formatVolume(ser.at(1, i)))
+	}
+	if spotVol == 0 || perpVol == 0 || math.IsNaN(ser.at(0, n-1)) {
+		t.Fatal("a market's flow is missing")
+	}
+	tt := newTester(a, true)
+	tt.Frame()
+	shot(t, tt, "spot-perp-live")
+}
