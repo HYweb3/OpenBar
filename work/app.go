@@ -169,6 +169,7 @@ type application struct {
 	stratRange strategyRangeState // backtest date range and its cached result
 	scr        screenerState
 	ob         orderBookState
+	gex        gexState
 	later      []func()
 
 	// A template or a workspace being named, to keep.
@@ -402,6 +403,7 @@ func (a *application) shutdown() {
 	}
 	a.closeScreener()
 	a.stopOrderBook()
+	a.stopGEX()
 	a.stopLocalAPI()
 	a.stopTrading()
 	a.shutdownRealTrading()
@@ -476,6 +478,7 @@ func (a *application) open(sym, iv string) {
 	a.loadCompares()
 	if a.cell == a.activeCell() {
 		a.syncOrderBook()
+		a.syncGEX()
 	}
 	key := a.feedKey(sym, iv)
 	if a.joinFeed(key) {
