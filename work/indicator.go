@@ -465,6 +465,7 @@ type series struct {
 	env        string // what the script knew of the chart
 	barsTag    string // derived series key (e.g. "heikin", "renko:<size>")
 	gen, n     int
+	rev        uint64 // raw-bar revision the values were worked out from
 	first      int64
 	prev, last market.Bar // the bars before and at the newest one it had
 	out        [][]float64
@@ -472,15 +473,33 @@ type series struct {
 }
 
 func (s *series) update(k *indKind, params []float64, src string, bars []market.Bar, gen int, env pine.Env, envKey string) {
+	s.updateRev(k, params, src, bars, gen, env, envKey, 0, -1)
+}
+
+// updateRev is update with the chart's raw-bar revision and the earliest raw
+// index it changed. A revision bump means even a middle bar moved, which the
+// old first/last/prev check cannot see; a script's stateful VM restarts fully,
+// built-ins restart at the corrected index.
+func (s *series) updateRev(k *indKind, params []float64, src string, bars []market.Bar, gen int, env pine.Env, envKey string, rev uint64, dirtyFrom int) {
 	n := len(bars)
 	from := 0
 	if s.kind == k.key && s.src == src && slices.Equal(s.params, params) && s.gen == gen && s.n > 0 && n >= s.n &&
 		s.script == k.script && (k.script == nil || s.env == envKey) &&
 		bars[0].T == s.first && bars[s.n-1].T == s.last.T && (s.n < 2 || bars[s.n-2] == s.prev) {
-		if n == s.n && bars[n-1] == s.last {
-			return
+		if s.rev == rev {
+			if n == s.n && bars[n-1] == s.last {
+				return
+			}
+			from = s.n - 1
+		} else {
+			from = dirtyFrom
+			if from <= 0 || from >= s.n {
+				from = 0
+			}
+			if k.script != nil || k.broken != "" {
+				from = 0 // Pine's arrays, objects and strategy state need a fresh run
+			}
 		}
-		from = s.n - 1
 	}
 	if k.script != nil || k.broken != "" {
 		s.out = nil
@@ -491,7 +510,7 @@ func (s *series) update(k *indKind, params []float64, src string, bars []market.
 				s.out = nil
 			}
 		}
-		s.remember(k, params, src, bars, gen, from)
+		s.remember(k, params, src, bars, gen, rev, from)
 		s.script, s.env = k.script, envKey
 		return
 	}
@@ -510,11 +529,11 @@ func (s *series) update(k *indKind, params []float64, src string, bars []market.
 	if n > 0 {
 		k.calc(bars, source(bars, src), params, s.out, from)
 	}
-	s.remember(k, params, src, bars, gen, from)
+	s.remember(k, params, src, bars, gen, rev, from)
 }
 
 // remember keeps what the values were worked out from.
-func (s *series) remember(k *indKind, params []float64, src string, bars []market.Bar, gen, from int) {
+func (s *series) remember(k *indKind, params []float64, src string, bars []market.Bar, gen int, rev uint64, from int) {
 	n := len(bars)
 	if n > 0 {
 		s.first, s.last = bars[0].T, bars[n-1]
@@ -522,7 +541,7 @@ func (s *series) remember(k *indKind, params []float64, src string, bars []marke
 	if n > 1 {
 		s.prev = bars[n-2]
 	}
-	s.kind, s.src, s.params, s.gen, s.n, s.from = k.key, src, slices.Clone(params), gen, n, from
+	s.kind, s.src, s.params, s.gen, s.rev, s.n, s.from = k.key, src, slices.Clone(params), gen, rev, n, from
 }
 
 // at is plot j's value at bar i, NaN for none.

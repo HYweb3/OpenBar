@@ -171,6 +171,9 @@ func (a *application) armAutoTrade() {
 		at.Error = err.Error()
 		return
 	}
+	// Only this current-chart entry consumes the settings dialog's input
+	// buffer. Restarting a saved run goes through armRun and keeps its own
+	// MaxOrders, so a stale global value cannot overwrite it.
 	if s := strings.TrimSpace(atMaxOrders); s != "" {
 		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
 			runCfg.MaxOrders = n

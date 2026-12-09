@@ -66,8 +66,10 @@ func (a *application) showSub() {
 	dev := r.developing(b, r.subCut)
 	if len(a.bars) == b+1 && r.cut == b {
 		a.bars[b] = dev
+		a.markBarsChanged(b)
 	} else {
 		a.bars = append(slices.Clone(r.full[:b]), dev)
+		a.markBarsChanged(0)
 	}
 	r.cut = b
 }
@@ -124,6 +126,7 @@ func (a *application) leaveSubSteps() {
 	}
 	r.sub, r.subCut, r.cut = nil, 0, b
 	a.bars = slices.Clone(r.full[:b+1])
+	a.markBarsChanged(0)
 }
 
 // loadSubSteps asks for the replay's step's bars from its cut's bar on, a

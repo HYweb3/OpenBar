@@ -467,6 +467,7 @@ func (a *application) open(sym, iv string) {
 	}
 	a.symbol, a.interval = sym, iv
 	a.bars, a.loading, a.older, a.atStart, a.err, a.stream, a.drag = nil, true, false, false, "", connecting, dragNone
+	a.markBarsChanged(0)
 	a.replay, a.ruler, a.glide = replayState{}, ruler{}, glide{} // a replay is of the bars it cut
 	a.scale = prices{}
 	clear(a.paneViews)
@@ -551,6 +552,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 				return
 			}
 			a.bars, a.atStart = slices.Clone(bars), len(bars) < 1000
+			a.markBarsChanged(0)
 		})
 		if err == nil {
 			a.seedIndicatorAlerts(sym, iv, bars)
@@ -605,6 +607,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 					if live := a.live(); len(live) == 0 || got[0].T > live[len(live)-1].T {
 						a.replay, a.glide = replayState{}, glide{}
 						a.bars, a.atStart, a.view.offset = slices.Clone(got), len(got) < 1000, a.home()
+						a.markBarsChanged(0)
 						return
 					}
 					a.addBars(got)
@@ -628,8 +631,11 @@ func (a *application) addBars(got []market.Bar) {
 		beforeBars, _ := a.displayBars()
 		beforeN = len(beforeBars)
 	}
-	var added int
-	a.bars, added = merge(a.bars, got)
+	var added, changed int
+	a.bars, added, changed = mergeChanged(a.bars, got)
+	if changed >= 0 {
+		a.markBarsChanged(changed)
+	}
 	if a.view.offset < 0 {
 		if renkoScrolled {
 			if beforeN > 0 {
@@ -719,6 +725,7 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		}
 	}
 	a.bars = append(got, a.bars...)
+	a.markBarsChanged(0) // every index moved
 	if pinRenko {
 		if after, _ := a.displayBars(); len(after) > 0 {
 			a.view.offset = indexAt(after, edgeT, a.intervalMs()) - float32(len(after)-1)

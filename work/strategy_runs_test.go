@@ -990,20 +990,22 @@ func TestStaleAutoAccountSnapshotDiscardedAfterOrder(t *testing.T) {
 	}
 }
 
-// Starting a run from the manager must honour the dialog's order cap and
-// zero the entry counter; a stale counter would silently block every entry.
+// Creating a run from the manager must honour the dialog's order cap and
+// freeze it into that new run; restarting an existing run must not re-read the
+// dialog. A stale entry counter would silently block every entry.
 func TestArmRunAppliesCapAndResetsEntries(t *testing.T) {
 	a, _ := multiAuto(t)
 	a.armAutoTrade()
 	cand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	atMaxOrders = "2"
+	defer func() { atMaxOrders = "" }()
 	a.addCandidate(*cand)
 	run := a.findAutoRun(cand.Key)
 	if run == nil {
 		t.Fatal("candidate was not registered")
 	}
 	run.Entries = 7
-	atMaxOrders = "2"
-	defer func() { atMaxOrders = "" }()
+	atMaxOrders = "9" // a later global edit must not reach the created run
 	if !a.armRun(run) {
 		t.Fatalf("re-arm failed: %s", run.Error)
 	}
@@ -1012,6 +1014,58 @@ func TestArmRunAppliesCapAndResetsEntries(t *testing.T) {
 	}
 	if run.Cfg.MaxOrders != 2 || a.set.AutoTrade.MaxOrders != 2 {
 		t.Fatalf("order cap not frozen: run=%d settings=%d", run.Cfg.MaxOrders, a.set.AutoTrade.MaxOrders)
+	}
+}
+
+// Restarting a saved run from the manager must keep that run's market,
+// interval and strategy. Only creating a new run may read the active chart.
+func TestManagerRestartKeepsExistingBinding(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	key, indID := a.autoTrade.Key, a.autoTrade.IndID
+	strategy := a.autoTrade.Strategy
+	if key == "" {
+		t.Fatal("primary run was not armed")
+	}
+	a.stopRun(&a.autoTrade)
+
+	// The user switches to ETH and selects its strategy in the settings tab.
+	ethID := a.cells[1].indicators[0].ID
+	a.set.AutoTrade.IndID = ethID
+	a.active, a.cell = 1, a.cells[1]
+
+	a.startRun(&a.autoTrade)
+	if !a.autoTrade.On {
+		t.Fatalf("saved run did not restart: %s", a.autoTrade.Error)
+	}
+	if a.autoTrade.Symbol != "BTCUSDT.P" || a.autoTrade.Interval != "1h" ||
+		a.autoTrade.IndID != indID || a.autoTrade.Key != key || a.autoTrade.Strategy != strategy {
+		t.Fatalf("manager restart rebound the run: %s %s ind=%d key=%s strategy=%q",
+			a.autoTrade.Symbol, a.autoTrade.Interval, a.autoTrade.IndID, a.autoTrade.Key, a.autoTrade.Strategy)
+	}
+}
+
+// A per-run cap must survive a manager restart even when the settings dialog's
+// global input buffer still holds another value.
+func TestManagerRestartKeepsRunMaxOrders(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	settings := a.autoSettingsFor(&a.autoTrade)
+	settings.MaxOrders = 1
+	a.autoTrade.Edit = &settings
+	a.stopRun(&a.autoTrade)
+
+	atMaxOrders = "9"
+	defer func() { atMaxOrders = "" }()
+	a.startRun(&a.autoTrade)
+	if !a.autoTrade.On {
+		t.Fatalf("run did not restart: %s", a.autoTrade.Error)
+	}
+	if a.autoTrade.Cfg.MaxOrders != 1 {
+		t.Fatalf("per-run cap overwritten: got %d, want 1", a.autoTrade.Cfg.MaxOrders)
+	}
+	if a.set.AutoTrade.MaxOrders == 9 {
+		t.Fatal("restarting a saved run wrote the global dialog cap")
 	}
 }
 

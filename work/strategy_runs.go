@@ -1272,15 +1272,9 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 		run.Error = lang.F("同一品种 %s 已有运行中的策略，请先停止后再启动", run.Symbol)
 		return false
 	}
-	// The manager starts runs from the same settings tab as the primary, so
-	// the dialog's order cap has to be applied here as well. Carry it into the
-	// snapshot together with the rest of the frozen parameters.
-	if s := strings.TrimSpace(atMaxOrders); s != "" {
-		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
-			cfg.MaxOrders = n
-			a.set.AutoTrade.MaxOrders = n // keep the settings dialog in sync, as before
-		}
-	}
+	// Existing runs use only their own frozen/edited cap. The settings dialog's
+	// input buffer belongs to a new current-chart run (armAutoTrade); applying
+	// it here would overwrite a saved per-run limit with a stale global value.
 	run.Cfg = cfg
 	id, err := a.autoIdentityFor(run)
 	if err != nil {
@@ -1801,23 +1795,29 @@ func (a *application) allAutoRuns() []*autoTradeRuntime {
 	return out
 }
 
-// startRun / stopRun toggle a run without touching the shared settings. A run
-// on a strategy other than the selected one cannot use autoStrategy() for its
-// result, but runSignals finds it on its own chart cell.
+// startRun arms an existing binding without changing it. The manager lists
+// saved runs, so it must never call the current-chart entry: that would retarget
+// a stopped BTC run to whichever chart is active now. New instances from the
+// active chart are created only by armAutoTrade / addCandidate.
 func (a *application) startRun(run *autoTradeRuntime) {
-	if run.Key == a.autoTrade.Key && a.autoTrade.Key != "" {
-		a.armAutoTrade()
-		return
-	}
 	if a.armRun(run) {
 		a.notify(lang.F("策略自动交易已启动：%s", nonEmpty(run.Strategy, run.Symbol)), "")
 		a.save()
 	}
 }
 
-// addCandidate registers and arms a run found on any chart. The run is stored
-// by value, so arm the stored copy and keep its state in the registry.
+// addCandidate creates a new run from a chart cell and arms it. This is a
+// creation entry, so the settings dialog's uncommitted order cap is frozen into
+// the new run here; restarting an existing run never reads it.
 func (a *application) addCandidate(cand autoTradeRuntime) {
+	if s := strings.TrimSpace(atMaxOrders); s != "" {
+		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
+			settings := a.autoSettingsFromGlobal()
+			settings.MaxOrders = n
+			cand.Edit = &settings
+			a.set.AutoTrade.MaxOrders = n
+		}
+	}
 	a.registerRun(&cand)
 	stored := a.findAutoRun(cand.Key)
 	if stored == nil {

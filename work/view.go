@@ -61,6 +61,13 @@ func (a *application) render(c *ui.Context) {
 	c.SetTheme(&theme)
 	a.pal = k
 	t := &theme
+	// Every chart has now been offered this revision; the next mutation starts
+	// a fresh dirty window instead of keeping the oldest index forever.
+	defer func() {
+		for _, cl := range a.cells {
+			cl.barDirtyFrom = -1
+		}
+	}()
 	a.cell = a.activeCell()
 	a.replayShortcuts(c) // window-wide: declared before anything is built in
 	a.drawingShortcuts(c)

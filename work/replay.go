@@ -84,6 +84,7 @@ func (a *application) startPicking() {
 	r.picking, r.playing, r.menu = true, false, false
 	if r.active { // the bars past the cut come back to pick from, those in sight staying
 		a.bars = slices.Clone(r.full)
+		a.markBarsChanged(0)
 		a.view.offset -= float32(len(r.full) - 1 - r.cut)
 	}
 }
@@ -94,6 +95,7 @@ func (a *application) cancelPicking() {
 	r.picking = false
 	if r.active {
 		a.bars = slices.Clone(r.full[:r.cut+1])
+		a.markBarsChanged(0)
 		a.view.offset += float32(len(r.full) - 1 - r.cut)
 		if r.subbed() {
 			a.showSub()
@@ -120,6 +122,7 @@ func (a *application) cutAt(i int) {
 	r.cut = min(max(i, 0), len(r.full)-2)
 	r.active, r.picking, r.playing = true, false, false
 	a.bars = slices.Clone(r.full[:r.cut+1])
+	a.markBarsChanged(0)
 	r.sim.mark(a.bars[len(a.bars)-1].C)
 	a.view.offset, a.scale = a.home(), prices{}
 	for _, pv := range a.paneViews {
@@ -182,9 +185,12 @@ func (a *application) replayStep(by int) bool {
 		for _, b := range r.full[r.cut+1 : cut+1] {
 			r.sim.onBar(b)
 		}
+		from := len(a.bars)
 		a.bars = append(a.bars, r.full[r.cut+1:cut+1]...)
+		a.markBarsChanged(from)
 	} else {
 		a.bars = a.bars[:cut+1]
+		a.markBarsChanged(cut + 1)
 	}
 	r.cut = cut
 	return true
@@ -196,6 +202,7 @@ func (a *application) exitReplay() {
 	r := &a.replay
 	if r.active {
 		a.bars = r.full
+		a.markBarsChanged(0)
 		a.view.offset, a.scale = a.home(), prices{}
 	}
 	a.replay = replayState{}

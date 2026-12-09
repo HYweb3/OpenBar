@@ -46,6 +46,30 @@ func TestHeikinAshiBars(t *testing.T) {
 	}
 }
 
+// A REST refetch can correct a middle bar without changing the first, last or
+// count. The revision must still invalidate the transformed display series.
+func TestDisplayBarsInvalidatedByMiddleBarRevision(t *testing.T) {
+	a := testApp()
+	a.set.Chart.Type = "heikin"
+	a.bars = barsOfCloses(1, 2, 3, 4, 5, 6, 7, 8)
+	a.cell.barDirtyFrom = -1 // the first frame has consumed setup changes
+	before, _ := a.displayBars()
+	if len(before) != len(a.bars) {
+		t.Fatalf("display bars = %d, raw bars = %d", len(before), len(a.bars))
+	}
+
+	a.bars[3].C = 50
+	a.markBarsChanged(3)
+	after, _ := a.displayBars()
+	if math.Abs(after[3].C-before[3].C) < 1e-9 {
+		t.Fatalf("middle bar still stale: got %v, was %v", after[3].C, before[3].C)
+	}
+	if a.dispCache.rev != a.barRev || a.dispCache.dirtyFrom != 3 || a.barDirtyFrom != 3 {
+		t.Fatalf("cache not tied to revision: rev=%d/%d dirty=%d/%d",
+			a.dispCache.rev, a.barRev, a.dispCache.dirtyFrom, a.barDirtyFrom)
+	}
+}
+
 func TestRenkoBars(t *testing.T) {
 	if bricks, sz := renkoBars(nil, 0); bricks != nil || sz != 0 {
 		t.Fatalf("empty input: got %v, %v", bricks, sz)
@@ -376,11 +400,11 @@ func TestRenkoVolumeAndTimestamps(t *testing.T) {
 	const iv int64 = 60_000
 	raw := []market.Bar{
 		{T: base + 0*iv, O: 100, H: 100, L: 100, C: 100, V: 100},
-		{T: base + 1*iv, O: 100, H: 105, L: 98, C: 104, V: 25},   // 0-brick stall
-		{T: base + 2*iv, O: 104, H: 108, L: 101, C: 107, V: 35},  // 0-brick stall
-		{T: base + 3*iv, O: 107, H: 155, L: 107, C: 152, V: 90},  // 5 up bricks: accVol=250 -> 50 each
-		{T: base + 4*iv, O: 152, H: 154, L: 141, C: 142, V: 40},  // 0-brick stall
-		{T: base + 5*iv, O: 142, H: 142, L: 118, C: 119, V: 60},  // 2 down bricks [140->130], [130->120]: accVol=100 -> 50 each
+		{T: base + 1*iv, O: 100, H: 105, L: 98, C: 104, V: 25},    // 0-brick stall
+		{T: base + 2*iv, O: 104, H: 108, L: 101, C: 107, V: 35},   // 0-brick stall
+		{T: base + 3*iv, O: 107, H: 155, L: 107, C: 152, V: 90},   // 5 up bricks: accVol=250 -> 50 each
+		{T: base + 4*iv, O: 152, H: 154, L: 141, C: 142, V: 40},   // 0-brick stall
+		{T: base + 5*iv, O: 142, H: 142, L: 118, C: 119, V: 60},   // 2 down bricks [140->130], [130->120]: accVol=100 -> 50 each
 		{T: base + 6*iv, O: 119, H: 125, L: 118, C: 123, V: 17.5}, // trailing 0-brick bar
 		{T: base + 7*iv, O: 123, H: 126, L: 120, C: 124, V: 22.5}, // trailing 0-brick bar -> +40 onto last brick
 	}
