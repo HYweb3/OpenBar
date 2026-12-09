@@ -868,6 +868,12 @@ func (a *application) autoRunActivity(run *autoTradeRuntime) (orders int, lastAt
 		if !autoLogBelongsToRun(o, run) {
 			continue
 		}
+		// A rejected order stays in the records tab for audit, but it was
+		// never filled. Counting it here would present "已按 X 信号买入"
+		// for an order the exchange refused.
+		if o.Status != "" {
+			continue
+		}
 		orders++
 		t, err := time.Parse(time.RFC3339, o.Time)
 		if err == nil && t.After(lastAt) {

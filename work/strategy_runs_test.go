@@ -1055,3 +1055,37 @@ func TestDisarmStopsAllRuns(t *testing.T) {
 		t.Fatalf("running runs after stop = %d, want 0", n)
 	}
 }
+
+// A rejected order stays in the records tab for audit, but the manager must
+// not show it as a filled trade in the run's count or last-activity message.
+func TestAutoRunActivityIgnoresRejectedOrders(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.armAutoTrade()
+	run := &a.autoTrade
+
+	a.appendAutoOrder(autoOrderLog{
+		Key: run.Key, Strategy: run.Strategy, Signal: "bad", Action: lang.T("买入"),
+		Symbol: run.Symbol, Interval: run.Interval, Amount: 1, Price: 100,
+		Status: lang.T("账户尚未就绪，订单未提交"),
+	})
+	filledAt := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
+	a.appendAutoOrder(autoOrderLog{
+		Time: filledAt, Key: run.Key, Strategy: run.Strategy, Signal: "good", Action: lang.T("买入"),
+		Symbol: run.Symbol, Interval: run.Interval, Amount: 1, Price: 100,
+	})
+
+	orders, lastAt, msg := a.autoRunActivity(run)
+	if orders != 1 {
+		t.Fatalf("manager order count = %d, want only the filled order", orders)
+	}
+	if lastAt.IsZero() || lastAt.Format(time.RFC3339) != filledAt {
+		t.Fatalf("last activity time = %v, want %s", lastAt, filledAt)
+	}
+	if !strings.Contains(msg, "已按 good 信号买入") || strings.Contains(msg, "bad") {
+		t.Fatalf("last activity message = %q, want the filled signal only", msg)
+	}
+	if len(a.autoOrders) != 2 {
+		t.Fatalf("rejected order dropped from records: %d", len(a.autoOrders))
+	}
+}
