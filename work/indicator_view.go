@@ -211,6 +211,10 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 		case failed:
 			why := lang.F("运行出错：%s", s.vm.Err.Error())
 			fixedText(c, span(shorten(why, 48), 12, k.down, 0)).Margin(0, 4, 0, 0).Tooltip(why)
+		case kind.live != nil && !ind.Hidden:
+			if hint, _ := a.liveHint(kind); hint != "" {
+				fixedText(c, span(hint, 12, t.TextMuted, 0)).Margin(0, 4, 0, 0)
+			}
 		}
 		if hovered || ind.Hidden {
 			label, icon := "隐藏指标", eyeIcon
@@ -526,10 +530,15 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 		row.Background(k.hover)
 	}
 	row.Children(func() {
-		ui.Text(c, kind.short).FontSize(13).FontWeight(600).Width(88).Shrink(0).SingleLine()
-		if kind.broken != "" {
+		hint, ok := a.liveHint(kind)
+		name := ui.Text(c, kind.short).FontSize(13).FontWeight(600).Width(88).Shrink(0).SingleLine()
+		switch {
+		case kind.broken != "":
 			ui.Text(c, kind.broken).FontSize(12).TextColor(k.down).Grow(1).MinWidth(0).SingleLine()
-		} else {
+		case !ok: // greyed out: the market cannot have it
+			name.TextColor(t.TextMuted.Alpha(0.6))
+			ui.Text(c, lang.T(kind.name)+" · "+hint).FontSize(12).TextColor(t.TextMuted.Alpha(0.6)).Grow(1).MinWidth(0).SingleLine()
+		default:
 			ui.Text(c, lang.T(kind.name)).FontSize(13).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 			fixedText(c, span(map[bool]string{false: lang.T("主图"), true: lang.T("副图")}[kind.pane], 11, t.TextMuted, 0))
 		}
