@@ -269,6 +269,9 @@ func (a *application) drawPaper(p *ui.Painter, plot ui.Rect, bars []market.Bar, 
 
 	// 1. Closed trades: dotted connector and entry/exit execution triangles.
 	for _, tr := range sim.Trades {
+		if tr.Symbol != "" && tr.Symbol != a.symbol { // the live account's in another market
+			continue
+		}
 		ei, eOk := replayBarIndex(bars, tr.EntryTime, -1, maxT)
 		xi, xOk := replayBarIndex(bars, tr.ExitTime, -1, maxT)
 		if eOk && xOk && ei <= to && xi >= from {
@@ -348,7 +351,7 @@ func (a *application) drawPaper(p *ui.Painter, plot ui.Rect, bars []market.Bar, 
 	rightW := rw + 14
 	totalW := leftW + rightW
 	const pillH = float32(22)
-	rx := plot.X + 8 // the live position's PnL pill sits on the chart's left
+	rx := max(plot.X+8, plot.X+plot.W-totalW-10)
 	ry := min(max(ey-pillH/2, plot.Y+4), plot.Y+plot.H-pillH-4)
 
 	outer := ui.Rect{X: rx, Y: ry, W: totalW, H: pillH}
@@ -464,6 +467,7 @@ func (a *application) paperReportDialog(c *ui.Context, t *ui.Theme, k palette) {
 					})
 					ui.Row(c).FillWidth().Shrink(0).Height(28).Padding(0, 24).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
 						ui.Text(c, "#").FontSize(11.5).TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
+						ui.Text(c, lang.T("品种")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 						ui.Text(c, lang.T("方向")).FontSize(11.5).TextColor(t.TextMuted).Width(96).Shrink(0).SingleLine()
 						ui.Text(c, lang.T("开仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 						ui.Text(c, lang.T("平仓价")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
@@ -484,9 +488,17 @@ func (a *application) paperReportDialog(c *ui.Context, t *ui.Theme, k palette) {
 									sideText, sideTint, sideInk = lang.T("空"), k.down, k.downInk
 								}
 								pnlCol := k.move(tr.PnL)
+								sym, name := tr.market(live, a.symbol), "—"
+								if sym != "" {
+									base, _ := a.names(sym)
+									name = base + a.after(sym)
+								} else {
+									sym = reportSymbol
+								}
 								ui.Row(c.Key(fmt.Sprintf("replay-trade-%d", tr.ID))).FillWidth().Height(32).Shrink(0).Padding(0, 24).Gap(8).
 									AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).Children(func() {
 									ui.Text(c, strconv.Itoa(tr.ID)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).Width(32).Shrink(0).SingleLine()
+									ui.Text(c, name).FontSize(12).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
 									ui.Row(c).Width(96).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
 										ui.Box(c).Padding(2, 7).Radius(4).Background(sideTint.Alpha(0.16)).Children(func() {
 											ui.Text(c, sideText).FontSize(11.5).FontWeight(600).TextColor(sideInk).SingleLine()
@@ -495,8 +507,8 @@ func (a *application) paperReportDialog(c *ui.Context, t *ui.Theme, k palette) {
 											ui.Text(c, why).FontSize(11).TextColor(t.TextMuted).SingleLine()
 										}
 									})
-									ui.Text(c, a.commaPrice(a.symbol, tr.Entry)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
-									ui.Text(c, a.commaPrice(a.symbol, tr.Exit)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
+									ui.Text(c, a.commaPrice(sym, tr.Entry)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
+									ui.Text(c, a.commaPrice(sym, tr.Exit)).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
 									ui.Text(c, pctText(tr.ReturnPct, 2)).FontSize(12).FontFeatures("tnum").TextColor(pnlCol).Width(84).Shrink(0).TextAlign(ui.End).SingleLine()
 									ui.Text(c, formatSignedUSD(tr.PnL)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pnlCol).Width(104).Shrink(0).TextAlign(ui.End).SingleLine()
 								})
@@ -512,6 +524,9 @@ func (a *application) paperReportDialog(c *ui.Context, t *ui.Theme, k palette) {
 					if live {
 						a.save()
 					}
+				}
+				if ui.Button(c.Key("replay-report-export-excel"), lang.T("导出 Excel")).Label(lang.T("把模拟交易记录导出为 Excel 文件")).Clicked() {
+					a.later = append(a.later, func() { a.exportPaperTradingExcel(sim, reportSymbol) })
 				}
 				ui.Box(c).Grow(1)
 				if ui.PrimaryButton(c.Key("replay-report-close"), lang.T("关闭")).Clicked() {

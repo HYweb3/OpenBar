@@ -24,6 +24,7 @@ const (
 	plotLine   = iota
 	plotHist   // bars up or down from zero, as MACD's histogram
 	plotVolume // bars up from the pane's bottom, rising or falling as the candles
+	plotMark   // a dot at its value, on the few bars it has one
 )
 
 // The colors of the bars, of the position boxes and of the price range,
@@ -39,6 +40,7 @@ type plotDef struct {
 	color string // the default; a bar plot's above zero, or rising
 	down  string // a bar plot's below zero, or falling
 	style int
+	free  bool // left out of the price scale's range, as bands far from the candles
 
 	// A script's plots: their width, whether they are worked out only
 	// (display.none), and whether their color changes from bar to bar.
@@ -93,6 +95,11 @@ type indKind struct {
 	decimals         int       // the values': -1 the prices', -2 volumes, else fixed
 	source, offset   bool      // what it is worked out from can be picked; it can be drawn shifted
 	calc             func(b []market.Bar, src func(int) float64, p []float64, out [][]float64, from int)
+	live             liveKind // in place of calc, for a kind worked out from what streams in besides the bars
+	// paint draws a kind over the candles in place of its lines, as the big
+	// trades' bubbles.
+	paint func(a *application, cv canvas, ind *indicator, k *indKind, s *series)
+	under bool // paint draws behind the candles
 
 	category string       // the section of the list of indicators it is in
 	script   *pine.Script // a Pine script's, which works it out in place of calc
@@ -101,8 +108,19 @@ type indKind struct {
 	rev      int64        // a script of the user's: its file's time and size when read
 }
 
+// A liveKind works a kind's values out from what streams in besides the
+// bars, as open interest, trades or liquidations do, for the chart being
+// drawn (a.cell). rev starts what it needs coming, if not yet, and is the
+// revision of what has come for the chart, which changes as more does: the
+// values are worked out again, all of them, by fill, when it changes or the
+// bars do. fill leaves NaN where nothing has come for a bar.
+type liveKind interface {
+	rev(a *application) int64
+	fill(a *application, bars []market.Bar, p []float64, out [][]float64)
+}
+
 // The sections of the list of indicators, in order.
-var categories = []string{"自定义", "策略", "形态", "均线", "通道", "趋势", "震荡", "波动", "成交量"}
+var categories = []string{"自定义", "策略", "形态", "均线", "通道", "趋势", "震荡", "波动", "成交量", "订单流"}
 
 // sources are what a kind can be worked out from, after TradingView's.
 var sources = []option{{"", "收盘价"}, {"open", "开盘价"}, {"high", "最高价"}, {"low", "最低价"},
@@ -171,6 +189,20 @@ var indKinds = []indKind{
 			line("价值区", "#2962ff"),
 		},
 		calc: calcVPVR},
+	{key: "oi", short: "OI", name: "持仓量", alias: "Open Interest 未平仓 持仓 衍生品 永续", pane: true, decimals: -2, category: "订单流",
+		params: []paramDef{
+			{name: "显示", kind: paramChoice, opts: []option{{"0", "持仓量"}, {"1", "持仓量变化"}}},
+			{name: "单位", kind: paramChoice, opts: []option{{"0", "币"}, {"1", "USDT"}}},
+		},
+		plots: []plotDef{line("持仓量", "#f0b90b"), {name: "变化", color: barUp, down: barDown, style: plotHist}},
+		live:  oiKind{}},
+	{key: "liq", short: "LIQ", name: "爆仓", alias: "Liquidations 强平 清算 衍生品 永续", pane: true, decimals: -2, category: "订单流",
+		params: []paramDef{pnum("气泡门槛 USDT", 100_000, 0, 1e9, 10_000)},
+		plots:  []plotDef{{name: "空头爆仓", color: barUp, down: barUp, style: plotHist}, {name: "多头爆仓", color: barDown, down: barDown, style: plotHist}},
+		live:   liqKind{}},
+	{key: "liqmap", short: "LIQMAP", name: "爆仓价位热力图（估算）", alias: "Liquidation heatmap levels 清算 强平 热力图 衍生品 永续", decimals: -1, category: "订单流",
+		params: []paramDef{{name: "窗口", def: 1, kind: paramChoice, opts: []option{{"0", "12h"}, {"1", "24h"}, {"2", "3d"}, {"3", "7d"}}}},
+		live:   liqMapKind{}},
 }
 
 // lineColors take turns among the instances of a one-line kind.
@@ -478,16 +510,23 @@ type series struct {
 	env        string // what the script knew of the chart
 	barsTag    string // derived series key (e.g. "heikin", "renko:<size>")
 	gen, n     int
+	rev        int64 // a live kind's data's, as it was worked out from
 	first      int64
 	prev, last market.Bar // the bars before and at the newest one it had
 	out        [][]float64
 	from       int // where the last update began, for the tests
 }
 
-func (s *series) update(k *indKind, params []float64, src string, bars []market.Bar, gen int, env pine.Env, envKey string) {
+// a is the app whose chart a live kind reads, nil where there is none (an
+// alert's bars): its values are then NaN.
+func (s *series) update(k *indKind, params []float64, src string, bars []market.Bar, gen int, env pine.Env, envKey string, a *application) {
 	n := len(bars)
 	from := 0
-	if s.kind == k.key && s.src == src && slices.Equal(s.params, params) && s.gen == gen && s.n > 0 && n >= s.n &&
+	var rev int64
+	if k.live != nil && a != nil {
+		rev = k.live.rev(a)
+	}
+	if s.kind == k.key && s.rev == rev && (k.live == nil || n == s.n) && s.src == src && slices.Equal(s.params, params) && s.gen == gen && s.n > 0 && n >= s.n &&
 		s.script == k.script && (k.script == nil || s.env == envKey) &&
 		bars[0].T == s.first && bars[s.n-1].T == s.last.T && (s.n < 2 || bars[s.n-2] == s.prev) {
 		if n == s.n && bars[n-1] == s.last {
@@ -520,9 +559,21 @@ func (s *series) update(k *indKind, params []float64, src string, bars []market.
 		}
 		s.out[j] = o[:n]
 	}
-	if n > 0 {
+	switch {
+	case n == 0:
+	case k.live == nil:
 		k.calc(bars, source(bars, src), params, s.out, from)
+	default: // all of it, from what has come
+		for _, o := range s.out {
+			for i := range o {
+				o[i] = math.NaN()
+			}
+		}
+		if a != nil {
+			k.live.fill(a, bars, params, s.out)
+		}
 	}
+	s.rev = rev
 	s.remember(k, params, src, bars, gen, from)
 }
 

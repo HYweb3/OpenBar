@@ -63,7 +63,7 @@ func (a *application) favRoom() (float32, float32) {
 func (a *application) favAt() (float32, float32) {
 	rw, rh := a.favRoom()
 	x, y := float32(a.set.FavX)*rw, float32(a.set.FavY)*rh
-	if !a.set.OrderBook || a.set.FavY > 0.05 || a.area.W <= 0 || len(a.cells) == 0 {
+	if !a.set.OrderBook && !a.set.GEX || a.set.FavY > 0.05 || a.area.W <= 0 || len(a.cells) == 0 {
 		return x, y
 	}
 	w, h := a.favSize()

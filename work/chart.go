@@ -191,21 +191,23 @@ func (v view) span(w float32, n int) (from, to int) {
 // pan moves the bars dx DIPs to the right, toward older ones.
 func (v *view) pan(dx float32) { v.offset -= dx / v.spacing }
 
-// zoom widens the bars by f, keeping the bar under x where it is, without
-// growing empty future margin on the right when zooming out.
-func (v *view) zoom(f, x, w float32, n int) {
+// zoom widens the bars by f, to at most widest DIPs each, keeping the bar
+// under x where it is, without growing empty future margin on the right
+// when zooming out.
+func (v *view) zoom(f, x, w float32, n int, widest float32) {
 	rightMargin := (v.offset + 0.5) * v.spacing
 	at := v.index(x, w, n)
-	v.spacing = min(max(v.spacing*f, minSpacing), maxSpacing)
+	v.spacing = min(max(v.spacing*f, minSpacing), widest)
 	v.offset = at + (w-v.spacing/2-x)/v.spacing - float32(n-1)
 	if f < 1 && rightMargin >= 0 {
 		v.offset = min(v.offset, max(rightMargin, w*0.18)/v.spacing-0.5)
 	}
 }
 
-// clamp keeps a few bars in sight, however far it is scrolled either way.
-func (v *view) clamp(w float32, n int) {
-	v.spacing = min(max(v.spacing, minSpacing), maxSpacing)
+// clamp keeps a few bars in sight, however far it is scrolled either way,
+// and each bar at most widest DIPs wide.
+func (v *view) clamp(w float32, n int, widest float32) {
+	v.spacing = min(max(v.spacing, minSpacing), widest)
 	lo, hi := float32(keepBars-n), w/v.spacing-keepBars
 	v.offset = min(max(v.offset, lo), max(hi, lo))
 }
@@ -415,7 +417,12 @@ func formatSigned(v float64, d int) string {
 	return "+" + formatPrice(v, d)
 }
 
+// formatVolume is a volume in a few characters: 1.25M, 340. A delta's
+// below zero keeps its sign.
 func formatVolume(v float64) string {
+	if v < 0 { // a change, or what lies below zero: the longs' liquidations
+		return "-" + formatVolume(-v)
+	}
 	for _, u := range []struct {
 		n      float64
 		suffix string

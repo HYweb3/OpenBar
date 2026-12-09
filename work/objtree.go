@@ -227,7 +227,7 @@ func (a *application) treeAlerts(c *ui.Context, t *ui.Theme, k palette) {
 		for _, al := range shown {
 			id := al.ID
 			key := func(s string) string { return fmt.Sprintf("tree-alert-%s-%d", s, id) }
-			cond := lang.T(labelOf(alertConds, al.Cond)) + " " + a.commaPrice(al.Symbol, al.Price)
+			cond := lang.T(labelOf(alertConds, al.Cond)) + " " + a.alertLevel(al)
 			state := lang.T("监控中")
 			switch {
 			case !al.Active && al.TriggeredAt > 0:

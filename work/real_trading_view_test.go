@@ -497,6 +497,26 @@ func TestRealOrderAmountModes(t *testing.T) {
 	}
 }
 
+// A chart showing another symbol must never price this account's order.
+func TestRealOrderAmountIgnoresOtherChartPrice(t *testing.T) {
+	a := testApp()
+	a.open("ETHUSDT", "1h")
+	s := &a.realTrade
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
+	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "1", Leverage: "10", MarkPrice: "100000"}}
+	s.SizeMode, s.SizePct = "percent", 0.1
+	amt, _ := a.realOrderAmount("buy", "")
+	// 900 * 0.1 * 10 / 100000, not the ETH chart's last price.
+	if got := realValue(amt); got < 0.0089 || got > 0.0091 {
+		t.Fatalf("cross-symbol amount = %v, want ~0.009 from BTC mark price", got)
+	}
+	if a.realSymbolHere() {
+		t.Fatal("the ETH chart must not be treated as the BTC account symbol")
+	}
+}
+
 // The statistics history is a table with a time column.
 func TestRealReportHistoryHasTimeColumn(t *testing.T) {
 	a := testApp()
@@ -582,6 +602,14 @@ func TestRealOrderAmountPercentRounding(t *testing.T) {
 	check(trading.Binance, "BTCUSDT", "1000.05", "0.899", 900)
 	// Bitget BTC: step 0.0001.
 	check(trading.Bitget, "BTCUSDT", "1000.05", "0.8999", 900)
+	// Equity perpetuals: step 0.01 on both Binance and Bitget.
+	check(trading.Binance, "QQQUSDT", "647", "1.39", 900)
+	check(trading.Bitget, "SPYUSDT", "647", "1.39", 900)
+	// Common coins: step differs by exchange (Binance SOL 0.01, Bitget 0.1).
+	check(trading.Binance, "SOLUSDT", "180", "5.00", 900)
+	check(trading.Bitget, "SOLUSDT", "180", "5.0", 900)
+	check(trading.Binance, "BNBUSDT", "600", "1.50", 900)
+	check(trading.Bitget, "BNBUSDT", "600", "1.50", 900)
 	// OKX BTC: face 0.01, 900/1000/0.01 = 90 contracts, step 0.01.
 	check(trading.OKX, "BTC-USDT-SWAP", "1000", "90.00", 900)
 	// OKX XRP: face 100 -> 900/2/100 = 4.5 contracts (formatted at step 0.01).

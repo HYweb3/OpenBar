@@ -49,3 +49,55 @@ func TestLicensesHaveEveryModule(t *testing.T) {
 		}
 	}
 }
+
+// Code ported by hand keeps its project's license: a file that says
+// "Ported from URL" has URL in a tools/ported/*/SOURCE, whose license
+// licenses/ ships and README.txt lists. After adding one, run go run
+// tools/licenses.go from the repository's root.
+func TestPortedCodeIsLicensed(t *testing.T) {
+	sources := map[string]string{} // URL → the folder of tools/ported
+	dirs, _ := filepath.Glob(filepath.Join("..", "tools", "ported", "*", "SOURCE"))
+	for _, f := range dirs {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		url, _, _ := strings.Cut(strings.TrimSpace(string(data)), " ")
+		sources[url] = filepath.Base(filepath.Dir(f))
+	}
+	list, err := os.ReadFile("../licenses/README.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			rest, ok := strings.CutPrefix(strings.TrimSpace(line), "// Ported from ")
+			if !ok {
+				continue
+			}
+			url := strings.TrimRight(strings.Fields(rest)[0], ".,;:")
+			name, ok := sources[url]
+			switch {
+			case !ok:
+				t.Errorf("%s is ported from %s, which has no tools/ported/*/SOURCE", path, url)
+			case !strings.Contains(string(list), "ported/"+name+"/"):
+				t.Errorf("%s: licenses/README.txt does not list ported/%s: go run tools/licenses.go", path, name)
+			default:
+				if files, _ := os.ReadDir(filepath.Join("..", "licenses", "ported", name)); len(files) == 0 {
+					t.Errorf("%s: licenses/ported/%s has no license: go run tools/licenses.go", path, name)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

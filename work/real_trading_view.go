@@ -176,7 +176,9 @@ func (a *application) realOrderAmount(side, price string) (string, string) {
 		return amount, lang.F("按可用余额 %s × %s 估算的计价币金额", sizeText(pct), leverageText(lev))
 	}
 	px := realValue(price)
-	if px <= 0 {
+	// A chart on another symbol must not price this account's order: ETH's
+	// 3000 would size a BTC order about thirty times too large.
+	if px <= 0 && a.realSymbolHere() {
 		if p, ok := a.livePrice(); ok {
 			px = p
 		}
@@ -461,11 +463,21 @@ func (a *application) realMoneyShort() string {
 	return formatWholeUSD(balance)
 }
 
+// realSymbolHere reports whether the chart actually shows the account's
+// symbol. The chart's price may only be used for sizing/prefill when it does.
+func (a *application) realSymbolHere() bool {
+	s := &a.realTrade
+	chart := s.Chart
+	if chart == "" {
+		chart = s.Symbol
+	}
+	return chart == a.symbol
+}
+
 // realHere reports whether the chart shows the account's symbol, so a position
 // elsewhere offers 切过去 like the paper bar does.
 func (a *application) realHere() bool {
-	s := &a.realTrade
-	return !a.realHasPosition() || s.Chart == a.symbol
+	return !a.realHasPosition() || a.realSymbolHere()
 }
 
 // realAnyPosition returns the first open position of the account's symbol.
@@ -536,7 +548,7 @@ func (a *application) realOrderControls(c *ui.Context, t *ui.Theme, k palette, c
 			for _, kind := range []struct{ id, label string }{{"market", "市价"}, {"limit", "限价"}} {
 				if paperChoice(c, t, k, "real-kind-"+kind.id, lang.T(kind.label), s.Kind == kind.id, s.Writing) {
 					s.Kind, s.Kinds = kind.id, false
-					if p, ok := a.livePrice(); ok && s.Price == "" {
+					if p, ok := a.livePrice(); ok && s.Price == "" && a.realSymbolHere() {
 						s.Price = strconv.FormatFloat(p, 'f', -1, 64)
 					}
 				}
@@ -1280,6 +1292,9 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Row(c).FillWidth().Height(54).Shrink(0).Padding(8, 22).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
 				if ui.Button(c, lang.T("刷新账户与记录")).Disabled(s.Querying || s.Writing).Clicked() {
 					a.afterBuild(func() { a.refreshRealTrading(true) })
+				}
+				if ui.Button(c.Key("real-report-export-excel"), lang.T("导出 Excel")).Label(lang.T("把真实交易记录导出为 Excel 文件")).Clicked() {
+					a.later = append(a.later, func() { a.exportRealTradingExcel() })
 				}
 				ui.Box(c).Grow(1)
 				if ui.PrimaryButton(c, lang.T("关闭")).Clicked() {

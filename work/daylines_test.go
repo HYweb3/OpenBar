@@ -88,7 +88,7 @@ func TestDayLines(t *testing.T) {
 	where := func(offset int64) (xs []int) {
 		v := a.view
 		n := len(a.bars)
-		v.clamp(a.plotW, n)
+		v.clamp(a.plotW, n, maxSpacing)
 		from, to := v.span(a.plotW, n)
 		for i := from; i <= to; i++ {
 			if (a.bars[i].T/3_600_000+offset)%24 == 0 {

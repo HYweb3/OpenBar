@@ -29,7 +29,7 @@ func values(t *testing.T, key string, b []market.Bar, p ...float64) [][]float64 
 		t.Fatalf("no kind %q", key)
 	}
 	var s series
-	s.update(k, p, "", b, 1, pine.Env{}, "")
+	s.update(k, p, "", b, 1, pine.Env{}, "", nil)
 	return s.out
 }
 
@@ -151,15 +151,18 @@ func TestSeriesUpdatesOnlyTheTail(t *testing.T) {
 	bars := append([]market.Bar(nil), all[1000:2999]...)
 	for _, ind := range allIndicators() {
 		k, _ := kindOf(ind.Kind)
+		if k.live != nil { // worked out whole as its data comes: TestLiveKindFollowsItsData
+			continue
+		}
 		var s series
 		check := func(what string, from int) {
 			t.Helper()
-			s.update(k, ind.Params, "", bars, 1, pine.Env{}, "")
+			s.update(k, ind.Params, "", bars, 1, pine.Env{}, "", nil)
 			if s.from != from {
 				t.Fatalf("%s %s: began at %d, want %d", ind.Kind, what, s.from, from)
 			}
 			var fresh series
-			fresh.update(k, ind.Params, "", bars, 1, pine.Env{}, "")
+			fresh.update(k, ind.Params, "", bars, 1, pine.Env{}, "", nil)
 			for j := range k.plots {
 				same(t, ind.Kind+" "+what, s.out[j], fresh.out[j], 0)
 			}
@@ -169,7 +172,7 @@ func TestSeriesUpdatesOnlyTheTail(t *testing.T) {
 		bars[n-1].C *= 1.01
 		bars[n-1].H = max(bars[n-1].H, bars[n-1].C)
 		check("newest bar changed", n-1)
-		s.update(k, ind.Params, "", bars, 1, pine.Env{}, "")
+		s.update(k, ind.Params, "", bars, 1, pine.Env{}, "", nil)
 		if s.from != n-1 {
 			t.Fatal("unchanged bars were worked out again")
 		}
@@ -181,13 +184,13 @@ func TestSeriesUpdatesOnlyTheTail(t *testing.T) {
 		check("the bar before the newest corrected", 0)
 		bars = append(append([]market.Bar(nil), all[:1000]...), bars...)
 		check("older bars in front", 0)
-		s.update(k, ind.Params, "", bars, 2, pine.Env{}, "")
+		s.update(k, ind.Params, "", bars, 2, pine.Env{}, "", nil)
 		if s.from != 0 {
 			t.Fatalf("%s: another market began at %d", ind.Kind, s.from)
 		}
 		p := append([]float64(nil), ind.Params...)
 		p[0]++
-		s.update(k, p, "", bars, 2, pine.Env{}, "")
+		s.update(k, p, "", bars, 2, pine.Env{}, "", nil)
 		if s.from != 0 {
 			t.Fatalf("%s: other parameters began at %d", ind.Kind, s.from)
 		}
@@ -205,7 +208,7 @@ func TestIndicatorsAreQuick(t *testing.T) {
 	t0 := time.Now()
 	for i, ind := range list {
 		k, _ := kindOf(ind.Kind)
-		ss[i].update(k, ind.Params, "", bars, 1, pine.Env{}, "")
+		ss[i].update(k, ind.Params, "", bars, 1, pine.Env{}, "", nil)
 	}
 	full := time.Since(t0)
 	t0 = time.Now()
@@ -214,7 +217,7 @@ func TestIndicatorsAreQuick(t *testing.T) {
 		bars[len(bars)-1].C += 0.5
 		for i, ind := range list {
 			k, _ := kindOf(ind.Kind)
-			ss[i].update(k, ind.Params, "", bars, 1, pine.Env{}, "")
+			ss[i].update(k, ind.Params, "", bars, 1, pine.Env{}, "", nil)
 		}
 	}
 	tick := time.Since(t0) / ticks
@@ -329,14 +332,14 @@ func TestSources(t *testing.T) {
 	for src, want := range map[string]float64{"": 5, "open": 2, "high": 6, "low": 8.0 / 3, "hl2": 13.0 / 3,
 		"hlc3": 41.0 / 9, "ohlc4": 11.75 / 3} {
 		var s series
-		s.update(k, []float64{3}, src, b, 1, pine.Env{}, "")
+		s.update(k, []float64{3}, src, b, 1, pine.Env{}, "", nil)
 		if got := s.at(0, 2); math.Abs(got-want) > 1e-12 {
 			t.Errorf("MA3 of %q: %v, want %v", src, got, want)
 		}
 	}
 	var s series
-	s.update(k, []float64{3}, "", b, 1, pine.Env{}, "")
-	s.update(k, []float64{3}, "high", b, 1, pine.Env{}, "")
+	s.update(k, []float64{3}, "", b, 1, pine.Env{}, "", nil)
+	s.update(k, []float64{3}, "high", b, 1, pine.Env{}, "", nil)
 	if s.from != 0 || s.at(0, 2) != 6 {
 		t.Fatalf("another source began at %d: %v", s.from, s.at(0, 2))
 	}
@@ -347,7 +350,7 @@ func TestSources(t *testing.T) {
 	}
 	rk, _ := kindOf("rsi")
 	var r series
-	r.update(rk, []float64{3}, "open", bars, 1, pine.Env{}, "")
+	r.update(rk, []float64{3}, "open", bars, 1, pine.Env{}, "", nil)
 	same(t, "RSI of the opens", r.out[0], values(t, "rsi", barsOfCloses(opens...), 3)[0], 1e-12)
 }
 
@@ -364,5 +367,50 @@ func TestFixSourceAndOffset(t *testing.T) {
 	}
 	if len(list[3].Downs) != 3 || list[3].downColor(&indKinds[3], 2) != ui.Hex(barDown) {
 		t.Fatalf("MACD's bars: %+v", list[3].Downs)
+	}
+}
+
+// fakeLive is a liveKind whose data is a value per bar's time and a
+// revision the test moves.
+type fakeLive struct {
+	r    int64
+	vals map[int64]float64
+}
+
+func (f *fakeLive) rev(*application) int64 { return f.r }
+func (f *fakeLive) fill(_ *application, bars []market.Bar, _ []float64, out [][]float64) {
+	for i, b := range bars {
+		if v, ok := f.vals[b.T]; ok {
+			out[0][i] = v
+		}
+	}
+}
+
+// A live kind's values follow what has come, worked out again as its
+// revision moves though the bars stay the same; with no app, NaN.
+func TestLiveKindFollowsItsData(t *testing.T) {
+	f := &fakeLive{r: 1, vals: map[int64]float64{}}
+	k := &indKind{key: "live-test", plots: []plotDef{{}}, live: f}
+	a := testApp()
+	bars := fakeBars(5, 60_000)
+	var s series
+	s.update(k, nil, "", bars, 1, pine.Env{}, "", a)
+	if !math.IsNaN(s.at(0, 4)) {
+		t.Fatalf("nothing come yet, but %v", s.at(0, 4))
+	}
+	f.vals[bars[4].T] = 7
+	s.update(k, nil, "", bars, 1, pine.Env{}, "", a)
+	if !math.IsNaN(s.at(0, 4)) {
+		t.Fatalf("the same revision worked out again: %v", s.at(0, 4))
+	}
+	f.r = 2
+	s.update(k, nil, "", bars, 1, pine.Env{}, "", a)
+	if s.at(0, 4) != 7 || !math.IsNaN(s.at(0, 3)) {
+		t.Fatalf("after the revision: %v, %v", s.at(0, 4), s.at(0, 3))
+	}
+	var alert series
+	alert.update(k, nil, "", bars, 1, pine.Env{}, "", nil)
+	if !math.IsNaN(alert.at(0, 4)) {
+		t.Fatalf("no app: %v", alert.at(0, 4))
 	}
 }

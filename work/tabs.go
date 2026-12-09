@@ -151,39 +151,26 @@ func (a *application) allCells() []*cell {
 	return all
 }
 
-// newBlankTab adds a tab and shows it as a blank chart: the default layout,
-// one chart, no market on it and nothing drawn. The market is asked for
-// right after, and the tab stays blank if that ask is dropped.
-func (a *application) newBlankTab() int {
-	a.captureTab()
-	return a.addTab(tabSettings{Sync: a.set.Sync, Charts: []chartSettings{{Interval: a.interval}}})
-}
-
-// newTab adds a tab and shows it, as 快速创建 does: the layout, the splits
-// and the charts of the tab shown, so a new chart comes in one click. Its
-// charts join the feeds of the same market and bars, so they come with bars
-// already. It answers the tab's number.
-func (a *application) newTab() int {
-	a.captureTab()
+// tabShown is the tab shown as a new one starts: its layout, the splits as
+// dragged and its charts.
+func (a *application) tabShown() tabSettings {
 	ts := tabSettings{Layout: a.set.Layout, Active: a.active, Sync: a.set.Sync,
 		Splits: slices.Clone(a.set.Splits[a.layoutID()])}
 	for _, c := range a.cells {
 		ts.Charts = append(ts.Charts, cloneChart(c.saved()))
 	}
-	return a.addTab(ts)
+	return ts
 }
 
-// newTabAs adds a tab and shows it as the saved layout w is: its layout, the
-// splits as dragged and its charts, with the markets they kept.
-func (a *application) newTabAs(w workspace) int {
-	a.captureTab()
+// tabFrom is the saved layout w as a new one starts, its charts cloned.
+func (a *application) tabFrom(w workspace) tabSettings {
 	n := min(len(w.Charts), layoutCells(w.Layout))
 	ts := tabSettings{Layout: w.Layout, Active: w.Active, Sync: w.Sync,
 		Splits: slices.Clone(w.Splits), Charts: make([]chartSettings, 0, n)}
 	for _, cs := range w.Charts[:n] {
 		ts.Charts = append(ts.Charts, cloneChart(cs))
 	}
-	return a.addTab(ts)
+	return ts
 }
 
 // addTab appends a tab with ts, its charts built to show, and shows it.
@@ -231,6 +218,23 @@ func (a *application) closeTab(i int) {
 	a.watchQuotes()
 }
 
+// moveTab puts tab from where tab to is, as a tab dragged onto another
+// lands: the tab shown stays shown.
+func (a *application) moveTab(from, to int) {
+	if from == to || min(from, to) < 0 || max(from, to) >= len(a.tabs) {
+		return
+	}
+	shown := a.tabs[a.set.Tab]
+	t, ts := a.tabs[from], a.set.Tabs[from]
+	a.tabs = slices.Insert(slices.Delete(a.tabs, from, from+1), to, t)
+	a.set.Tabs = slices.Insert(slices.Delete(slices.Clone(a.set.Tabs), from, from+1), to, ts)
+	a.set.Tab = slices.Index(a.tabs, shown)
+	a.save()
+}
+
+// tabDrag is tab i being dragged to another place in the strip.
+type tabDrag struct{ i int }
+
 // openSymbolForTab has the symbol search pick the market tab i shows: a click
 // on the tab shown, or the + of a new one.
 func (a *application) openSymbolForTab(i int) {
@@ -244,15 +248,32 @@ func (a *application) openSymbolForTab(i int) {
 	a.openSymSearch("")
 }
 
-// tabAddBlank adds the blank tab and asks for the market it shows.
-func (a *application) tabAddBlank() { a.openSymbolForTab(a.newBlankTab()) }
+// tabAddBlank asks for the market a blank tab shows: the tab comes once one
+// is picked.
+func (a *application) tabAddBlank() {
+	a.captureTab()
+	a.tabAdds(tabSettings{Sync: a.set.Sync, Charts: []chartSettings{{Interval: a.interval}}})
+}
 
-// tabAdd adds a tab as the one shown and asks for the market it shows:
-// 快速创建, the quick way.
-func (a *application) tabAdd() { a.openSymbolForTab(a.newTab()) }
+// tabAdd asks for the market a tab as the one shown shows: 快速创建, the quick
+// way, its charts made once one is picked.
+func (a *application) tabAdd() {
+	a.captureTab()
+	a.tabAdds(a.tabShown())
+}
 
-// tabAddAs adds a tab as the saved layout w and asks for its market.
-func (a *application) tabAddAs(w workspace) { a.openSymbolForTab(a.newTabAs(w)) }
+// tabAddAs asks for the market a tab made from the saved layout w shows.
+func (a *application) tabAddAs(w workspace) {
+	a.captureTab()
+	a.tabAdds(a.tabFrom(w))
+}
+
+// tabAdds asks for the market the new tab ts shows, and makes the tab once one
+// is picked: a search left before that makes none.
+func (a *application) tabAdds(ts tabSettings) {
+	a.pendTab, a.symTab = &ts, -1
+	a.openSymSearch("")
+}
 
 var closeIcon = svg("<path d='M4 4l8 8M12 4l-8 8'/>")
 
@@ -261,8 +282,12 @@ var closeIcon = svg("<path d='M4 4l8 8M12 4l-8 8'/>")
 // and drags the window past its tabs.
 func (a *application) tabBar(c *ui.Context, t *ui.Theme, k palette) {
 	bar := c.TitleBar()
+	left := float32(6)
+	if bar.Left > 0 { // past the traffic lights by the room between two of them
+		left = bar.Left + 10
+	}
 	ui.Row(c.Key("tab-bar")).FillWidth().Height(max(bar.Height, tabBarHeight)).Shrink(0).
-		Padding(0, bar.Right, 0, max(bar.Left, 6)).Gap(4).AlignItems(ui.Center).
+		Padding(0, bar.Right, 0, left).Gap(4).AlignItems(ui.Center).
 		Background(k.bg).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
 		for i := range a.tabs {
 			a.tabButton(c, t, k, i)
@@ -285,33 +310,9 @@ func (a *application) tabSymbol(i int) string {
 	return cs[min(max(a.tabs[i].Active, 0), len(cs)-1)].Symbol
 }
 
-// tabMove is what tab i's market last traded at, as the toolbar's headline
-// shows it for the tab shown, and the move the tab's strip writes beside it.
-// The move is the one since the day began; until that open is in, the 24
-// hours', so a tab never loses the number between two opens.
-func (a *application) tabMove(i int) (last, chg float64, ok, moved bool) {
-	sym := a.symbol
-	if i == a.set.Tab {
-		last, _, chg, ok, moved = a.lastPrice()
-	} else {
-		sym = a.tabSymbol(i)
-		q, hasQ := a.quotes[sym]
-		if sym == "" || !hasQ {
-			return 0, 0, false, false
-		}
-		last, ok = q.Last, true
-		chg, moved = a.change(sym, q)
-	}
-	if ok && !moved {
-		if q, hasQ := a.quotes[sym]; hasQ && q.Open > 0 {
-			chg, moved = q.Change(), true
-		}
-	}
-	return last, chg, ok, moved
-}
-
-// tabSymbols are the markets the tabs show, the ones hidden too: their day's
-// opens are asked for, so that their strips show their move.
+// tabSymbols are the markets the tabs show, the ones hidden too: their
+// quotes and day's opens are followed, so a tab coming up has its price and
+// move at once.
 func (a *application) tabSymbols() []string {
 	syms := make([]string, 0, len(a.tabs))
 	for i := range a.tabs {
@@ -328,7 +329,19 @@ func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int) {
 	shown := i == a.set.Tab
 	row := ui.Row(c.Key(fmt.Sprintf("tab-%d", i))).Height(26).Padding(2, 9).Gap(6).Radius(5).
 		AlignItems(ui.Center).Shrink(0).MaxWidth(280).ClipX().Cursor(ui.CursorPointer).
-		Label(lang.F("显示标签 %s", label)).Tooltip(lang.T("点击换品种"))
+		Label(lang.F("显示标签 %s", label)).Tooltip(lang.T("点击换品种，拖动调整顺序")).Drag(tabDrag{i})
+	if over, ok := ui.DragOver[tabDrag](row); ok && over.i != i {
+		// A bar on the side the tab dragged lands on.
+		if over.i < i {
+			row.BorderWidth(0, 2, 0, 0)
+		} else {
+			row.BorderWidth(0, 0, 0, 2)
+		}
+		row.BorderColor(k.accent)
+	}
+	if got, ok := ui.Drop[tabDrag](row); ok {
+		a.afterBuild(func() { a.moveTab(got.i, i) })
+	}
 	switch {
 	case shown:
 		row.Background(k.chosen)
@@ -338,9 +351,10 @@ func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int) {
 	sym := a.tabSymbol(i)
 	closed := false
 	row.Children(func() {
-		// What the tab shows, as TradingView's: the market's icon and name, its
-		// last price and move. The ink is the top bar's below it: the tab shown
-		// is known by its band, not by another colour.
+		// What the tab shows, as a browser's: the market's icon and name, and no
+		// price, whose ticks would change the tab's width. The ink is the top
+		// bar's below it: the tab shown is known by its band, not by another
+		// colour.
 		if sym == "" {
 			layoutIcon(c, root, t.TextMuted)
 		} else {
@@ -350,17 +364,6 @@ func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int) {
 		fixedText(c, ui.Span{Text: base, Size: 12, Weight: 700, Color: t.Text})
 		// The caret TradingView's tabs have: a click asks for another market.
 		ui.Icon(c, chevronIcon).Size(9, 9).Shrink(0).Rotate(90).TextColor(t.TextMuted)
-		last, chg, ok, moved := a.tabMove(i)
-		if ok {
-			tint := t.Text
-			if moved {
-				tint = k.move(chg)
-			}
-			fixedText(c, ui.Span{Text: a.commaPrice(sym, last), Size: 12, Color: tint})
-			if moved {
-				fixedText(c, ui.Span{Text: fmt.Sprintf("%+.2f%%", chg*100), Size: 12, Color: tint})
-			}
-		}
 		if len(a.tabs) > 1 {
 			if legendButton(c, t, k, fmt.Sprintf("tab-close-%d", i), lang.F("关闭标签 %s", label), closeIcon).Clicked() {
 				closed = true
@@ -406,28 +409,15 @@ func (a *application) tabAddButton(c *ui.Context, t *ui.Theme, k palette) {
 // layout, 快速创建 with the tab shown's layout and charts, or the layout and
 // charts of one the user saved. The market is asked next, either way.
 func (a *application) tabAddMenu(c *ui.Context, t *ui.Theme, k palette) {
-	item := func(key, label, sub, layout string, click func()) {
-		row := ui.Row(c.Key(key)).FillWidth().Height(40).Padding(0, 10).Gap(10).AlignItems(ui.Center).
-			Radius(4).Cursor(ui.CursorPointer).Label(lang.T(label)).Tooltip(lang.T(sub))
-		if row.Hovered() {
-			row.Background(k.hover)
-		}
-		row.Children(func() {
-			root, _ := layoutOf(layout)
-			layoutIcon(c, root, t.TextMuted)
-			ui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, lang.T(label)).FontSize(13).TextColor(t.Text).SingleLine()
-				ui.Text(c, lang.T(sub)).FontSize(11).TextColor(t.TextMuted).SingleLine()
-			})
-		})
-		if row.Clicked() {
-			a.tabMenu = false
-			a.afterBuild(click)
-		}
-	}
 	ui.Column(c).Width(286).Padding(4).Gap(2).Children(func() {
-		item("tab-blank", "全新空白图表", "默认空白图表，随后选品种", "", a.tabAddBlank)
-		item("tab-quick", "快速创建", "沿用当前标签的布局和图表", a.set.Layout, a.tabAdd)
+		a.tabStartItem(c, t, k, "tab-blank", "全新空白图表", "默认空白图表，随后选品种", "", func() {
+			a.tabMenu = false
+			a.afterBuild(a.tabAddBlank)
+		})
+		a.tabStartItem(c, t, k, "tab-quick", "快速创建", "沿用当前标签的布局和图表", a.set.Layout, func() {
+			a.tabMenu = false
+			a.afterBuild(a.tabAdd)
+		})
 		ui.Box(c).FillWidth().Height(1).Margin(6, 0).Background(k.line)
 		ui.Text(c, lang.T("用保存的布局新建")).FontSize(12).TextColor(t.TextMuted).Padding(0, 6, 4, 6)
 		if len(a.set.Workspaces) == 0 {
@@ -455,18 +445,56 @@ func (a *application) tabAddMenu(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-// tabsMenu is the layout menu's tabs, under the sync: 新标签页 adds one as
-// the one shown, and the tabs under it switch. With the one tab it is all
-// that adds a second, the strip coming with it.
+// tabStartItem is one way a new tab starts, in the strip's + and in the
+// layout menu's 新标签页: the layout drawn small, its name and what it brings.
+// click does the adding and closes the menu it came from.
+func (a *application) tabStartItem(c *ui.Context, t *ui.Theme, k palette, key, label, sub, layout string, click func()) {
+	row := ui.Row(c.Key(key)).FillWidth().Height(40).Padding(0, 10).Gap(10).AlignItems(ui.Center).
+		Radius(4).Cursor(ui.CursorPointer).Label(lang.T(label)).Tooltip(lang.T(sub))
+	if row.Hovered() {
+		row.Background(k.hover)
+	}
+	row.Children(func() {
+		root, _ := layoutOf(layout)
+		layoutIcon(c, root, t.TextMuted)
+		ui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {
+			ui.Text(c, lang.T(label)).FontSize(13).TextColor(t.Text).SingleLine()
+			ui.Text(c, lang.T(sub)).FontSize(11).TextColor(t.TextMuted).SingleLine()
+		})
+	})
+	if row.Clicked() {
+		click()
+	}
+}
+
+// tabsMenu is the layout menu's tabs, under the sync: 新标签页 asks first how
+// the tab starts, as the strip's + does, and the tabs under it switch. With
+// the one tab it is all that adds a second, the strip coming with it.
 func (a *application) tabsMenu(c *ui.Context, t *ui.Theme, k palette) {
 	ui.Box(c).FillWidth().Height(1).Margin(6, 0).Background(k.line)
 	ui.Row(c).FillWidth().Padding(0, 6, 4, 6).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, lang.T("标签页")).FontSize(12).TextColor(t.TextMuted).Grow(1)
-		if ui.Button(c, lang.T("新标签页")).Label(lang.T("加一个与当前标签同一套布局的标签")).Clicked() {
-			a.layoutMenu = false
-			a.afterBuild(a.tabAdd)
+		if ui.Button(c, lang.T("新标签页")).Label(lang.T("点开选空白或沿用当前标签")).Clicked() {
+			a.tabsSub = !a.tabsSub
 		}
 	})
+	if a.tabsSub {
+		ui.Column(c).Padding(0, 10, 2, 10).Gap(2).Children(func() {
+			a.tabStartItem(c, t, k, "menu-tab-blank", "全新空白图表", "默认空白图表，随后选品种", "", func() {
+				a.tabsSub, a.layoutMenu = false, false
+				a.afterBuild(a.tabAddBlank)
+			})
+			a.tabStartItem(c, t, k, "menu-tab-quick", "快速创建", "沿用当前标签的布局和图表", a.set.Layout, func() {
+				a.tabsSub, a.layoutMenu = false, false
+				a.afterBuild(a.tabAdd)
+			})
+		})
+	}
+	a.tabsList(c, t, k)
+}
+
+// tabsList is the layout menu's line for each tab, the one shown marked.
+func (a *application) tabsList(c *ui.Context, t *ui.Theme, k palette) {
 	for i := range a.tabs {
 		name := a.tabLabel(i)
 		chosen := i == a.set.Tab

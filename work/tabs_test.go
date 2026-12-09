@@ -7,12 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"candle/lang"
 	"candle/market"
 )
 
 // TestTabsFromTheMenu adds a tab from the layout menu: the strip on the
-// window's top takes it, read by the market it shows, not by a number.
+// window's top takes it, read by the market it shows, not by a number. The tab
+// comes once its market is picked.
 func TestTabsFromTheMenu(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
@@ -24,14 +27,15 @@ func TestTabsFromTheMenu(t *testing.T) {
 	}
 	click(t, tt, "选择布局")
 	click(t, tt, "新标签页")
+	click(t, tt, "快速创建")
+	if len(a.tabs) != 1 || !a.symSearch || a.pendTab == nil {
+		t.Fatalf("快速创建 before a pick: %d tabs, search %v, pending %v",
+			len(a.tabs), a.symSearch, a.pendTab != nil)
+	}
+	a.choose("ETHUSDT")
 	if len(a.tabs) != 2 || a.set.Tab != 1 {
 		t.Fatalf("after 新建标签: %d tabs, showing %d", len(a.tabs), a.set.Tab)
 	}
-	// The new tab asks for its market: what it shows is picked in the search.
-	if !a.symSearch || a.symTab != 1 {
-		t.Fatalf("the new tab: search %v, for tab %d", a.symSearch, a.symTab)
-	}
-	a.choose("ETHUSDT")
 	tt.Frame()
 	tt.Frame()
 	if a.symbol != "ETHUSDT" || a.tabs[1].cells[0].symbol != "ETHUSDT" {
@@ -46,13 +50,39 @@ func TestTabsFromTheMenu(t *testing.T) {
 	shot(t, tt, "tabs")
 }
 
+// TestTabsBlankFromTheMenu: the layout menu's 新标签页 asks how the tab starts,
+// as the strip's + does, and 全新空白图表 leaves it blank, the market picked
+// after, the tab made then.
+func TestTabsBlankFromTheMenu(t *testing.T) {
+	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "选择布局")
+	click(t, tt, "新标签页")
+	shot(t, tt, "layout-menu-tabs")
+	click(t, tt, "全新空白图表")
+	if len(a.tabs) != 1 || !a.symSearch || a.pendTab == nil {
+		t.Fatalf("全新空白图表 before a pick: %d tabs, search %v, pending %v",
+			len(a.tabs), a.symSearch, a.pendTab != nil)
+	}
+	if a.layoutMenu {
+		t.Fatal("the layout menu stayed open")
+	}
+	a.choose("SOLUSDT")
+	if len(a.tabs) != 2 || a.set.Tab != 1 || a.set.Layout != "" || len(a.cells) != 1 || a.symbol != "SOLUSDT" {
+		t.Fatalf("全新空白图表 from the layout menu: %d tabs, showing %d, layout %q, %d charts, %q",
+			len(a.tabs), a.set.Tab, a.set.Layout, len(a.cells), a.symbol)
+	}
+}
+
 // TestTabStripClicks shows another tab from the strip and closes it there:
 // the × closes the tab, not the one beside it.
 func TestTabStripClicks(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
 	a.setLayout("2h")
-	a.newTab()
+	quickTab(a)
 	a.setLayout("4")
 	a.on(a.activeCell(), func() { a.open("ETHUSDT", "1h") })
 	tt.Frame()
@@ -71,11 +101,76 @@ func TestTabStripClicks(t *testing.T) {
 	}
 }
 
+// TestTabDragReorders drags a tab onto another in the strip: it takes that
+// tab's place, the tab shown stays shown, a click still shows a tab, and the
+// order is the one the file keeps.
+func TestTabDragReorders(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	tt := newTester(a, true)
+	for _, sym := range []string{"ETHUSDT", "SOLUSDT"} {
+		quickTab(a)
+		a.on(a.activeCell(), func() { a.open(sym, "1h") })
+	}
+	tt.Frame()
+	tt.Frame()
+	order := func() (out []string) {
+		for i := range a.tabs {
+			out = append(out, a.tabSymbol(i))
+		}
+		return out
+	}
+	drag := func(from, onto string) {
+		t.Helper()
+		f, ok1 := tt.Find("显示标签 " + from)
+		o, ok2 := tt.Find("显示标签 " + onto)
+		if !ok1 || !ok2 {
+			t.Fatalf("the strip has no tab %s or %s", from, onto)
+		}
+		tt.Press(f.X+f.W/2, f.Y+f.H/2)
+		for s := float32(0); s <= 1; s += 0.25 {
+			tt.Move(f.X+f.W/2+(o.X-f.X)*s, f.Y+f.H/2)
+		}
+		tt.Frame()
+		shot(t, tt, "tab-drag-over")
+		tt.Release(o.X+o.W/2, o.Y+o.H/2)
+		tt.Frame()
+		tt.Frame()
+	}
+
+	drag("BTC", "SOL")
+	if want := []string{"ETHUSDT", "SOLUSDT", "BTCUSDT"}; !slices.Equal(order(), want) {
+		t.Fatalf("BTC dragged onto SOL: %v, want %v", order(), want)
+	}
+	if a.set.Tab != 1 || a.symbol != "SOLUSDT" {
+		t.Fatalf("the tab shown moved off SOL: showing %d, %s", a.set.Tab, a.symbol)
+	}
+	drag("BTC", "ETH")
+	if want := []string{"BTCUSDT", "ETHUSDT", "SOLUSDT"}; !slices.Equal(order(), want) || a.set.Tab != 2 {
+		t.Fatalf("BTC dragged back onto ETH: %v showing %d, want %v showing 2", order(), a.set.Tab, want)
+	}
+	click(t, tt, "显示标签 ETH")
+	if a.set.Tab != 1 || a.symbol != "ETHUSDT" {
+		t.Fatalf("a click after the drags shows %d, %s", a.set.Tab, a.symbol)
+	}
+
+	drag("SOL", "BTC")
+	set := loadSettings(a.file)
+	b := newApplication(set, "", market.Binance{}, func(f func()) { f() })
+	var back []string
+	for i := range b.tabs {
+		back = append(back, b.tabSymbol(i))
+	}
+	if want := []string{"SOLUSDT", "BTCUSDT", "ETHUSDT"}; !slices.Equal(back, want) || b.set.Tab != 2 {
+		t.Fatalf("back from the file: %v showing %d, want %v showing 2", back, b.set.Tab, want)
+	}
+}
+
 // TestTabsShareFeeds keeps the tab not shown fed: its chart is on the same
 // market and bars as the one shown, so the one feed brings both.
 func TestTabsShareFeeds(t *testing.T) {
 	a := testApp()
-	a.newTab()
+	quickTab(a)
 	a.showTab(0)
 	shown := a.activeCell()
 	hidden := a.tabs[1].cells[0]
@@ -104,9 +199,9 @@ func TestTabsKeepTheirOwnCharts(t *testing.T) {
 	tt := newTester(a, true)
 	a.setLayout("2h")
 	first := a.activeCell()
-	a.newTab()
+	quickTab(a)
 	if len(a.tabs) != 2 || a.set.Tab != 1 {
-		t.Fatalf("after newTab: %d tabs, showing %d", len(a.tabs), a.set.Tab)
+		t.Fatalf("after 快速创建: %d tabs, showing %d", len(a.tabs), a.set.Tab)
 	}
 	second := a.activeCell()
 	// A new tab comes with the layout of the one shown, its charts its own.
@@ -153,7 +248,7 @@ func TestTabsComeBack(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "settings.json")
 	a.file = file
 	a.setLayout("2h")
-	a.newTab()
+	quickTab(a)
 	a.setLayout("4") // the second tab shows four charts
 	a.on(a.activeCell(), func() { a.open("ETHUSDT", "4h") })
 	a.save()
@@ -197,7 +292,7 @@ func TestTabsEnglish(t *testing.T) {
 	t.Cleanup(func() { lang.Set("") })
 	a := testApp()
 	tt := newTester(a, true)
-	a.newTab()
+	quickTab(a)
 	tt.Frame()
 	tt.Frame()
 	for _, s := range tt.Texts() {
@@ -262,12 +357,12 @@ func TestTabsFollowTheirMarkets(t *testing.T) {
 	a.quotes["SOLUSDT"] = market.Ticker{Symbol: "SOLUSDT", Open: 2, Last: 4}
 	tt.Frame()
 	tt.Frame()
-	last, chg, ok, _ := a.tabMove(1)
-	if !ok || last != 3 || chg <= 0 {
-		t.Fatalf("the tab not shown: %v %v %v, want 3 and a rise", last, chg, ok)
-	}
-	if !tt.HasText("3.0000") || !tt.HasText("4.0000") {
-		t.Fatal("the strip keeps the prices the tabs were left at")
+	// The strip shows no price, so a tab keeps its width as prices tick.
+	before, _ := tt.Find("显示标签 ETH")
+	a.quotes["ETHUSDT"] = market.Ticker{Symbol: "ETHUSDT", Open: 2, Last: 12345.678}
+	tt.Frame()
+	if after, _ := tt.Find("显示标签 ETH"); after.W != before.W {
+		t.Fatalf("the tab went from %v wide to %v as its price moved", before.W, after.W)
 	}
 	// Closing one stops following its market.
 	a.closeTab(2)
@@ -311,12 +406,18 @@ func TestTabsBehindKeepTheFeed(t *testing.T) {
 	}
 }
 
+// quickTab adds a tab as 快速创建 does, the market of the tab shown picked.
+func quickTab(a *application) {
+	a.tabAdd()
+	a.choose(a.symbol)
+}
+
 // TestNewTabKeepsTheLayout: 快速创建 comes with the layout and the charts of
 // the tab shown, its charts its own, so a new chart is one click.
 func TestNewTabKeepsTheLayout(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
 	first := a.activeCell()
-	a.newTab()
+	quickTab(a)
 	if a.set.Layout != "2h" || len(a.cells) != 2 {
 		t.Fatalf("快速创建: layout %q, %d charts", a.set.Layout, len(a.cells))
 	}
@@ -333,7 +434,8 @@ func TestNewTabKeepsTheLayout(t *testing.T) {
 func TestNewTabFromASavedLayout(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
 	a.saveWorkspace("我的布局 1")
-	a.newTabAs(a.set.Workspaces[0])
+	a.tabAddAs(a.set.Workspaces[0])
+	a.choose(a.symbol)
 	if a.set.Layout != "2h" || len(a.cells) != 2 {
 		t.Fatalf("用保存的布局: layout %q, %d charts", a.set.Layout, len(a.cells))
 	}
@@ -346,7 +448,8 @@ func TestNewTabFromASavedLayout(t *testing.T) {
 }
 
 // TestTabAddFromSavedLayout: the + lists the saved layouts, and one of them
-// starts the tab in its layout, with the charts it kept.
+// starts the tab in its layout, with the charts it kept, once its market is
+// picked.
 func TestTabAddFromSavedLayout(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
 	a.saveWorkspace("我的布局 1")
@@ -355,6 +458,11 @@ func TestTabAddFromSavedLayout(t *testing.T) {
 	tt := newTester(a, true)
 	click(t, tt, "新建标签")
 	click(t, tt, "用布局 我的布局 1 新建")
+	if len(a.tabs) != 1 || !a.symSearch || a.pendTab == nil {
+		t.Fatalf("用保存的布局 before a pick: %d tabs, search %v, pending %v",
+			len(a.tabs), a.symSearch, a.pendTab != nil)
+	}
+	a.choose("ETHUSDT")
 	if len(a.tabs) != 2 || a.set.Tab != 1 || a.set.Layout != "2h" || len(a.cells) != 2 {
 		t.Fatalf("用保存的布局: %d tabs, showing %d, layout %q, %d charts",
 			len(a.tabs), a.set.Tab, a.set.Layout, len(a.cells))
@@ -362,37 +470,70 @@ func TestTabAddFromSavedLayout(t *testing.T) {
 	if c := a.cells[1]; c.symbol != "ETHUSDT" || c.interval != "5m" {
 		t.Fatalf("the saved chart: %s %s", c.symbol, c.interval)
 	}
-	if !a.symSearch || a.symTab != 1 {
-		t.Fatalf("the new tab: search %v, for tab %d", a.symSearch, a.symTab)
+	if a.symSearch {
+		t.Fatal("the search stays open after the pick")
 	}
 }
 
-// TestNewBlankTab: 全新空白图表 is one chart in the default layout with no
-// market, no indicators and nothing drawn, and the tab shown keeps its own.
-func TestNewBlankTab(t *testing.T) {
+// TestTabsSavedFromTheMenu: each saved layout in the layout menu carries a +
+// that asks for the market first; the tab comes once one is picked, and a
+// search left makes none.
+func TestTabsSavedFromTheMenu(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
-	a.addIndicator(&indKinds[0])
-	a.newBlankTab()
-	if a.set.Tab != 1 || len(a.tabs) != 2 {
-		t.Fatalf("the blank tab: showing %d of %d", a.set.Tab, len(a.tabs))
+	a.saveWorkspace("我的布局 1")
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "选择布局")
+	shot(t, tt, "layout-menu-saved")
+	// The + and the × sit together at the row's end, however long its name.
+	row, okRow := tt.Find("打开布局 我的布局 1")
+	plus, okPlus := tt.Find("用布局 我的布局 1 新建")
+	del, okDel := tt.Find("删除布局 我的布局 1")
+	if !okRow || !okPlus || !okDel {
+		t.Fatalf("the row's + and × are not shown: %v %v %v", okRow, okPlus, okDel)
 	}
-	if a.set.Layout != "" || len(a.cells) != 1 || a.symbol != "" {
-		t.Fatalf("the blank tab: layout %q, %d charts, %q", a.set.Layout, len(a.cells), a.symbol)
+	if gap := row.X + row.W - (del.X + del.W); gap < 4 || gap > 12 {
+		t.Fatalf("the × sits %v from the row's end", gap)
 	}
-	if n := len(a.activeCell().indicators); n != 0 {
-		t.Fatalf("the blank chart has %d indicators, want none", n)
+	if gap := del.X - (plus.X + plus.W); gap < 4 || gap > 12 {
+		t.Fatalf("the + and the × are %v apart", gap)
 	}
-	if len(a.bars) != 0 {
-		t.Fatalf("the blank chart shows %d bars", len(a.bars))
+	click(t, tt, "用布局 我的布局 1 新建")
+	if len(a.tabs) != 1 || !a.symSearch || a.pendTab == nil {
+		t.Fatalf("+ on a saved layout: %d tabs, search %v, pending %v, want the market first",
+			len(a.tabs), a.symSearch, a.pendTab != nil)
 	}
-	a.showTab(0)
-	if a.set.Layout != "2h" || len(a.cells) != 2 || a.symbol != "BTCUSDT" {
-		t.Fatalf("back on the first tab: layout %q, %d charts, %q", a.set.Layout, len(a.cells), a.symbol)
+	if a.layoutMenu {
+		t.Fatal("the layout menu stayed open")
+	}
+	tt.Key(0, ui.KeyEscape) // left without picking: no tab
+	tt.Frame()
+	tt.Frame()
+	if len(a.tabs) != 1 || a.pendTab != nil || a.symSearch {
+		t.Fatalf("a search left: %d tabs, pending %v, search %v",
+			len(a.tabs), a.pendTab != nil, a.symSearch)
+	}
+	click(t, tt, "选择布局")
+	click(t, tt, "用布局 我的布局 1 新建")
+	a.choose("SOLUSDT")
+	if len(a.tabs) != 2 || a.set.Tab != 1 || a.set.Layout != "2h" || len(a.cells) != 2 {
+		t.Fatalf("+ on a saved layout: %d tabs, showing %d, layout %q, %d charts",
+			len(a.tabs), a.set.Tab, a.set.Layout, len(a.cells))
+	}
+	if a.symbol != "SOLUSDT" {
+		t.Fatalf("the market picked: %q", a.symbol)
+	}
+	if c := a.cells[1]; c.symbol != "ETHUSDT" || c.interval != "5m" {
+		t.Fatalf("the saved chart: %s %s", c.symbol, c.interval)
+	}
+	if len(a.tabs[1].cells) == 0 || a.tabs[0].cells[0] == a.tabs[1].cells[0] {
+		t.Fatal("the saved charts are shared with the tab shown")
 	}
 }
 
 // TestTabAddBlank: the + asks what the new tab starts as, and 全新空白图表
-// leaves it empty, the market asked next to fill it.
+// leaves it empty, the market picked first, the tab made then.
 func TestTabAddBlank(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
 	tt := newTester(a, true)
@@ -400,23 +541,21 @@ func TestTabAddBlank(t *testing.T) {
 	tt.Frame()
 	click(t, tt, "新建标签")
 	click(t, tt, "全新空白图表")
-	if len(a.tabs) != 2 || a.set.Layout != "" || len(a.cells) != 1 || a.symbol != "" {
-		t.Fatalf("全新空白图表: %d tabs, layout %q, %d charts, %q",
-			len(a.tabs), a.set.Layout, len(a.cells), a.symbol)
-	}
-	if !a.symSearch || a.symTab != 1 {
-		t.Fatalf("the blank tab: search %v, for tab %d", a.symSearch, a.symTab)
+	if len(a.tabs) != 1 || !a.symSearch || a.pendTab == nil {
+		t.Fatalf("全新空白图表 before a pick: %d tabs, search %v, pending %v",
+			len(a.tabs), a.symSearch, a.pendTab != nil)
 	}
 	tt.Frame() // a blank chart draws: no bars, no market, nothing to ask for
-	// The market picked goes on the blank chart, which then has its bars.
+	// The market picked makes the blank tab, which then has the market.
 	a.choose("SOLUSDT")
-	if a.symbol != "SOLUSDT" || len(a.cells) != 1 {
-		t.Fatalf("the market picked: %q, %d charts", a.symbol, len(a.cells))
+	if len(a.tabs) != 2 || a.set.Layout != "" || len(a.cells) != 1 || a.symbol != "SOLUSDT" {
+		t.Fatalf("全新空白图表: %d tabs, layout %q, %d charts, %q",
+			len(a.tabs), a.set.Layout, len(a.cells), a.symbol)
 	}
 }
 
 // TestTabAddAsksFirst: the strip's + asks what the new tab starts as, and
-// the market is asked after that answer.
+// the market is asked after that answer, the tab made once it comes.
 func TestTabAddAsksFirst(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
@@ -429,42 +568,16 @@ func TestTabAddAsksFirst(t *testing.T) {
 	}
 	shot(t, tt, "tab-add-menu")
 	click(t, tt, "快速创建")
-	if len(a.tabs) != 2 || a.set.Layout != "2h" || len(a.cells) != 2 || a.tabMenu {
-		t.Fatalf("快速创建: %d tabs, layout %q, %d charts, menu %v",
-			len(a.tabs), a.set.Layout, len(a.cells), a.tabMenu)
+	if len(a.tabs) != 1 || !a.symSearch || a.pendTab == nil || a.tabMenu {
+		t.Fatalf("快速创建 before a pick: %d tabs, search %v, pending %v, menu %v",
+			len(a.tabs), a.symSearch, a.pendTab != nil, a.tabMenu)
 	}
-	if !a.symSearch || a.symTab != 1 {
-		t.Fatalf("the new tab: search %v, for tab %d", a.symSearch, a.symTab)
+	a.choose("ETHUSDT")
+	if len(a.tabs) != 2 || a.set.Layout != "2h" || len(a.cells) != 2 {
+		t.Fatalf("快速创建: %d tabs, layout %q, %d charts", len(a.tabs), a.set.Layout, len(a.cells))
 	}
-}
-
-// TestTabStripShowsTheMove: the tab shows the move of its market beside the
-// price, as the headline below does, from the same day's open.
-func TestTabStripShowsTheMove(t *testing.T) {
-	a := testApp()
-	tt := newTester(a, true)
-	day := a.dayStart(time.Now())
-	a.quotes["BTCUSDT"] = market.Ticker{Symbol: "BTCUSDT", Open: 78000, Last: 79853}
-	a.dayOpens["BTCUSDT"] = dayOpen{day: day, price: 78000}
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText("+2.38%") {
-		t.Fatalf("the tab shows %q", tt.Texts())
-	}
-	shot(t, tt, "tab-move")
-}
-
-// TestTabStripKeepsItsMove: with the day's open not in yet, the tab shows the
-// 24 hours' move, so the number beside the price does not come and go.
-func TestTabStripKeepsItsMove(t *testing.T) {
-	a := testApp()
-	tt := newTester(a, true)
-	a.quotes["BTCUSDT"] = market.Ticker{Symbol: "BTCUSDT", Open: 78000, Last: 79853}
-	delete(a.dayOpens, "BTCUSDT")
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText("+2.38%") {
-		t.Fatalf("the tab shows %q", tt.Texts())
+	if a.symbol != "ETHUSDT" {
+		t.Fatalf("the market picked: %q", a.symbol)
 	}
 }
 
@@ -488,6 +601,17 @@ func TestTabsBundleStopsTheirFeeds(t *testing.T) {
 
 // TestTabsTakeTheTitleBar: the strip of tabs is the title bar, the window's
 // buttons at its end, so the toolbar under it reaches the window's edge.
+// On macOS the first tab keeps a gap from the traffic lights, as wide as
+// the one between two of them.
+func TestTabsClearTheTrafficLights(t *testing.T) {
+	tt := newTester(testApp(), true)
+	tt.SetTitleBar(ui.TitleBar{Height: tabBarHeight, Left: 78, Bottom: 22})
+	tt.Frame()
+	if r, ok := tt.Find("显示标签 BTC"); !ok || r.X < 78+10 {
+		t.Fatalf("the first tab is at %+v, against the traffic lights", r)
+	}
+}
+
 func TestTabsTakeTheTitleBar(t *testing.T) {
 	tt := newTester(testApp(), true)
 	if r, ok := tt.Find("图表设置"); !ok || r.X+r.W <= 1320-138 || r.Y < tabBarHeight {

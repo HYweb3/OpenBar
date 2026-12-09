@@ -15,7 +15,7 @@ func TestZoomKeepsTheBarUnderThePointer(t *testing.T) {
 	v := defaultView()
 	const w, n = 900, 1000
 	at := v.index(300, w, n)
-	v.zoom(1.5, 300, w, n)
+	v.zoom(1.5, 300, w, n, maxSpacing)
 	if got := v.index(300, w, n); !near(got, at) || v.spacing != 12 {
 		t.Fatalf("index %v spacing %v, want %v and 12", got, v.spacing, at)
 	}
@@ -29,12 +29,12 @@ func TestPanAndClamp(t *testing.T) {
 		t.Fatalf("panning 10 bars right left the offset at %v", v.offset)
 	}
 	v.pan(1e6)
-	v.clamp(w, n)
+	v.clamp(w, n, maxSpacing)
 	if from, to := v.span(w, n); from != 0 || to < keepBars-1 {
 		t.Fatalf("scrolled to the first bar, %d..%d is in sight", from, to)
 	}
 	v.pan(-1e6)
-	v.clamp(w, n)
+	v.clamp(w, n, maxSpacing)
 	if from, to := v.span(w, n); to != n-1 || to-from+1 < keepBars {
 		t.Fatalf("scrolled past the newest bar, %d..%d is in sight", from, to)
 	}

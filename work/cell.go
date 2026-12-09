@@ -95,6 +95,16 @@ type cell struct {
 	// Cached transformed bars (Heikin Ashi / Renko) so displayBars() stays O(1)
 	// across per-bar draw loops and legend readouts within a frame.
 	dispCache displayBarCache
+
+	// The footprint chart's trades, while it shows one or an order flow
+	// kind; the paired market's flow, while the spot against perpetual
+	// kind is shown.
+	fp *footprint
+	// A perpetual's open interest, while something on the chart reads it.
+	deriv *derivFeed
+	// The estimated liquidation levels' map, while the chart has one.
+	lmap *liqMapState
+	sp   *spotPerp
 }
 
 func newCell(cs chartSettings, st style) *cell {
@@ -155,6 +165,7 @@ func (a *application) setActive(i int) {
 	}
 	a.active = i
 	a.syncOrderBook()
+	a.syncGEX()
 	a.save()
 }
 

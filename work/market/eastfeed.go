@@ -211,14 +211,32 @@ func (e Eastmoney) Klines(ctx context.Context, symbol, interval string, end int6
 	if !ok {
 		return nil, fmt.Errorf("eastmoney: no %s bars", interval)
 	}
-	bars, err := orTencent(e,
-		func() ([]Bar, error) { return e.eastKlines(ctx, in, p, end, limit) },
-		func() ([]Bar, error) { return e.tencentKlines(ctx, in, interval, end, limit) })
+	upTo := func(bars []Bar, end int64) []Bar {
+		if end > 0 {
+			bars = slices.DeleteFunc(bars, func(b Bar) bool { return b.T > end })
+		}
+		return bars
+	}
+	bars, err := e.eastKlines(ctx, in, p, end, limit)
+	bars = upTo(bars, end)
+	// Eastmoney has an A share's newest minutes only (eastMinutes): the ones
+	// before its first, or all while it does not answer, are Tencent's,
+	// which keeps more.
+	if tc, _ := e.tencent(); tc != "" && (err != nil || len(bars) < limit && p.klt < 101 && in.Loc == shanghai) {
+		before := end
+		if len(bars) > 0 {
+			before = bars[0].T - 1
+		}
+		older, terr := e.tencentKlines(ctx, in, interval, before, limit-len(bars))
+		switch {
+		case terr == nil:
+			bars, err = append(upTo(older, before), bars...), nil
+		case err != nil:
+			err = fmt.Errorf("%w; tencent: %v", err, terr)
+		}
+	}
 	if err != nil {
 		return nil, err
-	}
-	if end > 0 {
-		bars = slices.DeleteFunc(bars, func(b Bar) bool { return b.T > end })
 	}
 	return bars[max(len(bars)-limit, 0):], nil
 }
@@ -230,6 +248,9 @@ func (e Eastmoney) eastKlines(ctx context.Context, in Instrument, p eastPlan, en
 	var err error
 	if p.klt < 101 {
 		bars, err = e.klines(ctx, in, p.klt, "20500101", eastMinutes[p.klt])
+		if p.grouped() && len(bars) == eastMinutes[p.klt] {
+			bars = in.wholeDays(bars)
+		}
 	} else {
 		// A page of days, weeks or months dated up to end's day, the one
 		// opening after end (that day's own) left out below.

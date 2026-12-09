@@ -17,7 +17,7 @@ import (
 // string is the default of each choice, and an unset color follows the theme.
 type style struct {
 	// 商品
-	Type                                   string  // "" candles, "hollow", "heikin", "renko", "bars", "line", "area", "baseline"
+	Type                                   string  // "" candles, "hollow", "heikin", "renko", "bars", "line", "area", "baseline", "footprint"
 	RenkoBox                               float64 `json:",omitempty"` // Renko brick size; 0 for automatic ATR(14)
 	Up, Down                               hexColor
 	Body, Borders, Wick                    bool
@@ -93,7 +93,7 @@ func defaultStyle() style {
 		Title: true, Values: true, Change: true, VolumeValue: true, Logo: true,
 		NoOverlap: true, IndValues: true, Countdown: true, HighLowMarks: true, Weekday: true, DateFormat: "2006-01-02",
 		VertGrid: true, HorzGrid: true, BreakWidth: 1, TextSize: 12, TopMargin: 8, BottomMargin: 22, RightBars: 6,
-		WatchH: 220, WatchW: watchW, WatchDetail: true, WatchDetailH: 176,
+		WatchH: 220, WatchW: watchW, WatchDetail: true, WatchDetailH: 212,
 	}
 }
 
@@ -101,7 +101,7 @@ func defaultStyle() style {
 func (st *style) fix() {
 	d := defaultStyle()
 	switch st.Type {
-	case "", "hollow", "heikin", "renko", "bars", "line", "area", "baseline":
+	case "", "hollow", "heikin", "renko", "bars", "line", "area", "baseline", "footprint":
 	default:
 		st.Type = ""
 	}
@@ -141,7 +141,9 @@ func (st *style) fix() {
 		st.WatchW = d.WatchW
 	}
 	st.WatchW = min(max(st.WatchW, watchMinW), watchMaxW)
-	if st.WatchDetailH == 0 {
+	// 176, the default before, cut a perpetual's last row of figures: a
+	// height never dragged takes the one now.
+	if st.WatchDetailH == 0 || st.WatchDetailH == 176 {
 		st.WatchDetailH = d.WatchDetailH
 	}
 	st.WatchDetailH = min(max(st.WatchDetailH, detailMinH), detailMaxH)
@@ -334,7 +336,7 @@ type option struct{ key, label string }
 
 var (
 	inkModes    = []option{{"", "自动（太浅时换边框色）"}, {"body", "跟实体颜色"}, {"custom", "自定义"}}
-	chartTypes  = []option{{"", "K线"}, {"hollow", "空心K线"}, {"heikin", "平均K线"}, {"renko", "砖形图"}, {"bars", "美国线"}, {"line", "折线"}, {"area", "面积"}, {"baseline", "基线"}}
+	chartTypes  = []option{{"", "K线"}, {"hollow", "空心K线"}, {"heikin", "平均K线"}, {"renko", "砖形图"}, {"bars", "美国线"}, {"line", "折线"}, {"area", "面积"}, {"baseline", "基线"}, {"footprint", "足迹图"}}
 	scaleModes  = []option{{"", "常规"}, {"percent", "百分比"}, {"log", "对数"}}
 	buttonModes = []option{{"", "鼠标移到价格坐标上时显示"}, {"always", "总是显示"}, {"never", "总是隐藏"}}
 	lastPrices  = []option{{"", "价格标签和价格线"}, {"value", "只显示价格标签"}, {"line", "只显示价格线"}, {"none", "隐藏"}}
