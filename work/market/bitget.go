@@ -16,7 +16,7 @@ import (
 // Bitget serves its spot pairs and its USDT perpetuals from two v2 APIs:
 // /api/v2/spot and /api/v2/mix/market. From mainland China it takes a proxy
 // (the system's). Its candles take before/after as endTime/startTime, in
-// milliseconds, and return the newest first.
+// milliseconds, and return the oldest first, like Binance's.
 const (
 	bitgetPrefix = "BITGET:"
 	bitgetREST   = "https://api.bitget.com/api/v2"
@@ -72,9 +72,14 @@ func parseBitget(body []byte, result any) error {
 	return json.Unmarshal(r.Data, result)
 }
 
+// bitgetRecentCandles is how far /candles reaches back. Older bars live on
+// /history-candles; without it scrolling left stops about a month early.
+const bitgetRecentCandles = 30 * 24 * time.Hour
+
 // Klines returns up to limit (at most 1000) bars opening at or before end,
-// as Binance.Klines. Bitget's spot and its perpetuals take different names
-// for the same sizes, so each asks for its own and the rest are grouped.
+// oldest first, as Binance.Klines. Bitget's spot and its perpetuals take
+// different names for the same sizes, so each asks for its own and the rest
+// are grouped.
 func (b Bitget) Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error) {
 	if g, ok, err := groupingOf(interval, bitgetLengths(b.perp()), time.UTC); err != nil || ok {
 		if err != nil {
@@ -91,11 +96,23 @@ func (b Bitget) Klines(ctx context.Context, symbol, interval string, end int64, 
 		q.Set("endTime", strconv.FormatInt(end, 10))
 	}
 	path := "/spot/market/candles"
-	var r [][]string
 	if b.perp() {
 		path = "/mix/market/candles"
 		q.Set("productType", b.Market)
 	}
+	// /candles only reaches back about 30 days. For older ends ask the
+	// history endpoint, which also needs a start to bound the window.
+	if end > 0 && end < time.Now().Add(-bitgetRecentCandles).UnixMilli() {
+		path = "/spot/market/history-candles"
+		if b.perp() {
+			path = "/mix/market/history-candles"
+		}
+		if iv, ok := ParseInterval(interval); ok {
+			start := end - int64(limit+2)*iv.Ms()
+			q.Set("startTime", strconv.FormatInt(max(start, 0), 10))
+		}
+	}
+	var r [][]string
 	if err := b.call(ctx, path, q, &r); err != nil {
 		return nil, fmt.Errorf("bitget klines: %w", err)
 	}
@@ -103,11 +120,13 @@ func (b Bitget) Klines(ctx context.Context, symbol, interval string, end int64, 
 }
 
 // Bitget names the same bars differently on its spot and its futures APIs:
-// spot uses 1min and 1day, the futures use 1m and 1D. Both are UTC.
+// spot uses 1min and 1day, the futures use 1m and 1D. The non-utc sizes open
+// at 16:00 UTC (Beijing midnight), so the daily, weekly, monthly and longer
+// hours use the utc variants to open at 00:00 UTC on both APIs.
 func bitgetGranularity(interval string, perp bool) string {
-	m := map[string]string{"1m": "1min", "3m": "3min", "5m": "5min", "15m": "15min", "30m": "30min", "1h": "1h", "4h": "4h", "6h": "6h", "12h": "12h", "1d": "1day", "1w": "1week", "1M": "1M"}
+	m := map[string]string{"1m": "1min", "3m": "3min", "5m": "5min", "15m": "15min", "30m": "30min", "1h": "1h", "4h": "4h", "6h": "6Hutc", "12h": "12Hutc", "1d": "1Dutc", "1w": "1Wutc", "1M": "1Mutc"}
 	if perp {
-		m = map[string]string{"1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1H", "4h": "4H", "6h": "6H", "12h": "12H", "1d": "1D", "1w": "1W", "1M": "1M"}
+		m = map[string]string{"1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1H", "4h": "4H", "6h": "6Hutc", "12h": "12Hutc", "1d": "1Dutc", "1w": "1Wutc", "1M": "1Mutc"}
 	}
 	return m[interval]
 }
@@ -120,10 +139,10 @@ func bitgetLengths(perp bool) []string {
 }
 
 // Each row is ["open time", "open", "high", "low", "close", "volume", ...],
-// the newest first; the spot's eighth field is the quote volume.
+// the oldest first; the spot's eighth field is the quote volume.
 func parseBitgetKlines(rows [][]string) ([]Bar, error) {
 	bars := make([]Bar, 0, len(rows))
-	for _, r := range slices.Backward(rows) {
+	for _, r := range rows {
 		if len(r) < 6 {
 			return nil, fmt.Errorf("kline row has %d fields", len(r))
 		}
@@ -289,9 +308,11 @@ func (b Bitget) Funding(ctx context.Context, symbol string) (Funding, error) {
 	return f, nil
 }
 
-// Bitget's public stream wants a ping and takes subscriptions at most ten
-// at a time. Each argument names its product line, channel and instrument.
-var bitgetPing = map[string]string{"op": "ping"}
+// Bitget's public stream wants a plain-text ping, not a JSON object: a JSON
+// {"op":"ping"} gets 30002 Unrecognized request and the stream closes. It
+// takes subscriptions at most ten at a time. Each argument names its product
+// line, channel and instrument.
+var bitgetPing = "ping"
 
 func (b Bitget) instType() string {
 	if b.perp() {
@@ -324,6 +345,10 @@ type bitgetMessage struct {
 
 func parseBitgetMessage(data []byte) (bitgetMessage, error) {
 	var m bitgetMessage
+	// The answer to a text ping is a text pong, not JSON, and carries no data.
+	if strings.EqualFold(strings.TrimSpace(string(data)), "pong") {
+		return m, nil
+	}
 	if err := json.Unmarshal(data, &m); err != nil {
 		return m, err
 	}
@@ -343,7 +368,7 @@ func candleChannel(interval string) string {
 }
 
 // Stream follows the current bar as Binance.Stream does, its updates about
-// once a second. Bitget sends the bar as the one row of an array.
+// once a second. A frame may hold several rows; each is a bar update.
 func (b Bitget) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
 	if g, ok, err := groupingOf(interval, bitgetLengths(b.perp()), time.UTC); err != nil || ok {
 		if err != nil {
@@ -359,36 +384,54 @@ func (b Bitget) Stream(ctx context.Context, symbol, interval string, fn func(bar
 		if err != nil || m.Action == "" || m.Arg.Channel != ch || m.Arg.InstID != code {
 			return err
 		}
-		bar, at, err := parseBitgetCandle(m.Data)
-		if err == nil {
-			fn(bar, false, at)
+		bars, times, err := parseBitgetCandles(m.Data)
+		if err != nil {
+			return err
 		}
-		return err
+		for i, bar := range bars {
+			fn(bar, false, times[i])
+		}
+		return nil
 	})
 	return fmt.Errorf("bitget stream: %w", err)
 }
 
-func parseBitgetCandle(data []byte) (Bar, int64, error) {
+// parseBitgetCandles reads every row of a push, oldest first, and returns
+// their bars and open times. A multi-row frame must not break the stream.
+func parseBitgetCandles(data []byte) ([]Bar, []int64, error) {
 	var rows [][]string
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return Bar{}, 0, err
+		return nil, nil, err
 	}
-	if len(rows) != 1 {
-		return Bar{}, 0, fmt.Errorf("candle event has %d rows", len(rows))
+	bars := make([]Bar, 0, len(rows))
+	times := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		if len(row) < 6 {
+			return nil, nil, fmt.Errorf("candle row has %d fields", len(row))
+		}
+		t, err := strconv.ParseInt(row[0], 10, 64)
+		if err != nil {
+			return nil, nil, err
+		}
+		bar, err := ohlcv(t, [5]string(row[1:6]))
+		if err != nil {
+			return nil, nil, err
+		}
+		bars, times = append(bars, bar), append(times, t)
 	}
-	row := rows[0]
-	if len(row) < 6 {
-		return Bar{}, 0, fmt.Errorf("candle row has %d fields", len(row))
-	}
-	t, err := strconv.ParseInt(row[0], 10, 64)
+	return bars, times, nil
+}
+
+// parseBitgetCandle keeps the single-row helper for the newest row of a push.
+func parseBitgetCandle(data []byte) (Bar, int64, error) {
+	bars, times, err := parseBitgetCandles(data)
 	if err != nil {
 		return Bar{}, 0, err
 	}
-	bar, err := ohlcv(t, [5]string(row[1:6]))
-	if err != nil {
-		return Bar{}, 0, err
+	if len(bars) == 0 {
+		return Bar{}, 0, fmt.Errorf("candle event has no rows")
 	}
-	return bar, t, nil
+	return bars[len(bars)-1], times[len(times)-1], nil
 }
 
 // Watch follows the markets' last 24 hours as Binance.Watch does.

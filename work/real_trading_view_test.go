@@ -123,11 +123,11 @@ func TestRealTradingBarHintTooltipShowsFullMessage(t *testing.T) {
 	shot(t, tt, "real-bar-status-tooltip")
 }
 
-// Even when the position sits on another symbol than the chart, the whole
-// order form stays (leverage/account, size, 买入 / 卖出, 止盈止损, hint toggle):
-// those controls trade the account's symbol, not the chart's. The position
-// row keeps 平仓 only — its 止盈止损 is dropped — followed by 切过去.
-func TestRealTradingBarPositionOnOtherSymbolKeepsOrderControls(t *testing.T) {
+// When the position sits on another symbol than the chart, the order form is
+// hidden: percent sizing and limit prefill would otherwise use the chart's
+// price for the account's symbol. The position row keeps 平仓 only, followed
+// by 切过去.
+func TestRealTradingBarPositionOnOtherSymbolHidesOrderForm(t *testing.T) {
 	a := testApp()
 	a.set.DrawTools = false
 	s := &a.realTrade
@@ -148,9 +148,14 @@ func TestRealTradingBarPositionOnOtherSymbolKeepsOrderControls(t *testing.T) {
 	tt.SetSize(1320, 820)
 	tt.Frame()
 	tt.Frame()
-	for _, want := range []string{"账户杠杆 / 切换默认 API 账户", "下单数量：固定数量或可用资金百分比", "买入", "卖出", "设置下单止盈止损或修改持仓保护", "隐藏提示", "切过去"} {
+	for _, want := range []string{"平仓", "切过去"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q with position on another symbol: %v", want, tt.Texts())
+		}
+	}
+	for _, unwanted := range []string{"买入", "卖出", "下单数量：固定数量或可用资金百分比", "设置下单止盈止损或修改持仓保护"} {
+		if tt.HasText(unwanted) {
+			t.Fatalf("%q must be hidden when the chart is another symbol: %v", unwanted, tt.Texts())
 		}
 	}
 	if tt.HasText("持仓在 BTCUSDT") {
@@ -160,6 +165,40 @@ func TestRealTradingBarPositionOnOtherSymbolKeepsOrderControls(t *testing.T) {
 		t.Fatalf("position 止盈止损 must be gone next to 切过去: %v", tt.Texts())
 	}
 	shot(t, tt, "real-bar-position-other-symbol")
+}
+
+// The reported case: an ETH chart at 3000, a BTC account with 900 USDT at
+// 1x and 100%. Neither the form nor the percent note may appear there — the
+// old code sized 0.300 BTC (about 27,000 USDT) from ETH's price.
+func TestRealCrossSymbolChartNeverPricesAccountOrder(t *testing.T) {
+	a := testApp()
+	a.set.DrawTools = false
+	a.symbol = "ETHUSDT"
+	a.bars[len(a.bars)-1].C = 3000
+	s := &a.realTrade
+	s.On = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Bitget, Market: trading.Perpetual}
+	s.Kind, s.MarginMode, s.SizeMode, s.SizePct = "market", "cross", "percent", 1
+	s.Updated = time.Now()
+	s.Balances = []trading.Balance{{Asset: "USDT", Free: "900", CrossOpen: "900"}}
+	s.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 1}}
+
+	if px, ok := a.livePrice(); !ok || math.Abs(px-3000) > 1e-9 {
+		t.Fatalf("test setup: chart price = %v, %v", px, ok)
+	}
+	if amt, note := a.realOrderAmount("buy", ""); amt != "" {
+		t.Fatalf("cross-symbol percent amount = %q (%q), want no price fallback", amt, note)
+	}
+	tt := newTester(a, true)
+	for _, unwanted := range []string{"买入", "卖出", "0.300", "约 900 USDT", "下单数量：固定数量或可用资金百分比"} {
+		if tt.HasText(unwanted) {
+			t.Fatalf("%q leaked into the cross-symbol bar: %v", unwanted, tt.Texts())
+		}
+	}
+	if !tt.HasText("切过去") {
+		t.Fatalf("no way to switch to the account's symbol: %v", tt.Texts())
+	}
 }
 
 // With an open position the lane adds 平仓 and 止盈止损, still on one line.

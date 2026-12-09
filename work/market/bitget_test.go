@@ -2,6 +2,7 @@ package market
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -23,8 +24,10 @@ func TestBitgetExchangeOf(t *testing.T) {
 }
 
 func TestBitgetGranularity(t *testing.T) {
-	spot := map[string]string{"1m": "1min", "3m": "3min", "5m": "5min", "15m": "15min", "30m": "30min", "1h": "1h", "4h": "4h", "6h": "6h", "12h": "12h", "1d": "1day", "1w": "1week", "1M": "1M"}
-	perp := map[string]string{"1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1H", "4h": "4H", "6h": "6H", "12h": "12H", "1d": "1D", "1w": "1W", "1M": "1M"}
+	// The utc variants open at 00:00 UTC, unlike 1day/1D which open at
+	// 16:00 UTC (Beijing midnight).
+	spot := map[string]string{"1m": "1min", "3m": "3min", "5m": "5min", "15m": "15min", "30m": "30min", "1h": "1h", "4h": "4h", "6h": "6Hutc", "12h": "12Hutc", "1d": "1Dutc", "1w": "1Wutc", "1M": "1Mutc"}
+	perp := map[string]string{"1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1H", "4h": "4H", "6h": "6Hutc", "12h": "12Hutc", "1d": "1Dutc", "1w": "1Wutc", "1M": "1Mutc"}
 	for in, want := range spot {
 		if got := bitgetGranularity(in, false); got != want {
 			t.Errorf("spot %s = %s, want %s", in, got, want)
@@ -47,11 +50,12 @@ func TestBitgetGranularity(t *testing.T) {
 }
 
 func TestBitgetKlines(t *testing.T) {
-	// Rows are newest first; the times are the bar opens in milliseconds.
+	// The v2 candles endpoint returns rows oldest first; the times are the
+	// bar opens in milliseconds, as in Binance's answer.
 	body := `{"code":"00000","msg":"success","data":[
-		["1796655600000","3","4","2","3.5","10","35","35"],
+		["1796648400000","1","2","0.5","1.5","30","45","45"],
 		["1796652000000","2","3","1","2.5","20","50","50"],
-		["1796648400000","1","2","0.5","1.5","30","45","45"]
+		["1796655600000","3","4","2","3.5","10","35","35"]
 	]}`
 	var asked []string
 	c := answers(&asked, "market/candles", body)
@@ -87,6 +91,44 @@ func TestBitgetKlinesPerp(t *testing.T) {
 	for _, part := range []string{"granularity=1H", "productType=USDT-FUTURES"} {
 		if !contains(u, part) {
 			t.Errorf("perp klines URL %q missing %q", u, part)
+		}
+	}
+}
+
+// Older than about 30 days /candles answers nothing: the history endpoint
+// serves those bars on both product lines.
+func TestBitgetHistoryKlines(t *testing.T) {
+	old := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC).UnixMilli()
+	body := fmt.Sprintf(`{"code":"00000","data":[["%d","1","2","0.5","1.5","30"]]}`, old)
+	for _, tc := range []struct {
+		perp       bool
+		path, gran string
+		symbol     string
+	}{
+		{false, "/spot/market/history-candles", "1h", "BITGET:BTCUSDT"},
+		{true, "/mix/market/history-candles", "1H", "BITGET:BTCUSDT.P"},
+	} {
+		var asked []string
+		c := answers(&asked, "history-candles", body, "candles", `{"code":"00000","data":[]}`)
+		b := Bitget{HTTP: c}
+		if tc.perp {
+			b.Market = "USDT-FUTURES"
+		}
+		got, err := b.Klines(context.Background(), tc.symbol, "1h", old, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].T != old || got[0].C != 1.5 {
+			t.Fatalf("%s: history bars = %+v", tc.symbol, got)
+		}
+		if len(asked) == 0 {
+			t.Fatalf("%s: no request", tc.symbol)
+		}
+		u := asked[0]
+		for _, part := range []string{tc.path, "granularity=" + tc.gran, "endTime=" + fmt.Sprint(old), "startTime=", "limit=3"} {
+			if !contains(u, part) {
+				t.Errorf("%s history URL %q missing %q", tc.symbol, u, part)
+			}
 		}
 	}
 }
@@ -168,10 +210,16 @@ var UTCForTest = time.UTC
 func contains(s, sub string) bool { return strings.Contains(s, sub) }
 
 func TestBitgetCandleChannel(t *testing.T) {
-	for in, want := range map[string]string{"1m": "candle1m", "1h": "candle1H", "4h": "candle4H", "1d": "candle1D", "1w": "candle1W"} {
+	for in, want := range map[string]string{"1m": "candle1m", "1h": "candle1H", "4h": "candle4H", "6h": "candle6Hutc", "12h": "candle12Hutc", "1d": "candle1Dutc", "1w": "candle1Wutc", "1M": "candle1Mutc"} {
 		if got := candleChannel(in); got != want {
 			t.Errorf("candleChannel(%s) = %s, want %s", in, got, want)
 		}
+	}
+}
+
+func TestBitgetPingIsText(t *testing.T) {
+	if bitgetPing != "ping" {
+		t.Fatalf("bitget ping = %q, want plain text ping", bitgetPing)
 	}
 }
 
@@ -181,14 +229,23 @@ func TestBitgetParseMessages(t *testing.T) {
 	if err != nil || m.Action != "" {
 		t.Fatalf("ack: %+v %v", m, err)
 	}
-	// A candle push, newest row in an array.
-	m, err = parseBitgetMessage([]byte(`{"action":"update","arg":{"channel":"candle1H","instId":"BTCUSDT"},"data":[["1796655600000","3","4","2","3.5","10","35"]],"ts":1796656356693}`))
+	// A text pong answers the text ping; it must not reach the JSON parser.
+	m, err = parseBitgetMessage([]byte("pong"))
+	if err != nil || m.Action != "" {
+		t.Fatalf("pong: %+v %v", m, err)
+	}
+	// A candle push may carry two rows; every row is a bar update.
+	m, err = parseBitgetMessage([]byte(`{"action":"update","arg":{"channel":"candle1m","instId":"BTCUSDT"},"data":[["1796655600000","3","4","2","3.5","10","35"],["1796655660000","3.5","4.5","3","4","12","37"]],"ts":1796656356693}`))
 	if err != nil {
 		t.Fatal(err)
 	}
+	bars, times, err := parseBitgetCandles(m.Data)
+	if err != nil || len(bars) != 2 || times[1] != 1796655660000 || bars[0].C != 3.5 || bars[1].C != 4 {
+		t.Fatalf("candles: %+v %v err=%v", bars, times, err)
+	}
 	bar, at, err := parseBitgetCandle(m.Data)
-	if err != nil || at != 1796655600000 || bar.C != 3.5 || bar.V != 10 {
-		t.Fatalf("candle: %+v at=%d err=%v", bar, at, err)
+	if err != nil || at != 1796655660000 || bar.C != 4 || bar.V != 12 {
+		t.Fatalf("newest candle: %+v at=%d err=%v", bar, at, err)
 	}
 	// An error frame is surfaced.
 	if _, err := parseBitgetMessage([]byte(`{"event":"error","code":30016,"msg":"Param error"}`)); err == nil {

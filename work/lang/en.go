@@ -1671,6 +1671,7 @@ var en = map[string]string{
 	"杠杆与初始资金":           "Leverage and initial balance",
 	"持仓在 %s":            "Position in %s",
 	"切过去":               "Go there",
+	"切到账户品种":            "Show the market of this account",
 	"切到持仓的品种":           "Show the market of the position",
 	"关闭模拟交易":            "Close paper trading",
 	"关闭模拟交易（账户会保留）":     "Close paper trading (the account is kept)",

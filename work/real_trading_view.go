@@ -176,7 +176,10 @@ func (a *application) realOrderAmount(side, price string) (string, string) {
 		return amount, lang.F("按可用余额 %s × %s 估算的计价币金额", sizeText(pct), leverageText(lev))
 	}
 	px := realValue(price)
-	if px <= 0 {
+	// The chart's last close is only this account symbol's price when the
+	// chart actually shows it. Otherwise ETH's price would size a BTC order
+	// thirty times too large.
+	if px <= 0 && a.realSymbolHere() {
 		if p, ok := a.livePrice(); ok {
 			px = p
 		}
@@ -397,21 +400,21 @@ func (a *application) realTradingBar(c *ui.Context, t *ui.Theme, k palette) {
 
 			a.realAccountPill(c, t, k, compact)
 			replayDivider(c, k, compact)
-			// The order controls always stay: leverage/account, size %, 买入 /
-			// 卖出, 止盈止损 and the hint toggle work on the account's symbol
-			// (s.Symbol) even when the chart shows a different one. When the
-			// position lives on another symbol, show only a compact 切过去
-			// button instead of replacing the whole order form.
-			a.realOrderControls(c, t, k, compact)
+			// The order form uses the chart's price for percent sizing and the
+			// limit prefill. On another symbol it would price the account's
+			// market with the chart's, so hide it and offer 切过去 instead.
+			if a.realSymbolHere() {
+				a.realOrderControls(c, t, k, compact)
+			}
 			if a.realHasPosition() {
 				replayDivider(c, k, compact)
 				// When the position lives on another symbol, only 平仓 stays
 				// next to 切过去: the position's 止盈止损 is dropped here.
 				a.realPositionControls(c, t, k, compact, a.realHere())
 			}
-			if !a.realHere() {
+			if !a.realSymbolHere() {
 				replayDivider(c, k, compact)
-				if a.replayIconButton(c, t, k, "real-goto", "切过去", "切到持仓的品种", replayIcon, false, true) {
+				if a.replayIconButton(c, t, k, "real-goto", "切过去", "切到账户品种", replayIcon, false, true) {
 					a.afterBuild(a.realGoto)
 				}
 			}
@@ -496,11 +499,22 @@ func (a *application) realMoneyShort() string {
 	return formatWholeUSD(balance)
 }
 
+// realSymbolHere reports whether the chart shows the account's symbol. Order
+// controls are only safe there: both percent sizing and the limit prefill
+// take their price from the chart, which is a different market elsewhere.
+func (a *application) realSymbolHere() bool {
+	s := &a.realTrade
+	chart := s.Chart
+	if chart == "" {
+		chart = s.Symbol
+	}
+	return chart == a.symbol
+}
+
 // realHere reports whether the chart shows the account's symbol, so a position
 // elsewhere offers 切过去 like the paper bar does.
 func (a *application) realHere() bool {
-	s := &a.realTrade
-	return !a.realHasPosition() || s.Chart == a.symbol
+	return !a.realHasPosition() || a.realSymbolHere()
 }
 
 // realAnyPosition returns the first open position of the account's symbol.
@@ -571,7 +585,7 @@ func (a *application) realOrderControls(c *ui.Context, t *ui.Theme, k palette, c
 			for _, kind := range []struct{ id, label string }{{"market", "市价"}, {"limit", "限价"}} {
 				if paperChoice(c, t, k, "real-kind-"+kind.id, lang.T(kind.label), s.Kind == kind.id, s.Writing) {
 					s.Kind, s.Kinds = kind.id, false
-					if p, ok := a.livePrice(); ok && s.Price == "" {
+					if p, ok := a.livePrice(); ok && s.Price == "" && a.realSymbolHere() {
 						s.Price = strconv.FormatFloat(p, 'f', -1, 64)
 					}
 				}
