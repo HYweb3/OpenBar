@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,6 +129,13 @@ func (f *fakeTape) page(lo, hi int64) []market.Trade {
 		}
 	}
 	return out
+}
+
+// pages is how many pages were asked for.
+func (f *fakeTape) pages() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.asked
 }
 
 func (f *fakeTape) TradesBefore(_ context.Context, _ string, before int64) ([]market.Trade, error) {
@@ -580,9 +588,11 @@ func TestFootprintArchivesPastDays(t *testing.T) {
 	need := fillDay - 2*dayMs + 3*3_600_000
 	fp := fillFrom(t, tape, need)
 	sameBars(t, fp, tape.trades, need)
-	if tape.asked != 1 {
-		t.Fatalf("%d pages asked for, want the stream's day's one", tape.asked)
+	if n := tape.pages(); n > fpPagesAhead { // its 720 trades' page, and those asked for ahead with it
+		t.Fatalf("%d pages asked for, want the stream's day's one and %d ahead", n, fpPagesAhead-1)
 	}
+	tape.mu.Lock()
+	defer tape.mu.Unlock()
 	if len(tape.days) != 2 || tape.days[0] != fillDay-dayMs && tape.days[1] != fillDay-dayMs {
 		t.Fatalf("archives asked for %v", tape.days)
 	}
@@ -596,8 +606,8 @@ func TestFootprintUnarchivedDayIsPaged(t *testing.T) {
 	need := fillDay - 2*dayMs + 3*3_600_000
 	fp := fillFrom(t, tape, need)
 	sameBars(t, fp, tape.trades, need)
-	if tape.asked < 3 { // the day's 2880 trades
-		t.Fatalf("%d pages asked for: the unarchived day not paged", tape.asked)
+	if n := tape.pages(); n < 3 { // the day's 2880 trades
+		t.Fatalf("%d pages asked for: the unarchived day not paged", n)
 	}
 }
 
@@ -635,5 +645,31 @@ func TestFootprintIslandsWaitForTheGap(t *testing.T) {
 	}
 	if fp.bars[fillDay-h] != nil || fp.bars[fillDay].Sell != 2 {
 		t.Fatal("a paged trade counted twice, or the stream's day's lost")
+	}
+}
+
+// slowTape answers each page after a while, counting how many are asked
+// for at once.
+type slowTape struct {
+	fakeTape
+	at, most atomic.Int32
+}
+
+func (f *slowTape) TradesBefore(ctx context.Context, sym string, before int64) ([]market.Trade, error) {
+	f.most.Store(max(f.most.Load(), f.at.Add(1)))
+	defer f.at.Add(-1)
+	time.Sleep(30 * time.Millisecond)
+	return f.fakeTape.TradesBefore(ctx, sym, before)
+}
+
+// The pages are asked for several at once, so a slow answer does not hold
+// up those after it; they are counted in order all the same.
+func TestFootprintPagesAhead(t *testing.T) {
+	slow := &slowTape{}
+	slow.trades = tapeOfDays().trades
+	fp := fillFrom(t, slow, fillDay-2*dayMs) // every day paged: no archives
+	sameBars(t, fp, slow.trades, fillDay-2*dayMs)
+	if m := slow.most.Load(); m < 2 {
+		t.Fatalf("at most %d page asked for at once", m)
 	}
 }

@@ -33,12 +33,14 @@ type tradeFeed interface {
 const dayMs int64 = 86_400_000
 
 const (
-	fpBarSpacing = 12  // the narrowest bar a footprint is drawn in, in DIPs, as bars
-	fpMinSpacing = 56  // the narrowest one it is drawn in as numbers
-	fpMaxSpacing = 200 // how wide a footprint chart's bars may be zoomed
-	fpRowPx      = 14  // the shortest row of a footprint in numbers
-	fpBarRowPx   = 4   // and in bars
-	fpImbalance  = 3   // a side this many times the diagonal one's is in imbalance
+	fpBarSpacing = 12   // the narrowest bar a footprint is drawn in, in DIPs, as bars
+	fpMinSpacing = 56   // the narrowest one it is drawn in as numbers
+	fpMaxSpacing = 200  // how wide a footprint chart's bars may be zoomed
+	fpRowPx      = 14   // the shortest row of a footprint in numbers
+	fpBarRowPx   = 4    // and in bars
+	fpImbalance  = 3    // a side this many times the diagonal one's is in imbalance
+	fpPageSize   = 1000 // the trades a page has, as Binance answers
+	fpPagesAhead = 4    // the pages asked for at once
 )
 
 // The requests' pace: Binance weighs aggTrades 4 for a spot pair, of 6000 a
@@ -63,8 +65,8 @@ type fpBar struct {
 }
 
 // fpIsland is a stretch of bars all of whose trades came in at once, a
-// past day's from its archive: the times [from, to), and its oldest trade,
-// the zero Trade for none.
+// past day's from its archive or those cached: the times [from, to), and
+// its oldest trade, the zero Trade for none.
 type fpIsland struct {
 	from, to int64
 	first    market.Trade
@@ -108,16 +110,24 @@ func (fp *footprint) complete(t, ivMs int64) bool {
 
 // cover moves since back to t, the oldest trade in, and over the islands
 // that reaches.
-func (fp *footprint) cover(t int64) {
-	fp.since = min(fp.since, t)
+func (fp *footprint) cover(t int64) { fp.since, _ = reach(min(fp.since, t), fp.islands) }
+
+// reach is since carried over the islands it reaches into, as they join on
+// to the trades in, and the oldest trade of those it went over.
+func reach(since int64, islands []fpIsland) (int64, market.Trade) {
+	var first market.Trade
 	for moved := true; moved; {
 		moved = false
-		for _, s := range fp.islands {
-			if fp.since < s.to && s.from-1 < fp.since {
-				fp.since, moved = s.from-1, true
+		for _, s := range islands {
+			if since < s.to && s.from-1 < since {
+				since, moved = s.from-1, true
+				if s.first.ID != 0 && (first.ID == 0 || s.first.ID < first.ID) {
+					first = s.first
+				}
 			}
 		}
 	}
+	return since, first
 }
 
 // merge lays an island's bars over the footprint's, the trades counted in
@@ -488,18 +498,29 @@ func (f *fpFill) run(ctx context.Context, anchor <-chan market.Trade) {
 			fetch(day)
 		}
 	}
+	// The pages are asked for fpPagesAhead at a time, on pace: one waits
+	// longer for its answer than the pace spaces them. Aggregate trade ids
+	// run on one by one, so the pages ahead end where the one before begins.
+	pages := map[int64]*fpPage{}
+	page := func(before int64) *fpPage {
+		p := pages[before]
+		if p == nil {
+			p = &fpPage{done: make(chan struct{})}
+			pages[before] = p
+			go func() {
+				defer close(p.done)
+				if p.err = f.pace.wait(ctx); p.err == nil {
+					p.trades, p.err = f.tf.TradesBefore(ctx, f.sym, before)
+				}
+			}()
+		}
+		return p
+	}
 	retry, dayRetry := time.Second, time.Second
 	for {
-		for moved := true; moved; { // as footprint.cover
-			moved = false
-			for _, s := range islands {
-				if since < s.to && s.from-1 < since {
-					since, moved = s.from-1, true
-					if s.first.ID != 0 && s.first.ID < low.ID {
-						low = s.first
-					}
-				}
-			}
+		var first market.Trade
+		if since, first = reach(since, islands); first.ID != 0 && first.ID < low.ID {
+			low = first
 		}
 		need := f.need.Load()
 		if since < need {
@@ -536,29 +557,47 @@ func (f *fpFill) run(ctx context.Context, anchor <-chan market.Trade) {
 		} else if f.dayIv && need < today {
 			prefetch(today - dayMs)
 		}
-		if f.pace.wait(ctx) != nil {
+		for k := int64(1); k < fpPagesAhead && low.ID-k*fpPageSize > 0; k++ {
+			page(low.ID - k*fpPageSize)
+		}
+		p := page(low.ID)
+		select {
+		case <-p.done:
+		case <-ctx.Done():
 			return
 		}
-		page, err := f.tf.TradesBefore(ctx, f.sym, low.ID)
+		delete(pages, low.ID)
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil {
-			if !backoff(ctx, err, &retry, f.pace) {
+		if p.err != nil {
+			if !backoff(ctx, p.err, &retry, f.pace) {
 				return
 			}
 			continue
 		}
 		retry = time.Second
-		if len(page) == 0 { // back to the market's first trade
+		if len(p.trades) == 0 { // back to the market's first trade
 			f.deliver(nil, func(fp *footprint) { fp.cover(math.MinInt64) })
 			return
 		}
-		low = page[0]
+		low = p.trades[0]
+		for before := range pages {
+			if before > low.ID {
+				delete(pages, before)
+			}
+		}
 		at := low.T
 		since = min(since, at)
-		f.deliver(page, func(fp *footprint) { fp.cover(at) })
+		f.deliver(p.trades, func(fp *footprint) { fp.cover(at) })
 	}
+}
+
+// fpPage is a page of trades being asked for: done once trades or err is in.
+type fpPage struct {
+	done   chan struct{}
+	trades []market.Trade
+	err    error
 }
 
 // day sums the archive of the day opening at day into its bars, off the

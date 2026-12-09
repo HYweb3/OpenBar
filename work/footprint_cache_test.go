@@ -58,8 +58,8 @@ func TestFootprintCache(t *testing.T) {
 	if next.fp.since != from-1 {
 		t.Fatalf("since %d, want the cache's first bar's open %d, less 1", next.fp.since, from)
 	}
-	if again.asked > 3 { // the newest bar's two pages, and one into the cache
-		t.Fatalf("%d pages asked for with the bars cached; %d without", again.asked, tape.asked)
+	if n, without := again.pages(), tape.pages(); n > 3+fpPagesAhead-1 || n >= without { // the newest bar's two pages, one into the cache, and those ahead
+		t.Fatalf("%d pages asked for with the bars cached; %d without", n, without)
 	}
 	for open := from; open < newest; open += 3_600_000 {
 		g, w := next.fp.bars[open], cached[open]
