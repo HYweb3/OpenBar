@@ -72,11 +72,13 @@ func TestLiquidationPane(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	long := market.ForceOrder{Symbol: "BTCUSDT.P", T: now - 2000, Sell: true, Price: price, Qty: 300_000 / price}
+	// Within the newest bar, which a new minute may have begun just now.
+	recent := func(ago int64) int64 { return max(now-ago, a.bars[599].T) }
+	long := market.ForceOrder{Symbol: "BTCUSDT.P", T: recent(2000), Sell: true, Price: price, Qty: 300_000 / price}
 	send(long)
-	send(long)                                                                                     // again: one
-	send(market.ForceOrder{Symbol: "BTCUSDT.P", T: now - 120_000, Price: price, Qty: 1})           // too late
-	send(market.ForceOrder{Symbol: "BTCUSDT.P", T: now - 1000, Price: price, Qty: 20_000 / price}) // a short's
+	send(long)                                                                                       // again: one
+	send(market.ForceOrder{Symbol: "BTCUSDT.P", T: now - 120_000, Price: price, Qty: 1})             // too late
+	send(market.ForceOrder{Symbol: "BTCUSDT.P", T: recent(1000), Price: price, Qty: 20_000 / price}) // a short's
 	if len(f.list) != 2 || f.rev != 2 {
 		t.Fatalf("kept %d: %+v", len(f.list), f.list)
 	}
