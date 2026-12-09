@@ -881,3 +881,83 @@ func TestAutoRunStateFileRoundTrip(t *testing.T) {
 		t.Fatalf("manager does not show restored status: %v", tt.Texts())
 	}
 }
+
+// A run keeps working after its chart moves to a hidden tab. The poll looks
+// up the run's own cell across every tab instead of the visible a.cells, so
+// switching tabs cannot pause a live strategy or drop its signals.
+func TestAutoRunSurvivesTabSwitch(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	run := a.autoState()
+	btcBars := a.tabs[a.set.Tab].cells[0].live()
+	closed := btcBars[len(btcBars)-1].T
+
+	// The ETH chart on the second cell carries a different strategy. Add a
+	// new tab and switch to it: the BTC run's chart is now on a hidden tab.
+	a.newTab()
+	if len(a.tabs) < 2 || a.set.Tab == 0 {
+		t.Fatalf("tab switch not set up: tabs=%d shown=%d", len(a.tabs), a.set.Tab)
+	}
+	// Drop every chart from the visible tab so a.cells cannot hold the run's
+	// market at all; only allCells can find it now.
+	a.cells = nil
+
+	gotClosed, gotPrev, ok := a.runBarTimes(run)
+	if !ok {
+		t.Fatal("run lost its bars after the tab switch")
+	}
+	// The newest bar may still be forming; runBarTimes reports the last
+	// closed one, which can be the bar before it.
+	if gotClosed <= 0 || gotClosed > closed {
+		t.Fatalf("closed bar %d out of range (newest %d)", gotClosed, closed)
+	}
+	_ = gotPrev
+	// The run's strategy is still found on the hidden tab's chart.
+	cl := a.autoRunCell(run)
+	if cl == nil || cl.symbol != run.Symbol || cl.interval != run.Interval {
+		t.Fatalf("run cell lost after tab switch: %+v", cl)
+	}
+	e := a.autoRunEntry(run)
+	if e.ind == nil || e.ind.ID != run.IndID {
+		t.Fatalf("run strategy lost after tab switch: %+v", e)
+	}
+}
+
+// Two charts of the same market and interval can carry different strategies.
+// A run must follow the chart holding its own indicator, not the first chart
+// of that market: otherwise the first chart's missing script yields no signal
+// even though the run's strategy is on the second.
+func TestAutoRunPicksChartByIndicator(t *testing.T) {
+	a, _ := multiAuto(t)
+	// A second BTC 1h chart with a different indicator id, placed first.
+	dup := newCell(a.cells[0].saved(), a.set.Chart)
+	dup.symbol, dup.interval = a.cells[0].symbol, a.cells[0].interval
+	dup.bars = a.cells[0].bars
+	dup.indicators = []indicator{{ID: a.cells[0].indicators[0].ID + 100, Kind: "strat_ma_cross"}}
+	a.cells = append([]*cell{dup}, a.cells...)
+	a.set.Tab = 0
+	if len(a.tabs) > 0 {
+		a.tabs[0].cells = a.cells
+	}
+
+	run := a.autoState()
+	run.IndID = a.cells[1].indicators[0].ID // the original chart's strategy
+	run.Symbol, run.Interval = a.cells[1].symbol, a.cells[1].interval
+
+	cl := a.autoRunCell(run)
+	if cl != a.cells[1] {
+		t.Fatalf("run bound to the wrong chart: want the second, got %p (cells %p %p)", cl, a.cells[0], a.cells[1])
+	}
+	bars := cl.live()
+	if len(bars) == 0 {
+		t.Fatal("bound chart has no bars")
+	}
+	signals := a.runSignals(run)
+	if len(signals) == 0 {
+		t.Fatal("run's strategy on the second chart produced no signals")
+	}
+	entry := a.autoRunEntry(run)
+	if entry.ind == nil || entry.ind.ID != run.IndID {
+		t.Fatalf("autoRunEntry picked the wrong strategy: %+v", entry)
+	}
+}

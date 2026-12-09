@@ -296,14 +296,10 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		at.Queue = kept
 		at.Error = lang.F("已达到本次会话的开仓上限 %d 笔，仅处理平仓信号", max)
 	}
-	// When the run lives on the active chart, the chart's bars are current;
-	// closedBarTimes reads the active cell. Runs bound to another chart use
-	// that cell's own bars in runSignals, so timing stays per-run.
-	if a.symbol == at.Symbol && a.interval == at.Interval {
-		if _, _, ok := a.closedBarTimes(); !ok {
-			return
-		}
-	}
+	// runBarTimes reads the run's own cell, whether it is on screen or on a
+	// hidden tab, and reuses the active chart's fresh cache when it is the
+	// one on screen. No separate active-chart gate here: one source of truth
+	// keeps a tab switch from pausing a run whose chart is elsewhere.
 	closedT, prevT, ok := a.runBarTimes(at)
 	if !ok {
 		// The run stays armed, but without a matching chart cell there are no
@@ -532,7 +528,7 @@ func (a *application) autoPrice(at *autoTradeRuntime) float64 {
 	if q, ok := a.quotes[at.Symbol]; ok && validPrice(q.Last) {
 		return q.Last
 	}
-	for _, cl := range a.cells {
+	for _, cl := range a.allCells() {
 		if cl.symbol != at.Symbol || cl.interval != at.Interval {
 			continue
 		}
@@ -1166,7 +1162,7 @@ func (a *application) sendSimSignal() {
 // autoRunEntry finds the run's strategy on its own chart cell, so a signal
 // pushed for a background run carries that run's name, market and interval.
 func (a *application) autoRunEntry(at *autoTradeRuntime) strategyEntry {
-	for _, cl := range a.cells {
+	for _, cl := range a.allCells() {
 		if cl.symbol != at.Symbol || cl.interval != at.Interval {
 			continue
 		}

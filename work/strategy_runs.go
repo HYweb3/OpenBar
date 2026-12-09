@@ -418,35 +418,67 @@ func priceOf(s string) float64 {
 	return qtyOf(s)
 }
 
-// runBarTimes is closedBarTimes for a run's own cell. The active chart is
-// read through the embedded cell; another chart is looked up by market and
-// interval.
-func (a *application) runBarTimes(run *autoTradeRuntime) (closed, prev int64, ok bool) {
-	if a.symbol == run.Symbol && a.interval == run.Interval {
-		return a.closedBarTimes()
+// autoRunCell finds the chart a run is bound to. A run keeps trading while
+// its chart is on a hidden tab, so the search spans every tab, not just the
+// one on screen. When several charts share a market and interval, the run's
+// own indicator id decides which one it follows: a same-market chart with a
+// different strategy must not shadow the one that carries its script.
+func (a *application) autoRunCell(run *autoTradeRuntime) *cell {
+	if run == nil {
+		return nil
 	}
-	for _, cl := range a.cells {
+	// A run armed before ids were recorded has no id to disambiguate; fall
+	// back to the first chart of its market.
+	var first *cell
+	for _, cl := range a.allCells() {
 		if cl.symbol != run.Symbol || cl.interval != run.Interval {
 			continue
 		}
-		bars := cl.live()
-		n := len(bars)
-		if n == 0 {
-			return 0, 0, false
+		if first == nil {
+			first = cl
 		}
-		iv, _ := market.ParseInterval(run.Interval)
-		if time.Now().UnixMilli()+a.clock < bars[n-1].T+iv.Ms() {
-			n--
+		if run.IndID <= 0 {
+			return cl
 		}
-		if n == 0 {
-			return 0, 0, false
+		for i := range cl.indicators {
+			if cl.indicators[i].ID == run.IndID {
+				return cl
+			}
 		}
-		if n > 1 {
-			prev = bars[n-2].T
-		}
-		return bars[n-1].T, prev, true
 	}
-	return 0, 0, false
+	return first
+}
+
+// runBarTimes is closedBarTimes for a run's own cell. The cell may live on a
+// hidden tab, and several charts can share its market, so it is looked up
+// across every tab by market, interval and indicator id.
+func (a *application) runBarTimes(run *autoTradeRuntime) (closed, prev int64, ok bool) {
+	cl := a.autoRunCell(run)
+	if cl == nil {
+		return 0, 0, false
+	}
+	// The active chart's embedded cell already has a fresh bar cache; reuse
+	// it when the run is on the chart on screen. Charts of one market and
+	// interval share a feed, so the times are the same either way.
+	if len(a.cells) > 0 && a.symbol == run.Symbol && a.interval == run.Interval {
+		return a.closedBarTimes()
+	}
+	bars := cl.live()
+	n := len(bars)
+	if n == 0 {
+		return 0, 0, false
+	}
+	iv, _ := market.ParseInterval(run.Interval)
+	if time.Now().UnixMilli()+a.clock < bars[n-1].T+iv.Ms() {
+		n--
+	}
+	if n == 0 {
+		return 0, 0, false
+	}
+	if n > 1 {
+		prev = bars[n-2].T
+	}
+	return bars[n-1].T, prev, true
 }
 
 // runPineEnv builds the script environment for a run's own market and
@@ -477,26 +509,26 @@ func (a *application) runPineEnv(run *autoTradeRuntime, bars []market.Bar) pine.
 // from that cell, not from whichever chart is active. Signals are the full
 // backtest's; the run's cursor picks only the newly closed ones.
 func (a *application) runSignals(run *autoTradeRuntime) []pine.StrategySignal {
-	var bars []market.Bar
+	cl := a.autoRunCell(run)
+	if cl == nil {
+		return nil
+	}
+	bars := cl.live()
+	if len(bars) == 0 {
+		return nil
+	}
 	var script *pine.Script
 	var params []float64
-	for _, cl := range a.cells {
-		if cl.symbol != run.Symbol || cl.interval != run.Interval {
+	for i := range cl.indicators {
+		ind := &cl.indicators[i]
+		if ind.ID != run.IndID {
 			continue
 		}
-		bars = cl.live()
-		for i := range cl.indicators {
-			ind := &cl.indicators[i]
-			if ind.ID != run.IndID {
-				continue
-			}
-			if k, ok := kindOf(ind.Kind); ok && k.script != nil {
-				script, params = k.script, ind.Params
-			}
+		if k, ok := kindOf(ind.Kind); ok && k.script != nil {
+			script, params = k.script, ind.Params
 		}
-		break
 	}
-	if len(bars) == 0 || script == nil {
+	if script == nil {
 		return nil
 	}
 	env := a.runPineEnv(run, bars)
@@ -905,7 +937,7 @@ func (a *application) newAutoRunOn(indID int64, name, symbol, interval string) *
 func (a *application) autoCandidates() []autoTradeRuntime {
 	var out []autoTradeRuntime
 	seen := map[string]bool{}
-	for _, cl := range a.cells {
+	for _, cl := range a.allCells() {
 		for i := range cl.indicators {
 			ind := &cl.indicators[i]
 			k, ok := kindOf(ind.Kind)
