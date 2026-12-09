@@ -153,12 +153,15 @@ func (a *application) pollGEX(ctx context.Context, gen int, coin string,
 	}
 }
 
-// gexMoney is dollars as millions: "12.3", "-0.42", "" for none.
+// gexMoney is dollars as millions: "12.3", "-0.42", "" for none, "0"
+// for less than $5,000.
 func gexMoney(v float64) string {
 	m := v / 1e6
 	switch a := math.Abs(m); {
 	case v == 0:
 		return ""
+	case a < 0.005:
+		return "0"
 	case a >= 100:
 		return fmt.Sprintf("%.0f", m)
 	case a >= 1:
@@ -326,7 +329,7 @@ func (a *application) gexRegime(c *ui.Context, t *ui.Theme, k palette, r gexRepo
 func (a *application) gexTable(c *ui.Context, t *ui.Theme, k palette, r gexReport) {
 	var rows []gexStrike
 	for _, st := range r.strikes {
-		if math.Abs(st.strike/r.spot-1) <= gexTableRange {
+		if math.Abs(st.strike/r.spot-1) <= gexTableRange && (st.call != 0 || st.put != 0) {
 			rows = append(rows, st)
 		}
 	}
