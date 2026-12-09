@@ -806,6 +806,9 @@ func cornerButton(c *ui.Context, k palette, text, tip string, on bool) ui.Elemen
 // them come and go with the price and the layout.
 func (a *application) chartMenu(m *ui.Menu, price float64) {
 	st := &a.set.Chart
+	if !math.IsNaN(price) && m.Item(lang.F("复制价格 %s", a.commaPrice(a.symbol, price))).ID("copy-price").Chosen() {
+		a.copyText(a.priceText(a.symbol, price))
+	}
 	if m.Item(lang.T("重置图表")).ID("reset").Chosen() {
 		a.resetView()
 	}

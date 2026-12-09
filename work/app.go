@@ -260,10 +260,11 @@ type application struct {
 	autoTrade     autoTradeRuntime
 	tradeNotifyOn bool
 
-	// What leaves the window, main.go's: a desktop notification, a PNG
-	// put on the clipboard, and files saved where the user picks, name
+	// What leaves the window, main.go's: a desktop notification, text and
+	// a PNG put on the clipboard, and files saved where the user picks, name
 	// suggested ("" when canceled). The tests keep them in.
 	notifyDesktop func(title, body string)
+	copyText      func(text string)
 	copyImage     func(png []byte) error
 	saveImage     func(name string, png []byte) (string, error)
 	saveCSV       func(name string, data []byte) (string, error)
@@ -296,6 +297,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		indAlertSeries: map[int64]*series{},
 		webhookHTTP:    &http.Client{Timeout: 10 * time.Second},
 		notifyDesktop:  func(string, string) {},
+		copyText:       func(string) {},
 		copyImage:      func([]byte) error { return errors.New("no clipboard") },
 		saveImage:      func(string, []byte) (string, error) { return "", nil },
 		saveCSV:        func(string, []byte) (string, error) { return "", nil },

@@ -42,6 +42,7 @@ func main() {
 	a.notifyDesktop = func(title, body string) {
 		mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body}).Show()
 	}
+	a.copyText = mygo.Clipboard.WriteText
 	a.copyImage = mygo.Clipboard.WriteImage
 	a.saveImage = func(name string, png []byte) (string, error) {
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{

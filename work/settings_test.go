@@ -189,6 +189,18 @@ func TestChartMenu(t *testing.T) {
 	}
 	a.closeSettings(false)
 	tt.Frame()
+	// The price right-clicked comes first, copied as a number.
+	var copied string
+	a.copyText = func(s string) { copied = s }
+	tt.RightClickAt(400, 300)
+	tt.Frame()
+	first := tt.Menu()[0]
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	chooseAway(first)
+	if p, ok := strings.CutPrefix(first, "复制价格 "); !ok || copied == "" || copied != strings.ReplaceAll(p, ",", "") {
+		t.Fatalf("%q copied %q", first, copied)
+	}
 	var alert string
 	tt.RightClickAt(400, 300)
 	tt.Frame()
