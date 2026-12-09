@@ -88,9 +88,6 @@ func (a *application) chartTypeButton(c *ui.Context, t *ui.Theme, k palette) {
 				if row.Clicked() && !off {
 					a.typeMenu = false
 					st.Type = o.key
-					if o.key == "footprint" {
-						a.fpWiden()
-					}
 					a.save()
 				}
 			}

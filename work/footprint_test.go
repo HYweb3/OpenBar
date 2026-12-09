@@ -300,17 +300,20 @@ func plotDiff(a *application, x, y *image.RGBA) int {
 	return n
 }
 
-// Picking 足迹图 widens the bars, pages the trades back from the stream's
+// Picking 足迹图 keeps the zoom, pages the trades back from the stream's
 // first, and draws each bar in sight as its footprint once all of its
-// trades are in; narrow bars, or bars missing trades, stay candles.
+// trades are in; bars missing trades stay candles.
 func TestFootprintChart(t *testing.T) {
 	a, tt, _, drain := footprintApp(t)
+	before := a.view.spacing
 	click(t, tt, "图表类型")
 	click(t, tt, "足迹图")
-	if a.set.Chart.Type != "footprint" || a.view.spacing < fpMinSpacing {
-		t.Fatalf("picked: type %q, spacing %v", a.set.Chart.Type, a.view.spacing)
+	if a.set.Chart.Type != "footprint" || a.view.spacing != before {
+		t.Fatalf("picked: type %q, spacing %v from %v", a.set.Chart.Type, a.view.spacing, before)
 	}
-	drain(func() bool { return a.fp != nil && a.fp.since == math.MinInt64 })
+	a.view.spacing = 96
+	tt.Frame()
+	drain(func() bool { return a.fp != nil && a.fp.complete(a.fp.need.Load(), a.intervalMs()) })
 	tt.Frame()
 	if tt.HasText(lang.T("足迹图载入成交中…")) {
 		t.Fatal("still loading with every trade in")
@@ -330,14 +333,61 @@ func TestFootprintChart(t *testing.T) {
 	}
 	a.fp.since = since
 
-	// Too narrow for the numbers: candles, as with the trades missing.
-	a.view.spacing = 40
+	// Wide bars write the quantities: a thousand times them reads otherwise.
+	scaleFootprint(a.fp, 1000)
 	tt.Frame()
+	if d := plotDiff(a, drawn, tt.Image()); d == 0 {
+		t.Fatal("wide bars draw no numbers")
+	}
+	scaleFootprint(a.fp, 0.001)
+}
+
+// scaleFootprint multiplies every quantity in the footprint by f.
+func scaleFootprint(fp *footprint, f float64) {
+	for _, b := range fp.bars {
+		for k, r := range b.rows {
+			b.rows[k] = fpRow{Bid: r.Bid * f, Ask: r.Ask * f}
+		}
+		b.Buy, b.Sell = b.Buy*f, b.Sell*f
+	}
+}
+
+// Bars 12 to 56 DIPs wide draw each price's sold and bought as bars, with
+// no numbers; narrower ones are candles, with word to zoom in.
+func TestFootprintNarrow(t *testing.T) {
+	a, tt, _, drain := footprintApp(t)
+	a.set.Chart.Type = "footprint"
+	a.view.spacing = 30
+	tt.Frame()
+	drain(func() bool { return a.fp != nil && a.fp.complete(a.fp.need.Load(), a.intervalMs()) })
+	tt.Frame()
+	if tt.HasText(lang.T("放大后显示足迹")) || tt.HasText(lang.T("足迹图载入成交中…")) {
+		t.Fatalf("hint at 30 DIPs: %v", tt.Texts())
+	}
+	shot(t, tt, "footprint-narrow")
 	narrow := tt.Image()
+	since := a.fp.since
 	a.fp.since = math.MaxInt64
 	tt.Frame()
+	if d := plotDiff(a, narrow, tt.Image()); d < 500 {
+		t.Fatalf("30 DIP bars differ from candles in %d pixels", d)
+	}
+	a.fp.since = since
+	// Bars only, scaled to the bar's most: a thousand times every quantity
+	// draws the same.
+	scaleFootprint(a.fp, 1000)
+	tt.Frame()
 	if d := plotDiff(a, narrow, tt.Image()); d != 0 {
-		t.Fatalf("narrow bars differ from candles in %d pixels", d)
+		t.Fatalf("numbers drawn at 30 DIPs: %d pixels changed with the quantities", d)
+	}
+
+	a.view.spacing = 8
+	tt.Frame()
+	tiny := tt.Image()
+	a.fp.since = math.MaxInt64
+	tt.Frame()
+	if d := plotDiff(a, tiny, tt.Image()); d != 0 {
+		t.Fatalf("8 DIP bars differ from candles in %d pixels", d)
 	}
 	if !tt.HasText(lang.T("放大后显示足迹")) {
 		t.Fatal("no word to zoom in")
@@ -348,7 +398,6 @@ func TestFootprintLight(t *testing.T) {
 	a, tt, _, drain := footprintApp(t)
 	tt.SetDark(false)
 	a.set.Chart.Type = "footprint"
-	a.fpWiden()
 	a.view.spacing = 150
 	tt.Frame()
 	drain(func() bool { return a.fp != nil && a.fp.complete(a.fp.need.Load(), a.intervalMs()) })
@@ -366,7 +415,7 @@ func TestFootprintBackfillFollowsView(t *testing.T) {
 	a.post = func(f func()) { posts <- f }
 	a.spawn = func(f func()) { go f() }
 	a.set.Chart.Type = "footprint"
-	a.fpWiden()
+	a.view.spacing = 96
 	tt := newTester(a, true)
 	defer func() { a.fp.stop() }()
 	settle := func() {

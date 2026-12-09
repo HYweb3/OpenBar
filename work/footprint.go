@@ -33,10 +33,11 @@ type tradeFeed interface {
 const dayMs int64 = 86_400_000
 
 const (
-	fpMinSpacing = 56  // the narrowest bar a footprint is drawn in, in DIPs
-	fpSpacing    = 96  // how wide picking the footprint chart makes narrower bars
+	fpBarSpacing = 12  // the narrowest bar a footprint is drawn in, in DIPs, as bars
+	fpMinSpacing = 56  // the narrowest one it is drawn in as numbers
 	fpMaxSpacing = 200 // how wide a footprint chart's bars may be zoomed
-	fpRowPx      = 14  // the shortest row of a footprint
+	fpRowPx      = 14  // the shortest row of a footprint in numbers
+	fpBarRowPx   = 4   // and in bars
 	fpImbalance  = 3   // a side this many times the diagonal one's is in imbalance
 )
 
@@ -262,18 +263,6 @@ func (a *application) widest() float32 {
 	return maxSpacing
 }
 
-// fpWiden widens the bars of the charts in sight too narrow for a
-// footprint, keeping the room right of the newest bar.
-func (a *application) fpWiden() {
-	for _, c := range a.cells {
-		if _, ok := a.tradesOf(c.symbol); ok && c.view.spacing < fpMinSpacing {
-			v := &c.view
-			v.offset = (v.offset+0.5)*v.spacing/fpSpacing - 0.5
-			v.spacing = fpSpacing
-		}
-	}
-}
-
 // syncFootprint starts the chart's trades coming once it shows a footprint
 // of a market that has them, and stops them once it does not; each frame
 // it tells the backfill how far back the bars in sight go.
@@ -315,7 +304,7 @@ func (a *application) fpNeed() int64 {
 	bars := a.live()
 	n := len(bars)
 	from := n - 1
-	if a.plotW > 0 && a.view.spacing >= fpMinSpacing && !a.replay.active {
+	if a.plotW > 0 && a.view.spacing >= fpBarSpacing && !a.replay.active {
 		v := a.view
 		a.clampView(&v, a.plotW, n)
 		from, _ = v.span(a.plotW, n)
@@ -685,7 +674,7 @@ func (a *application) fpHint() string {
 	if _, ok := a.tradesOf(a.symbol); !ok {
 		return lang.T("足迹图目前只支持币安现货和永续")
 	}
-	if a.view.spacing < fpMinSpacing {
+	if a.view.spacing < fpBarSpacing {
 		return lang.T("放大后显示足迹")
 	}
 	if fp := a.fp; fp == nil || !fp.complete(fp.need.Load(), a.intervalMs()) {
@@ -721,35 +710,38 @@ func fpQty(v float64) string {
 }
 
 // drawFootprint draws each bar in sight whose trades are all in as its
-// footprint: by price, what sold into the bid left of what bought at the
-// ask, on the row's delta, with a thin candle on its left; the row that
-// traded most boxed, a side outweighing the diagonal one fpImbalance times
-// in bold, and the bar's delta under it. Bars too narrow for the numbers,
-// or whose trades are still coming, are candles.
+// footprint, by price, with a thin candle on its left; bars whose trades
+// are still coming, or narrower than fpBarSpacing, are candles. Bars
+// fpMinSpacing wide show what sold into the bid left of what bought at the
+// ask, on the row's delta: the row that traded most boxed, a side
+// outweighing the diagonal one fpImbalance times in bold, the bar's delta
+// under it. Narrower ones draw the two as bars instead of numbers, sold red
+// leftward and bought green rightward, as long as the bar's most on a side
+// makes half the bar, the row that traded most boxed.
 func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars []market.Bar, v view, from, to int, y func(float64) float32, px float32, snap func(float32) float32, candles func(from, to int)) {
 	fp := a.fp
-	if fp == nil || v.spacing < fpMinSpacing {
+	if fp == nil || v.spacing < fpBarSpacing {
 		candles(from, to)
 		return
 	}
 	n, ivMs := len(bars), a.intervalMs()
 	colW := snap(v.spacing - 6)
-	half := (colW-4)/2 - 3
 	size := float32(11) // the largest the widest number fits in half a bar at
 	for ; size >= 8; size-- {
-		if w, _ := p.MeasureText(0, span("888K", size, k.text, 600)); w <= half {
+		if w, _ := p.MeasureText(0, span("888K", size, k.text, 600)); w <= (colW-4)/2-3 {
 			break
 		}
 	}
-	if size < 8 {
-		candles(from, to)
-		return
+	numbers := v.spacing >= fpMinSpacing && size >= 8
+	rowPx := float64(fpRowPx)
+	if !numbers {
+		colW, rowPx = snap(v.spacing*0.8), fpBarRowPx
 	}
 	ref := bars[to].C
 	unit := math.Abs(float64(y(ref) - y(ref+fp.step)))
-	// As many rows merged, 1, 2 or 5 × 10ⁿ, as make one fpRowPx high.
+	// As many rows merged, 1, 2 or 5 × 10ⁿ, as make one rowPx high.
 	mult, base := int64(1), int64(1)
-	for unit*float64(mult) < fpRowPx && base < 1e12 {
+	for unit*float64(mult) < rowPx && base < 1e12 {
 		switch mult / base {
 		case 1:
 			mult = 2 * base
@@ -783,6 +775,25 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 		p.Line(wx, snap(y(b.H)), wx, snap(y(b.L)), px, body)
 		ot, ob := snap(y(max(b.O, b.C))), snap(y(min(b.O, b.C)))
 		p.Fill(ui.Rect{X: left, Y: ot, W: 2 + px, H: max(ob-ot, px)}, body, 0)
+		if !numbers {
+			most := 0.0
+			for _, l := range levels {
+				most = max(most, l.Bid, l.Ask)
+			}
+			for j, l := range levels {
+				top, bot := snap(y(float64(l.key+1)*rowP)), snap(y(float64(l.key)*rowP))
+				h := max(bot-top-px, px)
+				if most > 0 {
+					sold, bought := snap(cells.W/2*float32(l.Bid/most)), snap(cells.W/2*float32(l.Ask/most))
+					p.Fill(ui.Rect{X: xm - sold, Y: top, W: sold, H: h}, k.down.Alpha(0.85), 0)
+					p.Fill(ui.Rect{X: xm, Y: top, W: bought, H: h}, k.up.Alpha(0.85), 0)
+				}
+				if j == poc {
+					outline(p, ui.Rect{X: cells.X, Y: top, W: cells.W, H: h}, px, k.amber)
+				}
+			}
+			continue
+		}
 		most := 0.0
 		for _, l := range levels {
 			most = max(most, math.Abs(l.Ask-l.Bid))
