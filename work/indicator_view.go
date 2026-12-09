@@ -211,6 +211,10 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 		case failed:
 			why := lang.F("运行出错：%s", s.vm.Err.Error())
 			fixedText(c, span(shorten(why, 48), 12, k.down, 0)).Margin(0, 4, 0, 0).Tooltip(why)
+		case kind.live != nil && !ind.Hidden:
+			if hint, _ := a.liveHint(kind); hint != "" {
+				fixedText(c, span(hint, 12, t.TextMuted, 0)).Margin(0, 4, 0, 0)
+			}
 		}
 		if hovered || ind.Hidden {
 			label, icon := "隐藏指标", eyeIcon
@@ -458,7 +462,14 @@ func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 				hits = append(hits, byCategory[cat]...)
 			}
 			if a.indSeen != a.indQuery {
+				// Enter adds the first hit the market can have.
 				a.indSeen, a.indIdx, a.indReveal = a.indQuery, 0, true
+				for i, kind := range hits {
+					if _, ok := a.liveHint(kind); ok {
+						a.indIdx = i
+						break
+					}
+				}
 			}
 			a.indIdx = min(a.indIdx, max(0, len(hits)-1))
 			ui.Row(c).FillWidth().Shrink(0).Padding(0, 24, 10, 24).Children(func() {
@@ -517,14 +528,11 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 			count++
 		}
 	}
-	var off string // why it cannot read this market, which greys it out
-	if lo, ok := kind.live.(liveOnly); ok {
-		off = lo.unavailable(a.symbol)
-	}
+	hint, ok := a.liveHint(kind) // ok false greys it out: the market cannot have it
 	row := ui.Row(c.Key("kind-"+kind.key)).FillWidth().Height(44).Shrink(0).Padding(0, 12).Gap(12).AlignItems(ui.Center).
 		Radius(6).Cursor(ui.CursorPointer).Label(lang.F("添加 %s", kind.short))
-	if off != "" {
-		row.Cursor(ui.CursorDefault).Tooltip(off)
+	if !ok {
+		row.Cursor(ui.CursorDefault).Tooltip(hint)
 	}
 	if selected {
 		row.Background(k.accent.Alpha(0.25)).AccessSelected(true)
@@ -536,12 +544,13 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 		row.Background(k.hover)
 	}
 	row.Children(func() {
-		ui.Text(c, kind.short).FontSize(13).FontWeight(600).Width(88).Shrink(0).SingleLine()
+		name := ui.Text(c, kind.short).FontSize(13).FontWeight(600).Width(88).Shrink(0).SingleLine()
 		switch {
 		case kind.broken != "":
 			ui.Text(c, kind.broken).FontSize(12).TextColor(k.down).Grow(1).MinWidth(0).SingleLine()
-		case off != "":
-			ui.Text(c, lang.T(kind.name)+" · "+off).FontSize(13).TextColor(t.TextMuted.Alpha(0.6)).Grow(1).MinWidth(0).SingleLine()
+		case !ok:
+			name.TextColor(t.TextMuted.Alpha(0.6))
+			ui.Text(c, lang.T(kind.name)+" · "+hint).FontSize(12).TextColor(t.TextMuted.Alpha(0.6)).Grow(1).MinWidth(0).SingleLine()
 		default:
 			ui.Text(c, lang.T(kind.name)).FontSize(13).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 			fixedText(c, span(map[bool]string{false: lang.T("主图"), true: lang.T("副图")}[kind.pane], 11, t.TextMuted, 0))
@@ -564,7 +573,7 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 				a.later = append(a.later, func() { a.openEditor(kind.key, "") })
 			}
 		}
-		if kind.broken == "" && off == "" {
+		if kind.broken == "" && ok {
 			ui.Icon(c, plusIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 		}
 	})
@@ -574,7 +583,7 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 }
 
 func (a *application) chooseKind(kind *indKind) {
-	if lo, ok := kind.live.(liveOnly); ok && lo.unavailable(a.symbol) != "" {
+	if _, ok := a.liveHint(kind); !ok {
 		return
 	}
 	a.afterBuild(func() {

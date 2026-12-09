@@ -29,6 +29,9 @@ type canvas struct {
 	mid      func(float32) float32
 	k        palette
 	main     bool // the candles': shapes go above and below them
+	// The pointer, where it is over the chart (over).
+	hx, hy float32
+	over   bool
 	// scriptPane is that the script drawn has a pane of its own: there go
 	// its items but those forced over the candles.
 	scriptPane bool

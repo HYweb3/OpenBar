@@ -1307,3 +1307,11 @@ func alertTag(p *ui.Painter, x, yy float32, text ui.Span, k palette) {
 	p.Icon(bellIcon, ui.Rect{X: x + 5, Y: yy - 6, W: 12, H: 12}, alertInk)
 	label(p, x+20, yy, text, alignStart)
 }
+
+// microAlert tells of an absorption or iceberg the 吸收与冰山 kind found,
+// where its 警报 is on: a toast, and the desktop's notification.
+func (a *application) microAlert(sym, text string) {
+	text = a.tickerName(sym) + " · " + text
+	a.notify(text, "")
+	a.notifyDesktop(lang.T("OpenBar 订单流警报"), text)
+}

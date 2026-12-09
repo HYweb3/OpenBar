@@ -113,7 +113,7 @@ func (liqMapKind) rev(a *application) int64 {
 
 func (liqMapKind) fill(*application, []market.Bar, []float64, [][]float64) {}
 
-func (liqMapKind) unavailable(sym string) string { return oiKind{}.unavailable(sym) }
+func (liqMapKind) status(a *application) (string, bool) { return perpStatus(a) }
 
 func (a *application) stopLiqMap() {
 	if a.lmap != nil {
@@ -165,8 +165,8 @@ func (s *liqMapState) clusters(price float64) deriv.Clusters {
 
 // legend says it is a model's, and its strongest bands either side.
 func (l liqMapKind) legend(a *application, k palette) []ui.Span {
-	if why := l.unavailable(a.symbol); why != "" {
-		return []ui.Span{span(why, 12, k.muted, 0)}
+	if !binancePerp(a.symbol) {
+		return nil
 	}
 	s := a.lmap
 	out := []ui.Span{span(lang.T("估算模型"), 12, k.amber, 0)}

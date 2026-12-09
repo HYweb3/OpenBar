@@ -57,10 +57,16 @@ var (
 type fpRow struct{ Bid, Ask float64 }
 
 // fpBar is a bar's trades by price, rows keyed by price/step floored, and
-// in all, and its oldest trade.
+// in all, and its oldest trade. It is the bar's order flow too: how many
+// trades, Σ price×qty and Σ price²×qty (for the VWAP), and the largest
+// trade bought and sold, the zero Trade for none.
 type fpBar struct {
 	rows      map[int64]fpRow
 	Buy, Sell float64
+	N         int
+	PQ, P2Q   float64
+	bigBuy    market.Trade
+	bigSell   market.Trade
 	first     market.Trade
 }
 
@@ -86,6 +92,14 @@ type footprint struct {
 	// one once it reaches into it; trades in one are counted already.
 	islands []fpIsland
 	newest  int64 // the newest trade's time
+	// onStream is given the stream's trades, in the order they happen,
+	// on the main thread with the chart's cell the one being worked on.
+	onStream func([]market.Trade)
+	rev      int64 // moves as trades come in, from tradeRevs
+	// The stream's: the first trade's time, and the detectors its trades
+	// go through, in the order they happen.
+	streamedFrom int64
+	micro        micro
 	// The cache the complete bars are kept in, "" for none: bars ivMs long,
 	// which divide a day. saved is the stretch last written, at savedAt.
 	cache   string
@@ -180,11 +194,20 @@ func (fp *footprint) count(t market.Trade, open int64) {
 	if t.Buy {
 		r.Ask += t.Qty
 		b.Buy += t.Qty
+		if t.Qty > b.bigBuy.Qty {
+			b.bigBuy = t
+		}
 	} else {
 		r.Bid += t.Qty
 		b.Sell += t.Qty
+		if t.Qty > b.bigSell.Qty {
+			b.bigSell = t
+		}
 	}
 	b.rows[key] = r
+	b.N++
+	b.PQ += t.Price * t.Qty
+	b.P2Q += t.Price * t.Price * t.Qty
 	if b.first.ID == 0 || t.ID < b.first.ID {
 		b.first = t
 	}
@@ -274,11 +297,11 @@ func (a *application) widest() float32 {
 }
 
 // syncFootprint starts the chart's trades coming once it shows a footprint
-// of a market that has them, and stops them once it does not; each frame
-// it tells the backfill how far back the bars in sight go.
+// or an order flow kind of a market that has them, and stops them once it
+// does not; each frame it tells the backfill how far back they need to go.
 func (a *application) syncFootprint() {
 	var tf tradeFeed
-	want := a.set.Chart.Type == "footprint" && len(a.live()) > 0
+	want := (a.set.Chart.Type == "footprint" || a.flowNeed() != math.MaxInt64) && len(a.live()) > 0
 	if want {
 		tf, want = a.tradesOf(a.symbol)
 	}
@@ -294,7 +317,7 @@ func (a *application) syncFootprint() {
 		a.startFootprint(tf)
 	}
 	fp := a.fp
-	if need := a.fpNeed(); need != fp.need.Load() {
+	if need := a.tradesNeed(); need != fp.need.Load() {
 		fp.need.Store(need)
 		select {
 		case fp.wake <- struct{}{}:
@@ -335,7 +358,13 @@ func (a *application) startFootprint(tf tradeFeed) {
 	live := a.live()
 	fp := newFootprint(a.gen, rowStep(a.tick(a.symbol), live[len(live)-1].C))
 	fp.stop = stop
-	fp.need.Store(a.fpNeed())
+	fp.onStream = func(trades []market.Trade) {
+		a.microTrades(fp, trades)
+		if a.sp != nil {
+			a.sp.add(trades, market.IsPerp(a.symbol))
+		}
+	}
+	fp.need.Store(a.tradesNeed())
 	a.fp = fp
 	c, sym := a.cell, a.symbol
 	pace := spotTradePace
@@ -352,6 +381,7 @@ func (a *application) startFootprint(tf tradeFeed) {
 				if then != nil {
 					then(fp)
 				}
+				fp.rev = tradeRevs.Add(1)
 			})
 		})
 	}
@@ -392,7 +422,7 @@ func streamTrades(ctx context.Context, tf tradeFeed, sym string, pace *pacer, an
 			batch = nil
 			mu.Unlock()
 			if len(b) > 0 {
-				deliver(b, nil)
+				deliver(b, func(fp *footprint) { fp.streamed(b) })
 			}
 		}
 	}()
@@ -437,6 +467,16 @@ func streamTrades(ctx context.Context, tf tradeFeed, sym string, pace *pacer, an
 		case <-time.After(pause):
 		}
 		pause = min(pause*2, 30*time.Second)
+	}
+}
+
+// streamed hands the stream's trades, in order, to what follows them.
+func (fp *footprint) streamed(trades []market.Trade) {
+	if fp.streamedFrom == 0 {
+		fp.streamedFrom = trades[0].T
+	}
+	if fp.onStream != nil {
+		fp.onStream(trades)
 	}
 }
 

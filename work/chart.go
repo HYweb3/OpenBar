@@ -417,6 +417,8 @@ func formatSigned(v float64, d int) string {
 	return "+" + formatPrice(v, d)
 }
 
+// formatVolume is a volume in a few characters: 1.25M, 340. A delta's
+// below zero keeps its sign.
 func formatVolume(v float64) string {
 	if v < 0 { // a change, or what lies below zero: the longs' liquidations
 		return "-" + formatVolume(-v)

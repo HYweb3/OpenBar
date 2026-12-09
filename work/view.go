@@ -68,6 +68,7 @@ func (a *application) render(c *ui.Context) {
 	a.pal = k
 	t := &theme
 	a.cell = a.activeCell()
+	a.syncBooks()
 	a.replayShortcuts(c) // window-wide: declared before anything is built in
 	a.drawingShortcuts(c)
 	a.zoomShortcuts(c)
@@ -510,6 +511,7 @@ func (a *application) cellBox(c *ui.Context, t *ui.Theme, k palette, i int, box 
 		a.syncFootprint()
 		a.syncDerivs()
 		a.syncLiqMap()
+		a.syncSpotPerp()
 	})
 	return outside
 }

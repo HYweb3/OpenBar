@@ -357,13 +357,16 @@ func (oiKind) fill(a *application, bars []market.Bar, p []float64, out [][]float
 	}
 }
 
-// unavailable says why the kind cannot read sym, "" when it can.
-func (oiKind) unavailable(sym string) string {
-	if binancePerp(sym) {
-		return ""
+// perpStatus is the status of a kind that reads Binance's USDⓈ-M
+// perpetuals only.
+func perpStatus(a *application) (string, bool) {
+	if binancePerp(a.symbol) {
+		return "", true
 	}
-	return lang.T("仅币安 U 本位永续可用")
+	return lang.T("仅币安 U 本位永续可用"), false
 }
+
+func (oiKind) status(a *application) (string, bool) { return perpStatus(a) }
 
 // regimeWindows are the windows the legend reads the regime over.
 var regimeWindows = []struct {
@@ -377,9 +380,6 @@ var regimeNames = []string{"持平", "新多", "空头回补", "新空", "多头
 // legend is the regime over each window, after the values: up colored when
 // price rose, down when it fell.
 func (o oiKind) legend(a *application, k palette) []ui.Span {
-	if why := o.unavailable(a.symbol); why != "" {
-		return []ui.Span{span(why, 12, k.muted, 0)}
-	}
 	f := a.deriv
 	if f == nil || f.sym != a.symbol {
 		return nil
@@ -404,9 +404,6 @@ func (o oiKind) legend(a *application, k palette) []ui.Span {
 	}
 	return out
 }
-
-// liveOnly is a live kind that reads some markets only.
-type liveOnly interface{ unavailable(sym string) string }
 
 // liveLegend is a live kind with more to say in its legend row.
 type liveLegend interface {

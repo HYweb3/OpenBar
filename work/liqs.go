@@ -223,7 +223,7 @@ func (liqKind) fill(a *application, bars []market.Bar, _ []float64, out [][]floa
 	}
 }
 
-func (liqKind) unavailable(sym string) string { return oiKind{}.unavailable(sym) }
+func (liqKind) status(a *application) (string, bool) { return perpStatus(a) }
 
 // liqWindows are the buckets the legend reads the pace in, 20 of each.
 var liqWindows = []struct {
@@ -240,9 +240,6 @@ func liqPace(f *liqFeed, ms int64, now int64) deriv.Pace {
 
 // legend is the pace in each window, and since when they are known.
 func (l liqKind) legend(a *application, k palette) []ui.Span {
-	if why := l.unavailable(a.symbol); why != "" {
-		return []ui.Span{span(why, 12, k.muted, 0)}
-	}
 	f := a.liqs[a.symbol]
 	if f == nil {
 		return nil

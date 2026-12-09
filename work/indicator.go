@@ -24,6 +24,7 @@ const (
 	plotLine   = iota
 	plotHist   // bars up or down from zero, as MACD's histogram
 	plotVolume // bars up from the pane's bottom, rising or falling as the candles
+	plotMark   // a dot at its value, on the few bars it has one
 )
 
 // The colors of the bars, of the position boxes and of the price range,
@@ -39,6 +40,7 @@ type plotDef struct {
 	color string // the default; a bar plot's above zero, or rising
 	down  string // a bar plot's below zero, or falling
 	style int
+	free  bool // left out of the price scale's range, as bands far from the candles
 
 	// A script's plots: their width, whether they are worked out only
 	// (display.none), and whether their color changes from bar to bar.
@@ -94,6 +96,10 @@ type indKind struct {
 	source, offset   bool      // what it is worked out from can be picked; it can be drawn shifted
 	calc             func(b []market.Bar, src func(int) float64, p []float64, out [][]float64, from int)
 	live             liveKind // in place of calc, for a kind worked out from what streams in besides the bars
+	// paint draws a kind over the candles in place of its lines, as the big
+	// trades' bubbles.
+	paint func(a *application, cv canvas, ind *indicator, k *indKind, s *series)
+	under bool // paint draws behind the candles
 
 	category string       // the section of the list of indicators it is in
 	script   *pine.Script // a Pine script's, which works it out in place of calc
