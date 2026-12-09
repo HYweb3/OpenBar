@@ -1357,6 +1357,13 @@ func TestAutoPercentSizingRequiresFreshBalance(t *testing.T) {
 		t.Fatalf("basis does not disclose the available balance: %q", note)
 	}
 
+	// A snapshot inside the shared 12s freshness window is still usable.
+	st.Updated = time.Now().Add(-8 * time.Second)
+	amount, note = a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if got := realValue(amount); math.Abs(got-0.01) > 1e-9 {
+		t.Fatalf("8s-old amount = %s (%v), want 0.01; note=%q", amount, got, note)
+	}
+
 	// Stale snapshot: refuse rather than trade on an outdated balance.
 	st.Updated = time.Now().Add(-time.Minute)
 	amount, note = a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")

@@ -336,17 +336,12 @@ func (a *application) invalidateIdleAutoAccounts() {
 	}
 }
 
-// autoBalanceMaxAge is the oldest balance snapshot a percent-sized order may
-// use. Orders must be sized from the latest available balance: a stale figure
-// after a fill, a deposit or a released margin would over- or under-size the
-// next order. The account poll refreshes every 2s, so 5s allows one missed
-// poll but never lets a order trade on a figure older than that.
-const autoBalanceMaxAge = 5 * time.Second
-
-// autoAccountMaxAge is how old an account cache may be for an exit decision.
-// Position snapshots change less often than balances, so exits tolerate a
-// longer window; percent sizing still requires autoBalanceMaxAge. The wait
-// reason shown in the manager uses the same limit as autoAccountReady.
+// autoAccountMaxAge is the single freshness limit for every strategy-account
+// decision: whether the account is ready to trade, whether the manager calls a
+// snapshot 已过期, and whether a percent-sized order may use the cached balance.
+// The account poll refreshes every 2s, so 12s tolerates several missed polls
+// without letting an order trade on a figure older than the window shown to
+// the user.
 const autoAccountMaxAge = 12 * time.Second
 
 // autoAccountReady is the run-side equivalent of realAccountReady. It checks
@@ -406,7 +401,7 @@ func (a *application) autoAccountWaitReason(cfg trading.Config) string {
 // outdated balance.
 func (a *application) autoBalanceFresh(st *autoAccountState) bool {
 	return st != nil && st.BalanceErr == "" && !st.Updated.IsZero() &&
-		time.Since(st.Updated) <= autoBalanceMaxAge
+		time.Since(st.Updated) <= autoAccountMaxAge
 }
 
 // refreshAutoAccounts refreshes one cache per account used by running runs.
