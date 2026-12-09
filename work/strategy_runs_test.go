@@ -180,7 +180,7 @@ func TestAutoManagerStatusUsesOrderLogAfterRearm(t *testing.T) {
 		t.Fatalf("re-armed orders = %d, want session reset to 0", a.autoTrade.Orders)
 	}
 	orders, lastAt, msg := a.autoRunActivity(&a.autoTrade)
-	if orders != 1 || lastAt.IsZero() || !strings.Contains(msg, "已按 L 信号买入") {
+	if orders != 1 || lastAt.IsZero() || !strings.Contains(msg, "已提交 L 信号买入请求") {
 		t.Fatalf("derived activity = %d %v %q", orders, lastAt, msg)
 	}
 
@@ -191,7 +191,7 @@ func TestAutoManagerStatusUsesOrderLogAfterRearm(t *testing.T) {
 	if !tt.HasText("1 笔") {
 		t.Fatalf("manager status missing logged order count: %v", tt.Texts())
 	}
-	if !tt.HasText("已按 L 信号买入 BTCUSDT") {
+	if !tt.HasText("已提交 L 信号买入请求 BTCUSDT") {
 		t.Fatalf("manager status missing last order message: %v", tt.Texts())
 	}
 	if tt.HasText("已启动 · 0 笔") {
@@ -552,8 +552,7 @@ func TestAutoDialogTradeLogTab(t *testing.T) {
 	shot(t, tt, "auto-trade-log-tab")
 }
 
-// Every mirrored order records whether its signal went to the webhook, and
-// the trade log shows the actual payload and result on that order.
+// Direct API execution suppresses the signal webhook even when configured.
 func TestAutoOrderSignalWebhookStatus(t *testing.T) {
 	a, f := multiAuto(t)
 	a.file = filepath.Join(t.TempDir(), "settings.json")
@@ -578,25 +577,18 @@ func TestAutoOrderSignalWebhookStatus(t *testing.T) {
 		t.Fatalf("order/log = %d/%d", len(f.places), len(a.autoOrders))
 	}
 	o := a.autoOrders[0]
-	if !o.HookOn || o.HookID == "" {
-		t.Fatalf("order did not record webhook state: %+v", o)
+	if o.HookOn || o.HookID != "" || len(a.autoHooks) != 0 {
+		t.Fatalf("direct API order also used the signal webhook: %+v", o)
 	}
-	if body != "BTCUSDT.P entry L" {
-		t.Fatalf("pushed body = %q", body)
-	}
-	h := a.findAutoHook(o.HookID)
-	if h == nil || !h.Done || h.Status != "" || h.Kind != "signal" {
-		t.Fatalf("hook log = %+v", h)
-	}
-	if h.Payload != body || h.Symbol != "BTCUSDT.P" || h.Interval != "1h" {
-		t.Fatalf("hook log payload/binding = %+v", h)
+	if body != "" {
+		t.Fatalf("direct API sent an execution webhook: %q", body)
 	}
 
 	a.autoState().Dialog = true
 	a.autoTab = 2
 	tt := newTester(a, true)
 	tt.Frame()
-	for _, want := range []string{"Webhook 已推送", "推送内容：BTCUSDT.P entry L", "信号 Webhook：已启用"} {
+	for _, want := range []string{"Webhook 未启用", "信号 Webhook：直接 API 运行中，信号 Webhook 已暂停"} {
 		if !tt.HasText(want) {
 			t.Fatalf("trade log missing %q: %v", want, tt.Texts())
 		}
@@ -630,9 +622,9 @@ func TestAutoOrderSignalWebhookDisabled(t *testing.T) {
 	}
 }
 
-// A failed POST is kept on the order so the user can see it was not delivered.
-func TestAutoOrderSignalWebhookFailure(t *testing.T) {
-	a, _ := multiAuto(t)
+// A standalone signal webhook records delivery failures without API orders.
+func TestAutoStandaloneSignalWebhookFailure(t *testing.T) {
+	a, f := multiAuto(t)
 	a.file = filepath.Join(t.TempDir(), "settings.json")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -643,19 +635,23 @@ func TestAutoOrderSignalWebhookFailure(t *testing.T) {
 	a.set.AutoTrade.SignalWebhook = srv.URL
 	a.armAutoTrade()
 	run := a.autoState()
+	a.stopRun(run)
 	bars := a.cells[0].live()
 	sig := pine.StrategySignal{Time: bars[len(bars)-1].T, Kind: "entry", ID: "L", Side: 1,
 		Price: 100, SL: math.NaN(), TP: math.NaN()}
-	a.autoEntry(run, sig)
-	h := a.findAutoHook(a.autoOrders[0].HookID)
+	hookID := a.postSignalAlert(run.Key, run.Symbol, run.Interval, a.autoRunEntry(run), sig, sig.Time)
+	h := a.findAutoHook(hookID)
 	if h == nil || !h.Done || h.Status != "HTTP 500 Internal Server Error" {
 		t.Fatalf("failed push not recorded: %+v", h)
+	}
+	if len(f.places) != 0 || len(a.autoOrders) != 0 {
+		t.Fatal("standalone webhook also submitted an API order")
 	}
 	a.autoState().Dialog = true
 	a.autoTab = 2
 	tt := newTester(a, true)
 	tt.Frame()
-	if !tt.HasText("Webhook 推送失败：HTTP 500") {
+	if !tt.HasText("推送失败：HTTP 500") {
 		t.Fatalf("trade log did not report push failure: %v", tt.Texts())
 	}
 }
@@ -1069,21 +1065,21 @@ func TestAutoRunActivityIgnoresRejectedOrders(t *testing.T) {
 		Symbol: run.Symbol, Interval: run.Interval, Amount: 1, Price: 100,
 		Status: lang.T("账户尚未就绪，订单未提交"),
 	})
-	filledAt := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
+	acceptedAt := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
 	a.appendAutoOrder(autoOrderLog{
-		Time: filledAt, Key: run.Key, Strategy: run.Strategy, Signal: "good", Action: lang.T("买入"),
+		Time: acceptedAt, Key: run.Key, Strategy: run.Strategy, Signal: "good", Action: lang.T("买入"),
 		Symbol: run.Symbol, Interval: run.Interval, Amount: 1, Price: 100,
 	})
 
 	orders, lastAt, msg := a.autoRunActivity(run)
 	if orders != 1 {
-		t.Fatalf("manager order count = %d, want only the filled order", orders)
+		t.Fatalf("manager order count = %d, want only the accepted order", orders)
 	}
-	if lastAt.IsZero() || lastAt.Format(time.RFC3339) != filledAt {
-		t.Fatalf("last activity time = %v, want %s", lastAt, filledAt)
+	if lastAt.IsZero() || lastAt.Format(time.RFC3339) != acceptedAt {
+		t.Fatalf("last activity time = %v, want %s", lastAt, acceptedAt)
 	}
-	if !strings.Contains(msg, "已按 good 信号买入") || strings.Contains(msg, "bad") {
-		t.Fatalf("last activity message = %q, want the filled signal only", msg)
+	if !strings.Contains(msg, "已提交 good 信号买入请求") || strings.Contains(msg, "bad") {
+		t.Fatalf("last activity message = %q, want the accepted signal only", msg)
 	}
 	if len(a.autoOrders) != 2 {
 		t.Fatalf("rejected order dropped from records: %d", len(a.autoOrders))

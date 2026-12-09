@@ -364,6 +364,19 @@ func (a *application) refreshRealTrading(history bool) {
 	// exchange. Refresh them on an explicit refresh or once a minute so
 	// the 2s account poll does not waste rate limit.
 	loadLeverage := id.Config.Market == trading.Perpetual && (history || s.LeverageAt.IsZero() || time.Since(s.LeverageAt) > time.Minute)
+	// Resolve UI-owned run state before dispatching the network worker.
+	orderSymbols := []string{id.Symbol}
+	if id.Config.Market == trading.Perpetual {
+		seen := map[string]bool{id.Symbol: true}
+		for _, run := range a.runningAutoRuns() {
+			runID, e := a.autoIdentityFor(run)
+			if e != nil || !sameTradingAccount(runID.Config, id.Config) || runID.Symbol == "" || seen[runID.Symbol] {
+				continue
+			}
+			seen[runID.Symbol] = true
+			orderSymbols = append(orderSymbols, runID.Symbol)
+		}
+	}
 	a.spawn(func() {
 		defer cancel()
 		balances, be := client.Balances(ctx)
@@ -376,23 +389,12 @@ func (a *application) refreshRealTrading(history bool) {
 		}
 		positions, pe := client.Positions(ctx, querySymbol)
 		orders, oe := client.Orders(ctx, id.Symbol, false)
-		// A strategy run may trade a different market on this same account.
-		// Its protective orders must be visible to autoExit so a close can
-		// cancel them. Query each distinct running market too; the UI filters
-		// s.Orders by the active symbol, so merging them is display-safe.
-		if oe == nil && id.Config.Market == trading.Perpetual {
-			seenSym := map[string]bool{id.Symbol: true}
-			for _, run := range a.runningAutoRuns() {
-				runID, e := a.autoIdentityFor(run)
-				if e != nil || runID.Symbol == "" || seenSym[runID.Symbol] {
-					continue
+		if oe == nil {
+			for _, symbol := range orderSymbols[1:] {
+				more, e := client.Orders(ctx, symbol, false)
+				if e == nil {
+					orders = append(orders, more...)
 				}
-				seenSym[runID.Symbol] = true
-				more, e := client.Orders(ctx, runID.Symbol, false)
-				if e != nil {
-					continue
-				}
-				orders = append(orders, more...)
 			}
 		}
 		var leverages []trading.LeverageSetting
@@ -693,6 +695,19 @@ func (a *application) confirmRealTrade() {
 			return
 		}
 	}
+	// Every order, including a manual one, changes the data strategy runs
+	// consume. Invalidate before dispatch so pre-write replies cannot become
+	// a fresh snapshot while the exchange is processing the order.
+	a.invalidateAutoAccount(action.Identity.Config)
+	if sameTradingAccount(s.Config, action.Identity.Config) {
+		s.gen++
+		s.Updated = time.Time{}
+		if s.queryStop != nil {
+			s.queryStop()
+			s.queryStop = nil
+		}
+		s.Querying = false
+	}
 	s.Writing = true
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	a.spawn(func() {
@@ -724,9 +739,7 @@ func (a *application) confirmRealTrade() {
 		a.post(func() {
 			s.Writing = false
 			s.Updated = time.Time{}
-			if action.Auto {
-				a.invalidateAutoAccount(action.Identity.Config)
-			}
+			a.invalidateAutoAccount(action.Identity.Config)
 			s.Levels = nil
 			ids := []string{}
 			for _, o := range orders {

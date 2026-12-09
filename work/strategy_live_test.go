@@ -608,8 +608,8 @@ func TestNotifyRealTrade(t *testing.T) {
 	if desk == "" || !strings.Contains(desk, "BTCUSDT") {
 		t.Fatalf("no desktop notification: %q", desk)
 	}
-	if !strings.Contains(desk, "成功") {
-		t.Fatalf("no success status: %q", desk)
+	if !strings.Contains(desk, "已提交") {
+		t.Fatalf("no submitted status: %q", desk)
 	}
 	// Failure is reported too.
 	desk = ""
