@@ -71,7 +71,7 @@ func strategyReportSheets(e strategyEntry, res *pine.StrategyResult, barCount in
 		{lang.T("最终权益"), res.Equity},
 		{lang.T("净利润"), res.NetProfit},
 		{lang.T("净利润 %"), res.NetProfitPct},
-		{lang.T("毛利率"), res.GrossProfit},
+		{lang.T("毛利润"), res.GrossProfit},
 		{lang.T("毛损"), res.GrossLoss},
 		{lang.T("交易次数"), res.TotalTrades},
 		{lang.T("盈利次数"), res.WinningTrades},

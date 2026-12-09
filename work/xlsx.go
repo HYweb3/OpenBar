@@ -17,7 +17,7 @@ import (
 // the strategy report as several plain worksheets.
 
 // xlsxSheet's first row is its bold header. Each cell's type follows its
-// value: a float64 or int is a number Excel can sum, a string is text.
+// value: a float64, int or int64 is a number Excel can sum, the rest text.
 type xlsxSheet struct {
 	Name string
 	Rows [][]any
@@ -54,13 +54,15 @@ func xlsxCellXML(ref string, v any, head bool) string {
 		return fmt.Sprintf(`<c r="%s"%s><v>%s</v></c>`, ref, style, strconv.FormatFloat(v, 'f', -1, 64))
 	case int:
 		return fmt.Sprintf(`<c r="%s"%s><v>%d</v></c>`, ref, style, v)
+	case int64:
+		return fmt.Sprintf(`<c r="%s"%s><v>%d</v></c>`, ref, style, v)
 	case string:
 		if v == "" {
 			return ""
 		}
 		return fmt.Sprintf(`<c r="%s"%s t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, ref, style, xlsxEscape(v))
 	}
-	panic(fmt.Sprintf("xlsx cell %s: unsupported %T", ref, v))
+	return xlsxCellXML(ref, fmt.Sprint(v), head) // as text, not a crash mid-export
 }
 
 // xlsxNumber is an exchange's decimal string as a number, or the string
