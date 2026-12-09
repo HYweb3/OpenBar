@@ -934,3 +934,50 @@ func TestSkippedConfirmationSubmitsDirectly(t *testing.T) {
 		t.Fatalf("order was not submitted: writing=%v msg=%q", s.Writing, s.Message)
 	}
 }
+
+// Switching the toolbar account must keep manual orders fully working: the
+// toolbar rebinds to the new account and reloads its own balance cache, while
+// the strategy's isolated account cache stays untouched.
+func TestToolbarAccountSwitchKeepsManualOrdersWorking(t *testing.T) {
+	a, _ := armedAuto(t)
+	s := &a.realTrade
+	cfgA := s.Config
+	autoSt := a.autoAccountStateFor(cfgA)
+	autoSt.Balances = []trading.Balance{{Asset: "USDT", Total: "1234", Free: "1234"}}
+	autoSt.Updated = time.Now()
+
+	cfgB := cfgA
+	cfgB.ID, cfgB.Name, cfgB.APIKey, cfgB.Secret, cfgB.Default = "acct-b", "acct-b", "key-b", "secret-b", false
+	a.trading.Profiles = []trading.Config{cfgA, cfgB}
+	for i := range a.trading.Profiles {
+		a.trading.Profiles[i].Default = a.trading.Profiles[i].ID == "acct-b"
+	}
+	a.spawn = func(fn func()) { fn() }
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) {
+		return &fakeTradingAPI{balances: []trading.Balance{{Asset: "USDT", Total: "5000", Free: "5000"}}}, nil
+	}
+
+	a.realProfilesChanged()
+	if got := trading.ProfileID(s.Config); got != trading.ProfileID(cfgB) {
+		t.Fatalf("toolbar did not rebind to account B: %q", got)
+	}
+	_, free, _ := a.realBalance()
+	if free != 5000 {
+		t.Fatalf("manual sizing used stale cache: free=%v, want 5000", free)
+	}
+
+	s.SizeMode, s.Amount = "fixed", "0.001"
+	a.reviewRealEntry("buy")
+	if s.Pending == nil {
+		t.Fatalf("manual order after account switch was not prepared: msg=%q", s.Message)
+	}
+	if s.Pending.Auto {
+		t.Fatal("toolbar order must not be flagged as an auto order")
+	}
+	if got := s.Pending.Identity.Config.APIKey; got != "key-b" {
+		t.Fatalf("manual order went to %q, want account B", got)
+	}
+	if got := a.autoAccountStateFor(cfgA).Balances[0].Free; got != "1234" {
+		t.Fatalf("toolbar switch changed the strategy account cache: %q", got)
+	}
+}
