@@ -375,7 +375,16 @@ func TestYahooStream(t *testing.T) {
 			cancel()
 		}
 	})
-	if len(got) != 4 || got[1].T != got[3].T || got[0].T != got[2].T || got[1].T-got[0].T < 3_600_000 || got[2].V == 0 {
+	if len(got) != 4 {
+		t.Fatalf("streamed %+v", got)
+	}
+	// The next poll asks from an hour before the newest bar: the one before
+	// it comes again only when an hour older, not in a session's first hour.
+	again := got[0].T
+	if got[1].T-got[0].T > 3_600_000 {
+		again = got[1].T
+	}
+	if got[1].T != got[3].T || got[2].T != again || got[1].T-got[0].T < 3_600_000 || got[2].V == 0 {
 		t.Fatalf("streamed %+v", got)
 	}
 	var p1 [2]int64

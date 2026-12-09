@@ -356,7 +356,7 @@ func TestSyncCrosshair(t *testing.T) {
 	a.on(c, func() {
 		i, _ := a.syncedSlot()
 		v := a.view
-		v.clamp(a.plotW, len(a.bars))
+		v.clamp(a.plotW, len(a.bars), maxSpacing)
 		lx = c.bounds.X + v.x(i, a.plotW, len(a.bars))
 	})
 	cross := paletteFor(true).cross
@@ -395,7 +395,7 @@ func TestCrosshairPastNewestBar(t *testing.T) {
 		img := tt.Image()
 		a.on(c, func() {
 			v := a.view
-			v.clamp(a.plotW, len(a.bars))
+			v.clamp(a.plotW, len(a.bars), maxSpacing)
 			x = c.bounds.X + v.x(slot, a.plotW, len(a.bars))
 		})
 		cross := paletteFor(true).cross
@@ -619,7 +619,7 @@ func TestRTHReopensFutures(t *testing.T) {
 	gens := []int{a.cells[0].gen, a.cells[1].gen, a.cells[2].gen}
 	before := a.cells[1].share
 	a.set.FuturesRTH = true
-	a.reopenSessions()
+	a.reopen(hasSessions)
 	if a.cells[0].gen != gens[0] || a.cells[1].gen == gens[1] || a.cells[2].gen == gens[2] {
 		t.Fatal("not the futures reloaded")
 	}

@@ -195,7 +195,7 @@ func (a *application) seriesFor(ind *indicator) *series {
 		s.barsTag = tag
 	}
 	env, key := a.pineEnv()
-	s.updateRev(k, ind.Params, ind.Source, bars, a.gen, env, key, a.barRev, a.dirtyDisplayFrom(a.barDirtyFrom, bars))
+	s.updateRev(k, ind.Params, ind.Source, bars, a.gen, env, key, a.barRev, a.dirtyDisplayFrom(a.barDirtyFrom, bars), a)
 	return s
 }
 
@@ -295,7 +295,7 @@ func (a *application) overlayRange(from, to int, lo, hi float64, log bool) (floa
 		}
 		off := ind.shift()
 		for j := range k.plots {
-			if ind.plotHidden(k, j) {
+			if ind.plotHidden(k, j) || k.plots[j].free {
 				continue
 			}
 			vals := s.out[j]
@@ -345,6 +345,12 @@ func (a *application) drawOverlays(cv canvas) {
 			a.drawScript(cv, ind, k, s)
 			return
 		}
+		if k.paint != nil {
+			if !k.under {
+				k.paint(a, cv, ind, k, s)
+			}
+			return
+		}
 		off := ind.shift()
 		if len(k.fill) == 2 && !ind.plotHidden(k, k.fill[0]) && !ind.plotHidden(k, k.fill[1]) {
 			fillBetween(p, x, y, s.out[k.fill[0]], s.out[k.fill[1]], from, to, off, ind.color(k, k.fill[0]).Alpha(0.07))
@@ -353,6 +359,15 @@ func (a *application) drawOverlays(cv canvas) {
 			if !ind.plotHidden(k, j) {
 				strokeSeries(p, x, y, s.out[j], from, to, off, ind.width(j), ind.color(k, j))
 			}
+		}
+	})
+}
+
+// drawUnderlays draws the kinds painted behind the candles.
+func (a *application) drawUnderlays(cv canvas) {
+	a.overlays(func(ind *indicator, k *indKind, s *series) {
+		if k.paint != nil && k.under {
+			k.paint(a, cv, ind, k, s)
 		}
 	})
 }
@@ -379,6 +394,9 @@ func (a *application) overlayTags(y func(float64) float32, text func(float64) st
 						}
 					}
 				}
+				return
+			}
+			if k.paint != nil { // marks, not lines to follow to the axis
 				return
 			}
 			for _, t := range a.newestTags(ind, k, s, true) {
@@ -558,13 +576,17 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 			}
 			vals := s.out[plIdx]
 			i0, i1 := max(from, 0), min(to, len(vals)-1)
+			seen := false
 			for i := i0; i <= i1; i++ {
 				if v := vals[i]; !math.IsNaN(v) {
-					lo, hi = min(lo, v), max(hi, v)
+					lo, hi, seen = min(lo, v), max(hi, v), true
 				}
 			}
 			switch pl.style {
 			case plotHist:
+				if !seen { // nothing of it in sight: zero is no part of the scale
+					break
+				}
 				lo, hi = min(lo, 0), max(hi, 0)
 			case plotVolume: // bars rise from the bottom of the pane
 				lo, ax.bottom = 0, 1
@@ -689,6 +711,17 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 				strokeSeries(p, x, y, s.out[j], from, to, 0, ind.width(j), ind.color(kind, j))
 			}
 		}
+		for j, pl := range kind.plots { // over the lines they mark
+			if pl.style != plotMark || ind.plotHidden(kind, j) {
+				continue
+			}
+			vals := s.out[j]
+			for i := max(from, 0); i <= min(to, len(vals)-1); i++ {
+				if v := vals[i]; !math.IsNaN(v) {
+					p.Fill(ui.Rect{X: x(i) - 4, Y: y(v) - 4, W: 8, H: 8}, ind.color(kind, j), 4)
+				}
+			}
+		}
 	})
 	drawTags(p, r.X+r.W, tags, size+0.5)
 	return paneScale{kind, sc, ax}
@@ -713,7 +746,7 @@ func (a *application) hoverSlot(x float32) (int, int64) {
 	bars, _ := a.displayBars()
 	n := len(bars)
 	v := a.view
-	v.clamp(a.plotW, n)
+	a.clampView(&v, a.plotW, n)
 	slot := int(math.Round(float64(v.index(x, a.plotW, n))))
 	return slot, timeAt(bars, float32(slot), a.intervalMs())
 }

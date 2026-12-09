@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
 )
 
 // The top bar's bar size shows its label on one line, whole, whichever is
@@ -18,7 +20,7 @@ func TestIntervalLabelsStayWhole(t *testing.T) {
 		a.openSynced(a.symbol, iv.key)
 		tt.Frame()
 		tt.Frame()
-		r, ok := tt.Find(iv.label)
+		r, ok := tt.Find(lang.F("顶栏周期 %s", iv.label))
 		if !ok {
 			t.Fatalf("%s chosen: not on the top bar", iv.label)
 		}
@@ -49,34 +51,56 @@ func inkBoxOn(img *image.RGBA, r ui.Rect, bg color.RGBA) [2]int {
 	return [2]int{max(right-left+1, 0), max(bottom-top+1, 0)}
 }
 
-// Pinned from the bar sizes' menu, the starred ones are buttons on the top
-// bar, a click from showing, as TradingView's favorites; a window too
-// narrow for them folds them back into the menu.
-func TestStarredIntervalsPinnedToTheBar(t *testing.T) {
+// The starred bar sizes are the top bar's row, the favorites, a
+// click from showing; a star in the menu puts one there or takes it off, the
+// menu staying open, and a window too narrow for the row folds it back into
+// the menu.
+func TestStarredIntervalsOnTheBar(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	if _, ok := tt.Find("4小时"); ok {
-		t.Fatal("4小时 is on the top bar before the starred are pinned")
+	for _, key := range a.set.FavIntervals {
+		iv, _ := intervalOf(key)
+		if _, ok := tt.Find(onBar(iv)); !ok {
+			t.Fatalf("%s starred, not on the top bar", iv.name())
+		}
 	}
 	click(t, tt, "切换周期")
-	click(t, tt, "常用周期固定在顶栏")
-	click(t, tt, "切换周期") // closes the menu
-	if !a.set.IntervalsOnBar || a.ivMenu {
-		t.Fatalf("pinned %v, menu open %v", a.set.IntervalsOnBar, a.ivMenu)
+	if _, ok := tt.Find("常用"); ok {
+		t.Fatal("the menu still has a 常用 of its own")
 	}
-	shot(t, tt, "intervals-pinned")
-	click(t, tt, "15分")
-	if a.interval != "15m" || a.ivMenu {
-		t.Fatalf("after a click on 15分: %s, menu open %v", a.interval, a.ivMenu)
+	click(t, tt, "把30分放到顶栏")
+	click(t, tt, "把15分从顶栏移除")
+	if !a.ivMenu {
+		t.Fatal("the menu closed on a star")
 	}
-	tt.SetSize(900, 820)
-	for range 6 {
+	click(t, tt, "切换周期") // closes it, its rows with it
+	if _, ok := tt.Find(onBarName("30分")); !ok {
+		t.Error("30分 starred, not on the top bar")
+	}
+	if _, ok := tt.Find(onBarName("15分")); ok {
+		t.Error("15分 unstarred, still on the top bar")
+	}
+	shot(t, tt, "intervals-on-bar")
+	click(t, tt, onBarName("30分"))
+	if a.interval != "30m" || a.ivMenu {
+		t.Fatalf("after a click on 30分: %s, menu open %v", a.interval, a.ivMenu)
+	}
+	// A window too narrow for the row folds it back into the menu.
+	tt.SetSize(700, 820)
+	for range 8 {
 		tt.Frame()
 	}
-	if _, ok := tt.Find("4小时"); ok {
-		t.Error("4小时 is still on the top bar of a window 900 wide")
+	if _, ok := tt.Find(onBarName("4小时")); ok {
+		t.Error("4小时 is still on the top bar of a window 700 wide")
 	}
 	if a.bar.fold < foldStarred {
-		t.Errorf("900 wide, the top bar folds to %d", a.bar.fold)
+		t.Errorf("700 wide, the top bar folds to %d", a.bar.fold)
 	}
 }
+
+// onBarName is the label a bar size on the top bar answers to: its own, not
+// the menu row's.
+func onBarName(name string) string { return lang.F("顶栏周期 %s", name) }
+
+// onBar is onBarName of iv.
+func onBar(iv interval) string { return onBarName(iv.name()) }

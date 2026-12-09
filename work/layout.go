@@ -268,7 +268,7 @@ func (a *application) syncTime() {
 		return
 	}
 	src, v := a.cell, a.view
-	v.clamp(a.plotW, n)
+	a.clampView(&v, a.plotW, n)
 	_, to := v.span(a.plotW, n)
 	newest := to >= n-1
 	edge := timeAt(srcBars, v.right(n), a.intervalMs())
@@ -295,7 +295,7 @@ func (a *application) syncTime() {
 			default:
 				a.view.offset = indexAt(bars, edge, a.intervalMs()) - float32(m-1)
 			}
-			a.view.clamp(a.plotW, m)
+			a.clampView(&a.view, a.plotW, m)
 		})
 	}
 }
@@ -505,15 +505,19 @@ func (a *application) syncCharts(sym, iv bool) {
 	}
 }
 
-// reopenSessions loads the futures and the US stocks on the charts again, for the trading
-// hours as they are set now.
-func (a *application) reopenSessions() {
+// reopen loads the charts of the markets of again, for the settings as they
+// are now: the trading hours, or the prices adjusted or not.
+func (a *application) reopen(of func(sym string) bool) {
 	for _, c := range a.cells[:a.shownCells()] {
-		if strings.HasPrefix(c.symbol, "CME:") || market.IsUSStock(c.symbol) {
+		if of(c.symbol) {
 			a.on(c, func() { a.open(c.symbol, c.interval) })
 		}
 	}
 }
+
+// hasSessions is whether sym has ETH and RTH to choose: a CME future or a
+// US stock.
+func hasSessions(sym string) bool { return strings.HasPrefix(sym, "CME:") || market.IsUSStock(sym) }
 
 var (
 	maximizeIcon = svg("<path d='M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10'/>")
@@ -584,6 +588,7 @@ func (a *application) layoutButton(c *ui.Context, t *ui.Theme, k palette) {
 	})
 	if b.Clicked() {
 		a.layoutMenu = !a.layoutMenu
+		a.tabsSub = false // the ways a new tab starts are asked for again
 	}
 	ui.Popover(c, b, &a.layoutMenu, func() { a.layoutChoices(c, t, k) })
 }
@@ -678,7 +683,7 @@ func drawSplit(p *ui.Painter, r ui.Rect, sp *split, col ui.Color) {
 // fitLegend keeps a legend on a chart of a layout of more off the price
 // axis: what does not fit is cut off at it.
 func (a *application) fitLegend(el ui.Element) ui.Element {
-	if (a.shownCells() > 1 || a.set.OrderBook) && a.plotW > 20 {
+	if (a.shownCells() > 1 || a.set.OrderBook || a.set.GEX) && a.plotW > 20 {
 		el.MaxWidth(a.plotW - 14).ClipX()
 	}
 	return el

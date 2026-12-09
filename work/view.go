@@ -48,6 +48,13 @@ var (
 	clearIcon  = svg("<path d='m4 4 8 8M12 4l-8 8'/>")
 	powerIcon  = svg("<path d='M8 1.5v6'/><path d='M4.6 4.6a5 5 0 1 0 6.8 0'/>")
 	latestIcon = svg("<path d='m4 4 4 4-4 4M9 4l4 4-4 4'/>")
+
+	// The chart's bottom controls: a bar less, a bar more, either way through
+	// the bars, and back to the newest.
+	minusIcon       = svg("<path d='M3.5 8h9'/>")
+	scrollLeftIcon  = svg("<path d='M9.5 3 4.5 8l5 5'/>")
+	scrollRightIcon = svg("<path d='m6.5 3 5 5-5 5'/>")
+	resetIcon       = svg("<path d='M13 8A5.6 5.6 0 1 1 11.3 3.8'/><path d='M13.6 1 13 5.2 8.9 3.9z' fill='currentColor' stroke='none'/>")
 )
 
 func (a *application) render(c *ui.Context) {
@@ -69,6 +76,7 @@ func (a *application) render(c *ui.Context) {
 		}
 	}()
 	a.cell = a.activeCell()
+	a.syncBooks()
 	a.replayShortcuts(c) // window-wide: declared before anything is built in
 	a.drawingShortcuts(c)
 	a.zoomShortcuts(c)
@@ -86,6 +94,7 @@ func (a *application) render(c *ui.Context) {
 			}
 			ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
 				a.chartArea(c, t, k)
+				a.syncLiqs()
 				a.strategySignalHook()
 				a.bottomBar(c, t, k)
 				if a.set.Chart.Watchlist == "bottom" {
@@ -94,6 +103,9 @@ func (a *application) render(c *ui.Context) {
 			})
 			if a.set.OrderBook {
 				a.orderBookPanel(c, t, k)
+			}
+			if a.set.GEX {
+				a.gexPanel(c, t, k)
 			}
 			if a.set.Chart.Watchlist == "" {
 				a.watchlist(c, t, k)
@@ -140,13 +152,11 @@ func (a *application) render(c *ui.Context) {
 // The top bar's folds, each taking more off it so that it fits with
 // dragRoom left empty: the words of 指标, 警报 and 回放, then the stream's
 // state but its dot, the drawings' undo and redo, and a future's ETH and
-// RTH but the one chosen; then the market's name after its code, which
-// the chart's legend shows too; last the starred bar sizes, when pinned to
-// it: what the user asked to have there goes after the rest.
+// RTH but the one chosen; last the row of starred bar sizes: what the user
+// asked to have there goes after the rest.
 const (
 	foldWords = 1 + iota
 	foldMore
-	foldName
 	foldStarred
 )
 
@@ -200,15 +210,16 @@ func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
 // toolbarLeft is the top bar from the market to the undo and redo.
 func (a *application) toolbarLeft(c *ui.Context, t *ui.Theme, k palette) {
 	a.headline(c, t, k)
-	a.drawToolsButton(c, t, k)
 	divider(c, k)
 	a.intervalBar(c, t, k)
 	divider(c, k)
 	a.chartTypeButton(c, t, k)
-	a.compareButton(c, t, k)
 	divider(c, k)
-	if strings.HasPrefix(a.symbol, "CME:") || market.IsUSStock(a.symbol) { // ETH or RTH
+	if hasSessions(a.symbol) { // ETH or RTH
 		a.sessionButtons(c, t, k)
+		divider(c, k)
+	} else if in, _ := market.InstrumentOf(a.symbol); market.IsEastmoney(a.symbol) && !in.Index { // 前复权 or 不复权
+		a.adjustButtons(c, t, k)
 		divider(c, k)
 	}
 	a.indicatorsButton(c, t, k)
@@ -284,51 +295,41 @@ func (a *application) fresherThanQuote(b market.Bar) bool {
 	return a.intervalMs() >= 86_400_000 || market.USSession(b.T) == market.SessionRegular
 }
 
-// headline is the market's name, its last price and its move over 24 hours.
-// The numbers keep a fixed width: MyGo lays a frame out with the widths of
-// the one before, and a number growing would be squeezed for a frame.
+// headline is the market's code on the top bar: a click
+// opens the symbol search, the ⊕ beside it adds a market to compare with.
+// What it is, where it trades and its last price are in the chart's legend,
+// which says them once.
 func (a *application) headline(c *ui.Context, t *ui.Theme, k palette) {
 	base, _ := a.names(a.symbol)
-	gap, padR, padL := float32(6), float32(10), float32(8)
-	priceW, pctW := float32(110), float32(64)
-	if a.bar.fold >= foldName {
-		gap, padR, padL = 4, 6, 6
-		priceW, pctW = 100, 56
-	}
-	ui.Row(c).Shrink(0).Gap(gap).Padding(0, padR, 0, padL).AlignItems(ui.Center).Children(func() {
-		// The market's name opens the symbol search, as TradingView's does.
-		name := ui.Row(c.Key("headline-symbol")).Shrink(0).Height(32).PaddingX(6).Gap(8).Radius(6).AlignItems(ui.Center).
+	ui.Row(c).Shrink(0).Gap(6).Padding(0, 14, 0, 6).AlignItems(ui.Center).Children(func() {
+		name := ui.Row(c.Key("headline-symbol")).Shrink(0).Height(28).PaddingX(6).Gap(5).Radius(6).AlignItems(ui.Center).
 			Cursor(ui.CursorPointer).Label(lang.T("切换品种")).Tooltip(lang.F("切换品种（%sK）", cmdKey))
 		if name.Hovered() {
 			name.Background(k.hover)
 		}
 		name.Children(func() {
-			a.symIcon(c, a.symbol, 24)
-			if a.bar.fold >= foldName {
-				ui.Text(c, base).FontSize(16).FontWeight(700).SingleLine().Shrink(0)
-				return
-			}
-			ui.RichText(c, ui.Span{Text: base, Size: 16, Weight: 700}, ui.Span{Text: a.after(a.symbol), Size: 13, Color: t.TextMuted}).SingleLine().Shrink(0)
-			if tag := exchangeTag(a.symbol); tag != "" {
-				ui.Text(c, tag).FontSize(12).TextColor(t.TextMuted).Shrink(0).SingleLine()
-			}
+			ui.Text(c, base).FontSize(15).FontWeight(700).SingleLine().Shrink(0)
+			ui.Icon(c, chevronIcon).Size(9, 9).Shrink(0).Rotate(90).TextColor(t.TextMuted)
 		})
 		if name.Clicked() {
 			a.openSymSearch("")
 		}
+		plus := ui.ButtonBase(c.Key("headline-compare")).Size(24, 24).Shrink(0).Center().Radius(4).
+			Cursor(ui.CursorPointer).Label(lang.T("对比")).Tooltip(lang.T("对比或叠加品种"))
+		ink := t.TextMuted
+		switch {
+		case a.symSearch && a.symSearchCompare || len(a.compares) > 0:
+			plus.Background(k.chosen)
+			ink = k.accent
+		case plus.Hovered():
+			plus.Background(k.hover)
+			ink = t.Text
+		}
+		plus.Children(func() { ui.Icon(c, compareIcon).Size(16, 16).TextColor(ink) })
+		if plus.Clicked() {
+			a.openCompareSearch()
+		}
 		a.currentWatchButton(c, t, k)
-		last, _, chg, ok, moved := a.lastPrice()
-		if !ok {
-			return
-		}
-		col := t.Text
-		if moved {
-			col = k.move(chg)
-		}
-		ui.Text(c, a.commaPrice(a.symbol, last)).FontSize(15.5).FontWeight(600).FontFeatures("tnum").TextColor(col).Width(priceW).Shrink(0).SingleLine()
-		if moved {
-			ui.Text(c, fmt.Sprintf("%+.2f%%", chg*100)).FontSize(13).FontFeatures("tnum").TextColor(col).Width(pctW).Shrink(0)
-		}
 	})
 }
 
@@ -355,51 +356,80 @@ func (a *application) sessionButtons(c *ui.Context, t *ui.Theme, k palette) {
 		ethTip = lang.T("延长时段：加上纽约时间 4:00–9:30 的盘前和 16:00–20:00 的盘后，盘前盘后底色不同（雅虎没有 20:00 到 4:00 的夜盘）")
 		rthTip = lang.F("常规时段：纽约时间 9:30–16:00（你这里 %s）", local(6*time.Hour+30*time.Minute))
 	}
-	// Folded, the one chosen only, a click switching to the other.
+	opts := [2]pairOption{{"ETH", ethTip, false}, {"RTH", rthTip, true}}
+	if a.pairButtons(c, t, k, *rth, opts, daily, lang.T("日线和周线不分时段，两种都一样")) {
+		if stock {
+			a.set.StocksETH = !a.set.StocksETH
+		} else {
+			a.set.FuturesRTH = !a.set.FuturesRTH
+		}
+		a.save()
+		a.reopen(hasSessions)
+	}
+}
+
+// adjustButtons choose how an A share's or a Hong Kong stock's days, weeks
+// and months are priced: adjusted for dividends and splits from the newest
+// back (前复权), as Chinese apps show them, or as traded. Minutes are as
+// traded either way, and an index is never adjusted.
+func (a *application) adjustButtons(c *ui.Context, t *ui.Theme, k palette) {
+	opts := [2]pairOption{
+		{lang.T("前复权"), lang.T("前复权：按分红送转从最新一根往前调整日线、周线和月线，国内行情软件默认如此"), false},
+		{lang.T("不复权"), lang.T("不复权：日线、周线和月线是当时实际成交的价格"), true},
+	}
+	if a.pairButtons(c, t, k, a.set.Unadjusted, opts, a.intervalMs() < 86_400_000, lang.T("分钟和小时 K 线本来就不复权，两种都一样")) {
+		a.set.Unadjusted = !a.set.Unadjusted
+		a.save()
+		a.reopen(market.IsEastmoney)
+	}
+}
+
+// pairOption is one of the two values pairButtons switches a setting
+// between: its label and tip, shown as they are.
+type pairOption struct {
+	label, tip string
+	on         bool
+}
+
+// pairButtons are two buttons on the top bar switching a setting, now cur,
+// between opts, as ETH and RTH do: folded, the one chosen only, a click
+// switching to the other; off, both greyed, offTip saying why. It says
+// whether a click switched it.
+func (a *application) pairButtons(c *ui.Context, t *ui.Theme, k palette, cur bool, opts [2]pairOption, off bool, offTip string) (switched bool) {
 	folded := a.bar.fold >= foldMore
 	ui.Row(c).Shrink(0).Gap(2).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-		for _, o := range []struct {
-			label, tip string
-			rth        bool
-		}{
-			{"ETH", ethTip, false},
-			{"RTH", rthTip, true},
-		} {
-			chosen := *rth == o.rth
+		for _, o := range opts {
+			chosen := cur == o.on
 			if folded && !chosen {
 				continue
 			}
 			b := ui.ButtonBase(c.Key("session-" + o.label)).Height(28).PaddingX(8).Center().Radius(4).Label(o.label)
-			if daily {
-				b.Disabled(true).Tooltip(lang.T("日线和周线不分时段，两种都一样"))
+			if off {
+				b.Disabled(true).Tooltip(offTip)
 			} else {
 				b.Cursor(ui.CursorPointer).Tooltip(o.tip)
 			}
 			col := t.TextMuted
 			switch {
-			case chosen && !daily:
+			case chosen && !off:
 				b.Background(k.chosen)
 				col = k.accent
-			case b.Hovered() && !daily:
+			case b.Hovered() && !off:
 				b.Background(k.hover)
 			}
-			if daily {
+			if off {
 				col = col.Alpha(0.5)
 			}
+			w, _ := c.MeasureText(0, ui.Span{Text: o.label, Size: 12, Weight: 600})
 			b.Children(func() {
-				ui.Text(c, o.label).FontSize(12).FontWeight(600).TextColor(col).SingleLine().Width(28).TextAlign(ui.Center)
+				ui.Text(c, o.label).FontSize(12).FontWeight(600).TextColor(col).SingleLine().Width(max(28, float32(math.Ceil(float64(w)))+1)).TextAlign(ui.Center)
 			})
-			if b.Clicked() && (!chosen || folded) && !daily {
-				if stock {
-					a.set.StocksETH = !a.set.StocksETH
-				} else {
-					a.set.FuturesRTH = !a.set.FuturesRTH
-				}
-				a.save()
-				a.reopenSessions()
+			if b.Clicked() && (!chosen || folded) && !off {
+				switched = true
 			}
 		}
 	})
+	return switched
 }
 
 func (a *application) status(c *ui.Context, t *ui.Theme, k palette) {
@@ -486,6 +516,10 @@ func (a *application) cellBox(c *ui.Context, t *ui.Theme, k palette, i int, box 
 		})
 		outside = box.PressedOutside()
 		a.loadOlder()
+		a.syncFootprint()
+		a.syncDerivs()
+		a.syncLiqMap()
+		a.syncSpotPerp()
 	})
 	return outside
 }
@@ -572,6 +606,7 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		a.latestButton(c, k)
 	}
 	if len(a.bars) > 0 {
+		a.zoomBar(c, k, hx, hy, over)
 		a.legends(c, t, k, a.legendBar(hx, hy, over))
 		a.scaleButtons(c, k, over && hx > a.plotW)
 		a.drawingBar(c, t, k)
@@ -681,6 +716,93 @@ func (a *application) scaleButtons(c *ui.Context, k palette, near bool) {
 	}
 }
 
+// The chart's bottom controls: chips 20 square with 3 cut
+// corners, two of them a pair 5 apart, the pairs 10 apart, 10 above the
+// time axis, centred on the plot.
+const (
+	zoomChip = 20
+	zoomPair = 5
+	zoomGap  = 10
+	zoomBarW = 5*zoomChip + 2*zoomPair + 2*zoomGap
+	zoomBarB = timeH + 10 // the bar's bottom, over the chart's
+	// How far around the whole bar the pointer still brings it out: a
+	// rectangle a ring or so wider than the bar itself.
+	zoomBarSlack = 12
+)
+
+// zoomBar is the row of controls in the middle of the chart's bottom:
+// zoom out and in around the middle of the plot, a scroll a
+// bar either way through the bars, and back to the newest at the default
+// zoom. It shows while the pointer is on it and the ring around it, and not
+// otherwise.
+func (a *application) zoomBar(c *ui.Context, k palette, hx, hy float32, over bool) {
+	bars, _ := a.displayBars()
+	n := len(bars)
+	if n == 0 || a.plotW < zoomBarW+8 { // no room for it on a narrow chart
+		return
+	}
+	left := (a.plotW - zoomBarW) / 2
+	var out, in, back, on, reset ui.Element
+	bar := ui.Row(c.Key("zoom-bar")).Absolute().Left(left).Bottom(zoomBarB).Height(zoomChip).
+		Gap(zoomGap).AlignItems(ui.Center).PassThrough()
+	bar.Children(func() {
+		ui.Row(c.Key("zoom-zoom")).Height(zoomChip).Gap(zoomPair).PassThrough().Children(func() {
+			out = a.zoomBarButton(c, k, "out", "缩小图表", minusIcon)
+			in = a.zoomBarButton(c, k, "in", "放大图表", plusIcon)
+		})
+		ui.Row(c.Key("zoom-pan")).Height(zoomChip).Gap(zoomPair).PassThrough().Children(func() {
+			back = a.zoomBarButton(c, k, "back", "向左滚动", scrollLeftIcon)
+			on = a.zoomBarButton(c, k, "on", "向右滚动", scrollRightIcon)
+		})
+		reset = a.zoomBarButton(c, k, "reset", "重置图表", resetIcon)
+	})
+	// Only the bar and the ring around it brings it out, not the chart.
+	top, bottom := a.boxH-zoomBarB-zoomChip, a.boxH-zoomBarB
+	onBar := over &&
+		hx >= left-zoomBarSlack && hx <= left+zoomBarW+zoomBarSlack &&
+		hy >= top-zoomBarSlack && hy <= bottom+zoomBarSlack
+	if !onBar && !out.Hovered() && !in.Hovered() && !back.Hovered() && !on.Hovered() && !reset.Hovered() {
+		bar.Hidden(true)
+		return
+	}
+	// The chart whose buttons are pressed is the one acted on, as a press
+	// on the chart itself makes it.
+	inClick, outClick := in.Clicked(), out.Clicked()
+	backClick, onClick, resetClick := back.Clicked(), on.Clicked(), reset.Clicked()
+	if !inClick && !outClick && !backClick && !onClick && !resetClick {
+		return
+	}
+	a.setActive(slices.Index(a.cells, a.cell))
+	switch {
+	case inClick:
+		a.view.zoom(zoomPerNotch, a.plotW/2, a.plotW, n, a.widest())
+	case outClick:
+		a.view.zoom(1/zoomPerNotch, a.plotW/2, a.plotW, n, a.widest())
+	case backClick:
+		a.view.pan(a.view.spacing) // a bar back
+	case onClick:
+		a.view.pan(-a.view.spacing)
+	case resetClick:
+		a.resetView()
+		c.Invalidate()
+		return
+	}
+	a.clampView(&a.view, a.plotW, n)
+	a.syncTime()
+	c.Invalidate()
+}
+
+// zoomBarButton is one control of zoomBar: a chip with an icon, named on
+// hover.
+func (a *application) zoomBarButton(c *ui.Context, k palette, key, label string, icon *ui.SVG) ui.Element {
+	b := ui.ButtonBase(c.Key("zoom-"+key)).Size(zoomChip, zoomChip).Shrink(0).Center().Radius(3).
+		Background(k.chip).Cursor(ui.CursorPointer).Label(lang.T(label)).Tooltip(lang.T(label))
+	if b.Hovered() {
+		b.Background(k.chip.Mix(k.text, 0.1))
+	}
+	return b.Children(func() { ui.Icon(c, icon).Size(13, 13).TextColor(k.text) })
+}
+
 func cornerButton(c *ui.Context, k palette, text, tip string, on bool) ui.Element {
 	key, text := text, lang.T(text)
 	b := ui.ButtonBase(c.Key("corner-" + key)).Grow(1).FillHeight().Center().Radius(4).Cursor(ui.CursorPointer).Label(text).Tooltip(lang.T(tip))
@@ -701,6 +823,9 @@ func cornerButton(c *ui.Context, k palette, text, tip string, on bool) ui.Elemen
 // them come and go with the price and the layout.
 func (a *application) chartMenu(m *ui.Menu, price float64) {
 	st := &a.set.Chart
+	if !math.IsNaN(price) && m.Item(lang.F("复制价格 %s", a.commaPrice(a.symbol, price))).ID("copy-price").Chosen() {
+		a.copyText(a.priceText(a.symbol, price))
+	}
 	if m.Item(lang.T("重置图表")).ID("reset").Chosen() {
 		a.resetView()
 	}
@@ -880,12 +1005,12 @@ func (a *application) chartInput(ev ui.InputEvent) bool {
 		case sideways:
 			a.view.pan(-ev.DX)
 		default:
-			a.view.zoom(float32(f), ev.X, a.plotW, n)
+			a.view.zoom(float32(f), ev.X, a.plotW, n, a.widest())
 		}
 	default:
 		return false
 	}
-	a.view.clamp(a.plotW, n)
+	a.clampView(&a.view, a.plotW, n)
 	return true
 }
 
@@ -921,10 +1046,10 @@ func (a *application) glideStep(now time.Time, still bool) bool {
 	dz, dp := g.zoom*k, g.pan*float32(k)
 	g.zoom, g.pan, g.at = g.zoom-dz, g.pan-dp, now
 	if dz != 0 {
-		a.view.zoom(float32(math.Exp(dz)), g.x, a.plotW, n)
+		a.view.zoom(float32(math.Exp(dz)), g.x, a.plotW, n, a.widest())
 	}
 	a.view.pan(dp)
-	a.view.clamp(a.plotW, n)
+	a.clampView(&a.view, a.plotW, n)
 	a.syncTime()
 	if done {
 		*g = glide{}
@@ -1007,6 +1132,9 @@ func (a *application) watchMaxWidth() float32 {
 	room := a.winW - chartMinW
 	if a.set.OrderBook {
 		room -= orderBookWidth
+	}
+	if a.set.GEX {
+		room -= gexWidth
 	}
 	return min(watchMaxW, max(room, watchMinW))
 }

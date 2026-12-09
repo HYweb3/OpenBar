@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -15,19 +16,11 @@ import (
 // numbers, so no shared-string table is required. It is enough for exporting
 // the strategy report as several plain worksheets.
 
+// xlsxSheet's first row is its bold header. Each cell's type follows its
+// value: a float64, int or int64 is a number Excel can sum, the rest text.
 type xlsxSheet struct {
 	Name string
-	Rows [][]string
-	// NumColumns marks columns whose numeric-looking cells are written as
-	// numbers (so Excel can chart and sum them). Others stay text.
-	NumColumns map[int]bool
-}
-
-type xlsxCell struct {
-	ref   string
-	value string
-	num   bool
-	head  bool
+	Rows [][]any
 }
 
 func xlsxColName(n int) string {
@@ -46,18 +39,39 @@ func xlsxEscape(s string) string {
 	return b.String()
 }
 
-// xlsxCellXML writes one cell. Header cells get the bold style (s="1").
-func xlsxCellXML(c xlsxCell) string {
+// xlsxCellXML writes one cell, "" for an empty string or a NaN/Inf, which
+// leave the cell blank. Header cells get the bold style (s="1").
+func xlsxCellXML(ref string, v any, head bool) string {
 	style := ""
-	if c.head {
+	if head {
 		style = ` s="1"`
 	}
-	if c.num && c.value != "" {
-		if v, err := strconv.ParseFloat(c.value, 64); err == nil {
-			return fmt.Sprintf(`<c r="%s"%s><v>%s</v></c>`, c.ref, style, strconv.FormatFloat(v, 'f', -1, 64))
+	switch v := v.(type) {
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return ""
 		}
+		return fmt.Sprintf(`<c r="%s"%s><v>%s</v></c>`, ref, style, strconv.FormatFloat(v, 'f', -1, 64))
+	case int:
+		return fmt.Sprintf(`<c r="%s"%s><v>%d</v></c>`, ref, style, v)
+	case int64:
+		return fmt.Sprintf(`<c r="%s"%s><v>%d</v></c>`, ref, style, v)
+	case string:
+		if v == "" {
+			return ""
+		}
+		return fmt.Sprintf(`<c r="%s"%s t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, ref, style, xlsxEscape(v))
 	}
-	return fmt.Sprintf(`<c r="%s"%s t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, c.ref, style, xlsxEscape(c.value))
+	return xlsxCellXML(ref, fmt.Sprint(v), head) // as text, not a crash mid-export
+}
+
+// xlsxNumber is an exchange's decimal string as a number, or the string
+// itself when it isn't one, as "" for a field the exchange left out.
+func xlsxNumber(s string) any {
+	if v, err := strconv.ParseFloat(s, 64); err == nil {
+		return v
+	}
+	return s
 }
 
 func xlsxSheetXML(sh xlsxSheet) []byte {
@@ -67,12 +81,7 @@ func xlsxSheetXML(sh xlsxSheet) []byte {
 	for ri, row := range sh.Rows {
 		b.WriteString(fmt.Sprintf(`<row r="%d">`, ri+1))
 		for ci, val := range row {
-			b.WriteString(xlsxCellXML(xlsxCell{
-				ref:   xlsxColName(ci+1) + strconv.Itoa(ri+1),
-				value: val,
-				num:   ri > 0 && sh.NumColumns[ci],
-				head:  ri == 0,
-			}))
+			b.WriteString(xlsxCellXML(xlsxColName(ci+1)+strconv.Itoa(ri+1), val, ri == 0))
 		}
 		b.WriteString(`</row>`)
 	}
@@ -183,15 +192,4 @@ func xlsxTime(ms int64) string {
 		return ""
 	}
 	return time.UnixMilli(ms).Local().Format("2006-01-02 15:04:05")
-}
-
-// xlsxFloat formats a number for a spreadsheet cell, blanking NaN/Inf.
-func xlsxFloat(v float64) string {
-	if v == 0 {
-		return "0"
-	}
-	if v != v || v > 1e300 || v < -1e300 {
-		return ""
-	}
-	return strconv.FormatFloat(v, 'f', -1, 64)
 }

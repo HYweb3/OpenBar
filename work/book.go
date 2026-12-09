@@ -1,0 +1,413 @@
+// Ported from https://github.com/zadescoxp/order-flow-screener (Apache-2.0, commit d65197f): lib/engine/orderFlowEngine.ts, components/OBIPanel.tsx, components/OrderBook.tsx, rewritten in Go and changed.
+
+package main
+
+import (
+	"cmp"
+	"context"
+	"math"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/market"
+)
+
+// bookStreamer is a feed that streams a market's whole order book:
+// Binance's spot pairs' and perpetuals'.
+type bookStreamer interface {
+	StreamBook(ctx context.Context, symbol string, fn func(*market.Book)) error
+}
+
+const (
+	// obiBand is the part of the book the imbalance weighs: within ±0.5%
+	// of the mid. The top levels alone flip with every quote; a band
+	// that wide holds what a move of a few minutes would trade into, and
+	// the stream keeps it whole for any market liquid enough to have one.
+	obiBand  = 0.005
+	obiAlpha = 0.15 // the imbalance's EMA, a step a book message
+	// wallBuckets is how many rows a side, a footprint row high, walls
+	// are looked for among: Order Flow Screener's book depth.
+	wallBuckets = 200
+	bookEvery   = 250 * time.Millisecond // how often the book goes to the main thread
+	obiKeep     = 24 * 3600              // the seconds of imbalance kept
+)
+
+// bookRevs numbers the changes to any market's book.
+var bookRevs atomic.Int64
+
+// bookFeed is a market's order book as its depth stream keeps it, for the
+// order book panel and the order book kinds. It belongs to the main thread:
+// the stream's goroutine hands it what changed with post.
+type bookFeed struct {
+	stop  context.CancelFunc
+	top   market.OrderBook // the nearest orderBookFetchLimit levels a side
+	wall  float64          // a row this big is a wall; 0 till the book comes
+	walls []bookWall       // the walls, nearest the mid first
+	obi   []obiPoint       // one a second, oldest first
+	since int64            // when the stream began, Unix ms
+	err   string
+	rev   int64
+	// The heatmap's: its columns, while wantDepth, the rows' height, and
+	// its picture.
+	wantDepth atomic.Bool
+	depth     []depthCol
+	step      float64
+	heat      heatmap
+}
+
+// bookWall is a row of the book, a footprint row high, with a wall's
+// worth of orders.
+type bookWall struct {
+	price, qty float64
+	bid        bool
+}
+
+// obiPoint is the imbalance's EMA at the end of the second from t, Unix ms.
+type obiPoint struct {
+	t int64
+	v float64
+}
+
+// obi is (B−A)/(B+A) of what is bid and asked within obiBand of mid.
+func obi(b *market.Book, mid float64) float64 {
+	var bid, ask float64
+	for p, q := range b.Bids {
+		if p >= mid*(1-obiBand) {
+			bid += q
+		}
+	}
+	for p, q := range b.Asks {
+		if p <= mid*(1+obiBand) {
+			ask += q
+		}
+	}
+	if bid+ask == 0 {
+		return 0
+	}
+	return (bid - ask) / (bid + ask)
+}
+
+// bestOf is the book's best bid and ask, 0 for a side with none.
+func bestOf(b *market.Book) (bid, ask float64) {
+	for p := range b.Bids {
+		bid = max(bid, p)
+	}
+	for p := range b.Asks {
+		if ask == 0 || p < ask {
+			ask = p
+		}
+	}
+	return bid, ask
+}
+
+// findWalls sums the book into rows step high, the wallBuckets nearest the
+// mid a side, and finds those far above the typical row and in the top
+// tenth: at least max(4 × the median, the 90th percentile).
+func findWalls(b *market.Book, step float64) (wall float64, walls []bookWall) {
+	rows := func(side map[float64]float64, bid bool) map[int64]float64 {
+		out := map[int64]float64{}
+		for p, q := range side {
+			k := int64(math.Floor(p/step + 1e-9))
+			if bid {
+				k = int64(math.Ceil(p/step - 1e-9))
+			}
+			out[k] += q
+		}
+		return out
+	}
+	type row struct {
+		k   int64
+		q   float64
+		bid bool
+	}
+	var all []row
+	for _, s := range []struct {
+		m   map[float64]float64
+		bid bool
+	}{{b.Bids, true}, {b.Asks, false}} {
+		var side []row
+		for k, q := range rows(s.m, s.bid) {
+			side = append(side, row{k, q, s.bid})
+		}
+		slices.SortFunc(side, func(x, y row) int {
+			if s.bid {
+				return cmp.Compare(y.k, x.k)
+			}
+			return cmp.Compare(x.k, y.k)
+		})
+		all = append(all, side[:min(len(side), wallBuckets)]...)
+	}
+	if len(all) == 0 {
+		return 0, nil
+	}
+	sizes := make([]float64, len(all))
+	for i, r := range all {
+		sizes[i] = r.q
+	}
+	slices.Sort(sizes)
+	wall = max(4*sizes[len(sizes)/2], sizes[len(sizes)*9/10])
+	for _, r := range all {
+		if r.q >= wall {
+			walls = append(walls, bookWall{price: float64(r.k) * step, qty: r.q, bid: r.bid})
+		}
+	}
+	return wall, walls
+}
+
+// syncBooks streams the books wanted, and stops those no longer: the
+// panel's market's, and those of the charts showing an order book kind,
+// the tabs not shown's too, for the markets that stream theirs. Each frame.
+func (a *application) syncBooks() {
+	want := map[string]bool{}
+	if a.set.OrderBook && a.ob.fetchFn == nil {
+		if _, ok := a.booksOf(a.symbol); ok {
+			want[a.symbol] = true
+		}
+	}
+	depth := map[string]bool{}
+	for _, c := range a.allCells() {
+		if w := c.wanted(); w.book {
+			if _, ok := a.booksOf(c.symbol); ok {
+				want[c.symbol] = true
+				depth[c.symbol] = depth[c.symbol] || w.depth
+			}
+		}
+	}
+	for sym, f := range a.books {
+		if !want[sym] {
+			f.stop()
+			delete(a.books, sym)
+		}
+	}
+	for sym := range want {
+		if a.books[sym] == nil {
+			a.startBook(sym)
+		}
+		f := a.books[sym]
+		if f.wantDepth.Store(depth[sym]); !depth[sym] && f.depth != nil {
+			f.depth, f.heat = nil, heatmap{}
+		}
+	}
+}
+
+func (a *application) startBook(sym string) {
+	bs, _ := a.booksOf(sym)
+	parent := a.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, stop := context.WithCancel(parent)
+	f := &bookFeed{stop: stop, since: time.Now().UnixMilli()}
+	a.books[sym] = f
+	tick := a.tick(sym)
+	a.spawn(func() { a.streamBook(ctx, bs, sym, f, tick) })
+}
+
+// streamBook follows a market's book, reconnecting with a growing pause,
+// and hands the feed what it needs every bookEvery: the imbalance's EMA a
+// second, the top of the book and its walls.
+func (a *application) streamBook(ctx context.Context, bs bookStreamer, sym string, f *bookFeed, tick float64) {
+	var ema float64
+	var have bool
+	var cur obiPoint // the second being sampled
+	var points []obiPoint
+	var cols []depthCol
+	var step float64
+	var sent time.Time
+	deliver := func(fn func()) {
+		a.post(func() {
+			if a.books[sym] == f {
+				fn()
+				f.rev = bookRevs.Add(1)
+			}
+		})
+	}
+	pause := time.Second
+	for {
+		err := bs.StreamBook(ctx, sym, func(b *market.Book) {
+			bid, ask := bestOf(b)
+			if bid <= 0 || ask <= 0 {
+				return
+			}
+			mid := (bid + ask) / 2
+			if step == 0 {
+				step = rowStep(tick, mid)
+			}
+			v := obi(b, mid)
+			if !have {
+				ema, have = v, true
+			} else {
+				ema += obiAlpha * (v - ema)
+			}
+			now := time.Now().UnixMilli()
+			if sec := now - now%1000; sec != cur.t {
+				if cur.t != 0 {
+					points = append(points, cur)
+					if f.wantDepth.Load() { // the book as the second ended
+						cols = append(cols, depthColumn(b, mid, step, cur.t))
+					}
+				}
+				cur.t = sec
+			}
+			cur.v = ema
+			if time.Since(sent) < bookEvery {
+				return
+			}
+			sent = time.Now()
+			bids, asks := b.Top(orderBookFetchLimit)
+			top := market.OrderBook{Symbol: sym, Bids: bids, Asks: asks, UpdatedAt: now}
+			wall, walls := findWalls(b, step)
+			slices.SortFunc(walls, func(x, y bookWall) int { return cmp.Compare(math.Abs(x.price-mid), math.Abs(y.price-mid)) })
+			pts, depth := append(points, cur), cols
+			points, cols = nil, nil
+			pause = time.Second
+			st := step
+			deliver(func() {
+				f.top, f.wall, f.walls, f.err, f.step = top, wall, walls, "", st
+				f.add(pts)
+				if len(depth) > 0 && f.wantDepth.Load() {
+					f.addDepth(depth)
+				}
+				if a.set.OrderBook && a.ob.Symbol == sym && a.ob.fetchFn == nil {
+					a.ob.Book, a.ob.Loading, a.ob.Err = top, false, ""
+				}
+				a.microBook(sym, f)
+			})
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		why := shorten(errText(err), 120)
+		deliver(func() {
+			f.err = why
+			if a.ob.Symbol == sym && a.ob.fetchFn == nil {
+				a.ob.Err = why
+			}
+		})
+		if !sleep(ctx, pause) {
+			return
+		}
+		pause = min(pause*2, 30*time.Second)
+	}
+}
+
+// add lays the seconds sampled over those the feed has: the last one it
+// has may be sampled again, as its second went on.
+func (f *bookFeed) add(pts []obiPoint) {
+	for _, p := range pts {
+		if n := len(f.obi); n > 0 && f.obi[n-1].t >= p.t {
+			if f.obi[n-1].t == p.t {
+				f.obi[n-1] = p
+			}
+			continue
+		}
+		f.obi = append(f.obi, p)
+	}
+	if over := len(f.obi) - obiKeep; over > 0 {
+		f.obi = slices.Delete(f.obi, 0, over)
+	}
+}
+
+// bookKind is an order book kind: calc works its values out from the
+// chart's market's book feed, nil while it has none.
+type bookKind struct {
+	depth bool // the heatmap's: the book's columns too
+	calc  func(a *application, bars []market.Bar, f *bookFeed, p []float64, out [][]float64)
+}
+
+func (k bookKind) wants() liveWant { return liveWant{book: true, depth: k.depth} }
+
+func (k bookKind) rev(a *application) int64 {
+	if f := a.books[a.symbol]; f != nil {
+		return f.rev
+	}
+	return 0
+}
+
+func (k bookKind) fill(a *application, bars []market.Bar, p []float64, out [][]float64) {
+	if f := a.books[a.symbol]; f != nil {
+		k.calc(a, bars, f, p, out)
+	}
+}
+
+// status says the book is recorded only from when it began streaming:
+// Binance keeps no history of it.
+func (k bookKind) status(a *application) (string, bool) {
+	if _, ok := a.booksOf(a.symbol); !ok {
+		return lang.T("需要实时盘口：只支持币安现货和永续"), false
+	}
+	f := a.books[a.symbol]
+	if f == nil || f.rev == 0 {
+		return lang.T("接收盘口中…"), true
+	}
+	return lang.F("盘口记录自 %s，币安不提供历史盘口", time.UnixMilli(f.since).Format("15:04")), true
+}
+
+// calcOBI is each bar's imbalance: its last second's EMA.
+func calcOBI(a *application, bars []market.Bar, f *bookFeed, _ []float64, out [][]float64) {
+	iv := a.intervalMs()
+	for i, b := range bars {
+		j, _ := slices.BinarySearchFunc(f.obi, b.T+iv, func(p obiPoint, t int64) int { return cmp.Compare(p.t, t) })
+		if j > 0 && f.obi[j-1].t >= b.T {
+			out[0][i] = f.obi[j-1].v
+		}
+	}
+}
+
+// drawBookWalls marks the walls of the chart's market's book at the right
+// of the candles, at their prices: a bar as long as they are big, green
+// bid, red asked.
+func (a *application) drawBookWalls(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
+	f := a.books[a.symbol]
+	if f == nil || len(f.walls) == 0 {
+		return
+	}
+	most := 0.0
+	for _, w := range f.walls {
+		most = max(most, w.qty)
+	}
+	for _, w := range f.walls {
+		yy := y(w.price)
+		if yy < plot.Y || yy > plot.Y+plot.H {
+			continue
+		}
+		l := 8 + 48*float32(w.qty/most)
+		c := k.down
+		if w.bid {
+			c = k.up
+		}
+		p.Fill(ui.Rect{X: plot.X + plot.W - l, Y: yy - 1.5, W: l, H: 3}, c.Alpha(0.85), 1.5)
+	}
+}
+
+// orderBookWalls is the panel's line naming the walls nearest the mid, a
+// side each: how big a row a footprint row high must be to be one, and the
+// chart marks them all at its right.
+func (a *application) orderBookWalls(c *ui.Context, t *ui.Theme, k palette, f *bookFeed) {
+	var spans []ui.Span
+	for _, bid := range []bool{true, false} {
+		i := slices.IndexFunc(f.walls, func(w bookWall) bool { return w.bid == bid })
+		name, col := lang.T("卖墙"), k.downInk
+		if bid {
+			name, col = lang.T("买墙"), k.upInk
+		}
+		if len(spans) > 0 {
+			spans = append(spans, span("   ", 11, t.TextMuted, 0))
+		}
+		spans = append(spans, span(name+" ", 11, t.TextMuted, 0))
+		if i < 0 {
+			spans = append(spans, span("—", 11, t.TextMuted, 0))
+			continue
+		}
+		w := f.walls[i]
+		spans = append(spans, span(a.commaPrice(a.ob.Symbol, w.price)+" ", 11, col, 600), span(formatOrderQty(w.qty), 11, t.Text, 0))
+	}
+	ui.Row(c.Key("ob-walls")).FillWidth().Height(24).Shrink(0).Padding(0, 10).AlignItems(ui.Center).
+		BorderWidth(0, 0, 1, 0).BorderColor(k.line).
+		Tooltip(lang.F("大单墙：挂单量至少 %s 的价位（中位数 4 倍且在前 10%%），主图右侧标出", formatOrderQty(f.wall))).
+		Children(func() { fixedText(c, spans...) })
+}

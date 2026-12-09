@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"candle/deriv"
 	"candle/lang"
 	"candle/market"
 	"candle/pine"
@@ -82,7 +83,7 @@ func decodeIndParams(s string) []float64 {
 	return out
 }
 
-var alertConds = []option{{"cross", "穿过"}, {"up", "上穿"}, {"down", "下穿"}}
+var alertConds = []option{{"cross", "穿过"}, {"up", "上穿"}, {"down", "下穿"}, {"liq", "大额爆仓 ≥"}}
 
 // alertCooldown keeps an alert that fires every time from firing again
 // while the price hovers about its level.
@@ -140,7 +141,7 @@ func (a *application) checkAlerts(sym string, price float64) {
 	fired := a.expireAlerts(now)
 	for i := range a.set.Alerts {
 		al := &a.set.Alerts[i]
-		if !al.Active || al.IndKind != "" || al.Symbol != sym || !al.crossed(prev, price) {
+		if !al.Active || al.IndKind != "" || al.Cond == "liq" || al.Symbol != sym || !al.crossed(prev, price) {
 			continue
 		}
 		if !al.Once && al.TriggeredAt > 0 && now.Sub(time.UnixMilli(al.TriggeredAt)) < alertCooldown {
@@ -297,7 +298,16 @@ func (a *application) alertText(al priceAlert) string {
 		}
 		return fmt.Sprintf("%s · %s %s %s", a.alertName(al.Symbol), al.IndLabel, lang.T(labelOf(alertConds, al.Cond)), valText)
 	}
-	return fmt.Sprintf("%s %s %s", a.alertName(al.Symbol), lang.T(labelOf(alertConds, al.Cond)), a.commaPrice(al.Symbol, al.Price))
+	return fmt.Sprintf("%s %s %s", a.alertName(al.Symbol), lang.T(labelOf(alertConds, al.Cond)), a.alertLevel(al))
+}
+
+// alertLevel is the level a price alert watches: a price, or a large
+// liquidation's notional.
+func (a *application) alertLevel(al priceAlert) string {
+	if al.Cond == "liq" {
+		return "$" + formatVolume(al.Price)
+	}
+	return a.commaPrice(al.Symbol, al.Price)
 }
 
 // tickerName is a market as TradingView's {{ticker}} names it: BTCUSDT,
@@ -365,7 +375,7 @@ func (a *application) addAlert(al priceAlert) {
 }
 
 func (a *application) canAlertIndicator(kind *indKind) bool {
-	if kind == nil || kind.broken != "" || kind.key == "vpvr" {
+	if kind == nil || kind.broken != "" || kind.key == "vpvr" || kind.live != nil {
 		return false
 	}
 	if kind.script != nil && (len(kind.script.Alerts) > 0 || kind.script.HasAlertCall) {
@@ -400,7 +410,7 @@ func (a *application) evalIndAlertSeries(al *priceAlert, kind *indKind, bars []m
 		a.indAlertSeries[al.ID] = s
 	}
 	env, envKey := a.indEnvFor(al.Symbol, cmp.Or(al.Interval, a.interval), bars, closed)
-	s.update(kind, decodeIndParams(al.IndParams), al.IndSource, bars, 1, env, envKey)
+	s.update(kind, decodeIndParams(al.IndParams), al.IndSource, bars, 1, env, envKey, nil)
 	return s
 }
 
@@ -635,6 +645,8 @@ func (a *application) editAlert(al priceAlert) {
 		a.af.expiry = "keep"
 	}
 	switch {
+	case al.Cond == "liq":
+		a.af.target, a.af.price = "liq", strconv.FormatFloat(al.Price, 'f', -1, 64)
 	case al.IndKind == "":
 		a.af.price = a.priceText(al.Symbol, al.Price)
 	case al.Cond != "cond" && al.Cond != "call":
@@ -670,6 +682,9 @@ func (a *application) openIndicatorAlert(indID int64) {
 
 func (a *application) alertTargets(sym string) []option {
 	opts := []option{{"price", lang.T("最新价")}}
+	if binancePerp(sym) {
+		opts = append(opts, option{"liq", lang.T("大额爆仓")})
+	}
 	if sym != a.symbol {
 		return opts
 	}
@@ -699,6 +714,10 @@ func (a *application) alertTargets(sym string) []option {
 func (a *application) pickAlertTarget(target string) {
 	f := &a.af
 	f.target, f.err = target, ""
+	if target == "liq" {
+		f.price = strconv.Itoa(deriv.LargeLiquidation)
+		return
+	}
 	if target == "price" || target == "" {
 		f.target = "price"
 		if len(a.bars) > 0 {
@@ -791,9 +810,11 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 	}
 	isCond := strings.HasPrefix(f.target, "cond:") || strings.HasPrefix(f.target, "call:")
 	threshold := f.target != "price"
+	liq := f.target == "liq"
 	if editingOK {
 		isCond = editing.Cond == "cond" || editing.Cond == "call"
-		threshold = editing.IndKind != ""
+		threshold = editing.IndKind != "" || editing.Cond == "liq"
+		liq = editing.Cond == "liq"
 	}
 	ui.Column(c).FillWidth().Shrink(0).Padding(4, 20, 16, 20).Gap(10).Children(func() {
 		ui.Row(c).FillWidth().Height(32).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -805,6 +826,9 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 			if editingOK {
 				formLabel(c, t, "监控")
 				what := cmp.Or(editing.IndLabel, lang.T("最新价"))
+				if liq {
+					what = lang.T("大额爆仓")
+				}
 				ui.Text(c, what).FontSize(13).TextColor(t.Text).SingleLine().MinWidth(0).Shrink(1).Width(210)
 			} else if len(targets) > 1 {
 				formLabel(c, t, "监控")
@@ -815,10 +839,14 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 		})
 		ui.Row(c).FillWidth().Height(32).Gap(10).AlignItems(ui.Center).Children(func() {
 			formLabel(c, t, "条件")
-			if isCond {
+			switch {
+			case isCond:
 				ui.Text(c, lang.T("满足警报条件")).FontSize(13).TextColor(t.Text).Shrink(0)
 				ui.Box(c).Grow(1)
-			} else {
+			case liq:
+				ui.Text(c, lang.T("单笔爆仓金额不小于阈值（币安每秒只推一笔）")).FontSize(13).TextColor(t.Text).Shrink(1).MinWidth(0)
+				ui.Box(c).Grow(1)
+			default:
 				conds := []tradeOption{{"cross", lang.T("穿过")}, {"up", lang.T("上穿")}, {"down", lang.T("下穿")}}
 				if picked, ok := tradeSegments(c, t, k, "alert-cond", conds, f.cond, false); ok {
 					f.cond = picked
@@ -837,7 +865,8 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 		ui.Row(c).FillWidth().Height(32).Gap(10).AlignItems(ui.Center).Children(func() {
 			if !isCond {
 				lbl := "价格"
-				if threshold {
+				switch {
+				case threshold:
 					lbl = "阈值"
 				}
 				formLabel(c, t, lbl)
@@ -906,6 +935,21 @@ func (a *application) submitAlert() {
 	f := &a.af
 	if f.editID != 0 {
 		a.saveEditedAlert()
+		return
+	}
+	if f.target == "liq" {
+		p, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(f.price), ",", ""), 64)
+		if err != nil || p <= 0 || math.IsInf(p, 0) {
+			f.err = lang.T("金额要是大于 0 的数字")
+			return
+		}
+		al := priceAlert{Symbol: f.symbol, Price: p, Cond: "liq"}
+		if !f.fill(&al, time.Now()) {
+			return
+		}
+		f.err = ""
+		a.addAlert(al)
+		f.note = ""
 		return
 	}
 	if f.target != "" && f.target != "price" {
@@ -977,7 +1021,10 @@ func (a *application) saveEditedAlert() {
 			f.err = lang.T("请输入有效的数值")
 			return
 		}
-		al.Price, al.Cond = p, f.cond
+		al.Price = p
+		if al.Cond != "liq" {
+			al.Cond = f.cond
+		}
 	}
 	now := time.Now()
 	if !f.fill(&al, now) {
@@ -1071,7 +1118,7 @@ func (a *application) alertRow(c *ui.Context, t *ui.Theme, k palette, al priceAl
 					ui.Span{Text: valText, Size: 13, Weight: 600, Features: "tnum"}).SingleLine()
 			default:
 				ui.RichText(c, ui.Span{Text: lang.T(labelOf(alertConds, al.Cond)) + " ", Size: 13, Color: t.TextMuted},
-					ui.Span{Text: a.commaPrice(al.Symbol, al.Price), Size: 13, Weight: 600, Features: "tnum"}).SingleLine()
+					ui.Span{Text: a.alertLevel(al), Size: 13, Weight: 600, Features: "tnum"}).SingleLine()
 			}
 			sub := lang.T(map[bool]string{true: "仅一次", false: "每次"}[al.Once])
 			if al.Interval != "" {
@@ -1242,7 +1289,7 @@ func (a *application) addHLine(price float64) {
 // dashed amber lines across it, labeled on the price axis.
 func (a *application) alertLevels(plot ui.Rect, y func(float64) float32) (out []float64) {
 	for _, al := range a.set.Alerts {
-		if yy := y(al.Price); al.Active && al.IndKind == "" && al.Symbol == a.symbol && yy >= plot.Y && yy <= plot.Y+plot.H {
+		if yy := y(al.Price); al.Active && al.IndKind == "" && al.Cond != "liq" && al.Symbol == a.symbol && yy >= plot.Y && yy <= plot.Y+plot.H {
 			out = append(out, al.Price)
 		}
 	}
@@ -1259,4 +1306,12 @@ func alertTag(p *ui.Painter, x, yy float32, text ui.Span, k palette) {
 	p.Fill(ui.Rect{X: x, Y: yy - 10, W: axisW, H: 20}, k.amber, 2)
 	p.Icon(bellIcon, ui.Rect{X: x + 5, Y: yy - 6, W: 12, H: 12}, alertInk)
 	label(p, x+20, yy, text, alignStart)
+}
+
+// microAlert tells of an absorption or iceberg the 吸收与冰山 kind found,
+// where its 警报 is on: a toast, and the desktop's notification.
+func (a *application) microAlert(sym, text string) {
+	text = a.tickerName(sym) + " · " + text
+	a.notify(text, "")
+	a.notifyDesktop(lang.T("OpenBar 订单流警报"), text)
 }

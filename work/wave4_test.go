@@ -420,7 +420,7 @@ func TestObjectTree(t *testing.T) {
 // barX is where bar i is in the window, x, over the plot.
 func barX(a *application, i int) float32 {
 	v := a.view
-	v.clamp(a.plotW, len(a.bars))
+	v.clamp(a.plotW, len(a.bars), maxSpacing)
 	return chartLeft(a) + v.x(i, a.plotW, len(a.bars))
 }
 

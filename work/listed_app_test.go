@@ -267,3 +267,39 @@ func TestSearchAsksEastmoneyForCodes(t *testing.T) {
 		t.Fatalf("asked Yahoo for an A share's price: %v", asked)
 	}
 }
+
+// An A share's days are 前复权 until 不复权 is picked on the top bar, which
+// loads them again as traded; on its hours both are greyed, and an index
+// has neither.
+func TestAdjustButtons(t *testing.T) {
+	a := testApp()
+	a.open("SSE:600795", "1d")
+	a.loading, a.bars = false, fakeBars(300, 86_400_000)
+	tt := newTester(a, true)
+	if _, ok := tt.Find("前复权"); !ok {
+		t.Fatal("no 前复权 on an A share's days")
+	}
+	if e := a.barFeed("SSE:600795").(market.Eastmoney); e.Raw || strings.HasSuffix(a.share.key, " raw") {
+		t.Fatalf("raw before 不复权 was picked: %v, feed %q", e.Raw, a.share.key)
+	}
+	gen := a.gen
+	click(t, tt, "不复权")
+	if e := a.barFeed("SSE:600795").(market.Eastmoney); !a.set.Unadjusted || a.gen == gen || !e.Raw || a.share.key != "SSE:600795 1d raw" {
+		t.Fatalf("不复权: set %v, reloaded %v, raw %v, feed %q", a.set.Unadjusted, a.gen != gen, e.Raw, a.share.key)
+	}
+
+	a.open("SSE:600795", "1h")
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "前复权")
+	if !a.set.Unadjusted {
+		t.Fatal("前复权 switched on an A share's hours")
+	}
+
+	a.open("SSE:000001", "1d")
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("前复权"); ok {
+		t.Fatal("前复权 on an index")
+	}
+}

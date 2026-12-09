@@ -48,14 +48,23 @@ var calendarIcon = svg("<rect x='2' y='3' width='12' height='11' rx='1.5'/><path
 // bottomBar is the bar under the charts. Narrow, it shows as many of the
 // ranges as fit beside the clock, which stays whole.
 func (a *application) bottomBar(c *ui.Context, t *ui.Theme, k palette) {
-	row := ui.Row(c.Key("bottom-bar")).FillWidth().Height(bottomBarH).Shrink(0).Padding(0, 6).Gap(2).AlignItems(ui.Center).
+	// Folded away, the tools leave a corner at the window's left for the
+	// button bringing them back; the ranges start after it.
+	padL := float32(6)
+	if !a.set.DrawTools {
+		padL = toolsFoldW + 6
+	}
+	row := ui.Row(c.Key("bottom-bar")).FillWidth().Height(bottomBarH).Shrink(0).Padding(0, 6, 0, padL).Gap(2).AlignItems(ui.Center).
 		BorderWidth(1, 0, 0, 0).BorderColor(k.line)
 	clock := a.clockLabel(time.Now())
 	clockW, _ := c.MeasureText(0, ui.Span{Text: clock, Size: 12.5, Weight: 500, Features: "tnum"})
 	// The room the last frame had for the ranges: the bar but its padding,
 	// the line and the calendar after them, and the clock.
-	room := row.Bounds().W - 12 - 15 - 28 - (clockW + 18)
+	room := row.Bounds().W - 6 - padL - 15 - 28 - (clockW + 18)
 	row.Children(func() {
+		if !a.set.DrawTools {
+			a.toolsToggle(c, t, k).Absolute().Left(0).Top(0).Width(toolsFoldW)
+		}
 		for _, p := range rangePresets {
 			w, _ := c.MeasureText(0, ui.Span{Text: lang.T(p.label), Size: 12.5, Weight: 500})
 			if room -= w + 18; row.Bounds().W > 0 && room < 0 {
@@ -140,9 +149,9 @@ func (a *application) fitRange(p rangePreset) {
 		from := p.start(end).UnixMilli()
 		i0 = sort.Search(n, func(i int) bool { return bars[i].T >= from })
 	}
-	a.view.spacing = min(max(a.plotW/(float32(n-i0)+a.home()), minSpacing), maxSpacing)
+	a.view.spacing = min(max(a.plotW/(float32(n-i0)+a.home()), minSpacing), a.widest())
 	a.view.offset = a.home()
-	a.view.clamp(a.plotW, n)
+	a.clampView(&a.view, a.plotW, n)
 	a.scale = prices{}
 	a.syncTime()
 }
@@ -195,7 +204,7 @@ func (a *application) centerOn(i int) {
 	}
 	right := float32(i) + (a.plotW/2-a.view.spacing/2)/a.view.spacing
 	a.view.offset = right - float32(n-1)
-	a.view.clamp(a.plotW, n)
+	a.clampView(&a.view, a.plotW, n)
 }
 
 // The layouts 转到日期 reads, with a time for bars under a day.
@@ -208,7 +217,7 @@ func (a *application) openGoto() {
 	if bars, _ := a.displayBars(); len(bars) > 0 && a.plotW > 0 {
 		n := len(bars)
 		v := a.view
-		v.clamp(a.plotW, n)
+		a.clampView(&v, a.plotW, n)
 		i := min(max(int(v.index(a.plotW/2, a.plotW, n)+0.5), 0), n-1)
 		at = time.UnixMilli(bars[i].T)
 	}

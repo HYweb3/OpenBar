@@ -122,6 +122,7 @@ func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 				over++
 				if !a.indCollapsed {
 					a.legendRow(c, t, k, &a.indicators[j], kind, i)
+					a.switches(c, t, k, &a.indicators[j], kind)
 				}
 			}
 		}
@@ -139,8 +140,41 @@ func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 		}
 		paneLegend.Children(func() {
 			a.legendRow(c, t, k, ind, kind, i)
+			a.switches(c, t, k, ind, kind)
 		})
 	}
+}
+
+var switchIcon = svg("<rect x='1.5' y='4.5' width='13' height='7' rx='3.5'/><circle cx='11' cy='8' r='1.6'/>")
+
+// switches, under ind's row in its legend once pinned there from the row,
+// are its switches (a script's input.bool) under their groups: a click
+// turns one on or off and the indicator works itself out again, its
+// settings not opened.
+func (a *application) switches(c *ui.Context, t *ui.Theme, k palette, ind *indicator, kind *indKind) {
+	if !ind.Toggles || len(kind.switches()) == 0 {
+		return
+	}
+	ui.Column(c.Key(fmt.Sprintf("switches-%d", ind.ID))).AlignSelf(ui.Start).Margin(0, 0, 4, 8).Padding(4, 10).Gap(2).Radius(6).
+		Background(a.set.Chart.Background.or(k.bg).Alpha(0.92)).Border(1, k.line).Children(func() {
+		group := ""
+		for _, p := range kind.switches() {
+			pd := kind.params[p]
+			if pd.group != group {
+				group = pd.group
+				if group != "" {
+					ui.Text(c, group).FontSize(11).TextColor(t.TextMuted).SingleLine().Margin(4, 0, 0, 0)
+				}
+			}
+			on := ind.Params[p] != 0
+			name := lang.T(pd.name)
+			ui.Checkbox(c.Key(fmt.Sprintf("switch-%d-%d", ind.ID, p)), &on, name).Label(lang.F("开关 %s %s", kind.short, name))
+			if v := map[bool]float64{true: 1, false: 0}[on]; v != ind.Params[p] {
+				ind.Params[p] = v
+				a.save()
+			}
+		}
+	})
 }
 
 // legendRow is ind's row in a legend: its name, parameters and values at
@@ -177,6 +211,10 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 		case failed:
 			why := lang.F("运行出错：%s", s.vm.Err.Error())
 			fixedText(c, span(shorten(why, 48), 12, k.down, 0)).Margin(0, 4, 0, 0).Tooltip(why)
+		case kind.live != nil && !ind.Hidden:
+			if hint, _ := a.liveHint(kind); hint != "" {
+				fixedText(c, span(hint, 12, t.TextMuted, 0)).Margin(0, 4, 0, 0)
+			}
 		}
 		if hovered || ind.Hidden {
 			label, icon := "隐藏指标", eyeIcon
@@ -194,6 +232,16 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 					a.openEditor(kind.key, "")
 				} else {
 					a.openIndicator(id)
+				}
+			}
+			if len(kind.switches()) > 0 {
+				label := "开关：在图例下展开"
+				if ind.Toggles {
+					label = "开关：收起"
+				}
+				if legendButton(c, t, k, fmt.Sprintf("ind-switches-%d", id), label, switchIcon).Clicked() {
+					ind.Toggles = !ind.Toggles
+					a.save()
 				}
 			}
 			if a.canAlertIndicator(kind) && legendButton(c, t, k, fmt.Sprintf("ind-alert-%d", id), "添加指标警报", bellIcon).Clicked() {
@@ -273,6 +321,9 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 				text = "  " + text
 			}
 			spans = append(spans, span(text, 12, col, 0))
+		}
+		if ll, ok := kind.live.(liveLegend); ok {
+			spans = append(spans, ll.legend(a, k)...)
 		}
 		if len(spans) > 0 {
 			fixedText(c, spans...).Margin(0, 4)
@@ -411,7 +462,14 @@ func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 				hits = append(hits, byCategory[cat]...)
 			}
 			if a.indSeen != a.indQuery {
+				// Enter adds the first hit the market can have.
 				a.indSeen, a.indIdx, a.indReveal = a.indQuery, 0, true
+				for i, kind := range hits {
+					if _, ok := a.liveHint(kind); ok {
+						a.indIdx = i
+						break
+					}
+				}
 			}
 			a.indIdx = min(a.indIdx, max(0, len(hits)-1))
 			ui.Row(c).FillWidth().Shrink(0).Padding(0, 24, 10, 24).Children(func() {
@@ -470,8 +528,12 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 			count++
 		}
 	}
+	hint, ok := a.liveHint(kind) // ok false greys it out: the market cannot have it
 	row := ui.Row(c.Key("kind-"+kind.key)).FillWidth().Height(44).Shrink(0).Padding(0, 12).Gap(12).AlignItems(ui.Center).
 		Radius(6).Cursor(ui.CursorPointer).Label(lang.F("添加 %s", kind.short))
+	if !ok {
+		row.Cursor(ui.CursorDefault).Tooltip(hint)
+	}
 	if selected {
 		row.Background(k.accent.Alpha(0.25)).AccessSelected(true)
 		if a.indReveal {
@@ -482,10 +544,14 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 		row.Background(k.hover)
 	}
 	row.Children(func() {
-		ui.Text(c, kind.short).FontSize(13).FontWeight(600).Width(88).Shrink(0).SingleLine()
-		if kind.broken != "" {
+		name := ui.Text(c, kind.short).FontSize(13).FontWeight(600).Width(88).Shrink(0).SingleLine()
+		switch {
+		case kind.broken != "":
 			ui.Text(c, kind.broken).FontSize(12).TextColor(k.down).Grow(1).MinWidth(0).SingleLine()
-		} else {
+		case !ok:
+			name.TextColor(t.TextMuted.Alpha(0.6))
+			ui.Text(c, lang.T(kind.name)+" · "+hint).FontSize(12).TextColor(t.TextMuted.Alpha(0.6)).Grow(1).MinWidth(0).SingleLine()
+		default:
 			ui.Text(c, lang.T(kind.name)).FontSize(13).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 			fixedText(c, span(map[bool]string{false: lang.T("主图"), true: lang.T("副图")}[kind.pane], 11, t.TextMuted, 0))
 		}
@@ -507,7 +573,7 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 				a.later = append(a.later, func() { a.openEditor(kind.key, "") })
 			}
 		}
-		if kind.broken == "" {
+		if kind.broken == "" && ok {
 			ui.Icon(c, plusIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 		}
 	})
@@ -517,6 +583,9 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 }
 
 func (a *application) chooseKind(kind *indKind) {
+	if _, ok := a.liveHint(kind); !ok {
+		return
+	}
 	a.afterBuild(func() {
 		if kind.broken != "" {
 			a.openEditor(kind.key, "")

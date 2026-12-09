@@ -59,10 +59,10 @@ func sideText(side int) string {
 	return lang.T("卖")
 }
 
+func kindText(k orderKind) string { return lang.T(paperKinds[1+int(k)]) }
+
 // orderText names an order waiting: 限价 买, 触发单 卖.
-func orderText(k orderKind, side int) string {
-	return lang.T(paperKinds[1+int(k)]) + " " + sideText(side)
-}
+func orderText(k orderKind, side int) string { return kindText(k) + " " + sideText(side) }
 
 // exitText is why a trade closed, "" closed by hand.
 func exitText(why paperExit) string {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"candle/lang"
@@ -25,6 +26,39 @@ func TestPaperReportShowsCurrentPositionAndOwnMarketPnL(t *testing.T) {
 		t.Fatalf("report valued ETH position using another chart: want %q", want)
 	}
 	shot(t, tt, "paper-report-current-position")
+}
+
+// The live account trades one market after another: each closed trade
+// keeps its market, shown in the report, its prices at that market's step.
+func TestPaperReportShowsEachTradesMarket(t *testing.T) {
+	a := testApp()
+	acct := newPaperAccount(10000, 1)
+	for _, tr := range []struct {
+		sym         string
+		entry, exit float64
+	}{{"ETHUSDT", 3000.25, 3100.5}, {"DOGEUSDT", 0.12345, 0.13}} {
+		acct.Symbol = tr.sym
+		if !acct.market(1, 1, tr.entry, 1) || !acct.close(tr.exit, 2, exitManual) {
+			t.Fatalf("no %s trade", tr.sym)
+		}
+	}
+	acct.ReportOpen = true
+	a.set.Paper.Acct = acct
+	tt := newTester(a, true)
+	texts := strings.Join(tt.Texts(), "|")
+	for _, want := range []string{
+		"#|品种|方向|开仓价",
+		"|1|ETH/USDT|多|" + a.commaPrice("ETHUSDT", 3000.25) + "|",
+		"|2|DOGE/USDT|多|" + a.commaPrice("DOGEUSDT", 0.12345) + "|",
+	} {
+		if !strings.Contains(texts, want) {
+			t.Errorf("report without %q: %s", want, texts)
+		}
+	}
+	shot(t, tt, "paper-report-markets")
+	if got := acct.Trades[0].Symbol; got != "ETHUSDT" {
+		t.Errorf("first trade's market %q", got)
+	}
 }
 
 func TestPaperReplayReportShowsCurrentPositionInEnglish(t *testing.T) {

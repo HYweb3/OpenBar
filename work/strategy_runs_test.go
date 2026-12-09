@@ -990,7 +990,7 @@ func TestAutoRunSurvivesTabSwitch(t *testing.T) {
 
 	// The ETH chart on the second cell carries a different strategy. Add a
 	// new tab and switch to it: the BTC run's chart is now on a hidden tab.
-	a.newTab()
+	a.addTab(tabSettings{})
 	if len(a.tabs) < 2 || a.set.Tab == 0 {
 		t.Fatalf("tab switch not set up: tabs=%d shown=%d", len(a.tabs), a.set.Tab)
 	}

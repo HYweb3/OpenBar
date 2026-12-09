@@ -12,26 +12,25 @@ import (
 	"candle/lang"
 )
 
-// intervalBar is the chart's bar size on the top bar, opening the menu of
-// them all, the user's own among them: the starred first, as 常用, then by
-// minutes, hours and days. Pinned (IntervalsOnBar), the starred are buttons
-// on the bar, the chart's too when it is not among them, and the menu a
-// chevron after them, till the bar folds them away.
+// intervalBar is the chart's bar size on the top bar: the starred ones as
+// buttons in a row, the chart's own among them, and
+// a chevron opening the menu of them all, by minutes, hours and days. A
+// narrow window folds the row back into the menu.
 func (a *application) intervalBar(c *ui.Context, t *ui.Theme, k palette) {
 	iv, _ := intervalOf(a.interval)
-	pinned := a.set.IntervalsOnBar && a.bar.fold < foldStarred
-	if pinned {
+	row := a.bar.fold < foldStarred
+	if row {
 		ui.Row(c).Shrink(0).Gap(2).Padding(0, 0, 0, 8).AlignItems(ui.Center).Children(func() {
 			for _, o := range a.allIntervals() {
 				if o.key == a.interval || slices.Contains(a.set.FavIntervals, o.key) {
-					a.intervalChip(c, t, k, o, "iv-bar-")
+					a.intervalChip(c, t, k, o)
 				}
 			}
 		})
 	}
 	b := ui.ButtonBase(c.Key("iv-menu")).Height(28).Shrink(0).Radius(4).Cursor(ui.CursorPointer).
 		Label(lang.T("切换周期")).Tooltip(lang.T("切换周期，也可以在图表上直接打数字，如 5、240、2d"))
-	if pinned {
+	if row {
 		b.Width(22).Center().Margin(0, 6, 0, 2)
 	} else {
 		b.Padding(0, 6, 0, 10).Margin(0, 6)
@@ -47,7 +46,7 @@ func (a *application) intervalBar(c *ui.Context, t *ui.Theme, k palette) {
 	w, _ := c.MeasureText(0, ui.Span{Text: iv.name(), Size: 13, Weight: 500})
 	b.Children(func() {
 		ui.Row(c).FillHeight().Gap(6).AlignItems(ui.Center).Children(func() {
-			if !pinned {
+			if !row {
 				ui.Text(c, iv.name()).FontSize(13).FontWeight(500).TextColor(k.accent).SingleLine().Width(float32(math.Ceil(float64(w))) + 1)
 			}
 			ui.Icon(c, chevronIcon).Size(10, 10).Shrink(0).Rotate(90).TextColor(t.TextMuted)
@@ -69,15 +68,6 @@ func (a *application) intervalBar(c *ui.Context, t *ui.Theme, k palette) {
 					heading := func(s string) {
 						ui.Text(c, lang.T(s)).FontSize(11).TextColor(t.TextMuted).Padding(8, 10, 4, 10).SingleLine()
 					}
-					heading("常用")
-					ui.Grid(c).Columns(4).GapX(2).GapY(2).FillWidth().Padding(0, 0, 4, 0).Children(func() {
-						for _, iv := range a.allIntervals() {
-							if slices.Contains(a.set.FavIntervals, iv.key) {
-								a.intervalChip(c, t, k, iv, "iv-chip-")
-							}
-						}
-					})
-					a.pinIntervalsRow(c, t, k)
 					group := ""
 					for _, iv := range a.allIntervals() {
 						if iv.group != group {
@@ -148,34 +138,13 @@ func (a *application) newInterval() {
 	}
 }
 
-// pinIntervalsRow, under 常用, pins them to the top bar or takes them off.
-func (a *application) pinIntervalsRow(c *ui.Context, t *ui.Theme, k palette) {
-	on := a.set.IntervalsOnBar
-	row := ui.Row(c.Key("iv-pin")).FillWidth().Height(30).Padding(0, 10).Gap(8).AlignItems(ui.Center).Radius(4).
-		Cursor(ui.CursorPointer).Label(lang.T("常用周期固定在顶栏"))
-	if row.Hovered() {
-		row.Background(k.hover)
-	}
-	row.Children(func() {
-		ui.Text(c, lang.T("常用周期固定在顶栏")).FontSize(13).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
-		ui.Box(c).Size(14, 14).Shrink(0).Children(func() {
-			if on {
-				ui.Icon(c, checkIcon).Size(14, 14).TextColor(k.accent)
-			}
-		})
-	})
-	if row.Clicked() {
-		a.set.IntervalsOnBar = !on
-		a.bar.need = [len(a.bar.need)]float32{} // the widths were of the bar with them, or without
-		a.save()
-	}
-}
-
-// intervalChip is a bar size as a button, among 常用 atop the menu or, with
-// key "iv-bar-", on the top bar: a click shows it.
-func (a *application) intervalChip(c *ui.Context, t *ui.Theme, k palette, iv interval, key string) {
+// intervalChip is a bar size as a button on the top bar's row: a click
+// shows it. Its label is the row's own, so a lookup by the bar size's name
+// finds the menu's row alone.
+func (a *application) intervalChip(c *ui.Context, t *ui.Theme, k palette, iv interval) {
 	chosen := iv.key == a.interval
-	b := ui.ButtonBase(c.Key(key + iv.key)).Height(28).PaddingX(6).Center().Radius(4).Cursor(ui.CursorPointer).Label(iv.name())
+	b := ui.ButtonBase(c.Key("iv-bar-" + iv.key)).Height(28).PaddingX(6).Center().Radius(4).Cursor(ui.CursorPointer).
+		Label(lang.F("顶栏周期 %s", iv.name())).Tooltip(iv.name())
 	col := t.Text
 	switch {
 	case chosen:
@@ -186,7 +155,7 @@ func (a *application) intervalChip(c *ui.Context, t *ui.Theme, k palette, iv int
 	}
 	w, _ := c.MeasureText(0, ui.Span{Text: iv.name(), Size: 13}) // as intervalBar's, not to wrap
 	b.Children(func() {
-		ui.Text(c, iv.name()).FontSize(13).TextColor(col).SingleLine().Width(float32(math.Ceil(float64(w))) + 1)
+		ui.Text(c, iv.name()).Label(lang.F("顶栏周期 %s", iv.name())).FontSize(13).TextColor(col).SingleLine().Width(float32(math.Ceil(float64(w))) + 1)
 	})
 	if b.Clicked() {
 		a.ivMenu = false
@@ -196,9 +165,10 @@ func (a *application) intervalChip(c *ui.Context, t *ui.Theme, k palette, iv int
 	}
 }
 
-// intervalRow is a bar size in the menu: a click shows it, its star puts
-// it among 常用 or takes it off, the menu staying open; one of the user's
-// own has an × that deletes it. The last starred stays: 常用 keeps one.
+// intervalRow is a bar size in the menu: a click shows it, its star puts it
+// on the top bar's row or takes it off, the menu staying open; one of the
+// user's own has an × that deletes it. The last starred stays: the row
+// keeps one.
 func (a *application) intervalRow(c *ui.Context, t *ui.Theme, k palette, iv interval) {
 	chosen := iv.key == a.interval
 	starred := slices.Contains(a.set.FavIntervals, iv.key)
@@ -215,10 +185,10 @@ func (a *application) intervalRow(c *ui.Context, t *ui.Theme, k palette, iv inte
 	var star, drop ui.Element
 	row.Children(func() {
 		ui.Text(c, iv.name()).FontSize(13).TextColor(col).Grow(1).MinWidth(0).SingleLine()
-		label := lang.F("把%s加到常用", iv.name())
+		label := lang.F("把%s放到顶栏", iv.name())
 		icon, ink := starIcon, t.TextMuted.Alpha(0.6)
 		if starred {
-			label, icon, ink = lang.F("把%s从常用移除", iv.name()), starFillIcon, k.amber
+			label, icon, ink = lang.F("把%s从顶栏移除", iv.name()), starFillIcon, k.amber
 		}
 		star = ui.ButtonBase(c.Key("iv-star-"+iv.key)).Size(24, 24).Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).Label(label).Tooltip(label)
 		if star.Hovered() {

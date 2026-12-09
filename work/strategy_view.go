@@ -369,7 +369,7 @@ func (a *application) jumpToStrategyBar(barIdx int) {
 	} else {
 		right := float32(i) + (a.plotW/2-a.view.spacing/2)/a.view.spacing
 		a.view.offset = right - float32(n-1)
-		a.view.clamp(a.plotW, n)
+		a.clampView(&a.view, a.plotW, n)
 	}
 	a.scale = prices{}
 	a.syncTime()

@@ -32,8 +32,8 @@ var intervals = []interval{
 	{"1M", "月线", "天 · 周 · 月", 30 * 86_400_000},
 }
 
-// defaultFavIntervals are the bar sizes the menu's 常用 shows until starred
-// otherwise.
+// defaultFavIntervals are the bar sizes the top bar shows until the stars
+// say otherwise.
 var defaultFavIntervals = []string{"1m", "5m", "15m", "1h", "4h", "1d", "1w"}
 
 // intervalGroups are the menu's groups of bar sizes, in order.
@@ -191,29 +191,32 @@ func (v view) span(w float32, n int) (from, to int) {
 // pan moves the bars dx DIPs to the right, toward older ones.
 func (v *view) pan(dx float32) { v.offset -= dx / v.spacing }
 
-// zoom widens the bars by f, keeping the bar under x where it is, without
-// growing empty future margin on the right when zooming out.
-func (v *view) zoom(f, x, w float32, n int) {
+// zoom widens the bars by f, to at most widest DIPs each, keeping the bar
+// under x where it is, without growing empty future margin on the right
+// when zooming out.
+func (v *view) zoom(f, x, w float32, n int, widest float32) {
 	rightMargin := (v.offset + 0.5) * v.spacing
 	at := v.index(x, w, n)
-	v.spacing = min(max(v.spacing*f, minSpacing), maxSpacing)
+	v.spacing = min(max(v.spacing*f, minSpacing), widest)
 	v.offset = at + (w-v.spacing/2-x)/v.spacing - float32(n-1)
 	if f < 1 && rightMargin >= 0 {
 		v.offset = min(v.offset, max(rightMargin, w*0.18)/v.spacing-0.5)
 	}
 }
 
-// clamp keeps a few bars in sight, however far it is scrolled either way.
-func (v *view) clamp(w float32, n int) {
-	v.spacing = min(max(v.spacing, minSpacing), maxSpacing)
+// clamp keeps a few bars in sight, however far it is scrolled either way,
+// and each bar at most widest DIPs wide.
+func (v *view) clamp(w float32, n int, widest float32) {
+	v.spacing = min(max(v.spacing, minSpacing), widest)
 	lo, hi := float32(keepBars-n), w/v.spacing-keepBars
 	v.offset = min(max(v.offset, lo), max(hi, lo))
 }
 
 // lock keeps the bars within the plot's edges: the newest no further left
-// than right bars from the right edge and, at the market's first bar, nothing
-// empty on the left. Too few bars to fill the plot keeps the oldest at the
-// left edge with the room on the right.
+// than right bars from the right edge and, start (the market's first bar
+// loaded), nothing left empty on the left, the bars no narrower than fill
+// the plot. Too few bars to fill it at the default width, as a market just
+// listed has, the oldest stays at the left edge and the room is on the right.
 func (v *view) lock(w float32, n int, right float32, start bool) {
 	if !start {
 		v.offset = min(v.offset, right)
@@ -414,7 +417,12 @@ func formatSigned(v float64, d int) string {
 	return "+" + formatPrice(v, d)
 }
 
+// formatVolume is a volume in a few characters: 1.25M, 340. A delta's
+// below zero keeps its sign.
 func formatVolume(v float64) string {
+	if v < 0 { // a change, or what lies below zero: the longs' liquidations
+		return "-" + formatVolume(-v)
+	}
 	for _, u := range []struct {
 		n      float64
 		suffix string

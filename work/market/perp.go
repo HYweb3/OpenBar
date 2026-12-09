@@ -35,6 +35,7 @@ func perpSymbol(id string) string { return strings.TrimSuffix(id, ".P") }
 type Perp struct {
 	HTTP     *http.Client
 	Base, WS string // the hosts, "" for Binance's; for the tests
+	Archive  string // the daily archives' host, as Base
 }
 
 func (p Perp) rest() string {
@@ -191,10 +192,13 @@ func (p Perp) Tickers(ctx context.Context) ([]Ticker, error) {
 }
 
 // Funding is a perpetual's mark price and funding: the rate the next
-// settlement pays, as a fraction, longs to shorts when positive, and when.
+// settlement pays, as a fraction, longs to shorts when positive, and when;
+// Binance's also its index price, and how many hours apart it settles once
+// FundingHours told it (0 unknown).
 type Funding struct {
-	Mark, Rate float64
-	Next       int64 // Unix ms
+	Mark, Rate   float64
+	Next         int64 // Unix ms
+	Index, Hours float64
 }
 
 // Funding asks for a perpetual's mark price and funding.
@@ -208,9 +212,10 @@ func (p Perp) Funding(ctx context.Context, symbol string) (Funding, error) {
 
 func parseFunding(body []byte) (Funding, error) {
 	var r struct {
-		Mark string `json:"markPrice"`
-		Rate string `json:"lastFundingRate"`
-		Next int64  `json:"nextFundingTime"`
+		Mark  string `json:"markPrice"`
+		Index string `json:"indexPrice"`
+		Rate  string `json:"lastFundingRate"`
+		Next  int64  `json:"nextFundingTime"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
 		return Funding{}, err
@@ -224,5 +229,6 @@ func parseFunding(body []byte) (Funding, error) {
 		return Funding{}, fmt.Errorf("funding rate %q", r.Rate)
 	}
 	f.Next = r.Next
+	f.Index, _ = strconv.ParseFloat(r.Index, 64)
 	return f, nil
 }

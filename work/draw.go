@@ -14,11 +14,11 @@ import (
 
 // palette is the window's colors, after TradingView's.
 type palette struct {
-	bg, line, grid, field, hover, chosen ui.Color
-	text, muted, accent                  ui.Color
-	up, down, amber                      ui.Color
-	upInk, downInk                       ui.Color // up and down for text and lines, set by withInk
-	cross, label, onLabel                ui.Color
+	bg, line, grid, field, chip, hover, chosen ui.Color
+	text, muted, accent                        ui.Color
+	up, down, amber                            ui.Color
+	upInk, downInk                             ui.Color // up and down for text and lines, set by withInk
+	cross, label, onLabel                      ui.Color
 }
 
 func paletteFor(dark bool) palette {
@@ -31,7 +31,7 @@ func themePalette(dark bool) palette {
 	if dark {
 		return palette{
 			bg: ui.Hex("#131722"), line: ui.Hex("#2a2e39"), grid: ui.RGBA(255, 255, 255, 0.045),
-			field: ui.Hex("#1e222d"), hover: ui.RGBA(255, 255, 255, 0.05), chosen: ui.RGBA(41, 98, 255, 0.2),
+			field: ui.Hex("#1e222d"), chip: ui.Hex("#2a2e39"), hover: ui.RGBA(255, 255, 255, 0.05), chosen: ui.RGBA(41, 98, 255, 0.2),
 			text: ui.Hex("#d1d4dc"), muted: ui.Hex("#787b86"), accent: ui.Hex("#2962ff"),
 			up: ui.Hex("#26a69a"), down: ui.Hex("#ef5350"), amber: ui.Hex("#f0b90b"),
 			cross: ui.Hex("#9598a1"), label: ui.Hex("#363a45"), onLabel: ui.Hex("#ffffff"),
@@ -39,7 +39,7 @@ func themePalette(dark bool) palette {
 	}
 	return palette{
 		bg: ui.Hex("#ffffff"), line: ui.Hex("#e0e3eb"), grid: ui.RGBA(0, 0, 0, 0.05),
-		field: ui.Hex("#f0f3fa"), hover: ui.RGBA(0, 0, 0, 0.04), chosen: ui.RGBA(41, 98, 255, 0.1),
+		field: ui.Hex("#f0f3fa"), chip: ui.Hex("#f0f3fa"), hover: ui.RGBA(0, 0, 0, 0.04), chosen: ui.RGBA(41, 98, 255, 0.1),
 		text: ui.Hex("#131722"), muted: ui.Hex("#787b86"), accent: ui.Hex("#2962ff"),
 		up: ui.Hex("#089981"), down: ui.Hex("#f23645"), amber: ui.Hex("#d39e00"),
 		cross: ui.Hex("#9598a1"), label: ui.Hex("#131722"), onLabel: ui.Hex("#ffffff"),
@@ -446,7 +446,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		return
 	}
 	v := a.view
-	v.clamp(plot.W, n)
+	a.clampView(&v, plot.W, n)
 	from, to := v.span(plot.W, n)
 	if to < from {
 		return
@@ -652,9 +652,16 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 			i = j + 1
 		}
 		a.drawVPVR(p, plot, bars, from, to, y, px, mid, snap)
+		a.drawGEXBands(p, plot, y, k)
+		a.drawUnderlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true})
+		a.drawLiqMap(p, plot, bars, xAt, v.spacing, y)
 		a.drawBars(p, plot, k, bars, v, from, to, y, basePrice, bw, px, mid, snap)
-		a.drawOverlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true})
+		a.drawOverlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true,
+			hx: r.X + hx, hy: r.Y + hy, over: over})
+		a.drawLiqBubbles(p, plot, bars, from, to, xAt, y, k)
 		drawCompares(p, cmps, xAt, y, from, to)
+		a.drawGEXLevels(p, plot, y, mid, px, k)
+		a.drawBookWalls(p, plot, y, k)
 		if showLine {
 			dash(p, plot.X, mid(y(last.C)), plot.X+plot.W, mid(y(last.C)), px, lastCol, "")
 		}
@@ -825,6 +832,50 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 	st := &a.set.Chart
 	n := len(bars)
 	barCol := a.scriptBarColors()
+	// candles draws bars from..to as candles, hollow or not.
+	candles := func(from, to int) {
+		for i := from; i <= to; {
+			xc := mid(plot.X + v.x(i, plot.W, n))
+			b, j := bars[i], i
+			if v.spacing < px {
+				for j+1 <= to && mid(plot.X+v.x(j+1, plot.W, n)) == xc {
+					j++
+					b.H, b.L, b.C = max(b.H, bars[j].H), min(b.L, bars[j].L), bars[j].C
+				}
+			}
+			up := b.C >= b.O
+			if a.set.Chart.PrevClose && st.Type != "heikin" && st.Type != "renko" && i > 0 {
+				up = b.C >= bars[i-1].C
+			}
+			filled, edged := st.Body, st.Borders
+			if st.Type == "hollow" { // colored by the last close, hollow when it closed higher than it opened
+				up = i == 0 || b.C >= bars[i-1].C
+				filled, edged = b.C < b.O, true
+			}
+			body, edge, wick := k.down, st.BorderDown.or(k.down), st.WickDown.or(k.down)
+			if up {
+				body, edge, wick = k.up, st.BorderUp.or(k.up), st.WickUp.or(k.up)
+			}
+			if barCol != nil {
+				if c, ok := barCol(j); ok {
+					body, edge, wick = c, c, c
+				}
+			}
+			t, bt := snap(y(max(b.O, b.C))), snap(y(min(b.O, b.C)))
+			box := ui.Rect{X: xc - bw/2, Y: t, W: bw, H: max(bt-t, px)}
+			if st.Wick {
+				p.Line(xc, snap(y(b.H)), xc, box.Y, px, wick)
+				p.Line(xc, box.Y+box.H, xc, snap(y(b.L)), px, wick)
+			}
+			if filled {
+				p.Fill(box, body, 0)
+			}
+			if edged {
+				outline(p, box, px, edge)
+			}
+			i = j + 1
+		}
+	}
 	switch st.Type {
 	case "line", "area":
 		col := st.Line.or(k.accent)
@@ -890,48 +941,10 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 			p.Line(xc, mid(y(b.C)), xc+tick, mid(y(b.C)), px, c)
 			i = j + 1
 		}
+	case "footprint":
+		a.drawFootprint(p, plot, k, bars, v, from, to, y, px, snap, candles)
 	default:
-		for i := from; i <= to; {
-			xc := mid(plot.X + v.x(i, plot.W, n))
-			b, j := bars[i], i
-			if v.spacing < px {
-				for j+1 <= to && mid(plot.X+v.x(j+1, plot.W, n)) == xc {
-					j++
-					b.H, b.L, b.C = max(b.H, bars[j].H), min(b.L, bars[j].L), bars[j].C
-				}
-			}
-			up := b.C >= b.O
-			if a.set.Chart.PrevClose && st.Type != "heikin" && st.Type != "renko" && i > 0 {
-				up = b.C >= bars[i-1].C
-			}
-			filled, edged := st.Body, st.Borders
-			if st.Type == "hollow" { // colored by the last close, hollow when it closed higher than it opened
-				up = i == 0 || b.C >= bars[i-1].C
-				filled, edged = b.C < b.O, true
-			}
-			body, edge, wick := k.down, st.BorderDown.or(k.down), st.WickDown.or(k.down)
-			if up {
-				body, edge, wick = k.up, st.BorderUp.or(k.up), st.WickUp.or(k.up)
-			}
-			if barCol != nil {
-				if c, ok := barCol(j); ok {
-					body, edge, wick = c, c, c
-				}
-			}
-			t, bt := snap(y(max(b.O, b.C))), snap(y(min(b.O, b.C)))
-			box := ui.Rect{X: xc - bw/2, Y: t, W: bw, H: max(bt-t, px)}
-			if st.Wick {
-				p.Line(xc, snap(y(b.H)), xc, box.Y, px, wick)
-				p.Line(xc, box.Y+box.H, xc, snap(y(b.L)), px, wick)
-			}
-			if filled {
-				p.Fill(box, body, 0)
-			}
-			if edged {
-				outline(p, box, px, edge)
-			}
-			i = j + 1
-		}
+		candles(from, to)
 	}
 }
 
@@ -966,11 +979,16 @@ func (a *application) legendSpans(k palette, i int) (title, spans []ui.Span) {
 			if f := a.funding; a.fundingOf == a.symbol {
 				left := max(f.Next-time.Now().UnixMilli(), 0) / 1000
 				title = append(title, ui.Span{Text: lang.F("  ·  标记 %s  ·  资金费率 %+.4f%%  %02d:%02d:%02d",
-					a.priceText(a.symbol, f.Mark), f.Rate*100, left/3600, left/60%60, left%60), Size: 12, Color: k.muted})
+					a.priceText(a.symbol, f.Mark), f.Rate*100, left/3600, left/60%60, left%60) + fundingText(f), Size: 12, Color: k.muted})
 			}
 		}
 		if st.Type == "renko" && brickSize > 0 {
 			title = append(title, ui.Span{Text: "  ·  " + lang.T("砖形图") + " " + formatPrice(brickSize, d), Size: 12, Color: k.muted})
+		}
+		if st.Type == "footprint" {
+			if hint := a.fpHint(); hint != "" {
+				title = append(title, ui.Span{Text: "  ·  " + hint, Size: 12, Color: k.muted})
+			}
 		}
 	}
 	if st.Values {

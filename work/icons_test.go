@@ -220,7 +220,7 @@ func TestIconsShow(t *testing.T) {
 	legend := image.Rect(left, topChrome, left+300, topChrome+40)
 	watch := image.Rect(1320-watchW, topChrome, 1320, 820)
 	img := tt.Image()
-	if n := count(img, top, magenta); n < disc {
+	if n := count(img, top, magenta); n < disc*3/4 { // the market's mark, one there now
 		t.Fatalf("%d icon pixels in the top bar", n)
 	}
 	if n := count(img, legend, magenta); n < disc*3/4 {

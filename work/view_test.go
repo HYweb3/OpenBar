@@ -495,3 +495,181 @@ func TestWheelGlideStops(t *testing.T) {
 		t.Fatal("another interval kept the glide")
 	}
 }
+
+// zoomBarAt is where the bottom controls of the chart in r are, for the
+// pointer to rest on.
+func zoomBarAt(a *application, r ui.Rect) (x, y float32) {
+	return r.X + a.plotW/2, r.Y + a.boxH - zoomBarB - zoomChip/2
+}
+
+// The chart's bottom buttons: zoom either way, scroll a
+// bar either way, and back to the newest at the default zoom. They show
+// while the pointer is on them or the ring around them, and not elsewhere.
+func TestZoomBar(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	if _, ok := tt.Find("放大图表"); ok {
+		t.Fatal("the chart's buttons show with the pointer off it")
+	}
+	tt.Move(chartLeft(a)+300, 300)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("放大图表"); ok {
+		t.Fatal("the chart's buttons show with the pointer elsewhere on the chart")
+	}
+	tt.Move(zoomBarAt(a, a.bounds))
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("放大图表"); !ok {
+		t.Fatal("the chart's buttons hide with the pointer on them")
+	}
+	// A little around them still counts: the pointer comes at them from
+	// above, over the chart.
+	x, y := zoomBarAt(a, a.bounds)
+	tt.Move(x, y-zoomChip/2-8)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("放大图表"); !ok {
+		t.Fatal("the chart's buttons hide with the pointer just above them")
+	}
+	tt.Move(x, y-zoomChip/2-40)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("放大图表"); ok {
+		t.Fatal("the chart's buttons show with the pointer well above them")
+	}
+	tt.Move(zoomBarAt(a, a.bounds))
+	tt.Frame()
+	tt.Frame()
+	press := func(label string) {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("no %s on the hovered chart", label)
+		}
+		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.Frame()
+		tt.Frame()
+		if a.drag != dragNone {
+			t.Fatalf("still dragging after %s", label)
+		}
+	}
+	press("放大图表")
+	if want := defaultView().spacing * zoomPerNotch; !near(a.view.spacing, want) {
+		t.Fatalf("spacing %v after 放大图表, want %v", a.view.spacing, want)
+	}
+	press("缩小图表")
+	if !near(a.view.spacing, defaultView().spacing) {
+		t.Fatalf("spacing %v after 缩小图表, want the default %v", a.view.spacing, defaultView().spacing)
+	}
+	before := a.view.offset
+	press("向左滚动")
+	if want := before - 1; !near(a.view.offset, want) { // a bar back
+		t.Fatalf("offset %v after 向左滚动, want %v", a.view.offset, want)
+	}
+	before = a.view.offset
+	press("向右滚动")
+	if want := before + 1; !near(a.view.offset, want) {
+		t.Fatalf("offset %v after 向右滚动, want %v", a.view.offset, want)
+	}
+	a.scale.manual = true
+	press("重置图表")
+	if a.view.spacing != defaultView().spacing || a.view.offset != defaultView().offset || a.scale.manual {
+		t.Fatalf("after 重置图表: %+v, prices by hand %v", a.view, a.scale.manual)
+	}
+}
+
+// The buttons of one chart of several act on that one, which a press on
+// them makes the chart the toolbar acts on.
+func TestZoomBarOnOneOfTwoCharts(t *testing.T) {
+	a := layoutApp("2h", [2]string{"ETHUSDT", "1h"})
+	tt := newTester(a, true)
+	a.setActive(1)
+	tt.Move(zoomBarAt(a, a.cells[0].bounds))
+	tt.Frame()
+	tt.Frame()
+	b, ok := tt.Find("放大图表")
+	if !ok {
+		t.Fatal("no 放大图表 on the hovered chart")
+	}
+	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	tt.Frame()
+	tt.Frame()
+	if a.active != 0 || a.cell != a.cells[0] {
+		t.Fatalf("active %d after a press on the first chart's buttons", a.active)
+	}
+	if got := a.cells[0].view.spacing; !near(got, defaultView().spacing*zoomPerNotch) {
+		t.Fatalf("the first chart's spacing %v after its 放大图表", got)
+	}
+}
+
+// With the edges locked, a drag either way stops at the first and last bars,
+// and zooming out stops once every bar is in sight; a market with too few
+// bars to fill the chart keeps its first bar at the left edge. Unlocked, a
+// drag still goes past them.
+func TestLockedEdges(t *testing.T) {
+	drag := func(tt *ui.Tester, a *application, dx float32) {
+		x := chartLeft(a) + 400
+		tt.Press(x, 300)
+		for i := 1; i <= 10; i++ {
+			tt.Move(x+dx*float32(i)/10, 300)
+		}
+		tt.Release(x+dx, 300)
+		tt.Frame()
+	}
+	// shown is the view as the chart draws it.
+	shown := func(a *application) view {
+		v := a.view
+		a.clampView(&v, a.plotW, len(a.bars))
+		return v
+	}
+	// leftGap is the empty room left of the oldest bar, in DIPs.
+	leftGap := func(a *application) float32 {
+		v := shown(a)
+		return v.x(0, a.plotW, len(a.bars)) - v.spacing/2
+	}
+
+	a := testApp()
+	tt := newTester(a, true)
+	drag(tt, a, 8000) // past the first bar
+	if leftGap(a) <= 0 {
+		t.Fatalf("unlocked, a drag stopped at the first bar: gap %v", leftGap(a))
+	}
+
+	a = testApp()
+	a.set.Chart.LockEdges = true
+	tt = newTester(a, true)
+	drag(tt, a, -3000) // far into the future
+	if shown(a).offset > a.home()+1e-3 {
+		t.Fatalf("the newest bar went %v bars from the right edge, past the %v kept", shown(a).offset, a.home())
+	}
+	drag(tt, a, 8000)
+	if g := leftGap(a); g > 0.01 {
+		t.Fatalf("%v DIPs left empty before the first bar", g)
+	}
+	tt.Move(zoomBarAt(a, a.bounds))
+	tt.Frame()
+	tt.Frame()
+	for range 40 {
+		r, ok := tt.Find("缩小图表")
+		if !ok {
+			t.Fatal("no 缩小图表")
+		}
+		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.Frame()
+	}
+	if want := a.plotW / (float32(len(a.bars)) + a.home()); !near(a.view.spacing, want) || leftGap(a) > 0.01 || shown(a).offset > a.home()+1e-3 {
+		t.Fatalf("zoomed out to spacing %v (all bars at %v), gap %v, offset %v", shown(a).spacing, want, leftGap(a), shown(a).offset)
+	}
+
+	// Just listed: 30 bars stay their default width from the left edge.
+	a = testApp()
+	a.set.Chart.LockEdges = true
+	a.bars = a.bars[len(a.bars)-30:]
+	tt = newTester(a, true)
+	drag(tt, a, 2000)
+	drag(tt, a, -2000)
+	if g := leftGap(a); g > 0.01 || g < -0.01 || shown(a).spacing < defaultView().spacing-1e-3 {
+		t.Fatalf("30 bars: gap %v left of the first, spacing %v", g, shown(a).spacing)
+	}
+}
