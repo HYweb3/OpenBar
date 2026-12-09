@@ -39,7 +39,11 @@ func init() {
 		"未取得：%s":                "Not loaded: %s",
 		"上方空头":                  "Shorts above",
 		"下方多头":                  "Longs below",
-		"  ·  基差 %+.1f bp":      "  ·  Basis %+.1f bp",
+		"复制":                    "Copy",
+		"已复制":                   "Copied",
+		"工具：%s":                 "Tools: %s",
+		"Claude Code 等 MCP 客户端可把 OpenBar 当工具用：读图表状态、K 线、足迹、GEX、永续的持仓量与资金费率、爆仓和爆仓价位估算。先启用上面的本地 API，再在终端运行：": "MCP clients such as Claude Code can use OpenBar as tools: the chart's state, bars and footprint, GEX, a perpetual's open interest and funding, liquidations and estimated liquidation levels. Turn the local API on above, then run in a terminal:",
+		"  ·  基差 %+.1f bp": "  ·  Basis %+.1f bp",
 	} {
 		en[zh] = enText
 	}

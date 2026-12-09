@@ -539,6 +539,7 @@ func (a *application) apiPage(c *ui.Context, t *ui.Theme, k palette) {
 		for _, g := range []struct{ method, paths string }{
 			{"GET", "/api/state  /api/bars  /api/export.csv  /api/snapshot.png  /api/notes"},
 			{"POST", "/api/chart  /api/alert  /api/drawing  /api/notes"},
+			{"MCP", "POST /mcp"},
 		} {
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
 				ui.Text(c, g.method).FontSize(11.5).FontWeight(700).TextColor(k.accent).Width(40).Shrink(0)
@@ -546,6 +547,17 @@ func (a *application) apiPage(c *ui.Context, t *ui.Theme, k palette) {
 			})
 		}
 	})
+	section(c, t, "MCP")
+	sectionNote(c, t, "Claude Code 等 MCP 客户端可把 OpenBar 当工具用：读图表状态、K 线、足迹、GEX、永续的持仓量与资金费率、爆仓和爆仓价位估算。先启用上面的本地 API，再在终端运行：")
+	cmd := "claude mcp add --transport http openbar http://127.0.0.1:" + strconv.Itoa(localAPIPort(a.set.LocalAPIPort)) + "/mcp"
+	ui.Row(c).FillWidth().MaxWidth(noteW).Padding(8, 12).Gap(10).AlignItems(ui.Center).Radius(6).Background(k.field).Children(func() {
+		ui.Text(c, cmd).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0)
+		if ui.Button(c.Key("mcp-copy"), lang.T("复制")).Clicked() {
+			c.Services().WriteClipboard(cmd)
+			a.notify(lang.T("已复制"), "")
+		}
+	})
+	ui.Text(c, lang.F("工具：%s", mcpToolNames())).FontSize(12).TextColor(t.TextMuted).MaxWidth(noteW).Padding(6, 0, 0, 0)
 }
 
 // syncPage carries the setup to other machines: in a file exported and

@@ -66,6 +66,10 @@ func (f *fakeDerivs) serve(t *testing.T) market.Perp {
 					"sumOpenInterestValue": strconv.FormatFloat(oi*80_000, 'f', -1, 64), "timestamp": t})
 			}
 			out = rows
+		case "/fapi/v1/premiumIndex":
+			out = row{"symbol": q.Get("symbol"), "markPrice": "80016", "indexPrice": "80000", "lastFundingRate": "0.0001", "nextFundingTime": now + 3_600_000}
+		case "/fapi/v1/fundingInfo":
+			out = []row{{"symbol": "BTCUSDT", "fundingIntervalHours": 4}}
 		case "/fapi/v1/klines":
 			var rows [][]any
 			iv := map[string]int64{"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}[q.Get("interval")]

@@ -32,6 +32,8 @@ type derivSource interface {
 	OpenInterest(ctx context.Context, symbol string) (market.OpenInterest, error)
 	OpenInterestHist(ctx context.Context, symbol, period string, end int64, limit int) ([]market.OpenInterest, error)
 	Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]market.Bar, error)
+	Funding(ctx context.Context, symbol string) (market.Funding, error)
+	FundingHours(ctx context.Context, symbol string) (float64, error)
 }
 
 // binancePerp is whether sym is a Binance USDⓈ-M perpetual, whose
@@ -189,13 +191,27 @@ func (f *derivFeed) poll(ctx context.Context, deliver func(func()), price func()
 // each priced by the minute bar closing as it was taken, so that the 5- and
 // 15-minute regimes read at once.
 func (f *derivFeed) seed(ctx context.Context, deliver func(func())) {
-	hist, err := f.src.OpenInterestHist(ctx, f.sym, "5m", 0, 7)
+	pts, err := seedPoints(ctx, f.src, f.sym)
 	if err != nil {
 		return
 	}
-	bars, err := f.src.Klines(ctx, f.sym, "1m", 0, 60)
+	deliver(func() {
+		f.live = append(pts, f.live...)
+		slices.SortFunc(f.live, func(x, y deriv.Point) int { return int(x.T - y.T) })
+		f.live = slices.CompactFunc(f.live, func(x, y deriv.Point) bool { return x.T == y.T })
+	})
+}
+
+// seedPoints are the last half hour of sym's 5-minute history of open
+// interest, each priced by the minute bar closing as it was taken.
+func seedPoints(ctx context.Context, src derivSource, sym string) ([]deriv.Point, error) {
+	hist, err := src.OpenInterestHist(ctx, sym, "5m", 0, 7)
 	if err != nil {
-		return
+		return nil, err
+	}
+	bars, err := src.Klines(ctx, sym, "1m", 0, 60)
+	if err != nil {
+		return nil, err
 	}
 	var pts []deriv.Point
 	for _, h := range hist {
@@ -203,11 +219,7 @@ func (f *derivFeed) seed(ctx context.Context, deliver func(func())) {
 			pts = append(pts, deriv.Point{T: h.T, OI: h.OI, Price: bars[i].C})
 		}
 	}
-	deliver(func() {
-		f.live = append(pts, f.live...)
-		slices.SortFunc(f.live, func(x, y deriv.Point) int { return int(x.T - y.T) })
-		f.live = slices.CompactFunc(f.live, func(x, y deriv.Point) bool { return x.T == y.T })
-	})
+	return pts, nil
 }
 
 // wantHist asks for the history back to need, unless it is on its way or there
