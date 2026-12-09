@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -85,8 +87,13 @@ func (f *fakeTencent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			key = unit
 		}
 		reply(code, map[string]any{key: rows, "qt": map[string]any{code: []string{"1", "国电电力", code[2:], "5.42", "5.46"}, "market": "x"}})
-	case "/appstock/app/kline/mkline":
-		reply(p[0], map[string]any{p[1]: f.mkline[p[0]+"/"+p[1]]})
+	case "/appstock/app/kline/mkline": // the n stamped before p[2], 800 at most
+		rows, n := f.mkline[p[0]+"/"+p[1]], 0
+		fmt.Sscan(p[3], &n)
+		if p[2] != "" {
+			rows = rows[:sort.Search(len(rows), func(i int) bool { return rows[i][0] >= p[2] })]
+		}
+		reply(p[0], map[string]any{p[1]: rows[max(len(rows)-min(n, 800), 0):]})
 	case "/appstock/app/day/query":
 		code := r.URL.Query().Get("code")
 		fmt.Fprintf(w, `{"code":0,"msg":"","data":{%q:{"data":%s}}}`, code, f.minutes[code])
@@ -210,6 +217,95 @@ func TestTencentAnswersForEastmoney(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) || len(streamed) != 4 || streamed[3].C != 5.42 {
 		t.Errorf("stream, twice: %v, %d bars", err, len(streamed))
+	}
+}
+
+// aShareStamps are the stamps, at their ends, of an A share's bars of m
+// minutes on the weekdays from..to: 0935 to 1130 and 1305 to 1500 of 5, and
+// of 1 the opening auction's 0930 first when auction says.
+func aShareStamps(from, to string, m int, auction bool) (out []string) {
+	d0, _ := time.Parse(time.DateOnly, from)
+	d1, _ := time.Parse(time.DateOnly, to)
+	for d := d0; !d.After(d1); d = d.AddDate(0, 0, 1) {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
+		}
+		day := d.Format("20060102")
+		if m == 1 && auction {
+			out = append(out, day+"0930")
+		}
+		for _, s := range [][2]int{{9*60 + 30, 11*60 + 30}, {13 * 60, 15 * 60}} {
+			for t := s[0] + m; t <= s[1]; t += m {
+				out = append(out, fmt.Sprintf("%s%02d%02d", day, t/60, t%60))
+			}
+		}
+	}
+	return out
+}
+
+// Eastmoney keeps an A share's newest minutes only: the bars before its
+// first are Tencent's, pages of 800 back, a page asked for from before the
+// one already had, and grouped bars only of whole days.
+func TestTencentKeepsTheOlderMinutes(t *testing.T) {
+	f := &fakeTencent{mkline: map[string][][]string{}}
+	for unit, stamps := range map[string][]string{
+		"m5": aShareStamps("2026-10-01", "2026-12-02", 5, true), // 45 days, 2,160 bars
+		"m1": aShareStamps("2026-11-25", "2026-12-02", 1, true),
+	} {
+		for _, s := range stamps {
+			f.mkline["sh600795/"+unit] = append(f.mkline["sh600795/"+unit], []string{s, "5.00", "5.00", "5.00", "5.00", "1.00"})
+		}
+	}
+	tc := httptest.NewServer(f)
+	defer tc.Close()
+	his := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		klt, _ := strconv.Atoi(r.URL.Query().Get("klt"))
+		var lines []string
+		for _, s := range aShareStamps("2026-12-02", "2026-12-02", klt, false) {
+			lines = append(lines, fmt.Sprintf("%s-%s-%s %s:%s,5.00,5.00,5.00,5.00,7", s[:4], s[4:6], s[6:8], s[8:10], s[10:]))
+		}
+		json.NewEncoder(w).Encode(map[string]any{"rc": 0, "data": map[string]any{"klines": lines}})
+	}))
+	defer his.Close()
+	e := Eastmoney{HTTP: tc.Client(), His: his.URL, Push: his.URL, Tencent: tc.URL}
+	ctx := context.Background()
+	steady := func(bars []Bar, step time.Duration) error {
+		for i := 1; i < len(bars); i++ {
+			d := time.Duration(bars[i].T-bars[i-1].T) * time.Millisecond
+			if d != step && d != 90*time.Minute+step && d < 17*time.Hour { // noon, nights
+				return fmt.Errorf("%v after %v", times(bars[i:i+1], shanghai), times(bars[i-1:i], shanghai))
+			}
+		}
+		return nil
+	}
+
+	page, err := e.Klines(ctx, "SSE:600795", "5m", 0, 1000)
+	if err != nil || len(page) != 1000 || steady(page, 5*time.Minute) != nil {
+		t.Fatalf("1,000 of 5 minutes: %d %v %v", len(page), err, steady(page, 5*time.Minute))
+	}
+	if page[951].V != 100 || page[952].V != 700 || times(page[952:953], shanghai)[0] != "12-02 09:30" {
+		t.Errorf("Tencent's to 12-01, Eastmoney's 12-02: %+v %+v", page[951], page[952])
+	}
+	if f.count("/appstock/app/kline/mkline?param=sh600795,m5,202612020935,800") != 1 || f.count("/appstock/app/kline/mkline") != 2 {
+		t.Errorf("Tencent asked %v", f.asked)
+	}
+	older, err := e.Klines(ctx, "SSE:600795", "5m", page[0].T-1, 1000)
+	if err != nil || len(older) != 1000 || steady(append(older, page[0]), 5*time.Minute) != nil {
+		t.Fatalf("the page before: %d %v, last %v, first had %v", len(older), err, times(older[max(len(older)-1, 0):], shanghai), times(page[:1], shanghai))
+	}
+	if first, err := e.Klines(ctx, "SSE:600795", "5m", older[0].T-1, 1000); err != nil || len(first) != 2160-2000 || times(first[:1], shanghai)[0] != "10-01 09:30" {
+		t.Fatalf("the first page: %d %v", len(first), err)
+	}
+
+	// 3 minutes of Tencent's 1: 800 of them begin inside a day, left out.
+	three, err := e.Klines(ctx, "SSE:600795", "3m", 0, 200)
+	if err != nil || len(three) != 200 || steady(three, 3*time.Minute) != nil {
+		t.Fatalf("200 of 3 minutes: %d %v %v", len(three), err, steady(three, 3*time.Minute))
+	}
+	for _, b := range three {
+		if b.V != 300 && b.V != 400 && b.V != 2100 { // 3 of Tencent's, the auction's in 9:30's; 3 of Eastmoney's
+			t.Fatalf("a short 3 minutes: %v %+v", times([]Bar{b}, shanghai), b)
+		}
 	}
 }
 

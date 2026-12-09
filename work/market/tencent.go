@@ -17,9 +17,11 @@ import (
 // trade, from China with or without a proxy. Its bars are adjusted from the
 // newest back (前复权) as Eastmoney's, and its A shares' volumes come in the
 // same lots of 100 (measured 2026-12-02: 600795's day and 5-minute volumes,
-// and 上证指数's day, equal Eastmoney's). It keeps less: 800 1-minute bars of
-// an A share, 320 of 5 and of 15 minutes, 400 hours, 640 days a request; of
-// Hong Kong's, no bars shorter than a day but its price each minute of the
+// and 上证指数's day, equal Eastmoney's). It gives 800 of an A share's minute
+// bars a request (more asked gets 320), back from a time given, and keeps
+// more of them than Eastmoney: about four weeks of 1 minute, six months of 5,
+// a year of 30 and of 60 (measured 2026-12-09 on 600795); 640 days a request.
+// Of Hong Kong's, no bars shorter than a day but its price each minute of the
 // last five days, which OpenBar makes its bars of. Its Hong Kong indices'
 // volumes are no number of shares (恒生指数's day: Tencent 152,710,499,872,
 // Eastmoney 8,970,237,440), so their bars from it carry none.
@@ -90,12 +92,29 @@ func (e Eastmoney) tencentKlines(ctx context.Context, in Instrument, interval st
 		step, n := p.hkStep, max(p.n, 1)
 		return in.group(bars, in.starts(step, n)), nil
 	}
-	bars, err := e.tencentMinutes(ctx, in, p.unit, map[string]int{"m1": 800, "m5": 320, "m15": 320, "m30": 320, "m60": 400}[p.unit])
+	unit := tencentUnit(p.unit)
+	per := 1
+	if p.n > 0 {
+		per = max(int(p.step)*p.n/int(unit), 1)
+	}
+	bars, more, err := e.tencentMinutes(ctx, in, p.unit, end, limit*per)
 	if err != nil || p.n == 0 {
 		return bars, err
 	}
+	if more {
+		bars = in.wholeDays(bars)
+	}
 	return in.group(bars, in.starts(p.step, p.n)), nil
 }
+
+func tencentUnit(unit string) time.Duration {
+	m, _ := strconv.Atoi(unit[1:])
+	return time.Duration(m) * time.Minute
+}
+
+// tencentPages is how many of Tencent's pages a request of bars takes at
+// most: 1,000 bars of 3 minutes are 3,000 of 1.
+const tencentPages = 8
 
 // A tencentPlan is how OpenBar's bars of an interval are made of Tencent's:
 // its days, weeks or months (days), or an A share's minutes of unit,
@@ -222,30 +241,59 @@ func (e Eastmoney) tencentDays(ctx context.Context, in Instrument, unit string, 
 	return out, nil
 }
 
-// tencentMinutes are an A share's last rows bars of unit (m1, m5, m15, m60),
-// stamped at their ends in Beijing time as Eastmoney's: 202612021450 is the
-// 5 minutes from 14:45. The opening auction's 1-minute bar, 0930, is the
-// first minute's.
-func (e Eastmoney) tencentMinutes(ctx context.Context, in Instrument, unit string, rows int) ([]Bar, error) {
-	code := tencentCode(in)
-	f, err := e.tencentGet(ctx, fmt.Sprintf("/appstock/app/kline/mkline?param=%s,%s,,%d", code, unit, rows), code)
-	if err != nil {
-		return nil, err
+// tencentMinutes are at least rows of an A share's bars of unit (m1, m5,
+// m15, m30, m60) opening at or before end (0 for now), pages of 800 back,
+// or all Tencent keeps, and whether it may keep more. Tencent stamps them at
+// their ends in Beijing time as Eastmoney: 202612021450 is the 5 minutes
+// from 14:45; the opening auction's 1-minute bar, 0930, is the first
+// minute's. A page has the bars stamped before the time asked.
+func (e Eastmoney) tencentMinutes(ctx context.Context, in Instrument, unit string, end int64, rows int) ([]Bar, bool, error) {
+	const page = 800
+	code, step := tencentCode(in), tencentUnit(unit)
+	before := ""
+	if end > 0 { // the bar opening at end is stamped a step later
+		before = time.UnixMilli(end).Add(step + time.Minute).In(shanghai).Format("200601021504")
 	}
-	rs, err := tencentRows(f[unit])
-	if err != nil {
-		return nil, fmt.Errorf("tencent %s: %w", code, err)
+	var rs []tencentRow
+	more := true
+	for n := 0; more && len(rs) < rows && n < tencentPages; n++ {
+		f, err := e.tencentGet(ctx, fmt.Sprintf("/appstock/app/kline/mkline?param=%s,%s,%s,%d", code, unit, before, page), code)
+		if err != nil {
+			if len(rs) > 0 { // the older pages another time
+				break
+			}
+			return nil, false, err
+		}
+		got, err := tencentRows(f[unit])
+		if err != nil {
+			return nil, false, fmt.Errorf("tencent %s: %w", code, err)
+		}
+		rs = append(got, rs...)
+		if more = len(got) == page; more {
+			before = got[0].at
+		}
 	}
-	m, _ := strconv.Atoi(unit[1:])
 	out := make([]Bar, 0, len(rs))
 	for _, r := range rs {
 		t, err := time.ParseInLocation("200601021504", r.at, shanghai)
 		if err != nil {
-			return nil, fmt.Errorf("tencent %s: bar %q", code, r.at)
+			return nil, false, fmt.Errorf("tencent %s: bar %q", code, r.at)
 		}
-		out = merged(out, r.bar(in.opening(t, time.Duration(m)*time.Minute), in.tencentLot()))
+		out = merged(out, r.bar(in.opening(t, step), in.tencentLot()))
 	}
-	return out, nil
+	return out, more, nil
+}
+
+// wholeDays is bars but the first day's, which a page may have begun inside
+// of: grouped, its first group would be short.
+func (in Instrument) wholeDays(bars []Bar) []Bar {
+	day := func(b Bar) string { return time.UnixMilli(b.T).In(in.Loc).Format(time.DateOnly) }
+	for i, b := range bars {
+		if day(b) != day(bars[0]) {
+			return bars[i:]
+		}
+	}
+	return bars
 }
 
 // opening is when Tencent's bar of step ending at end opens: step before,
