@@ -974,7 +974,7 @@ func (a *application) legendSpans(k palette, i int) (title, spans []ui.Span) {
 			if f := a.funding; a.fundingOf == a.symbol {
 				left := max(f.Next-time.Now().UnixMilli(), 0) / 1000
 				title = append(title, ui.Span{Text: lang.F("  ·  标记 %s  ·  资金费率 %+.4f%%  %02d:%02d:%02d",
-					a.priceText(a.symbol, f.Mark), f.Rate*100, left/3600, left/60%60, left%60), Size: 12, Color: k.muted})
+					a.priceText(a.symbol, f.Mark), f.Rate*100, left/3600, left/60%60, left%60) + fundingText(f), Size: 12, Color: k.muted})
 			}
 		}
 		if st.Type == "renko" && brickSize > 0 {

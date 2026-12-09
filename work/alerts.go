@@ -365,7 +365,7 @@ func (a *application) addAlert(al priceAlert) {
 }
 
 func (a *application) canAlertIndicator(kind *indKind) bool {
-	if kind == nil || kind.broken != "" || kind.key == "vpvr" {
+	if kind == nil || kind.broken != "" || kind.key == "vpvr" || kind.live != nil {
 		return false
 	}
 	if kind.script != nil && (len(kind.script.Alerts) > 0 || kind.script.HasAlertCall) {

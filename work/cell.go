@@ -98,6 +98,8 @@ type cell struct {
 
 	// The footprint chart's trades, while it shows one.
 	fp *footprint
+	// A perpetual's open interest, while something on the chart reads it.
+	deriv *derivFeed
 }
 
 func newCell(cs chartSettings, st style) *cell {

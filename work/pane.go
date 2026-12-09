@@ -558,13 +558,17 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 			}
 			vals := s.out[plIdx]
 			i0, i1 := max(from, 0), min(to, len(vals)-1)
+			seen := false
 			for i := i0; i <= i1; i++ {
 				if v := vals[i]; !math.IsNaN(v) {
-					lo, hi = min(lo, v), max(hi, v)
+					lo, hi, seen = min(lo, v), max(hi, v), true
 				}
 			}
 			switch pl.style {
 			case plotHist:
+				if !seen { // nothing of it in sight: zero is no part of the scale
+					break
+				}
 				lo, hi = min(lo, 0), max(hi, 0)
 			case plotVolume: // bars rise from the bottom of the pane
 				lo, ax.bottom = 0, 1
