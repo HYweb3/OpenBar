@@ -579,6 +579,9 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 						a.openIndicator(indID)
 					})
 				}
+				if ui.Button(c.Key("strat-export-excel"), lang.T("导出 Excel")).Label(lang.T("把当前回测报告导出为 Excel 文件")).Clicked() {
+					a.later = append(a.later, func() { a.exportStrategyExcel() })
+				}
 				ui.Box(c).Grow(1)
 				if ui.PrimaryButton(c.Key("strat-close"), lang.T("关闭")).Clicked() {
 					a.stratOpen = false

@@ -64,6 +64,16 @@ func main() {
 		}
 		return path, os.WriteFile(path, data, 0o644)
 	}
+	a.saveXLSX = func(name string, data []byte) (string, error) {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent: win, Title: lang.T("导出 Excel 文件"), DefaultPath: name,
+			Filters: []mygo.FileFilter{{Name: "Excel", Extensions: []string{"xlsx"}}},
+		})
+		if err != nil || path == "" {
+			return "", err
+		}
+		return path, os.WriteFile(path, data, 0o644)
+	}
 	jsonFiles := []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}}
 	a.syncer.saveFile = func(name string, data []byte) (string, error) {
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: lang.T("导出配置"), DefaultPath: name, Filters: jsonFiles})
