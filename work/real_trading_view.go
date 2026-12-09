@@ -1228,6 +1228,9 @@ func (a *application) realTradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 				if ui.Button(c, lang.T("刷新账户与记录")).Disabled(s.Querying || s.Writing).Clicked() {
 					a.afterBuild(func() { a.refreshRealTrading(true) })
 				}
+				if ui.Button(c.Key("real-report-export-excel"), lang.T("导出 Excel")).Label(lang.T("把真实交易记录导出为 Excel 文件")).Clicked() {
+					a.later = append(a.later, func() { a.exportRealTradingExcel() })
+				}
 				ui.Box(c).Grow(1)
 				if ui.PrimaryButton(c, lang.T("关闭")).Clicked() {
 					s.ReportOpen = false
