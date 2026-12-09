@@ -1218,3 +1218,55 @@ func TestOpenMarginTextShowsBothModes(t *testing.T) {
 		t.Fatalf("wallet fallback = %q, want 180", got)
 	}
 }
+
+// A run's edited notification and signal-alert settings must be frozen at
+// arm time and used by its own alerts, even after the global dialog changes.
+func TestRunEditFreezesNotificationAndSignalAlerts(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+	}))
+	defer srv.Close()
+
+	a, _ := multiAuto(t)
+	cand := a.newAutoRunOn(a.cells[1].indicators[0].ID, "ETH MA", "ETHUSDT.P", "4h")
+	a.addCandidate(*cand)
+	run := a.findAutoRun(cand.Key)
+	run.Edit = &autoRunSettings{
+		SizeMode: "fixed", Amount: "0.007", AccountID: "acct",
+		NotifyOn: true, NotifyWebhook: srv.URL,
+		SignalHook: true, SignalWebhook: "https://hook.invalid/run",
+		SignalMessage: `{"run":"eth","contracts":"{{live_amount}}"}`,
+	}
+	if !a.armRun(run) {
+		t.Fatalf("arm failed: %s", run.Error)
+	}
+	if !run.Cfg.NotifyOn || run.Cfg.NotifyWebhook != srv.URL ||
+		!run.Cfg.SignalHook || run.Cfg.SignalWebhook != "https://hook.invalid/run" {
+		t.Fatalf("run did not freeze its alerts: %+v", run.Cfg)
+	}
+	// A later global edit must not retarget this run's alerts.
+	a.set.TradeNotify.On, a.set.TradeNotify.Webhook = false, "https://notify.invalid/global"
+	a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = false, "https://hook.invalid/global"
+	if enabled, _ := a.signalHookState(run.Key); enabled {
+		t.Fatal("running strategy unexpectedly opened the signal-webhook channel")
+	}
+	a.stopRun(run)
+	if enabled, why := a.signalHookState(run.Key); !enabled {
+		t.Fatalf("run's own signal webhook not used after stop: %s", why)
+	}
+	msg := a.signalAlertMessageOn(pine.StrategySignal{Kind: "entry", Side: 1, Price: 100},
+		a.autoRunEntry(run), time.Now().UnixMilli(), run.Symbol, run.Interval)
+	if !strings.Contains(msg, `"run":"eth"`) {
+		t.Fatalf("run's message template not used: %q", msg)
+	}
+
+	a.webhookHTTP, a.spawn = srv.Client(), func(fn func()) { fn() }
+	a.notifyRealTrade(realAction{
+		Kind: "entry", Auto: true, RunKey: run.Key,
+		Notify: notifySettings{On: true, Webhook: run.Cfg.NotifyWebhook}, NotifyCustom: true,
+	}, "filled", nil)
+	if hits != 1 {
+		t.Fatalf("notification webhook hits = %d, want 1 (must not use the global URL)", hits)
+	}
+}

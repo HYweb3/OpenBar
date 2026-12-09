@@ -72,10 +72,14 @@ func (a *application) autoRunsConflict(left, right *autoTradeRuntime) bool {
 // and later edits to the dialog cannot reach it.
 func (a *application) autoSettingsFromGlobal() autoRunSettings {
 	src := &a.set.AutoTrade
+	notify := &a.set.TradeNotify
 	return autoRunSettings{
 		SizeMode: src.SizeMode, SizePct: src.SizePct, Amount: src.Amount,
 		SL: src.SL, TP: src.TP, AllowShort: src.AllowShort,
 		MaxOrders: src.MaxOrders, AccountID: strings.TrimSpace(src.AccountID),
+		NotifyOn: notify.On, NotifyWebhook: strings.TrimSpace(notify.Webhook),
+		SignalHook: src.SignalHook, SignalWebhook: strings.TrimSpace(src.SignalWebhook),
+		SignalMessage: src.SignalMessage,
 	}
 }
 
@@ -91,20 +95,32 @@ func (a *application) autoSettingsFor(run *autoTradeRuntime) autoRunSettings {
 		return *run.Edit
 	}
 	if run.Cfg.Account.ID != "" {
-		return autoRunSettings{
-			SizeMode: run.Cfg.SizeMode, SizePct: run.Cfg.SizePct, Amount: run.Cfg.Amount,
-			SL: run.Cfg.SL, TP: run.Cfg.TP, AllowShort: run.Cfg.AllowShort,
-			MaxOrders: run.Cfg.MaxOrders, AccountID: run.Cfg.Account.ID,
+		// Trading parameters stay frozen with the run. Notification and
+		// alert settings follow the global dialog unless this run saved its
+		// own copy, so older runs keep their previous behaviour.
+		src := a.autoSettingsFromGlobal()
+		src.SizeMode, src.SizePct, src.Amount = run.Cfg.SizeMode, run.Cfg.SizePct, run.Cfg.Amount
+		src.SL, src.TP, src.AllowShort = run.Cfg.SL, run.Cfg.TP, run.Cfg.AllowShort
+		src.MaxOrders, src.AccountID = run.Cfg.MaxOrders, run.Cfg.Account.ID
+		if run.Cfg.NotifyCustom {
+			src.NotifyOn, src.NotifyWebhook = run.Cfg.NotifyOn, run.Cfg.NotifyWebhook
 		}
+		if run.Cfg.AlertCustom {
+			src.SignalHook, src.SignalWebhook, src.SignalMessage = run.Cfg.SignalHook, run.Cfg.SignalWebhook, run.Cfg.SignalMessage
+		}
+		return src
 	}
 	return a.autoSettingsFromGlobal()
 }
 
-func normalizeAutoSettings(src autoRunSettings, account trading.Config) autoRunCfg {
+func normalizeAutoSettings(src autoRunSettings, account trading.Config, custom bool) autoRunCfg {
 	cfg := autoRunCfg{
 		SizeMode: src.SizeMode, SizePct: src.SizePct, Amount: src.Amount,
 		SL: src.SL, TP: src.TP, AllowShort: src.AllowShort,
 		MaxOrders: src.MaxOrders, Account: account,
+		NotifyCustom: custom, NotifyOn: src.NotifyOn, NotifyWebhook: strings.TrimSpace(src.NotifyWebhook),
+		AlertCustom: custom, SignalHook: src.SignalHook, SignalWebhook: strings.TrimSpace(src.SignalWebhook),
+		SignalMessage: src.SignalMessage,
 	}
 	if cfg.SizeMode != "fixed" {
 		cfg.SizeMode = "percent"
@@ -122,12 +138,13 @@ func normalizeAutoSettings(src autoRunSettings, account trading.Config) autoRunC
 // missing saved account is an error: never quietly move the run to another
 // profile after the user edited it.
 func (a *application) runCfg(run *autoTradeRuntime) (autoRunCfg, error) {
+	custom := run != nil && run.Edit != nil
 	src := a.autoSettingsFor(run)
 	account, err := a.autoAccountByID(src.AccountID)
 	if err != nil {
 		return autoRunCfg{}, err
 	}
-	return normalizeAutoSettings(src, account), nil
+	return normalizeAutoSettings(src, account, custom), nil
 }
 
 func (a *application) snapshotAutoRunCfg() autoRunCfg {
@@ -1390,6 +1407,21 @@ func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *
 		})
 		field("开仓上限", func() {
 			ui.TextInput(c.Key("run-max-"+run.Key), &run.EditMax).Width(96).Height(32).FontSize(13).FontFeatures("tnum").Background(k.field).Label(lang.T("开仓上限（平仓不计）"))
+		})
+		rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
+		rule()
+		ui.Text(c, lang.T("通知与信号警报（重新启动后生效）")).FontSize(12).FontWeight(600).TextColor(t.Text)
+		ui.Text(c, lang.T("独立设置本策略的成交通知与信号警报；运行中的策略仍会暂停信号警报，避免双通道下单。")).FontSize(10.5).TextColor(t.TextMuted)
+		field("成交通知", func() {
+			ui.Checkbox(c.Key("run-notify-"+run.Key), &run.EditDraft.NotifyOn, lang.T("桌面通知")).Shrink(0)
+			ui.TextInput(c.Key("run-notify-webhook-"+run.Key), &run.EditDraft.NotifyWebhook).Grow(1).MinWidth(0).Height(32).FontSize(12).Background(k.field).Placeholder("https://").Label(lang.T("通知 Webhook"))
+		})
+		field("信号警报", func() {
+			ui.Checkbox(c.Key("run-signal-hook-"+run.Key), &run.EditDraft.SignalHook, lang.T("启用")).Shrink(0)
+			ui.TextInput(c.Key("run-signal-webhook-"+run.Key), &run.EditDraft.SignalWebhook).Grow(1).MinWidth(0).Height(32).FontSize(12).Background(k.field).Placeholder("https://").Label(lang.T("警报地址"))
+		})
+		field("警报内容", func() {
+			ui.TextArea(c.Key("run-signal-message-"+run.Key), &run.EditDraft.SignalMessage).Grow(1).MinWidth(0).Height(72).FontSize(11).Background(k.field).Placeholder(defaultSignalMessage).Label(lang.T("信号消息模板"))
 		})
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Checkbox(c.Key("run-short-"+run.Key), &run.EditDraft.AllowShort, lang.T("允许做空")).Shrink(0)

@@ -35,6 +35,11 @@ type realAction struct {
 	RunKey           string
 	Strategy         string
 	Interval         string
+	// Notify is the frozen notification settings of the run that mirrored
+	// this order. Manual orders, and runs that never saved their own copy,
+	// use the global settings instead.
+	Notify       notifySettings
+	NotifyCustom bool
 	// AutoDone reports the exchange result to the run that mirrored this
 	// order. It runs on the UI thread; a run only counts an order that was
 	// actually submitted, and records the reason when it was not.

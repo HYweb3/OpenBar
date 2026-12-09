@@ -35,6 +35,17 @@ type autoRunCfg struct {
 	AllowShort bool
 	MaxOrders  int
 	Account    trading.Config // credentials live in memory only, never in settings
+
+	// Notification and signal-alert settings are frozen per run too, so
+	// editing another run or the global dialog cannot change where this
+	// run's alerts go after it is armed.
+	NotifyCustom  bool // the run has saved its own notification settings
+	NotifyOn      bool
+	NotifyWebhook string
+	AlertCustom   bool // the run has saved its own signal-alert settings
+	SignalHook    bool
+	SignalWebhook string
+	SignalMessage string
 }
 
 // autoRunSettings is one strategy run's editable parameters. Only the
@@ -48,6 +59,12 @@ type autoRunSettings struct {
 	AllowShort bool    `json:",omitempty"`
 	MaxOrders  int     `json:",omitempty"`
 	AccountID  string  `json:",omitempty"`
+
+	NotifyOn      bool   `json:",omitempty"`
+	NotifyWebhook string `json:",omitempty"`
+	SignalHook    bool   `json:",omitempty"`
+	SignalWebhook string `json:",omitempty"`
+	SignalMessage string `json:",omitempty"`
 }
 
 type autoTradeRuntime struct {
@@ -693,7 +710,8 @@ func (a *application) reviewAutoEntry(at *autoTradeRuntime, id realIdentity, st 
 		r.MarginMode = autoMarginMode(st, id.Symbol)
 	}
 	s.Pending = &realAction{Kind: "entry", Identity: id, Request: r, SL: sl, TP: tp, SizeNote: note,
-		Auto: true, RunKey: at.Key, Strategy: at.Strategy, Interval: at.Interval}
+		Auto: true, RunKey: at.Key, Strategy: at.Strategy, Interval: at.Interval,
+		Notify: notifySettings{On: at.Cfg.NotifyOn, Webhook: at.Cfg.NotifyWebhook}, NotifyCustom: at.Cfg.NotifyCustom}
 }
 
 // autoPrice is the run's market price: its live quote first, then the newest
@@ -743,7 +761,8 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	// reviewRealPosition fills Pending from the toolbar identity; build the
 	// close action directly for the run's identity instead.
 	s.Pending = &realAction{Kind: "close", Identity: id, Position: *pos, Old: old,
-		Auto: true, RunKey: at.Key, Strategy: at.Strategy, Interval: at.Interval}
+		Auto: true, RunKey: at.Key, Strategy: at.Strategy, Interval: at.Interval,
+		Notify: notifySettings{On: at.Cfg.NotifyOn, Webhook: at.Cfg.NotifyWebhook}, NotifyCustom: at.Cfg.NotifyCustom}
 	logAmt, logPrice := qtyOf(s.Pending.Position.Amount), priceOf(s.Pending.Position.MarkPrice)
 	entry, side := priceOf(pos.EntryPrice), pos.Side
 	pnlQty, pnlKnown := logAmt, true
@@ -802,6 +821,9 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 // strategy-mirrored ones alike. It never blocks or fails the trade it reports.
 func (a *application) notifyRealTrade(action realAction, message string, err error) {
 	cfg := &a.set.TradeNotify
+	if action.Auto && action.NotifyCustom {
+		cfg = &action.Notify
+	}
 	if !cfg.On && strings.TrimSpace(cfg.Webhook) == "" {
 		return
 	}
@@ -1171,7 +1193,8 @@ func (a *application) signalAlertMessage(sig pine.StrategySignal, e strategyEntr
 // signalAlertMessageOn renders a run's own market into the template, so a
 // background strategy pushes its symbol and interval, not the active chart's.
 func (a *application) signalAlertMessageOn(sig pine.StrategySignal, e strategyEntry, closedT int64, symbol, interval string, liveAmount ...float64) string {
-	msg := a.set.AutoTrade.SignalMessage
+	_, _, template := a.signalAlertSettings("", e, symbol, interval)
+	msg := template
 	if strings.TrimSpace(msg) == "" {
 		msg = defaultSignalMessage
 	}
@@ -1456,12 +1479,28 @@ func (a *application) autoRunEntry(at *autoTradeRuntime) strategyEntry {
 // signalHookState explains why a signal webhook is or is not sent. The reason
 // is recorded with each order so the records tab can say "suppressed because
 // direct API trading is running" instead of the ambiguous "Webhook 未启用".
-func (a *application) signalHookState(key string) (bool, string) {
+// signalAlertSettings returns the frozen alert configuration of the run that
+// owns this signal key. Chart-only signals, and runs armed before per-run
+// settings existed, fall back to the global settings dialog.
+func (a *application) signalAlertSettings(key string, e strategyEntry, symbol, interval string) (bool, string, string) {
+	if run := a.findAutoRun(key); run != nil && run.Cfg.AlertCustom {
+		return run.Cfg.SignalHook, run.Cfg.SignalWebhook, run.Cfg.SignalMessage
+	}
+	if e.ind != nil {
+		if run := a.findAutoRun(autoRunKey(e.ind.ID, symbol, interval)); run != nil && run.Cfg.AlertCustom {
+			return run.Cfg.SignalHook, run.Cfg.SignalWebhook, run.Cfg.SignalMessage
+		}
+	}
 	cfg := &a.set.AutoTrade
-	if !cfg.SignalHook {
+	return cfg.SignalHook, cfg.SignalWebhook, cfg.SignalMessage
+}
+
+func (a *application) signalHookState(key string) (bool, string) {
+	enabled, hook, _ := a.signalAlertSettings(key, strategyEntry{}, "", "")
+	if !enabled {
 		return false, lang.T("Webhook 未启用")
 	}
-	if strings.TrimSpace(cfg.SignalWebhook) == "" {
+	if strings.TrimSpace(hook) == "" {
 		return false, lang.T("Webhook 地址未配置")
 	}
 	if run := a.findAutoRun(key); run != nil && run.On {
@@ -1480,8 +1519,8 @@ func (a *application) signalHookEnabledFor(key string) bool {
 // per signal key. The chart frame and the order poll share this path so an
 // order's signal is not pushed twice and its result is logged for the table.
 func (a *application) postSignalAlert(key, symbol, interval string, e strategyEntry, sig pine.StrategySignal, closedT int64, liveAmount ...float64) string {
-	cfg := &a.set.AutoTrade
-	hook := strings.TrimSpace(cfg.SignalWebhook)
+	_, hookURL, _ := a.signalAlertSettings(key, e, symbol, interval)
+	hook := strings.TrimSpace(hookURL)
 	if !a.signalHookEnabledFor(key) {
 		return ""
 	}
