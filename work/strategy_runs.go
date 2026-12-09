@@ -344,50 +344,30 @@ func (a *application) invalidateIdleAutoAccounts() {
 // the user.
 const autoAccountMaxAge = 12 * time.Second
 
-// autoAccountReady is the run-side equivalent of realAccountReady. It checks
-// the selected account's own cache, never the toolbar's balance or mapping.
-// The shared Writing/Pending lock still serializes every live order. A percent
-// order additionally requires a fresh balance snapshot (see autoOrderAmount),
-// while close/exit orders only need positions, which change less often.
+// autoAccountReady is the only prerequisite for placing a new entry: real
+// trading is on and the selected account's own balance snapshot is fresh. It
+// never reads the toolbar's balance or mapping. Position, pending-order,
+// leverage and protective-order failures are advisory: they are shown in the
+// run manager but do not stop an order. The Writing/Pending lock only delays a
+// signal by one poll (see pollOneAuto), it never drops the signal.
 func (a *application) autoAccountReady(cfg trading.Config) bool {
 	st := a.autoAccounts[trading.ProfileID(cfg)]
-	if st == nil {
-		return false
-	}
-	s := &a.realTrade
-	// A pending-order refresh failure must not freeze new risk: the toolbar
-	// keeps its last successful order list and a close transition below still
-	// waits for a clean order read before reopening.
-	return s.On && !s.Writing && !s.GuardBusy && s.JournalErr == "" &&
-		st.BalanceErr == "" && st.PositionErr == "" &&
-		!st.Updated.IsZero() && time.Since(st.Updated) <= autoAccountMaxAge
+	return a.realTrade.On && a.autoBalanceFresh(st)
 }
 
-// autoAccountWaitReason explains why a queued signal is still waiting. It is
-// surfaced in the run manager so an outage such as a rejected balance query
-// is visible instead of looking like a silently stuck "信号待处理".
+// autoAccountWaitReason explains why an entry is still waiting on the account.
+// Only a missing or stale balance can hold it; other query failures stay
+// visible in the run's error text without blocking risk.
 func (a *application) autoAccountWaitReason(cfg trading.Config) string {
-	s := &a.realTrade
-	switch {
-	case !s.On:
+	if !a.realTrade.On {
 		return lang.T("真实交易已关闭，自动交易暂停")
-	case s.Writing || s.Pending != nil:
-		return lang.T("上一笔订单处理中，等待结果")
-	case s.GuardBusy || s.JournalErr != "":
-		return lang.T("正在核对成交保护，暂停下单")
 	}
 	st := a.autoAccounts[trading.ProfileID(cfg)]
-	if st == nil {
+	if st == nil || st.Updated.IsZero() {
 		return lang.T("账户数据未就绪，等待刷新")
 	}
 	if st.BalanceErr != "" {
 		return lang.F("余额刷新失败，等待重试：%s", st.BalanceErr)
-	}
-	if st.PositionErr != "" {
-		return lang.F("持仓刷新失败，等待重试：%s", st.PositionErr)
-	}
-	if st.Updated.IsZero() {
-		return lang.T("账户数据未就绪，等待刷新")
 	}
 	if time.Since(st.Updated) > autoAccountMaxAge {
 		return lang.T("账户数据已过期，等待刷新")
@@ -505,7 +485,11 @@ func (a *application) refreshAutoAccount(st *autoAccountState, ids []realIdentit
 			if me == nil && mode != "" {
 				st.PositionMode = mode
 			}
-			if be == nil && pe == nil && oe == nil {
+			// A fresh balance is the only hard prerequisite for an order. A
+			// failed position or pending-order query keeps its last good list
+			// and error text, but must never age the account out: the run
+			// places its signal from the fresh balance instead of freezing.
+			if be == nil {
 				st.Updated = time.Now()
 			}
 		})

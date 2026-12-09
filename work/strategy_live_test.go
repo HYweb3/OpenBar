@@ -176,6 +176,107 @@ func TestAutoEntryIgnoresOrderRefreshFailure(t *testing.T) {
 	}
 }
 
+// Position and order queries are advisory. A fresh balance is enough to place
+// and journal an entry; a read-only failure must not stall real risk.
+func TestAutoEntryIgnoresPositionAndOrderRefreshFailures(t *testing.T) {
+	a, _, f := liveAuto(t)
+	st := a.autoAccountStateFor(a.autoState().Cfg.Account)
+	st.PositionErr = "position endpoint down"
+	st.OrderErr = "orders-pending unavailable"
+	st.Updated = time.Now()
+	at := a.autoState()
+	last := closeLastBar(a)
+	sig := pine.StrategySignal{Time: last.T, Kind: "entry", ID: "L", Side: 1,
+		Price: last.O, SL: math.NaN(), TP: math.NaN()}
+	a.autoEntry(at, sig)
+	if len(f.places) != 1 {
+		t.Fatalf("orders placed = %d, want 1 despite position/order errors", len(f.places))
+	}
+	if len(a.autoOrders) != 1 || a.autoOrders[0].Signal != "L" {
+		t.Fatalf("submission not journaled: %+v", a.autoOrders)
+	}
+}
+
+// An exit is sized from the position itself. A balance outage must never stop
+// a signal that reduces exposure, at either the bridge or dispatch layer.
+func TestAutoExitDoesNotNeedFreshBalance(t *testing.T) {
+	a, _, f := liveAuto(t)
+	at := a.autoState()
+	st := a.autoAccountStateFor(at.Cfg.Account)
+	st.Balances, st.BalanceErr, st.Updated = nil, "balance endpoint down", time.Time{}
+	id, err := a.autoIdentityFor(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pos := trading.Position{Symbol: id.Symbol, Side: "long", Amount: "0.002", MarkPrice: "100", EntryPrice: "95"}
+	st.Positions, f.positions = []trading.Position{pos}, []trading.Position{pos}
+	last := closeLastBar(a)
+	sig := pine.StrategySignal{Time: last.T, Kind: "exit", ID: "X", Side: 1,
+		Price: last.C, SL: math.NaN(), TP: math.NaN()}
+	a.autoExit(at, sig)
+	if len(f.closes) != 1 {
+		t.Fatalf("closes = %d, want 1 with a stale balance", len(f.closes))
+	}
+	if len(a.autoOrders) != 1 || a.autoOrders[0].Signal != "X" || a.autoOrders[0].Action != "平仓" {
+		t.Fatalf("exit not journaled: %+v", a.autoOrders)
+	}
+}
+
+// A busy order slot delays the signal, including past its original deadline.
+// It must never turn the signal into a dropped or failed order.
+func TestBusyOrderSlotDefersSignalInsteadOfDropping(t *testing.T) {
+	a, res, f := liveAuto(t)
+	at := a.autoState()
+	last := closeLastBar(a)
+	bars, _ := a.displayBars()
+	at.LastBarT = bars[len(bars)-2].T
+	st := a.autoAccountStateFor(at.Cfg.Account)
+	st.Updated = time.Now()
+	res.Signals = []pine.StrategySignal{{Bar: len(bars) - 1, Time: last.T,
+		Kind: "entry", ID: "L", Side: 1, Price: last.C, Qty: 2}}
+	injectAutoResult(t, a, res)
+	a.realTrade.Writing = true
+	a.pollAutoTrade()
+	if len(at.Queue) != 1 || len(f.places) != 0 {
+		t.Fatalf("signal not deferred: queue=%d orders=%d", len(at.Queue), len(f.places))
+	}
+	if len(a.autoOrders) != 1 || !strings.Contains(a.autoOrders[0].Status, "信号已接收") {
+		t.Fatalf("deferred signal not journaled: %+v", a.autoOrders)
+	}
+	at.QueueUntil = time.Now().Add(-time.Second)
+	a.pollAutoTrade()
+	if len(at.Queue) != 1 || strings.Contains(at.Error, "已放弃") {
+		t.Fatalf("busy slot expired the signal: queue=%d error=%q", len(at.Queue), at.Error)
+	}
+	a.realTrade.Writing = false
+	a.pollAutoTrade()
+	if len(f.places) != 1 || len(at.Queue) != 0 {
+		t.Fatalf("deferred signal not sent: orders=%d queue=%d", len(f.places), len(at.Queue))
+	}
+}
+
+// A halted run cannot send while the exchange answers, but signals on bars
+// that closed during the halt still leave an audit row.
+func TestHaltedRunJournalsNewSignals(t *testing.T) {
+	a, res, f := liveAuto(t)
+	at := a.autoState()
+	at.Halted = true
+	at.Error = "订单结果不确定，等待自动核对"
+	last := closeLastBar(a)
+	bars, _ := a.displayBars()
+	at.LastBarT = bars[len(bars)-2].T
+	res.Signals = []pine.StrategySignal{{Bar: len(bars) - 1, Time: last.T,
+		Kind: "entry", ID: "L", Side: 1, Price: last.C, Qty: 2}}
+	injectAutoResult(t, a, res)
+	a.pollAutoTrade()
+	if len(f.places) != 0 {
+		t.Fatalf("halted run placed an order: %d", len(f.places))
+	}
+	if len(a.autoOrders) != 1 || !strings.Contains(a.autoOrders[0].Status, "等待自动核对") {
+		t.Fatalf("halted signal not journaled: %+v", a.autoOrders)
+	}
+}
+
 // Every signal lands in the audit journal the moment it enters the queue,
 // even when the account is busy and the run cannot place the order yet.
 func TestAutoSignalJournaledWhenAccountBusy(t *testing.T) {
@@ -225,6 +326,39 @@ func TestAutoAccountOrderQueryHasOwnBudget(t *testing.T) {
 	a.refreshAutoAccount(st, []realIdentity{at.Identity})
 	if !f.longBudget {
 		t.Fatal("pending-order query shared the 12s account context")
+	}
+}
+
+// A balance reply alone keeps the account usable. Position and order failures
+// remain visible, but must not age the snapshot out and freeze new entries.
+type positionOrderFailureAPI struct {
+	fakeTradingAPI
+	bad error
+}
+
+func (f *positionOrderFailureAPI) Balances(context.Context) ([]trading.Balance, error) {
+	return []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}, nil
+}
+func (f *positionOrderFailureAPI) Positions(context.Context, string) ([]trading.Position, error) {
+	return nil, f.bad
+}
+func (f *positionOrderFailureAPI) Orders(context.Context, string, bool) ([]trading.Order, error) {
+	return nil, f.bad
+}
+
+func TestAutoSnapshotFreshWhenOnlyBalanceWorks(t *testing.T) {
+	a, _, _ := liveAuto(t)
+	f := &positionOrderFailureAPI{bad: errors.New("endpoint down")}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	at := a.autoState()
+	st := a.autoAccountStateFor(at.Cfg.Account)
+	st.Updated = time.Time{}
+	a.refreshAutoAccount(st, []realIdentity{at.Identity})
+	if st.BalanceErr != "" || st.PositionErr == "" || st.OrderErr == "" {
+		t.Fatalf("snapshot errors = balance %q, position %q, order %q", st.BalanceErr, st.PositionErr, st.OrderErr)
+	}
+	if st.Updated.IsZero() || !a.autoAccountReady(at.Cfg.Account) {
+		t.Fatalf("fresh balance must keep the account ready: updated=%v", st.Updated)
 	}
 }
 

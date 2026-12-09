@@ -343,9 +343,11 @@ func (a *application) pollAutoTrade() {
 // fire an order early, and sends that bar's signals one at a time, in the
 // strategy's order: a reversal closes the old position before the new one.
 func (a *application) pollOneAuto(at *autoTradeRuntime) {
-	if !at.On || at.Halted {
+	if !at.On {
 		return
 	}
+	// A halted run cannot send while an uncertain write is being reconciled,
+	// but it still walks the bars below so every new signal is journaled.
 	now := time.Now()
 	if now.Sub(at.PolledAt) > autoPollGap {
 		at.resync = true
@@ -388,6 +390,7 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		queued := autoQueue(fresh, at.Seen)
 		at.Queue, at.QueueUntil = queued, time.UnixMilli(closedT+iv.Ms()-a.clock).Add(autoSignalLife)
 		a.journalAutoSignals(at, queued, id.Symbol)
+		a.journalSkippedAutoSignals(at, fresh, queued, id.Symbol)
 	}
 	// The cap limits new risk only. Once it is reached, queued exits still
 	// run so an open position can always be flattened; the run stays armed.
@@ -410,19 +413,42 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		at.Wait = "" // nothing waiting on the account any more
 		return
 	}
-	if now.After(at.QueueUntil) {
-		msg := lang.F("%d 个信号等待账户就绪超时，已放弃", len(at.Queue))
-		if at.Wait != "" {
-			msg += " · " + at.Wait
+	// An uncertain write keeps the run halted until the venue answers, but a
+	// signal on a bar that closed meanwhile still gets an audit row.
+	if at.Halted {
+		reason := at.Error
+		if reason == "" {
+			reason = lang.T("自动交易已暂停，信号未提交")
 		}
-		a.expireAutoQueue(at, msg)
-		at.Error, at.Wait = msg, ""
+		a.expireAutoQueue(at, reason)
+		at.Wait = reason
 		return
 	}
-	// The previous order of this bar is still being sent or its result is
-	// not refreshed yet; the next poll tries again. Expose the reason so a
-	// failed balance refresh is not mistaken for a stuck strategy.
-	if s := &a.realTrade; s.Writing || s.Pending != nil || !a.autoAccountReady(id.Config) {
+	busy := a.realTrade.Writing || a.realTrade.Pending != nil
+	if now.After(at.QueueUntil) {
+		// A busy order slot is temporary; keep the signal alive rather than
+		// expiring it while the previous order finishes.
+		if busy && len(at.Queue) > 0 {
+			at.QueueUntil = now.Add(autoSignalLife)
+		} else {
+			msg := lang.F("%d 个信号等待账户就绪超时，已放弃", len(at.Queue))
+			if at.Wait != "" {
+				msg += " · " + at.Wait
+			}
+			a.expireAutoQueue(at, msg)
+			at.Error, at.Wait = msg, ""
+			return
+		}
+	}
+	// Serialization defers a signal by one poll. It never fails or drops it.
+	if busy {
+		at.Wait = lang.T("上一笔订单处理中，等待结果")
+		return
+	}
+	head := at.Queue[0]
+	// Only a new position needs a fresh balance. An exit closes exposure that
+	// already exists and must still work while balance queries are failing.
+	if head.Kind == "entry" && !a.autoAccountReady(id.Config) {
 		if reason := a.autoAccountWaitReason(id.Config); reason != "" {
 			at.Wait = reason
 		}
@@ -430,12 +456,11 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 	}
 	at.Wait = ""
 	st := a.autoAccountStateFor(id.Config)
-	// A close transition must not reopen while the pending-order list is
-	// stale: old protective orders could still be live. Other signals may
-	// proceed on fresh balance/position data.
+	// A stale order list may hide old protection orders. Warn and proceed:
+	// sending the signal and journaling it outrank a read-only failure.
 	if at.ClosingSide != 0 && st.OrderErr != "" {
-		at.Wait = lang.F("订单刷新失败，等待重试：%s", st.OrderErr)
-		return
+		at.Error = lang.F("订单列表刷新失败，已按最新持仓继续下单，请核对旧保护单：%s", st.OrderErr)
+		at.ClosingSide, at.ClosingOrders = 0, nil
 	}
 	if at.OpeningSide != 0 {
 		p := autoPosition(st.Positions, id, at.OpeningSide)
@@ -553,6 +578,49 @@ func (a *application) journalAutoSignals(at *autoTradeRuntime, signals []pine.St
 	}
 }
 
+// journalSkippedAutoSignals records the signals that deduplication kept out of
+// the queue, so every strategy signal has a row. A row that already carries a
+// later outcome is left alone: that result is authoritative.
+func (a *application) journalSkippedAutoSignals(at *autoTradeRuntime, fresh, queued []pine.StrategySignal, symbol string) {
+	if len(fresh) == 0 {
+		return
+	}
+	keep := make(map[string]bool, len(queued))
+	for _, s := range queued {
+		keep[autoSignalKey(s)] = true
+	}
+	lastEntry := -1
+	for i, s := range fresh {
+		if s.Kind == "entry" {
+			lastEntry = i
+		}
+	}
+	hookOn, hookState := a.signalHookState(at.Key)
+	for i, s := range fresh {
+		if keep[autoSignalKey(s)] {
+			continue
+		}
+		sig := autoOrderSignalKey(at.Key, s)
+		known := false
+		for _, row := range a.autoOrders {
+			if row.Sig == sig && row.Key == at.Key {
+				known = true
+				break
+			}
+		}
+		if known {
+			continue
+		}
+		reason := lang.T("重复信号，已忽略")
+		if s.Kind == "entry" && i != lastEntry {
+			reason = lang.T("同一根 K 线多次入场，仅最后一笔下单")
+		}
+		log := a.autoSignalLogBase(at.Key, at.Strategy, symbol, at.Interval, &at.Cfg, s)
+		log.Status, log.HookOn, log.HookState = reason, hookOn, hookState
+		a.appendAutoOrder(log)
+	}
+}
+
 // expireAutoSignals journals every signal that will not become an order. The
 // signal alert is independent of execution, so a pushed webhook must never be
 // the only record that a signal existed.
@@ -638,6 +706,17 @@ func (a *application) autoSignalFailure(at *autoTradeRuntime, sig pine.StrategyS
 	a.autoOrdersErr = journalErr
 }
 
+// requeueAutoSignal puts a signal back at the head of its run's queue instead
+// of treating a busy order slot as a failed signal. Its placeholder row stays
+// "等待下单" until this signal is really sent, succeeds or expires.
+func (a *application) requeueAutoSignal(at *autoTradeRuntime, sig pine.StrategySignal, reason string) {
+	at.Queue = append([]pine.StrategySignal{sig}, at.Queue...)
+	delete(at.Seen, autoSignalKey(sig))
+	if reason != "" {
+		at.Wait = reason
+	}
+}
+
 // autoEntry mirrors a strategy's entry. Protection prices come from the
 // script's strategy.exit when available, else from the configured overrides.
 func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
@@ -665,8 +744,19 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 		a.autoSignalFailure(at, sig, action, at.Symbol, err.Error())
 		return
 	}
-	if !a.autoAccountReady(id.Config) || s.Writing || s.Pending != nil {
-		a.autoSignalFailure(at, sig, action, id.Symbol, lang.T("账户尚未就绪或有一笔正在提交，跳过本次信号"))
+	if s.Writing || s.Pending != nil {
+		a.requeueAutoSignal(at, sig, lang.T("上一笔订单处理中，等待结果"))
+		return
+	}
+	// Balance is the only hard prerequisite for sizing a new position. It is
+	// checked here as well as in the poll so a direct entry call cannot trade
+	// on a stale figure; other account queries are advisory.
+	if !a.autoAccountReady(id.Config) {
+		reason := a.autoAccountWaitReason(id.Config)
+		if reason == "" {
+			reason = lang.T("账户余额未刷新到最新，跳过本次下单并等待刷新")
+		}
+		a.autoSignalFailure(at, sig, action, id.Symbol, reason)
 		return
 	}
 	st := a.autoAccountStateFor(id.Config)
@@ -1009,10 +1099,12 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 		a.autoSignalFailure(at, sig, lang.T("平仓"), at.Symbol, err.Error())
 		return
 	}
-	if !a.autoAccountReady(id.Config) || s.Writing || s.Pending != nil {
-		a.autoSignalFailure(at, sig, lang.T("平仓"), id.Symbol, lang.T("账户尚未就绪或有一笔正在提交，跳过本次平仓信号"))
+	if s.Writing || s.Pending != nil {
+		a.requeueAutoSignal(at, sig, lang.T("上一笔订单处理中，等待结果"))
 		return
 	}
+	// A close uses the position's own size, not the account balance, so a
+	// balance outage must never stop an exit.
 	st := a.autoAccountStateFor(id.Config)
 	pos := autoPositionForExit(st.Positions, id, sig.Side)
 	if pos == nil {
