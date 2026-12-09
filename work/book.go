@@ -170,13 +170,10 @@ func (a *application) syncBooks() {
 	}
 	depth := map[string]bool{}
 	for _, c := range a.cells {
-		for _, ind := range c.indicators {
-			k, _ := kindOf(ind.Kind)
-			if _, ok := k.live.(bookKind); ok && !ind.Hidden {
-				if _, ok := a.booksOf(c.symbol); ok {
-					want[c.symbol] = true
-					depth[c.symbol] = depth[c.symbol] || k.paint != nil
-				}
+		if w := c.wanted(); w.book {
+			if _, ok := a.booksOf(c.symbol); ok {
+				want[c.symbol] = true
+				depth[c.symbol] = depth[c.symbol] || w.depth
 			}
 		}
 	}
@@ -278,6 +275,7 @@ func (a *application) streamBook(ctx context.Context, bs bookStreamer, sym strin
 				if a.set.OrderBook && a.ob.Symbol == sym && a.ob.fetchFn == nil {
 					a.ob.Book, a.ob.Loading, a.ob.Err = top, false, ""
 				}
+				a.microBook(sym, f)
 			})
 		})
 		if ctx.Err() != nil {
@@ -317,8 +315,11 @@ func (f *bookFeed) add(pts []obiPoint) {
 // bookKind is an order book kind: calc works its values out from the
 // chart's market's book feed, nil while it has none.
 type bookKind struct {
-	calc func(a *application, bars []market.Bar, f *bookFeed, p []float64, out [][]float64)
+	depth bool // the heatmap's: the book's columns too
+	calc  func(a *application, bars []market.Bar, f *bookFeed, p []float64, out [][]float64)
 }
+
+func (k bookKind) wants() liveWant { return liveWant{book: true, depth: k.depth} }
 
 func (k bookKind) rev(a *application) int64 {
 	if f := a.books[a.symbol]; f != nil {

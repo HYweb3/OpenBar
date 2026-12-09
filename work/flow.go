@@ -38,6 +38,10 @@ type tradeFlowKind struct {
 	calc    func(a *application, bars []market.Bar, fl []*fpBar, p []float64, out [][]float64)
 }
 
+func (k tradeFlowKind) wants() liveWant {
+	return liveWant{trades: true, history: true, session: k.session}
+}
+
 func (k tradeFlowKind) rev(a *application) int64 {
 	if a.fp == nil {
 		return 0
@@ -90,32 +94,51 @@ func (a *application) liveHint(kind *indKind) (string, bool) {
 	return "", true
 }
 
-// flowNeed is how far back the order flow kinds shown need trades: to the
-// leftmost bar in sight, to the start of its UTC day for those of a
-// session, no further than flowReach before the newest bar.
-// math.MaxInt64 while none is shown.
-func (a *application) flowNeed() int64 {
-	shown, session := false, false
-	for i := range a.indicators {
-		ind := &a.indicators[i]
+// liveWant is what a live kind needs streaming for its chart's market.
+type liveWant struct {
+	trades  bool // its trades, from now on
+	history bool // and back to the leftmost bar in sight
+	session bool // and the start of that bar's UTC day
+	book    bool // its whole order book
+	depth   bool // and its columns, for the heatmap
+}
+
+// A wanter is a live kind that says what it needs streaming.
+type wanter interface{ wants() liveWant }
+
+// wanted is what the shown live kinds of the chart's market need, all of
+// them.
+func (c *cell) wanted() (w liveWant) {
+	for _, ind := range c.indicators {
 		k, _ := kindOf(ind.Kind)
-		if tk, ok := k.live.(tradeFlowKind); ok && !ind.Hidden {
-			shown, session = true, session || tk.session
+		if kw, ok := k.live.(wanter); ok && !ind.Hidden {
+			x := kw.wants()
+			w = liveWant{trades: w.trades || x.trades, history: w.history || x.history, session: w.session || x.session,
+				book: w.book || x.book, depth: w.depth || x.depth}
 		}
 	}
+	return w
+}
+
+// flowNeed is how far back the kinds shown need trades: from the newest
+// bar, or to the leftmost bar in sight for those with history, to the
+// start of its UTC day for those of a session, no further than flowReach
+// before the newest bar. math.MaxInt64 while none is shown.
+func (a *application) flowNeed() int64 {
+	w := a.wanted()
 	bars := a.live()
 	n := len(bars)
-	if !shown || n == 0 {
+	if !w.trades || n == 0 {
 		return math.MaxInt64
 	}
 	from := n - 1
-	if a.plotW > 0 && !a.replay.active {
+	if w.history && a.plotW > 0 && !a.replay.active {
 		v := a.view
 		a.clampView(&v, a.plotW, n)
 		from, _ = v.span(a.plotW, n)
 	}
 	need := max(bars[min(max(from, 0), n-1)].T, bars[n-1].T-flowReach)
-	if session {
+	if w.session {
 		need -= need % dayMs
 	}
 	return need
@@ -354,8 +377,11 @@ func init() {
 			pane: true, decimals: 3, category: "订单流", levels: []float64{0},
 			plots: []plotDef{{name: "OBI", color: barUp, down: barDown, style: plotHist}},
 			live:  bookKind{calc: calcOBI}},
+		indKind{key: "micro", short: "Absorb", name: "吸收与冰山（实验）", alias: "订单流 Absorption iceberg 冰山单 吸收 微观结构 实验",
+			category: "订单流", params: []paramDef{{name: "警报", def: 0, kind: paramBool}},
+			live: microKind{}, paint: paintMicro},
 		indKind{key: "heatmap", short: "Heatmap", name: "挂单热力图", alias: "订单流 Liquidity heatmap Bookmap 挂单 深度",
-			category: "订单流", live: bookKind{calc: func(*application, []market.Bar, *bookFeed, []float64, [][]float64) {}},
+			category: "订单流", live: bookKind{depth: true, calc: func(*application, []market.Bar, *bookFeed, []float64, [][]float64) {}},
 			paint: paintHeatmap, under: true},
 	)
 }

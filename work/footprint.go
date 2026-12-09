@@ -92,7 +92,14 @@ type footprint struct {
 	// one once it reaches into it; trades in one are counted already.
 	islands []fpIsland
 	newest  int64 // the newest trade's time
-	rev     int64 // moves as trades come in, from tradeRevs
+	// onStream is given the stream's trades, in the order they happen,
+	// on the main thread with the chart's cell the one being worked on.
+	onStream func([]market.Trade)
+	rev      int64 // moves as trades come in, from tradeRevs
+	// The stream's: the first trade's time, and the detectors its trades
+	// go through, in the order they happen.
+	streamedFrom int64
+	micro        micro
 	// The cache the complete bars are kept in, "" for none: bars ivMs long,
 	// which divide a day. saved is the stretch last written, at savedAt.
 	cache   string
@@ -351,6 +358,9 @@ func (a *application) startFootprint(tf tradeFeed) {
 	live := a.live()
 	fp := newFootprint(a.gen, rowStep(a.tick(a.symbol), live[len(live)-1].C))
 	fp.stop = stop
+	fp.onStream = func(trades []market.Trade) {
+		a.microTrades(fp, trades)
+	}
 	fp.need.Store(a.tradesNeed())
 	a.fp = fp
 	c, sym := a.cell, a.symbol
@@ -409,7 +419,7 @@ func streamTrades(ctx context.Context, tf tradeFeed, sym string, pace *pacer, an
 			batch = nil
 			mu.Unlock()
 			if len(b) > 0 {
-				deliver(b, nil)
+				deliver(b, func(fp *footprint) { fp.streamed(b) })
 			}
 		}
 	}()
@@ -454,6 +464,16 @@ func streamTrades(ctx context.Context, tf tradeFeed, sym string, pace *pacer, an
 		case <-time.After(pause):
 		}
 		pause = min(pause*2, 30*time.Second)
+	}
+}
+
+// streamed hands the stream's trades, in order, to what follows them.
+func (fp *footprint) streamed(trades []market.Trade) {
+	if fp.streamedFrom == 0 {
+		fp.streamedFrom = trades[0].T
+	}
+	if fp.onStream != nil {
+		fp.onStream(trades)
 	}
 }
 

@@ -1,10 +1,15 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -226,4 +231,193 @@ func TestHeatmapLive(t *testing.T) {
 		t.Fatalf("%d columns in two minutes", len(f.depth))
 	}
 	shot(t, tt, "heatmap-live")
+}
+
+// microRecord is a line of a recording of what the detectors are fed: a
+// batch of streamed trades, or the top of the book as the panel gets it.
+type microRecord struct {
+	Trades [][4]float64 `json:"t,omitempty"` // time, price, qty, 1 bought
+	Bids   [][2]float64 `json:"b,omitempty"`
+	Asks   [][2]float64 `json:"a,omitempty"`
+}
+
+// TestMicroLive records BTC perpetual's streamed trades and the top of its
+// book for CANDLE_MICRO_MIN minutes (20 if unset) into CANDLE_MICRO_DUMP,
+// for TestMicroReplay, and runs the detectors on them as the chart does.
+// CANDLE_LIVE=1 turns it on.
+func TestMicroLive(t *testing.T) {
+	dump := os.Getenv("CANDLE_MICRO_DUMP")
+	if os.Getenv("CANDLE_LIVE") == "" || dump == "" {
+		t.Skip("CANDLE_LIVE or CANDLE_MICRO_DUMP is not set")
+	}
+	mins := 20
+	if s := os.Getenv("CANDLE_MICRO_MIN"); s != "" {
+		fmt.Sscan(s, &mins)
+	}
+	out, err := os.Create(dump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	enc := json.NewEncoder(out)
+	a, run := liveApp(t)
+	a.start()
+	a.open("BTCUSDT.P", "1m")
+	run("1m bars", 30*time.Second, func() bool { return len(a.bars) > 0 && a.symbol == "BTCUSDT.P" && a.stream == live })
+	k, _ := kindOf("micro")
+	a.addIndicator(k)
+	hooked := false
+	var rev int64
+	t0 := time.Now()
+	run("the recording", time.Duration(mins+2)*time.Minute, func() bool {
+		a.syncBooks()
+		if fp := a.fp; fp != nil && !hooked {
+			hooked = true
+			next := fp.onStream
+			fp.onStream = func(ts []market.Trade) {
+				var r microRecord
+				for _, x := range ts {
+					r.Trades = append(r.Trades, [4]float64{float64(x.T), x.Price, x.Qty, map[bool]float64{true: 1}[x.Buy]})
+				}
+				enc.Encode(r)
+				next(ts)
+			}
+		}
+		if f := a.books["BTCUSDT.P"]; f != nil && f.rev != rev {
+			rev = f.rev
+			var r microRecord
+			for _, l := range f.top.Bids {
+				r.Bids = append(r.Bids, [2]float64{l.Price, l.Qty})
+			}
+			for _, l := range f.top.Asks {
+				r.Asks = append(r.Asks, [2]float64{l.Price, l.Qty})
+			}
+			enc.Encode(r)
+		}
+		return time.Since(t0) > time.Duration(mins)*time.Minute
+	})
+	fp := a.fp
+	t.Logf("%d minutes, %d trades streamed, rows of %v, average trade %.4f; the chart found %d", mins, fp.micro.n, fp.step, fp.micro.q/float64(fp.micro.n), len(fp.micro.events))
+	tt := newTester(a, true)
+	tt.Frame()
+	shot(t, tt, "micro-live")
+}
+
+// TestMicroReplay runs the detectors over CANDLE_MICRO_REPLAY, a recording
+// TestMicroLive made, with settings to compare, and checks each event a
+// minute on: did the level hold, the price not trading 0.1% through it?
+// Against a baseline: the last trade's price as such a level at the same
+// moments.
+func TestMicroReplay(t *testing.T) {
+	path := os.Getenv("CANDLE_MICRO_REPLAY")
+	if path == "" {
+		t.Skip("CANDLE_MICRO_REPLAY is not set")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []microRecord
+	var tape []market.Trade
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var r microRecord
+		if json.Unmarshal([]byte(line), &r) != nil {
+			continue
+		}
+		recs = append(recs, r)
+		for _, x := range r.Trades {
+			tape = append(tape, market.Trade{T: int64(x[0]), Price: x[1], Qty: x[2], Buy: x[3] == 1})
+		}
+	}
+	step := rowStep(0.1, tape[0].Price)
+	mins := float64(tape[len(tape)-1].T-tape[0].T) / 60_000
+	held := func(bid bool, price float64, at int64) (ok, seen bool) {
+		i, _ := slices.BinarySearchFunc(tape, at+1, func(x market.Trade, t int64) int { return cmp.Compare(x.T, t) })
+		for _, x := range tape[i:] {
+			if x.T > at+60_000 {
+				break
+			}
+			seen = true
+			if bid && x.Price < price*0.999 || !bid && x.Price > price*1.001 {
+				return false, true
+			}
+		}
+		return true, seen
+	}
+	lastPrice := func(at int64) float64 {
+		i, _ := slices.BinarySearchFunc(tape, at+1, func(x market.Trade, t int64) int { return cmp.Compare(x.T, t) })
+		return tape[max(i-1, 0)].Price
+	}
+	t.Logf("%.1f minutes, %d trades, rows of %v", mins, len(tape), step)
+	type variant struct {
+		name string
+		abs  absOptions
+		ice  iceOptions
+	}
+	loose := absDefault
+	loose.minRatio = 0.5
+	looser := loose
+	looser.minShare = 0.3
+	loosest := looser
+	loosest.minRatio = 0.25
+	dust := iceDefault
+	dust.minShown = 0
+	shown3 := iceDefault
+	shown3.minShown = 3
+	for _, v := range []variant{{"Order Flow Screener's", absDefault, dust}, {"minShown 1 (default)", absDefault, iceDefault},
+		{"minShown 3", absDefault, shown3}, {"absorption minRatio 0.5", loose, iceDefault}, {"absorption minRatio 0.5 minShare 0.3", looser, iceDefault},
+		{"absorption minRatio 0.25 minShare 0.3", loosest, iceDefault}} {
+		m := micro{abs: absorption{o: v.abs}, ice: icebergs{o: v.ice}}
+		var top market.OrderBook
+		var newest int64
+		var events []microEvent
+		for _, r := range recs {
+			if len(r.Bids) > 0 || len(r.Asks) > 0 {
+				top = market.OrderBook{}
+				for _, l := range r.Bids {
+					top.Bids = append(top.Bids, market.DepthLevel{Price: l[0], Qty: l[1]})
+				}
+				for _, l := range r.Asks {
+					top.Asks = append(top.Asks, market.DepthLevel{Price: l[0], Qty: l[1]})
+				}
+				m.ice.onBook(top)
+				if m.n >= iceWarmup {
+					events = append(events, m.ice.evaluate(newest, m.q/float64(m.n))...)
+				}
+				continue
+			}
+			for _, x := range r.Trades {
+				tr := market.Trade{T: int64(x[0]), Price: x[1], Qty: x[2], Buy: x[3] == 1}
+				m.q, m.n, newest = m.q+tr.Qty, m.n+1, tr.T
+				events = append(events, m.abs.onTrade(tr, step)...)
+				if len(top.Bids) > 0 {
+					m.ice.onTrade(tr, top)
+				}
+			}
+		}
+		var counts [2]struct{ n, checked, held, base int }
+		for _, ev := range events {
+			c := &counts[map[bool]int{true: 1}[ev.iceberg]]
+			c.n++
+			if ok, seen := held(ev.bid, ev.price, ev.time); seen {
+				c.checked++
+				if ok {
+					c.held++
+				}
+				if ok, _ := held(ev.bid, lastPrice(ev.time), ev.time); ok {
+					c.base++
+				}
+			}
+		}
+		for i, name := range []string{"absorption", "iceberg"} {
+			c := counts[i]
+			t.Logf("%s: %s %d (%.2f/min), held a minute %d of %d, baseline %d", v.name, name, c.n, float64(c.n)/mins, c.held, c.checked, c.base)
+		}
+		for i := 0; i < len(events) && i < 5; i++ {
+			ev := events[i*len(events)/min(5, len(events))]
+			ok, _ := held(ev.bid, ev.price, ev.time)
+			t.Logf("  %s %v bid %v at %.1f: %.3f traded, shown %.3f, ratio %.1f; held %v",
+				time.UnixMilli(ev.time).UTC().Format("15:04:05"), map[bool]string{true: "iceberg", false: "absorption"}[ev.iceberg], ev.bid, ev.price, ev.volume, ev.shown, ev.ratio, ok)
+		}
+	}
 }

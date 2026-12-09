@@ -96,7 +96,8 @@ type cell struct {
 	// across per-bar draw loops and legend readouts within a frame.
 	dispCache displayBarCache
 
-	// The footprint chart's trades, while it shows one.
+	// The footprint chart's trades, while it shows one or an order flow
+	// kind.
 	fp *footprint
 }
 

@@ -277,12 +277,7 @@ func paintHeatmap(a *application, cv canvas, _ *indicator, _ *indKind, _ *series
 	}
 	iv := a.intervalMs()
 	from, to := max(cv.from, 0), min(cv.to, n-1)
-	// x is where time t is: across the bar it falls in, or on from the
-	// newest bar.
-	x := func(t int64) float32 {
-		i := max(0, min(n-1, sortSearchBars(bars, t)))
-		return cv.x(i) - cv.sp/2 + float32(t-bars[i].T)/float32(iv)*cv.sp
-	}
+	x := timeX(cv, bars, iv)
 	t0, t1 := bars[from].T, bars[to].T+iv
 	top := cv.y((float64(h.hi) + 0.5) * f.step)
 	bottom := cv.y((float64(h.lo) - 0.5) * f.step)
