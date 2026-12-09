@@ -448,6 +448,7 @@ func (a *application) current() settings {
 	a.captureTab()
 	a.captureAutoRuns()
 	a.rememberRealStops()
+	a.rememberRealSize()
 	s := a.set
 	if a.editing {
 		s.Chart = a.before

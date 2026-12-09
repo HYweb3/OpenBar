@@ -70,9 +70,19 @@ type realStopPreset struct {
 	SL, TP string
 }
 
-// realStopScope keys presets by venue and native symbol. Two accounts on the
-// same exchange and market share a symbol's levels; another contract or
-// exchange never borrows them.
+// realSizePreset is the toolbar's order-size setting (mode, typed fixed
+// amount and percent) for one symbol. Like the stop preset, it keeps one
+// market's quantity from leaking into another chart.
+type realSizePreset struct {
+	SizeMode string
+	Amount   string
+	SizePct  float64
+}
+
+// realStopScope keys toolbar presets by venue and native symbol. It is shared
+// by stop and size presets: two accounts on the same exchange and market
+// share a symbol's settings, while another contract or exchange never
+// borrows them.
 func realStopScope(id realIdentity) string {
 	if id.Symbol == "" {
 		return ""
@@ -101,6 +111,47 @@ func (a *application) loadRealStops(id realIdentity) {
 	a.rememberRealStops()
 	preset := a.set.RealStopPresets[realStopScope(id)]
 	a.realTrade.SL, a.realTrade.TP = preset.SL, preset.TP
+}
+
+// rememberRealSize puts the toolbar's current size setting under the bound
+// venue and symbol. current() calls it before serialising settings, so a
+// chart switch (which saves first) cannot strand the old symbol's quantity.
+func (a *application) rememberRealSize() {
+	s := &a.realTrade
+	key := realStopScope(s.identity)
+	if key == "" {
+		return
+	}
+	if a.set.RealSizePresets == nil {
+		a.set.RealSizePresets = make(map[string]realSizePreset)
+	}
+	a.set.RealSizePresets[key] = realSizePreset{
+		SizeMode: s.SizeMode,
+		Amount:   strings.TrimSpace(s.Amount),
+		SizePct:  s.SizePct,
+	}
+}
+
+// loadRealSize parks the outgoing symbol's size setting, then restores the
+// incoming symbol's own one. A symbol never configured starts at the global
+// default (percent 50) with an empty fixed amount.
+func (a *application) loadRealSize(id realIdentity) {
+	a.rememberRealSize()
+	preset := a.set.RealSizePresets[realStopScope(id)]
+	s := &a.realTrade
+	if preset.SizeMode == "" {
+		s.SizeMode, s.Amount, s.SizePct = defaultRealSizeMode, "", defaultRealSizePct
+		return
+	}
+	s.SizeMode = preset.SizeMode
+	s.Amount = preset.Amount
+	if preset.SizeMode == "percent" {
+		if preset.SizePct > 0 {
+			s.SizePct = preset.SizePct
+		} else {
+			s.SizePct = defaultRealSizePct
+		}
+	}
 }
 
 type realTradingState struct {
@@ -245,8 +296,8 @@ func (a *application) toggleRealTrading() {
 	s.PositionSide = "net"
 	s.MarginMode = "cross"
 	s.QuantityUnit = "base"
-	s.SizeMode = defaultRealSizeMode
-	s.SizePct = defaultRealSizePct
+	// SizeMode/SizePct are restored by loadRealSize from the bound symbol's
+	// own preset (or the default when that symbol has none).
 	if cfg := id.Config; cfg.Exchange == trading.Bitget && cfg.Market == trading.Spot {
 		s.QuantityUnit = "quote"
 	}
@@ -304,6 +355,7 @@ func (a *application) bindRealIdentity(id realIdentity) {
 	s.Pending = nil
 	s.Editing = nil
 	a.loadRealStops(id)
+	a.loadRealSize(id)
 	s.identity = id
 	s.Config = id.Config
 	s.Symbol = id.Symbol
@@ -361,6 +413,7 @@ func (a *application) realProfilesChanged() {
 func (a *application) stopRealTrading() {
 	s := &a.realTrade
 	a.rememberRealStops()
+	a.rememberRealSize()
 	s.On = false
 	s.Levels = nil
 	s.Pending = nil

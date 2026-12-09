@@ -612,13 +612,16 @@ func (a *application) realOrderControls(c *ui.Context, t *ui.Theme, k palette, c
 		ui.Column(c).Width(150).Padding(4).Gap(2).Children(func() {
 			if paperChoice(c, t, k, "real-size-fixed", lang.T("固定数量"), s.SizeMode == "fixed", false) {
 				s.SizeMode, s.SizeMenu = "fixed", false
+				a.rememberRealSize()
 			}
 			replayDivider(c, k, false)
 			for _, p := range realSizes {
 				if paperChoice(c, t, k, "real-size-"+sizeText(p), sizeText(p), s.SizeMode == "percent" && s.SizePct == p, false) {
 					s.SizeMode, s.SizePct, s.SizeMenu = "percent", p, false
+					a.rememberRealSize()
 				}
 			}
+			ui.Text(c, lang.T("按交易所与标的分别保存；切换标的不会沿用，切回同一标的会恢复。")).FontSize(10.5).TextColor(t.TextMuted)
 		})
 	})
 	if s.SizeMode == "fixed" {

@@ -820,6 +820,86 @@ func TestRealQuickStopsPersistPerSymbol(t *testing.T) {
 	}
 }
 
+func TestRealQuickSizesArePerSymbol(t *testing.T) {
+	a := testApp()
+	cfg := trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	btc := realIdentity{Config: cfg, Symbol: "BTCUSDT", Chart: "BTCUSDT"}
+	eth := realIdentity{Config: cfg, Symbol: "ETHUSDT", Chart: "ETHUSDT"}
+	s := &a.realTrade
+
+	a.bindRealIdentity(btc)
+	s.SizeMode, s.Amount, s.SizePct = "fixed", "0.01", 0.25
+	a.rememberRealSize()
+
+	a.bindRealIdentity(eth)
+	if s.SizeMode != defaultRealSizeMode || s.Amount != "" || s.SizePct != defaultRealSizePct {
+		t.Fatalf("ETH inherited BTC size: mode=%q amount=%q pct=%v", s.SizeMode, s.Amount, s.SizePct)
+	}
+	s.SizeMode, s.Amount, s.SizePct = "fixed", "5", 0.5
+	a.rememberRealSize()
+
+	a.bindRealIdentity(btc)
+	if s.SizeMode != "fixed" || s.Amount != "0.01" {
+		t.Fatalf("BTC size after returning = %q / %q / %v, want fixed / 0.01", s.SizeMode, s.Amount, s.SizePct)
+	}
+	a.bindRealIdentity(eth)
+	if s.SizeMode != "fixed" || s.Amount != "5" {
+		t.Fatalf("ETH size after returning = %q / %q / %v, want fixed / 5", s.SizeMode, s.Amount, s.SizePct)
+	}
+
+	// Another venue's same native symbol starts at the default instead of
+	// borrowing the quantity configured on Binance.
+	bitget := realIdentity{Config: trading.Config{Exchange: trading.Bitget, Market: trading.Perpetual}, Symbol: "BTCUSDT", Chart: "BITGET:BTCUSDT.P"}
+	a.bindRealIdentity(bitget)
+	if s.SizeMode != defaultRealSizeMode || s.Amount != "" || s.SizePct != defaultRealSizePct {
+		t.Fatalf("Bitget BTC inherited Binance size: mode=%q amount=%q pct=%v", s.SizeMode, s.Amount, s.SizePct)
+	}
+
+	// Reverting one symbol to the default leaves the others intact.
+	a.bindRealIdentity(btc)
+	s.SizeMode, s.Amount, s.SizePct = "percent", "", 0.5
+	a.rememberRealSize()
+	a.bindRealIdentity(eth)
+	if s.SizeMode != "fixed" || s.Amount != "5" {
+		t.Fatalf("resetting BTC changed ETH size: %q / %q / %v", s.SizeMode, s.Amount, s.SizePct)
+	}
+}
+
+func TestRealQuickSizesPersistPerSymbol(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	id := realIdentity{Config: trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}, Symbol: "BTCUSDT", Chart: "BTCUSDT"}
+
+	a.bindRealIdentity(id)
+	a.realTrade.SizeMode, a.realTrade.Amount, a.realTrade.SizePct = "fixed", "0.002", 0.8
+	a.save()
+
+	key := realStopScope(id)
+	got := loadSettings(a.file).RealSizePresets[key]
+	if got.SizeMode != "fixed" || got.Amount != "0.002" || got.SizePct != 0.8 {
+		t.Fatalf("saved size for %q = %+v", key, got)
+	}
+}
+
+func TestRealTradingRestoresSizeAfterRestart(t *testing.T) {
+	a := testApp()
+	a.trading.Profiles = []trading.Config{{
+		ID: "test", Name: "test", Default: true,
+		Exchange: trading.Binance, Market: trading.Spot,
+		APIKey: "key", Secret: "secret",
+	}}
+	a.toggleRealTrading()
+	if !a.realTrade.On {
+		t.Fatalf("test setup: real trading did not open: %q", a.realTrade.Message)
+	}
+	a.realTrade.SizeMode, a.realTrade.Amount = "fixed", "0.002"
+	a.stopRealTrading()
+	a.toggleRealTrading()
+	if a.realTrade.SizeMode != "fixed" || a.realTrade.Amount != "0.002" {
+		t.Fatalf("size after restart = %q / %q, want fixed / 0.002", a.realTrade.SizeMode, a.realTrade.Amount)
+	}
+}
+
 func TestRealHistorySortedNewestFirst(t *testing.T) {
 	orders := []trading.Order{
 		{ID: "old", Time: "1700000000000"},
