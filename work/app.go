@@ -311,7 +311,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		indAlertPrev:   map[int64]float64{},
 		indAlertSeen:   map[int64]bool{},
 		indAlertSeries: map[int64]*series{},
-		webhookHTTP:    &http.Client{Timeout: 10 * time.Second},
+		webhookHTTP:    &http.Client{Timeout: 15 * time.Second},
 		notifyDesktop:  func(string, string) {},
 		copyImage:      func([]byte) error { return errors.New("no clipboard") },
 		saveImage:      func(string, []byte) (string, error) { return "", nil },

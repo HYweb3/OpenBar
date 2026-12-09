@@ -10,7 +10,17 @@ import (
 	"time"
 
 	"candle/lang"
+	"candle/market"
 )
+
+// The default webhook client must allow slow receivers five more seconds than
+// before; a timeout is recorded as a failed push, but should not fire too soon.
+func TestDefaultWebhookTimeoutIsExtended(t *testing.T) {
+	a := newApplication(defaultSettings(), "", market.Binance{}, func(func()) {})
+	if a.webhookHTTP == nil || a.webhookHTTP.Timeout != 15*time.Second {
+		t.Fatalf("webhook timeout = %v, want 15s", a.webhookHTTP)
+	}
+}
 
 // hookCall is a webhook POST a test server heard.
 type hookCall struct{ contentType, body string }

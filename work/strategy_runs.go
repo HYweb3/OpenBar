@@ -814,6 +814,7 @@ func (a *application) runSignals(run *autoTradeRuntime) []pine.StrategySignal {
 type autoOrderLog struct {
 	Time      string  `json:"time"`          // RFC3339, when the signal was mirrored
 	Key       string  `json:"key,omitempty"` // run key that mirrored it, when known
+	Sig       string  `json:"sig,omitempty"` // unique signal key: run|bar|kind|id|side, for upsert
 	Strategy  string  `json:"strategy"`      // strategy display name
 	Signal    string  `json:"signal"`        // entry / exit / close id
 	Action    string  `json:"action"`        // buy / sell / close
@@ -885,15 +886,36 @@ func (a *application) sortAutoOrders() {
 	})
 }
 
+// appendAutoOrder stores one signal outcome. A record carrying Sig replaces
+// the earlier placeholder for the same signal, so an alert pushed by the
+// chart frame and the later order result stay a single auditable row.
 func (a *application) appendAutoOrder(log autoOrderLog) {
 	a.loadAutoOrders()
+	matched := -1
+	if log.Sig != "" {
+		for i := range a.autoOrders {
+			if a.autoOrders[i].Sig == log.Sig && a.autoOrders[i].Key == log.Key {
+				matched = i
+				break
+			}
+		}
+	}
 	if log.Time == "" {
-		log.Time = time.Now().UTC().Format(time.RFC3339)
+		if matched >= 0 {
+			log.Time = a.autoOrders[matched].Time
+		} else {
+			log.Time = time.Now().UTC().Format(time.RFC3339)
+		}
 	}
-	a.autoOrders = append([]autoOrderLog{log}, a.autoOrders...)
-	if len(a.autoOrders) > 1000 {
-		a.autoOrders = a.autoOrders[:1000]
+	if matched >= 0 {
+		a.autoOrders[matched] = log
+	} else {
+		a.autoOrders = append([]autoOrderLog{log}, a.autoOrders...)
+		if len(a.autoOrders) > 1000 {
+			a.autoOrders = a.autoOrders[:1000]
+		}
 	}
+	a.sortAutoOrders()
 	a.saveAutoOrders()
 	a.save() // keep run orders/last-seen state in settings for restarts
 }
@@ -999,6 +1021,22 @@ func (a *application) findAutoHook(id string) *autoHookLog {
 	return nil
 }
 
+// autoOrderForSignal finds the audit row a webhook placeholder created for a
+// signal. Order outcomes replace it; a final outcome is never overwritten by
+// a late webhook result.
+func (a *application) autoOrderForSignal(sig string) *autoOrderLog {
+	if sig == "" {
+		return nil
+	}
+	a.loadAutoOrders()
+	for i := range a.autoOrders {
+		if a.autoOrders[i].Sig == sig {
+			return &a.autoOrders[i]
+		}
+	}
+	return nil
+}
+
 // finishAutoHook stores the POST result back into the log, so each order can
 // show whether its signal actually reached the webhook.
 func (a *application) finishAutoHook(id string, err error) {
@@ -1018,6 +1056,14 @@ func (a *application) finishAutoHook(id string, err error) {
 			} else {
 				run.SignalMsg = lang.F("信号 Webhook 已推送：%s", h.Event)
 			}
+		}
+		if o := a.autoOrderForSignal(id); o != nil && isAutoPendingStatus(o.Status) {
+			if err != nil {
+				o.Status = lang.F("信号 Webhook 推送失败：%s", err)
+			} else {
+				o.Status = autoPendingStatus(lang.T("信号 Webhook 已推送，未确认自动订单"))
+			}
+			a.saveAutoOrders()
 		}
 	}
 	a.saveAutoHooks()
@@ -1609,7 +1655,11 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 							}
 							ui.Text(c, sub).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
 							if o.Status != "" {
-								ui.Text(c, lang.F("失败原因：%s", o.Status)).FontSize(9.5).TextColor(k.down).MinWidth(0)
+								label, ink := lang.T("失败原因：%s"), k.down
+								if isAutoPendingStatus(o.Status) {
+									label, ink = lang.T("状态：%s"), t.TextMuted
+								}
+								ui.Text(c, lang.F(label, o.Status)).FontSize(9.5).TextColor(ink).MinWidth(0)
 							}
 							if o.Params != "" {
 								ui.Text(c, lang.F("参数：%s", o.Params)).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
@@ -1725,7 +1775,7 @@ func (a *application) exportAutoOrdersCSV() {
 	}
 	quote := a.realQuote()
 	var buf bytes.Buffer
-	buf.WriteString("time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n")
+	buf.WriteString("time,symbol,interval,strategy,signal,signal_key,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n")
 	for _, o := range a.autoOrders {
 		pnl, currency := "", ""
 		if o.HasPnL {
@@ -1748,7 +1798,7 @@ func (a *application) exportAutoOrdersCSV() {
 			}
 		}
 		row := []string{
-			o.Time, o.Symbol, o.Interval, o.Strategy, o.Signal, o.Action, o.Side,
+			o.Time, o.Symbol, o.Interval, o.Strategy, o.Signal, o.Sig, o.Action, o.Side,
 			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, o.Account, o.Status, o.Params, o.SizeBasis,
 			hookOn, o.HookState, hookStatus, hookPayload,
 		}

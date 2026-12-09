@@ -14,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"candle/lang"
 	"candle/market"
 	"candle/pine"
 	"candle/trading"
@@ -366,6 +367,50 @@ func TestAutoExitUsesAutoAccountPositions(t *testing.T) {
 	}
 	if at.Orders != 1 || at.Entries != 0 {
 		t.Fatalf("exit counted as an entry: orders=%d entries=%d", at.Orders, at.Entries)
+	}
+}
+
+// A reversal signal may name the script's old side while the account now
+// holds the opposite exposure. One real position on that symbol must still be
+// closed, and the close must be recorded against the position's actual side.
+func TestAutoExitFallsBackToActualPosition(t *testing.T) {
+	a, _, f := liveAuto(t)
+	real := trading.Position{Symbol: "BTCUSDT", Side: "short", Amount: "-0.002",
+		EntryPrice: "110", MarkPrice: "100", MarginMode: "cross"}
+	st := a.autoAccountStateFor(a.autoState().Cfg.Account)
+	st.Positions = []trading.Position{real}
+	f.positions = st.Positions
+	st.Updated = time.Now()
+	at := a.autoState()
+	last := closeLastBar(a)
+	// The script thinks it is long, but the account is short.
+	a.autoExit(at, pine.StrategySignal{Time: last.T, Kind: "exit", ID: "S", Side: 1, Price: 100})
+	if len(f.closes) != 1 || f.closes[0].Side != "short" {
+		t.Fatalf("close = %+v, want the actual short position", f.closes)
+	}
+	if len(a.autoOrders) != 1 || a.autoOrders[0].Side != "short" || a.autoOrders[0].Status != "" {
+		t.Fatalf("close record = %+v", a.autoOrders)
+	}
+	if at.ClosingSide != -1 {
+		t.Fatalf("closing side = %d, want -1 from the actual position", at.ClosingSide)
+	}
+}
+
+// Signals dropped before dispatch still land in the audit journal with the
+// exact reason, so an alert is never the only trace that a signal existed.
+func TestExpiredAutoSignalsAreJournaled(t *testing.T) {
+	a, _ := armedAuto(t)
+	at := a.autoState()
+	sig := pine.StrategySignal{Time: 1700000000000, Kind: "entry", ID: "L", Side: 1,
+		Price: 100, SL: math.NaN(), TP: math.NaN()}
+	at.Queue = []pine.StrategySignal{sig}
+	reason := lang.T("策略数据已重新同步，等待中的信号未下单")
+	a.expireAutoQueue(at, reason)
+	if len(at.Queue) != 0 || len(a.autoOrders) != 1 {
+		t.Fatalf("queue=%v records=%+v", at.Queue, a.autoOrders)
+	}
+	if a.autoOrders[0].Status != reason || a.autoOrders[0].Sig == "" {
+		t.Fatalf("expired record = %+v", a.autoOrders[0])
 	}
 }
 

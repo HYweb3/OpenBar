@@ -340,8 +340,9 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 	}
 	at.PolledAt = now
 	if !a.realTrade.On {
-		at.Error = lang.T("真实交易已关闭，自动交易暂停")
-		at.resync = true
+		reason := lang.T("真实交易已关闭，自动交易暂停")
+		a.expireAutoQueue(at, reason)
+		at.Error, at.resync = reason, true
 		return
 	}
 	id, err := a.autoIdentityFor(at)
@@ -355,15 +356,17 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		// The run stays armed, but without a matching chart cell there are no
 		// bars to signal on. Surface that in the manager instead of claiming
 		// the strategy is still running.
-		at.Error = lang.T("绑定图表周期不可用，已暂停下单")
-		at.resync, at.Queue = true, nil
+		reason := lang.T("绑定图表周期不可用，已暂停下单")
+		a.expireAutoQueue(at, reason)
+		at.Error, at.resync = reason, true
 		return
 	}
 	if at.Error == lang.T("绑定图表周期不可用，已暂停下单") {
 		at.Error = ""
 	}
 	if at.resync {
-		at.LastBarT, at.Queue, at.resync = max(at.LastBarT, closedT), nil, false
+		a.expireAutoQueue(at, lang.T("策略数据已重新同步，等待中的信号未下单"))
+		at.LastBarT, at.resync = max(at.LastBarT, closedT), false
 		return
 	}
 	if closedT > at.LastBarT {
@@ -375,15 +378,19 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 	// The cap limits new risk only. Once it is reached, queued exits still
 	// run so an open position can always be flattened; the run stays armed.
 	if max := at.Cfg.MaxOrders; max > 0 && at.Entries >= max {
+		reason := lang.F("已达到本次会话的开仓上限 %d 笔，仅处理平仓信号", max)
+		var dropped []pine.StrategySignal
 		kept := at.Queue[:0]
 		for _, queued := range at.Queue {
 			if queued.Kind == "entry" {
+				dropped = append(dropped, queued)
 				continue
 			}
 			kept = append(kept, queued)
 		}
 		at.Queue = kept
-		at.Error = lang.F("已达到本次会话的开仓上限 %d 笔，仅处理平仓信号", max)
+		a.expireAutoSignals(at, dropped, reason)
+		at.Error = reason
 	}
 	if len(at.Queue) == 0 {
 		at.Wait = "" // nothing waiting on the account any more
@@ -394,7 +401,8 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		if at.Wait != "" {
 			msg += " · " + at.Wait
 		}
-		at.Error, at.Wait, at.Queue = msg, "", nil
+		a.expireAutoQueue(at, msg)
+		at.Error, at.Wait = msg, ""
 		return
 	}
 	// The previous order of this bar is still being sent or its result is
@@ -472,6 +480,89 @@ func autoSignalKey(s pine.StrategySignal) string {
 	return fmt.Sprintf("%d|%s|%s|%d", s.Time, s.Kind, s.ID, s.Side)
 }
 
+// autoOrderSignalKey is the journal's unique key for one signal of one run.
+// It matches the signal webhook's id so an alert and its order outcome can be
+// stored as one row instead of two, or zero.
+func autoOrderSignalKey(key string, s pine.StrategySignal) string {
+	return key + "|" + autoSignalKey(s)
+}
+
+// Pending records are real audit rows, but they are not confirmed orders. The
+// prefix lets the records tab and run activity distinguish them from failures.
+const autoPendingPrefix = "待确认："
+
+func autoPendingStatus(msg string) string { return lang.T(autoPendingPrefix) + msg }
+
+func isAutoPendingStatus(status string) bool {
+	return strings.HasPrefix(status, lang.T(autoPendingPrefix))
+}
+
+func signalAction(s pine.StrategySignal) string {
+	if s.Kind == "entry" {
+		return autoEntryAction(s.Side)
+	}
+	return lang.T("平仓")
+}
+
+func (a *application) autoSignalLogBase(key, strategy, symbol, interval string, cfg *autoRunCfg, s pine.StrategySignal) autoOrderLog {
+	log := autoOrderLog{
+		Key: key, Sig: autoOrderSignalKey(key, s), Strategy: strategy, Signal: s.ID,
+		Action: signalAction(s), Symbol: symbol, Interval: interval,
+	}
+	if cfg != nil {
+		log.Account = tradingProfileLabel(cfg.Account)
+		log.Params = a.autoParamsText(cfg)
+	}
+	return log
+}
+
+// expireAutoSignals journals every signal that will not become an order. The
+// signal alert is independent of execution, so a pushed webhook must never be
+// the only record that a signal existed.
+func (a *application) expireAutoSignals(at *autoTradeRuntime, signals []pine.StrategySignal, reason string) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" || len(signals) == 0 {
+		return
+	}
+	hookOn, hookState := a.signalHookState(at.Key)
+	for _, sig := range signals {
+		log := a.autoSignalLogBase(at.Key, at.Strategy, at.Symbol, at.Interval, &at.Cfg, sig)
+		log.Status, log.HookOn, log.HookState = reason, hookOn, hookState
+		hookID := autoOrderSignalKey(at.Key, sig)
+		if a.findAutoHook(hookID) != nil {
+			log.HookID = hookID
+		}
+		a.appendAutoOrder(log)
+	}
+}
+
+func (a *application) expireAutoQueue(at *autoTradeRuntime, reason string) {
+	a.expireAutoSignals(at, at.Queue, reason)
+	at.Queue = nil
+}
+
+// autoPositionForExit normally honours the strategy's side. A run armed
+// mid-history can diverge from the script's simulated position, and a reversal
+// signal then names a side the account never held. With a single live position
+// on this symbol the only safe close is that actual position; with several,
+// refuse instead of guessing which exposure to flatten.
+func autoPositionForExit(positions []trading.Position, id realIdentity, side int) *trading.Position {
+	if p := autoPosition(positions, id, side); p != nil {
+		return p
+	}
+	var held []*trading.Position
+	for i := range positions {
+		p := &positions[i]
+		if p.Symbol == id.Symbol && math.Abs(realValue(p.Amount)) > 0 {
+			held = append(held, p)
+		}
+	}
+	if len(held) == 1 {
+		return held[0]
+	}
+	return nil
+}
+
 // autoEntryAction labels a failed signal the same way a submitted order is
 // labelled, so the records tab reads consistently.
 func autoEntryAction(side int) string {
@@ -496,12 +587,10 @@ func (a *application) autoSignalFailure(at *autoTradeRuntime, sig pine.StrategyS
 	// A broken journal must keep blocking entries. appendAutoOrder's write
 	// clears the error on success, so restore a pre-existing failure here.
 	journalErr := a.autoOrdersErr
-	a.appendAutoOrder(autoOrderLog{
-		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: action,
-		Symbol: symbol, Interval: at.Interval, Account: tradingProfileLabel(at.Cfg.Account),
-		Status: reason, Params: a.autoParamsText(&at.Cfg),
-		HookOn: hookOn, HookState: hookState, HookID: hookID,
-	})
+	log := a.autoSignalLogBase(at.Key, at.Strategy, symbol, at.Interval, &at.Cfg, sig)
+	log.Action, log.Status = action, reason
+	log.HookOn, log.HookState, log.HookID = hookOn, hookState, hookID
+	a.appendAutoOrder(log)
 	a.autoOrdersErr = journalErr
 }
 
@@ -570,13 +659,14 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 	at.Error = ""
 	hookOn, hookState := a.signalHookState(at.Key)
 	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time, logAmt)
-	log := autoOrderLog{
-		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: action,
-		Symbol: id.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
-		Account: tradingProfileLabel(id.Config), Params: a.autoParamsText(cfg),
-		SizeBasis: s.Pending.SizeNote,
-		HookOn:    hookOn, HookState: hookState, HookID: hookID,
-	}
+	log := a.autoSignalLogBase(at.Key, at.Strategy, id.Symbol, at.Interval, cfg, sig)
+	log.Action, log.Amount, log.Price = action, logAmt, logPrice
+	log.SizeBasis = s.Pending.SizeNote
+	log.HookOn, log.HookState, log.HookID = hookOn, hookState, hookID
+	// Journal the submission before dispatch: even a crash before the
+	// exchange answer must leave an auditable row for this signal.
+	log.Status = lang.T("订单已提交，等待交易所确认")
+	a.appendAutoOrder(log)
 	if at.Session == "" {
 		at.Session = realClientID()
 	}
@@ -593,6 +683,7 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 			return
 		}
 		a.invalidateAutoAccount(id.Config)
+		log.Status = ""
 		if run == nil {
 			a.appendAutoOrder(log)
 			return
@@ -770,8 +861,24 @@ func (a *application) autoPrice(at *autoTradeRuntime) float64 {
 	return 0
 }
 
+// positionSideInt converts an exchange position's direction back to the sign
+// used by strategy signals. Net positions keep the signal's sign because the
+// bridge only needs it for the post-close refresh guard.
+func positionSideInt(p trading.Position, fallback int) int {
+	side := strings.ToLower(p.Side)
+	if strings.Contains(side, "short") {
+		return -1
+	}
+	if strings.Contains(side, "long") {
+		return 1
+	}
+	return fallback
+}
+
 // autoExit closes the live position on the side the strategy closed: a
-// hedge account may hold both.
+// hedge account may hold both. When the script's simulated side and the real
+// account have diverged, a single actual position on this symbol is closed
+// instead of claiming there is no exposure.
 func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	s := &a.realTrade
 	id, err := a.autoIdentityFor(at)
@@ -784,11 +891,12 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 		return
 	}
 	st := a.autoAccountStateFor(id.Config)
-	pos := autoPosition(st.Positions, id, sig.Side)
+	pos := autoPositionForExit(st.Positions, id, sig.Side)
 	if pos == nil {
 		a.autoSignalFailure(at, sig, lang.T("平仓"), id.Symbol, lang.F("策略出现平仓信号，但实盘 %s 没有持仓", id.Symbol))
 		return
 	}
+	closeSide := positionSideInt(*pos, sig.Side)
 	// Old protection orders belong to the run's market and to this account.
 	old := []trading.Order{}
 	for _, o := range st.Orders {
@@ -813,13 +921,13 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	hasPnL = hasPnL && pnlKnown
 	hookOn, hookState := a.signalHookState(at.Key)
 	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time, math.Abs(logAmt))
-	log := autoOrderLog{
-		Key: at.Key, Strategy: at.Strategy, Signal: sig.ID, Action: lang.T("平仓"),
-		Symbol: pos.Symbol, Interval: at.Interval, Amount: logAmt, Price: logPrice,
-		Account: tradingProfileLabel(id.Config), Params: a.autoParamsText(&at.Cfg),
-		Entry: entry, Side: side, PnL: pnl, HasPnL: hasPnL,
-		HookOn: hookOn, HookState: hookState, HookID: hookID,
-	}
+	log := a.autoSignalLogBase(at.Key, at.Strategy, pos.Symbol, at.Interval, &at.Cfg, sig)
+	log.Action, log.Amount, log.Price = lang.T("平仓"), logAmt, logPrice
+	log.Entry, log.Side, log.PnL, log.HasPnL = entry, side, pnl, hasPnL
+	log.HookOn, log.HookState, log.HookID = hookOn, hookState, hookID
+	log.Status = autoPendingStatus(lang.T("订单已提交，等待交易所确认"))
+	// Journal before dispatch so a timeout or crash still leaves a row.
+	a.appendAutoOrder(log)
 	if at.Session == "" {
 		at.Session = realClientID()
 	}
@@ -840,13 +948,14 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 			return
 		}
 		a.invalidateAutoAccount(id.Config)
+		log.Status = ""
 		if run == nil {
 			a.appendAutoOrder(log)
 			return
 		}
 		run.Error = ""
 		run.Orders++
-		run.ClosingSide = sig.Side
+		run.ClosingSide = closeSide
 		run.ClosingOrders = old
 		run.LastAt = time.Now()
 		run.LastMessage = lang.F("已提交 %s 信号平仓请求 %s", sig.ID, pos.Symbol)
@@ -1586,6 +1695,23 @@ func (a *application) postSignalAlert(key, symbol, interval string, e strategyEn
 		return ""
 	}
 	a.autoHookSeen[id] = true
+	// The alert runs on the chart frame and may be the only trace of a signal
+	// when no order is ever sent. Keep a pending row in the same journal the
+	// order outcome updates, instead of leaving a webhook with no trade record.
+	run := a.findAutoRun(key)
+	if name == "" && run != nil {
+		name = run.Strategy
+	}
+	var cfg *autoRunCfg
+	if run != nil {
+		cfg = &run.Cfg
+	}
+	if existing := a.autoOrderForSignal(id); existing == nil || isAutoPendingStatus(existing.Status) {
+		log := a.autoSignalLogBase(key, name, symbol, interval, cfg, sig)
+		log.Status = autoPendingStatus(lang.T("信号 Webhook 已推送，未确认自动订单"))
+		log.HookOn, log.HookState, log.HookID = true, "", id
+		a.appendAutoOrder(log)
+	}
 	client := a.webhookHTTP
 	a.spawn(func() {
 		err := postWebhook(client, hook, payload)

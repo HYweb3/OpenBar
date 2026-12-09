@@ -514,7 +514,7 @@ func TestExportAutoOrdersCSV(t *testing.T) {
 		t.Fatalf("bad CSV name %q", savedName)
 	}
 	text := string(saved)
-	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n") {
+	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,signal_key,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n") {
 		t.Fatalf("bad CSV header: %q", text)
 	}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
@@ -645,8 +645,11 @@ func TestAutoStandaloneSignalWebhookFailure(t *testing.T) {
 	if h == nil || !h.Done || h.Status != "HTTP 500 Internal Server Error" {
 		t.Fatalf("failed push not recorded: %+v", h)
 	}
-	if len(f.places) != 0 || len(a.autoOrders) != 0 {
+	if len(f.places) != 0 {
 		t.Fatal("standalone webhook also submitted an API order")
+	}
+	if len(a.autoOrders) != 1 || !strings.Contains(a.autoOrders[0].Status, "信号 Webhook 推送失败") {
+		t.Fatalf("standalone webhook has no audit record: %+v", a.autoOrders)
 	}
 	a.autoState().Dialog = true
 	a.autoTab = 2
@@ -654,6 +657,47 @@ func TestAutoStandaloneSignalWebhookFailure(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("推送失败：HTTP 500") {
 		t.Fatalf("trade log did not report push failure: %v", tt.Texts())
+	}
+}
+
+// A pushed strategy signal leaves an audit row even when no API order is ever
+// sent. This is the "webhook arrived, records tab empty" case: the chart frame
+// alerts independently of the run, so it must journal the signal itself.
+func TestSignalWebhookCreatesAuditRecordWithoutOrder(t *testing.T) {
+	a, f := multiAuto(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	a.webhookHTTP, a.spawn = srv.Client(), func(fn func()) { fn() }
+	a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = true, srv.URL
+	a.armAutoTrade()
+	run := a.autoState()
+	a.stopRun(run)
+	bars := a.cells[0].live()
+	sig := pine.StrategySignal{Time: bars[len(bars)-1].T, Kind: "entry", ID: "L", Side: 1,
+		Price: 100, SL: math.NaN(), TP: math.NaN()}
+	hookID := a.postSignalAlert(run.Key, run.Symbol, run.Interval, a.autoRunEntry(run), sig, sig.Time)
+	if hookID == "" {
+		t.Fatal("signal webhook was not recorded")
+	}
+	if len(f.places) != 0 {
+		t.Fatalf("standalone alert submitted %d API orders", len(f.places))
+	}
+	if len(a.autoOrders) != 1 {
+		t.Fatalf("signal audit rows = %d, want 1", len(a.autoOrders))
+	}
+	o := a.autoOrders[0]
+	if o.Sig != hookID || !strings.HasPrefix(o.Status, "待确认：") || !o.HookOn {
+		t.Fatalf("signal audit row = %+v, hook=%q", o, hookID)
+	}
+	a.autoState().Dialog = true
+	a.autoTab = 2
+	tt := newTester(a, true)
+	tt.Frame()
+	if !tt.HasText("状态：待确认：") {
+		t.Fatalf("records tab did not show the pending signal: %v", tt.Texts())
 	}
 }
 
