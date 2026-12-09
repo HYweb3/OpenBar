@@ -278,3 +278,20 @@ func TestMCPLive(t *testing.T) {
 		t.Logf("%s in %v:\n%s", call.name, time.Since(t0).Round(time.Millisecond), text)
 	}
 }
+
+// Settings › 本地 AI / API shows how to add OpenBar to Claude Code, the
+// port as set, and copies it.
+func TestMCPSettingsPage(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	click(t, tt, "工具")
+	click(t, tt, "本地 AI / API")
+	if !tt.HasText("claude mcp add --transport http openbar http://127.0.0.1:19836/mcp") || !tt.HasText("工具："+mcpToolNames()) {
+		t.Fatalf("no MCP command: %v", tt.Texts())
+	}
+	shot(t, tt, "mcp-settings")
+	click(t, tt, "复制")
+	if !noticeHas(a, "已复制") {
+		t.Fatalf("notices %v", a.notices)
+	}
+}
