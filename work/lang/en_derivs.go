@@ -19,8 +19,20 @@ func init() {
 		"收集中":          "Collecting",
 		"持仓量未取得：%s":    "No open interest: %s",
 		"（%g 小时一次，折 8h %+.4f%%，年化 %+.2f%%）": " (every %g h, %+.4f%% per 8h, %+.2f%% a year)",
-		"（年化 %+.2f%%）":     " (%+.2f%% a year)",
-		"  ·  基差 %+.1f bp": "  ·  Basis %+.1f bp",
+		"（年化 %+.2f%%）": " (%+.2f%% a year)",
+		"爆仓":           "Liquidations",
+		"空头爆仓":         "Short liquidations",
+		"多头爆仓":         "Long liquidations",
+		"气泡门槛 USDT":    "Bubble from USDT",
+		"安静":           "Quiet",
+		"活跃":           "Active",
+		"连环":           "Cascade",
+		"自 %s 起 · 币安每秒至多推一笔，非全量": "Since %s · Binance sends one a second at most, not all",
+		"大额爆仓 ≥": "Large liquidation ≥",
+		"大额爆仓":   "Large liquidation",
+		"单笔爆仓金额不小于阈值（币安每秒只推一笔）": "One liquidation at least the threshold (Binance sends one a second)",
+		"金额要是大于 0 的数字":          "The amount must be a number above 0",
+		"  ·  基差 %+.1f bp":      "  ·  Basis %+.1f bp",
 	} {
 		en[zh] = enText
 	}

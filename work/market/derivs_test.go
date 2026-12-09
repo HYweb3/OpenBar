@@ -5,7 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 )
 
 // fakeDerivs is Binance's open interest and funding, as it answered on
@@ -53,5 +58,38 @@ func TestPerpOpenInterestAndFunding(t *testing.T) {
 	f, err := p.Funding(ctx, "BTCUSDT.P")
 	if err != nil || f.Index != 49785.37434783 || f.Mark != 49772.29666667 || f.Rate != 0.0000362 {
 		t.Fatalf("funding: %+v, %v", f, err)
+	}
+}
+
+// A liquidation, as order-flow-screener's __tests__/derivatives.test.ts has
+// it: a forced SELL is a long's.
+func TestPerpForceOrders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/market/ws/btcusdt@forceOrder" {
+			http.NotFound(w, r)
+			return
+		}
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		c.Write(r.Context(), websocket.MessageText, []byte(`{"e":"forceOrder","E":1,"o":{"s":"BTCUSDT","S":"SELL","o":"LIMIT","f":"IOC","q":"0.5","p":"49000","ap":"49100","X":"FILLED","l":"0.5","z":"0.5","T":1700000000000}}`))
+		c.Write(r.Context(), websocket.MessageText, []byte(`{"e":"forceOrder","E":2,"o":{"s":"BTCUSDT","S":"BUY","o":"LIMIT","f":"IOC","q":"2","p":"50000","ap":"0","X":"FILLED","l":"2","z":"0","T":1700000001000}}`))
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	p := Perp{HTTP: srv.Client(), WS: "ws" + strings.TrimPrefix(srv.URL, "http")}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var got []ForceOrder
+	err := p.StreamForceOrders(ctx, "BTCUSDT.P", func(o ForceOrder) {
+		if got = append(got, o); len(got) == 2 {
+			cancel()
+		}
+	})
+	want := []ForceOrder{{Symbol: "BTCUSDT.P", T: 1700000000000, Sell: true, Price: 49100, Qty: 0.5}, {Symbol: "BTCUSDT.P", T: 1700000001000, Price: 50000, Qty: 2}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %+v, %v", got, err)
 	}
 }

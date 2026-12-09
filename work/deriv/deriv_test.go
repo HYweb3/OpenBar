@@ -1,6 +1,7 @@
 package deriv
 
 import (
+	"fmt"
 	"math"
 	"testing"
 )
@@ -70,5 +71,48 @@ func TestWindowChange(t *testing.T) {
 	// Not across a gap longer than MaxGap.
 	if _, ok := WindowChange([]Point{{0, 100, 10}, {600_000, 101, 10}, {700_000, 102, 11}}, 300_000); ok {
 		t.Fatal("across a gap of ten minutes")
+	}
+}
+
+func liq(t int64, long bool, notional float64) Liquidation {
+	return Liquidation{T: t, Long: long, Price: 100, Qty: notional / 100, Notional: notional}
+}
+
+func TestBuckets(t *testing.T) {
+	b := Buckets([]Liquidation{liq(1_000, true, 500), liq(59_000, true, 100), liq(59_500, false, 50), liq(60_100, false, 25)}, 10_000, 7, 60_500)
+	var times []int64
+	for _, x := range b {
+		times = append(times, x.T)
+	}
+	if fmt.Sprint(times) != "[0 10000 20000 30000 40000 50000 60000]" {
+		t.Fatalf("times %v", times)
+	}
+	if b[0].Long != 500 || b[5] != (Bucket{T: 50_000, Long: 100, Short: 50, Count: 2}) || b[6] != (Bucket{T: 60_000, Short: 25, Count: 1}) || b[1].Count != 0 {
+		t.Fatalf("buckets %+v", b)
+	}
+}
+
+func TestPace(t *testing.T) {
+	quiet := []Bucket{{Long: 10}, {Long: 12}, {Long: 9}, {Long: 11}, {Long: 10}}
+	if p := PaceOf(quiet, 0); p != Active {
+		t.Errorf("quiet: %v", p)
+	}
+	spike := append(quiet, Bucket{Long: 80})
+	if p := PaceOf(spike, 0); p != Cascade {
+		t.Errorf("spike: %v", p)
+	}
+	// Under the floor, five times a small median is no cascade.
+	if p := PaceOf(spike, 100); p != Active {
+		t.Errorf("spike under the floor: %v", p)
+	}
+	if p := PaceOf(append(quiet, Bucket{}), 0); p != Quiet {
+		t.Errorf("nothing in the newest: %v", p)
+	}
+	// Too few buckets before it with any.
+	if p := PaceOf([]Bucket{{}, {}, {Long: 1}, {Long: 1}, {Long: 1000}}, 0); p != Active {
+		t.Errorf("two before: %v", p)
+	}
+	if f := CascadeFloor(15_000); f != 62_500 {
+		t.Errorf("15s floor %v", f)
 	}
 }

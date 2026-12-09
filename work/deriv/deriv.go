@@ -8,6 +8,7 @@ package deriv
 
 import (
 	"math"
+	"slices"
 
 	"sort"
 )
@@ -130,3 +131,106 @@ func WindowChange(history []Point, window int64) (Change, bool) {
 	c.Regime = Classify(c.Price, c.OI)
 	return c, true
 }
+
+// Liquidation is a forced order: a long's when Long, sold off; a short's
+// bought back otherwise. T is when it was filled (Unix ms), Notional its
+// price times its quantity, in the quote.
+type Liquidation struct {
+	ID         string
+	T          int64
+	Long       bool
+	Price, Qty float64
+	Notional   float64
+}
+
+// Bucket is the liquidations in a window starting at T.
+type Bucket struct {
+	T           int64
+	Long, Short float64 // notional
+	Count       int
+}
+
+// Total is the bucket's notional, both sides.
+func (b Bucket) Total() float64 { return b.Long + b.Short }
+
+// Buckets puts liqs into n windows of ms each, the last the one holding
+// now, oldest first, empty ones too.
+func Buckets(liqs []Liquidation, ms int64, n int, now int64) []Bucket {
+	end := now / ms * ms
+	start := end - int64(n-1)*ms
+	out := make([]Bucket, n)
+	for i := range out {
+		out[i].T = start + int64(i)*ms
+	}
+	for _, l := range liqs {
+		if l.T < start {
+			continue
+		}
+		i := (l.T - start) / ms
+		if i >= int64(n) {
+			continue
+		}
+		b := &out[i]
+		if l.Long {
+			b.Long += l.Notional
+		} else {
+			b.Short += l.Notional
+		}
+		b.Count++
+	}
+	return out
+}
+
+// Pace is how busy liquidations are: in the newest bucket against the
+// buckets before it.
+type Pace int
+
+const (
+	Quiet   Pace = iota // nothing in the newest bucket
+	Active              // some, at the usual pace
+	Cascade             // far above the usual
+)
+
+// CascadeMultiple is how many times the median of the non-empty buckets
+// before it the newest's notional is, at least, in a cascade.
+const CascadeMultiple = 5
+
+// PaceOf reads buckets, oldest first: a cascade when there are 4 of them or
+// more, 3 or more before the newest are not empty, and the newest's
+// notional is CascadeMultiple times their median or more, and more than
+// floor (quote units), which keeps a quiet market's tiny median from making
+// a handful of small orders a cascade.
+func PaceOf(buckets []Bucket, floor float64) Pace {
+	if len(buckets) == 0 || buckets[len(buckets)-1].Total() <= 0 {
+		return Quiet
+	}
+	last := buckets[len(buckets)-1].Total()
+	if len(buckets) < 4 || last <= floor {
+		return Active
+	}
+	var before []float64
+	for _, b := range buckets[:len(buckets)-1] {
+		if v := b.Total(); v > 0 {
+			before = append(before, v)
+		}
+	}
+	if len(before) < 3 {
+		return Active
+	}
+	slices.Sort(before)
+	if last >= before[len(before)/2]*CascadeMultiple {
+		return Cascade
+	}
+	return Active
+}
+
+// LargeLiquidation is the notional (USDT) of a liquidation called large:
+// the order flow screener's default for its alert.
+const LargeLiquidation = 250_000
+
+// CascadeFloor is the floor PaceOf takes for buckets ms long: a large
+// liquidation's worth a minute. Binance sends at most one liquidation a
+// second for a market, so a quiet market's median bucket is one small
+// order of a few thousand dollars, and five of it would be a cascade
+// without the floor.
+func CascadeFloor(ms int64) float64 { return LargeLiquidation * float64(ms) / 60_000 }

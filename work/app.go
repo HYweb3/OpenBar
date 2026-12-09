@@ -141,6 +141,10 @@ type application struct {
 	// derivsOf is where a perpetual's open interest comes from: false for a
 	// market without it. A field, for the tests.
 	derivsOf func(sym string) (derivSource, bool)
+	// liqsOf is where a perpetual's liquidations come from, as derivsOf; liqs
+	// are those followed, by market.
+	liqsOf func(sym string) (liqSource, bool)
+	liqs   map[string]*liqFeed
 
 	// The drawings: the tool in hand, what is copied and on which market.
 	tool    string
@@ -306,6 +310,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		alertID:        maxAlertID(set.Alerts),
 		noteID:         maxNoteID(set.Notes),
 		alertPrev:      map[string]float64{},
+		liqs:           map[string]*liqFeed{},
 		indAlertPrev:   map[int64]float64{},
 		indAlertSeen:   map[int64]bool{},
 		indAlertSeries: map[int64]*series{},
@@ -332,6 +337,12 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		return tf, ok
 	}
 	a.derivsOf = func(sym string) (derivSource, bool) {
+		if !binancePerp(sym) {
+			return nil, false
+		}
+		return market.Perp{HTTP: a.bin.HTTP}, true
+	}
+	a.liqsOf = func(sym string) (liqSource, bool) {
 		if !binancePerp(sym) {
 			return nil, false
 		}

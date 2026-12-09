@@ -190,6 +190,10 @@ var indKinds = []indKind{
 		},
 		plots: []plotDef{line("持仓量", "#f0b90b"), {name: "变化", color: barUp, down: barDown, style: plotHist}},
 		live:  oiKind{}},
+	{key: "liq", short: "LIQ", name: "爆仓", alias: "Liquidations 强平 清算 衍生品 永续", pane: true, decimals: -2, category: "订单流",
+		params: []paramDef{pnum("气泡门槛 USDT", 100_000, 0, 1e9, 10_000)},
+		plots:  []plotDef{{name: "空头爆仓", color: barUp, down: barUp, style: plotHist}, {name: "多头爆仓", color: barDown, down: barDown, style: plotHist}},
+		live:   liqKind{}},
 }
 
 // lineColors take turns among the instances of a one-line kind.

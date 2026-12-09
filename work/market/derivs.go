@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // OpenInterest is a perpetual's open interest at T (Unix ms): in its base
@@ -95,4 +96,58 @@ func (p Perp) FundingHours(ctx context.Context, symbol string) (float64, error) 
 		}
 	}
 	return 8, nil
+}
+
+// ForceOrder is a liquidation Binance tells of: a long's sold off when
+// Sell, a short's bought back otherwise, filled at T (Unix ms).
+type ForceOrder struct {
+	Symbol     string // OpenBar's name: BTCUSDT.P
+	T          int64
+	Sell       bool
+	Price, Qty float64 // the average fill and the quantity filled
+}
+
+// StreamForceOrders follows a perpetual's liquidations. Binance sends at
+// most one a second for a market, the newest, and nothing while there are
+// none.
+func (p Perp) StreamForceOrders(ctx context.Context, symbol string, fn func(ForceOrder)) error {
+	err := streamFrom(ctx, p.HTTP, p.ws()+"/market/ws/"+strings.ToLower(perpSymbol(symbol))+"@forceOrder", func(data []byte) error {
+		o, err := parseForceOrder(data)
+		if err == nil {
+			fn(o)
+		}
+		return err
+	})
+	return fmt.Errorf("binance liquidations: %w", err)
+}
+
+func parseForceOrder(data []byte) (ForceOrder, error) {
+	var m struct {
+		E    string `json:"e"`
+		Time int64  `json:"E"` // else "E" is read into E, as encoding/json matches keys case-insensitively
+		O    struct {
+			S    string `json:"s"`
+			Side string `json:"S"`
+			P    string `json:"p"`
+			AP   string `json:"ap"`
+			Q    string `json:"q"`
+			Z    string `json:"z"`
+			T    int64  `json:"T"`
+		} `json:"o"`
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return ForceOrder{}, err
+	}
+	if m.E != "forceOrder" || m.O.S == "" || m.O.T == 0 {
+		return ForceOrder{}, fmt.Errorf("not a liquidation: %.200s", data)
+	}
+	num := func(s ...string) float64 {
+		for _, x := range s {
+			if v, err := strconv.ParseFloat(x, 64); err == nil && v > 0 {
+				return v
+			}
+		}
+		return 0
+	}
+	return ForceOrder{Symbol: m.O.S + ".P", T: m.O.T, Sell: m.O.Side == "SELL", Price: num(m.O.AP, m.O.P), Qty: num(m.O.Z, m.O.Q)}, nil
 }
