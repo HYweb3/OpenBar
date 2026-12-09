@@ -54,7 +54,7 @@ func init() {
 		"SECZ", "SHAZ", "SHOP", "SKDD", "SKHY", "SKHYNIX",
 		"SKUU", "SMCI", "SMH", "SMR", "SNDK", "SNOW",
 		"SNPS", "SNXX", "SOFI", "SONY", "SOXL", "SOXS",
-		"SOXX", "SPCX", "SPCXUSD1", "SPY", "SQQQ", "STM",
+		"SOXX", "SPCX", "SPY", "SQQQ", "STM",
 		"STRC", "STXX", "TBT", "TEAM", "TEM", "TENCENT",
 		"TER", "TMF", "TQQQ", "TSLA", "TSLL", "TSM",
 		"TTWO", "TWST", "TXN", "TZA", "UBER", "UNH",
