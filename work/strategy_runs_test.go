@@ -525,6 +525,24 @@ func TestAutoOrderFee(t *testing.T) {
 // autoOrderCumulativePnL sums net estimates (P&L minus fee) in trading order:
 // newest-first rows walk from the oldest tail forward, so the newest row
 // carries the grand total and rows without an estimate contribute nothing.
+func TestSignedAmountNoUnit(t *testing.T) {
+	cases := []struct {
+		v    float64
+		want string
+	}{
+		{0, "0.00"},
+		{0.02, "+0.02"},
+		{-0.02, "-0.02"},
+		{0.015, "+0.01"},
+		{0.004, "0.00"},
+	}
+	for _, tc := range cases {
+		if got := signedAmountNoUnit(tc.v); got != tc.want {
+			t.Fatalf("signedAmountNoUnit(%v) = %q, want %q", tc.v, got, tc.want)
+		}
+	}
+}
+
 func TestAutoOrderCumulativePnL(t *testing.T) {
 	rows := []autoOrderLog{
 		{Time: "2026-01-03T00:00:00Z", PnL: 2, Fee: 0.2, HasPnL: true},    // newest, net 1.8
@@ -599,9 +617,21 @@ func TestAutoDialogTradeLogTab(t *testing.T) {
 	}
 	tt := newTester(a, true)
 	tt.Frame()
-	for _, want := range []string{"导出 CSV", "标的 / 策略", "盈亏", "手续费", "累计盈亏", "BTCUSDT · 1h", "+0.02 USDT", "0.01 USDT"} {
+	for _, want := range []string{"导出 CSV", "标的 / 策略", "盈亏", "累计盈亏", "BTCUSDT · 1h", "+0.02", "+0.01"} {
 		if !tt.HasText(want) {
 			t.Fatalf("trade-log tab missing %q: %v", want, tt.Texts())
+		}
+	}
+	// The fee column is hidden in the table (kept only in CSV and cumulative math).
+	for _, text := range tt.Texts() {
+		if text == lang.T("手续费") {
+			t.Fatalf("fee column still shown in trade log: %v", tt.Texts())
+		}
+	}
+	// P&L figures carry no currency suffix.
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, "+0.02 USDT") || strings.Contains(text, "+0.01 USDT") {
+			t.Fatalf("P&L still shows a currency unit: %v", tt.Texts())
 		}
 	}
 	shot(t, tt, "auto-trade-log-tab")

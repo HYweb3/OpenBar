@@ -973,6 +973,23 @@ func autoOrderFee(entry, close, qty float64) float64 {
 	return (entry + close) * qty * autoTradeFeeRate
 }
 
+// signedAmountNoUnit formats a signed monetary amount to two decimals without
+// a currency suffix, for the compact P&L columns of the trade log.
+func signedAmountNoUnit(v float64) string {
+	abs := v
+	if abs < 0 {
+		abs = -abs
+	}
+	if abs < 0.005 {
+		return "0.00"
+	}
+	sign := "+"
+	if v < 0 {
+		sign = "-"
+	}
+	return sign + strconv.FormatFloat(abs, 'f', 2, 64)
+}
+
 // autoOrderCumulativePnL returns, for each row, the running total of the net
 // P&L (estimate minus the round-trip fee) up to and including that row in
 // trading order. Rows are stored newest-first, so it walks from the oldest
@@ -1995,6 +2012,11 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
+// autoOrderSymbolMinWidth is the floor for the symbol/strategy column: wider
+// than the old auto-sized column so more of a clipped name is visible, without
+// letting it collapse when other columns take their share.
+const autoOrderSymbolMinWidth = 210
+
 // autoOrdersView is the "自动交易记录" tab: every mirrored strategy order in a
 // table with a CSV export, independent of the run manager.
 func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
@@ -2063,12 +2085,11 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 			// Table header, aligned with the data rows below.
 			ui.Row(c).FillWidth().Height(26).Gap(6).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
 				ui.Text(c, lang.T("时间")).FontSize(11).TextColor(t.TextMuted).Width(92).Shrink(0).SingleLine()
-				ui.Text(c, lang.T("标的 / 策略")).FontSize(11).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, lang.T("标的 / 策略")).FontSize(11).TextColor(t.TextMuted).Grow(1).MinWidth(autoOrderSymbolMinWidth).SingleLine()
 				ui.Text(c, lang.T("方向")).FontSize(11).TextColor(t.TextMuted).Width(46).Shrink(0).SingleLine()
 				ui.Text(c, lang.T("数量")).FontSize(11).TextColor(t.TextMuted).Width(62).Shrink(0).TextAlign(ui.End).SingleLine()
 				ui.Text(c, lang.T("价格")).FontSize(11).TextColor(t.TextMuted).Width(66).Shrink(0).TextAlign(ui.End).SingleLine()
 				ui.Text(c, lang.T("估算盈亏")).FontSize(11).TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
-				ui.Text(c, lang.T("手续费")).FontSize(11).TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
 				ui.Text(c, lang.T("累计盈亏")).FontSize(11).TextColor(t.TextMuted).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
 			})
 			ui.Column(c).FillWidth().Padding(2, 0, 6, 0).Children(func() {
@@ -2140,7 +2161,7 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 							hookPayload = lang.F("推送内容：%s", shortText(h.Payload, 200))
 							tipLines = append(tipLines, hookPayload)
 						}
-						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Tooltip(strings.Join(tipLines, "\n")).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(autoOrderSymbolMinWidth).Gap(1).Tooltip(strings.Join(tipLines, "\n")).Children(func() {
 							ui.Text(c, o.Symbol+" · "+o.Interval).FontSize(11).FontFeatures("tnum").SingleLine()
 							ui.Text(c, sub).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
 							if statusText != "" {
@@ -2167,17 +2188,12 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 						ui.Text(c, fmtFloat(o.Amount)).FontSize(10.5).FontFeatures("tnum").Width(62).Shrink(0).TextAlign(ui.End).SingleLine()
 						ui.Text(c, fmtFloat(o.Price)).FontSize(10.5).FontFeatures("tnum").Width(66).Shrink(0).TextAlign(ui.End).SingleLine()
 						if o.HasPnL {
-							ui.Text(c, a.realSignedMoney(o.PnL)).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(k.move(o.PnL)).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
-						} else {
-							ui.Text(c, "").Width(72).Shrink(0)
-						}
-						if o.HasPnL && o.Fee > 0 {
-							ui.Text(c, a.realMoney(o.Fee)).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
+							ui.Text(c, signedAmountNoUnit(o.PnL)).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(k.move(o.PnL)).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
 						} else {
 							ui.Text(c, "").Width(72).Shrink(0)
 						}
 						cum := cumulative[i]
-						ui.Text(c, a.realSignedMoney(cum)).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(k.move(cum)).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
+						ui.Text(c, signedAmountNoUnit(cum)).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(k.move(cum)).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
 					})
 				}
 			})
