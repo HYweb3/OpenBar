@@ -69,8 +69,9 @@ type autoRunSettings struct {
 }
 
 type autoTradeRuntime struct {
-	Key           string           // unique id: indID|symbol|interval
+	Key           string           // unique id: indID|symbol|interval|accountID
 	Session       string           // distinguishes a restarted run from an older in-flight request
+	AccountID     string           // API account selected for this run; blank migrates to the default account
 	IndID         int64            // strategy indicator id this run follows
 	Native        string           // exchange-native symbol of Symbol, for orders
 	Identity      realIdentity     // account identity used when this run trades
@@ -189,27 +190,24 @@ func (a *application) armAutoTrade() {
 			}
 		}
 	}
-	newKey := autoRunKey(global.IndID, a.symbol, a.interval)
-	candidate := &autoTradeRuntime{Symbol: a.symbol, Cfg: autoRunCfg{Account: account}}
-	// Another run already trading this market would share its position: one
-	// run's close would flatten the other. Refuse instead of doubling up.
-	for _, other := range a.autoRuns {
-		if other.Key == at.Key || !other.On || !a.autoRunsConflict(candidate, &other) {
-			continue
-		}
-		at.Error = lang.F("同一品种 %s 已有运行中的策略，请先停止后再启动", a.symbol)
+	newKey := autoRunKeyForAccount(global.IndID, a.symbol, a.interval, account.ID)
+	candidate := &autoTradeRuntime{Symbol: a.symbol, AccountID: account.ID, Cfg: autoRunCfg{Account: account}}
+	// Only a second run on the same account would share this position. A
+	// different API account may run the very same chart strategy independently.
+	if clash := a.conflictingAutoRun(candidate, at); clash != nil {
+		at.Error = lang.F("账户 %s 的品种 %s 已有运行中的策略，请先停止后再启动", tradingProfileLabel(account), a.symbol)
 		return
 	}
 	// Starting a different strategy must not stop the one already running on
-	// another market: park the old primary as an extra run so both keep
-	// mirroring. On the same market there can only be one run, so stop it.
+	// another account or market: park the old primary as an extra run so both
+	// keep mirroring. Only a fight over the same account position stops it.
 	if at.On && at.Key != "" && at.Key != newKey {
 		old := *at
 		if a.autoRunsConflict(candidate, &old) {
 			old.On = false
 			old.Queue = nil
 			old.Wait = ""
-			old.LastMessage = lang.T("已停止（同一品种只允许一个运行）")
+			old.LastMessage = lang.T("已停止（同一账户同一品种只允许一个运行）")
 		}
 		found := false
 		for i := range a.autoRuns {
@@ -240,7 +238,7 @@ func (a *application) armAutoTrade() {
 	// of us, so the cursor sits one bar back and catches it when it closes.
 	at.Symbol, at.Interval = a.symbol, a.interval
 	at.Strategy = lang.T(e.kind.name)
-	at.IndID, at.Key = global.IndID, newKey
+	at.IndID, at.Key, at.AccountID = global.IndID, newKey, account.ID
 	closed, _, baselineOK := a.runBarTimes(at)
 	at.LastBarT = closed
 	at.PolledAt, at.resync = time.Now(), !baselineOK
@@ -1511,7 +1509,7 @@ func (a *application) signalLiveAmount(sig pine.StrategySignal, e strategyEntry,
 	var cfg autoRunCfg
 	found := false
 	if e.ind != nil {
-		if run := a.findAutoRun(autoRunKey(e.ind.ID, symbol, interval)); run != nil {
+		if run := a.findAutoRunForChart(e.ind.ID, symbol, interval); run != nil {
 			cfg, found = run.Cfg, true
 		}
 	}
@@ -1586,7 +1584,7 @@ func (a *application) signalAlertMessageOn(sig pine.StrategySignal, e strategyEn
 	}
 	exchange := strings.ToUpper(string(a.realTrade.Config.Exchange))
 	if e.ind != nil {
-		if run := a.findAutoRun(autoRunKey(e.ind.ID, symbol, interval)); run != nil && run.Cfg.Account.Exchange != "" {
+		if run := a.findAutoRunForChart(e.ind.ID, symbol, interval); run != nil && run.Cfg.Account.Exchange != "" {
 			exchange = strings.ToUpper(string(run.Cfg.Account.Exchange))
 		}
 	}
@@ -1863,8 +1861,10 @@ func (a *application) signalAlertSettings(key string, e strategyEntry, symbol, i
 		return run.Cfg.SignalHook, run.Cfg.SignalWebhook, run.Cfg.SignalMessage
 	}
 	if e.ind != nil {
-		if run := a.findAutoRun(autoRunKey(e.ind.ID, symbol, interval)); run != nil && run.Cfg.AlertCustom {
-			return run.Cfg.SignalHook, run.Cfg.SignalWebhook, run.Cfg.SignalMessage
+		for _, run := range a.findAutoRunsForChart(e.ind.ID, symbol, interval) {
+			if run.Cfg.AlertCustom {
+				return run.Cfg.SignalHook, run.Cfg.SignalWebhook, run.Cfg.SignalMessage
+			}
 		}
 	}
 	cfg := &a.set.AutoTrade
@@ -1962,9 +1962,13 @@ func (a *application) strategySignalHook() {
 	if !ok || e.res == nil || len(e.res.Signals) == 0 {
 		return
 	}
+	var runs []*autoTradeRuntime
 	runKey := ""
 	if e.ind != nil {
+		// The signal cursor follows the chart binding, not a particular
+		// account: switching charts must reset it even with no run armed.
 		runKey = autoRunKey(e.ind.ID, a.symbol, a.interval)
+		runs = a.findAutoRunsForChart(e.ind.ID, a.symbol, a.interval)
 	}
 	// A run may carry its own frozen alert settings; the chart frame must
 	// honour them and never hold a signal back just because the run trades.
@@ -1982,9 +1986,11 @@ func (a *application) strategySignalHook() {
 	// stale balance snapshot; posting here would win the dedup and leave the
 	// copy bot with the wrong size. Keep the cursor so stopping later does
 	// not replay these bars as alerts.
-	if run := a.findAutoRun(runKey); run != nil && run.On {
-		at.SignalKey, at.SignalT = runKey, closedT
-		return
+	for _, run := range runs {
+		if run.On {
+			at.SignalKey, at.SignalT = run.Key, closedT
+			return
+		}
 	}
 	if at.SignalKey != "" && at.SignalKey != runKey {
 		at.SignalT, at.SignalSeen = 0, nil

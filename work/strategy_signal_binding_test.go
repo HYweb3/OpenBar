@@ -145,16 +145,19 @@ func TestAutoRunDifferentFeedOnDistinctAccountDoesNotConflict(t *testing.T) {
 	run := a.newAutoRunOn(2, "Other account", "BYBIT:BTCUSDT.P", "4h")
 	run.Cfg = a.autoTrade.Cfg
 	run.Cfg.Account.ID = "other-account"
-	if !a.autoRunsConflict(a.autoState(), run) {
-		t.Fatal("duplicate profile for the same API key bypassed position conflict")
-	}
 	run.Cfg.Account.APIKey = "other-api-key"
 	if a.autoRunsConflict(a.autoState(), run) {
-		t.Fatal("distinct account positions were treated as the same native position")
+		t.Fatal("distinct API accounts were treated as the same position")
 	}
+	// The same market on a different API account is an independent exposure.
 	run.Symbol = a.autoTrade.Symbol
+	if a.autoRunsConflict(a.autoState(), run) {
+		t.Fatal("different accounts must run the same market independently")
+	}
+	// Two runs on one account still fight over the same native position.
+	run.Cfg.Account = a.autoTrade.Cfg.Account
 	if !a.autoRunsConflict(a.autoState(), run) {
-		t.Fatal("existing stricter same-chart-symbol restriction was lost")
+		t.Fatal("same account and native position must conflict")
 	}
 }
 

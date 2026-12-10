@@ -413,8 +413,9 @@ func TestAutoRunsUseTheirOwnConfig(t *testing.T) {
 	}
 }
 
-// Two runs on the same market would fight over one position and either close
-// would flatten the other's share, so arming the second one must be refused.
+// Two runs on the same account and market would fight over one position and
+// either close would flatten the other's share, so the second must be refused
+// with an explicit reason naming the account.
 func TestAutoRunRejectsDuplicateSymbol(t *testing.T) {
 	a, _ := multiAuto(t)
 	a.armAutoTrade()
@@ -425,7 +426,7 @@ func TestAutoRunRejectsDuplicateSymbol(t *testing.T) {
 	if a.armRun(dup) {
 		t.Fatal("a second run on the same market was armed")
 	}
-	if !strings.Contains(dup.Error, "同一品种") {
+	if !strings.Contains(dup.Error, "已有运行中的策略") || !strings.Contains(dup.Error, "账户") {
 		t.Fatalf("duplicate error = %q", dup.Error)
 	}
 }
@@ -1422,5 +1423,106 @@ func TestRunEditFreezesNotificationAndSignalAlerts(t *testing.T) {
 	}, "filled", nil)
 	if hits != 1 {
 		t.Fatalf("notification webhook hits = %d, want 1 (must not use the global URL)", hits)
+	}
+}
+
+// Runs are isolated by API account: the same chart strategy can be armed on
+// two accounts at once, and a second run on either account is refused.
+func TestAutoRunSameSymbolOnDistinctAccounts(t *testing.T) {
+	a, _ := multiAuto(t)
+	other := trading.Config{ID: "second", Name: "second", Exchange: trading.Binance,
+		Market: trading.Perpetual, APIKey: "key-2", Secret: "secret-2"}
+	a.trading.Profiles = append(a.trading.Profiles, other)
+
+	a.armAutoTrade()
+	first := a.autoState()
+	if !first.On {
+		t.Fatalf("primary did not arm: %s", first.Error)
+	}
+	second := a.newAutoRunOn(a.set.AutoTrade.IndID, "same strategy, other account", a.symbol, a.interval, "second")
+	if !a.armRun(second) {
+		t.Fatalf("second account cannot run the same market: %s", second.Error)
+	}
+	if first.Key == second.Key {
+		t.Fatalf("two accounts share a run key: %s", first.Key)
+	}
+	if !a.autoTrade.On || !second.On {
+		t.Fatalf("both accounts must stay armed: primary=%v second=%v", a.autoTrade.On, second.On)
+	}
+	if runs := a.findAutoRunsForChart(a.set.AutoTrade.IndID, a.symbol, a.interval); len(runs) != 2 {
+		t.Fatalf("chart signal found %d runs, want 2", len(runs))
+	}
+	third := a.newAutoRunOn(a.set.AutoTrade.IndID, "duplicate", a.symbol, a.interval, "second")
+	if a.armRun(third) {
+		t.Fatal("second run on the same account and market was armed")
+	}
+	if !strings.Contains(third.Error, "账户") || !strings.Contains(third.Error, "已有运行中的策略") {
+		t.Fatalf("conflict reason = %q", third.Error)
+	}
+}
+
+// Switching an edited run to an account already trading its market must be
+// rejected before the new account and key are saved.
+func TestAutoRunAccountSwitchChecksConflict(t *testing.T) {
+	a, _ := multiAuto(t)
+	other := trading.Config{ID: "second", Name: "second", Exchange: trading.Binance,
+		Market: trading.Perpetual, APIKey: "key-2", Secret: "secret-2"}
+	thirdParty := trading.Config{ID: "third", Name: "third", Exchange: trading.Binance,
+		Market: trading.Perpetual, APIKey: "key-3", Secret: "secret-3"}
+	a.trading.Profiles = append(a.trading.Profiles, other, thirdParty)
+
+	a.armAutoTrade()
+	second := a.newAutoRunOn(a.set.AutoTrade.IndID, "other account", a.symbol, a.interval, "second")
+	if !a.armRun(second) {
+		t.Fatalf("second account cannot arm: %s", second.Error)
+	}
+	first := a.autoState()
+	settings := a.autoSettingsFor(first)
+	settings.AccountID = "second"
+	probe := *first
+	probe.AccountID, probe.Edit = "second", &settings
+	cfg, err := a.runCfg(&probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Cfg = cfg
+	if a.conflictingAutoRun(&probe, first) == nil {
+		t.Fatal("switching to an account already trading this market was allowed")
+	}
+	settings.AccountID = "third"
+	probe.AccountID, probe.Edit = "third", &settings
+	cfg, err = a.runCfg(&probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Cfg = cfg
+	if a.conflictingAutoRun(&probe, first) != nil {
+		t.Fatal("a free account was treated as a conflict")
+	}
+}
+
+// A saved run with no account selection is pinned to the default API account
+// and its old chart-only key is upgraded to an account-scoped key.
+func TestAutoRunLegacyKeyMigratesToDefaultAccount(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.set.AutoTrade.AccountID = ""
+	a.set.AutoTrade.Runs = []autoRunState{{
+		Key: autoRunKey(7, "BTCUSDT.P", "1h"), IndID: 7,
+		Symbol: "BTCUSDT.P", Interval: "1h", Strategy: "legacy", Primary: true,
+	}}
+	a.restoreAutoRuns()
+	run := &a.autoTrade
+	if run.AccountID != "acct" {
+		t.Fatalf("legacy run account = %q, want default acct", run.AccountID)
+	}
+	if want := autoRunKeyForAccount(7, "BTCUSDT.P", "1h", "acct"); run.Key != want {
+		t.Fatalf("legacy run key = %q, want %q", run.Key, want)
+	}
+	cfg, err := a.runCfg(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Account.ID != "acct" {
+		t.Fatalf("legacy run would trade account %q, want acct", cfg.Account.ID)
 	}
 }

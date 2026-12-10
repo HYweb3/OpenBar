@@ -209,6 +209,7 @@ type autoRunState struct {
 	LastAt      time.Time        `json:",omitzero"`
 	LastMessage string           `json:",omitempty"`
 	Primary     bool             `json:",omitempty"`
+	AccountID   string           `json:",omitempty"` // selected API account; blank runs migrate to the default account
 	Edit        *autoRunSettings `json:",omitempty"` // per-run settings for the next arm; credentials are never stored
 }
 

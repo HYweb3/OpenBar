@@ -26,9 +26,28 @@ import (
 // another. A run is session-only (a restart never re-arms it), but its placed
 // orders are journaled to disk so the manager can show them afterwards.
 
-// autoRunKey identifies a run: one strategy on one chart market and interval.
+// autoRunKey identifies a chart binding: one strategy on one chart market and
+// interval. The account is appended by autoRunKeyForAccount so the same chart
+// strategy can run independently on several API accounts.
 func autoRunKey(indID int64, symbol, interval string) string {
 	return strconv.FormatInt(indID, 10) + "|" + symbol + "|" + interval
+}
+
+// autoRunKeyForAccount adds the account id to a chart binding. Runs on
+// different accounts never share a key, so starting one cannot replace or
+// stop another account's position on the same market.
+func autoRunKeyForAccount(indID int64, symbol, interval, accountID string) string {
+	return autoRunKey(indID, symbol, interval) + "|" + strings.TrimSpace(accountID)
+}
+
+// autoRunBaseKey strips the account suffix. Records saved before account
+// isolation carry only the chart binding, and are still matched by it.
+func autoRunBaseKey(key string) string {
+	parts := strings.SplitN(key, "|", 4)
+	if len(parts) >= 4 {
+		return strings.Join(parts[:3], "|")
+	}
+	return key
 }
 
 // autoIdentityFor maps a run's chart market onto the account it was armed
@@ -51,20 +70,77 @@ func (a *application) autoIdentityFor(run *autoTradeRuntime) (realIdentity, erro
 }
 
 // autoRunsConflict also catches different chart feeds routed to the same
-// native position. Chart names alone are not an exposure identity.
+// native position. Positions are scoped to an API account: the same market is
+// allowed to run on two accounts, but never twice on one account's position.
 func (a *application) autoRunsConflict(left, right *autoTradeRuntime) bool {
-	if left == nil || right == nil {
+	if left == nil || right == nil || left == right {
 		return false
-	}
-	if left.Symbol == right.Symbol {
-		return true
 	}
 	l, le := a.autoIdentityFor(left)
 	r, re := a.autoIdentityFor(right)
-	if le != nil || re != nil || l.Symbol != r.Symbol {
+	if !sameTradingAccount(l.Config, r.Config) {
 		return false
 	}
-	return sameTradingAccount(l.Config, r.Config)
+	if le == nil && re == nil {
+		return l.Symbol == r.Symbol
+	}
+	// An account cannot be resolved (removed profile or unsupported market):
+	// fall back to the chart symbol, still scoped to the selected account.
+	return left.Symbol == right.Symbol && a.autoRunAccountID(left) == a.autoRunAccountID(right)
+}
+
+// conflictingAutoRun finds an armed run that would fight candidate over the
+// same account position. self excludes the run being (re)armed by identity,
+// not by key: a new candidate may carry an existing run's key.
+func (a *application) conflictingAutoRun(candidate, self *autoTradeRuntime) *autoTradeRuntime {
+	for _, other := range a.allAutoRuns() {
+		if other == self || !other.On || !a.autoRunsConflict(other, candidate) {
+			continue
+		}
+		return other
+	}
+	return nil
+}
+
+// autoRunAccountID returns the account selected for a run. A run saved before
+// account selection was added is pinned to the default API account.
+func (a *application) autoRunAccountID(run *autoTradeRuntime) string {
+	if run == nil {
+		return a.apiDefaultAccountID()
+	}
+	for _, id := range []string{run.AccountID, run.EditDraft.AccountID} {
+		if strings.TrimSpace(id) != "" {
+			return strings.TrimSpace(id)
+		}
+	}
+	if run.Edit != nil && strings.TrimSpace(run.Edit.AccountID) != "" {
+		return strings.TrimSpace(run.Edit.AccountID)
+	}
+	if strings.TrimSpace(run.Cfg.Account.ID) != "" {
+		return strings.TrimSpace(run.Cfg.Account.ID)
+	}
+	return a.apiDefaultAccountID()
+}
+
+// apiDefaultAccountID is the account runs without an explicit selection use.
+// It is the API account marked default (or the only saved account); the trading
+// toolbar never decides which account a strategy trades.
+func (a *application) apiDefaultAccountID() string {
+	if cfg, ok := a.defaultTradingProfile(); ok {
+		return trading.ProfileID(cfg)
+	}
+	return ""
+}
+
+// autoAccountLabelForID renders a selected account for status messages.
+func (a *application) autoAccountLabelForID(id string) string {
+	if strings.TrimSpace(id) == "" {
+		return lang.T("API 默认账户")
+	}
+	if cfg, err := a.autoAccountByID(id); err == nil {
+		return tradingProfileLabel(cfg)
+	}
+	return lang.F("账户已移除（%s）", id)
 }
 
 // snapshotAutoRunCfg freezes the current auto-trade settings and the connected
@@ -73,10 +149,14 @@ func (a *application) autoRunsConflict(left, right *autoTradeRuntime) bool {
 func (a *application) autoSettingsFromGlobal() autoRunSettings {
 	src := &a.set.AutoTrade
 	notify := &a.set.TradeNotify
+	accountID := strings.TrimSpace(src.AccountID)
+	if accountID == "" {
+		accountID = a.apiDefaultAccountID()
+	}
 	return autoRunSettings{
 		SizeMode: src.SizeMode, SizePct: src.SizePct, Amount: src.Amount,
 		SL: src.SL, TP: src.TP, AllowShort: src.AllowShort,
-		MaxOrders: src.MaxOrders, AccountID: strings.TrimSpace(src.AccountID),
+		MaxOrders: src.MaxOrders, AccountID: accountID,
 		NotifyOn: notify.On, NotifyWebhook: strings.TrimSpace(notify.Webhook),
 		SignalHook: src.SignalHook, SignalWebhook: strings.TrimSpace(src.SignalWebhook),
 		SignalMessage: src.SignalMessage,
@@ -91,14 +171,15 @@ func (a *application) autoSettingsFor(run *autoTradeRuntime) autoRunSettings {
 	if run == nil {
 		return a.autoSettingsFromGlobal()
 	}
-	if run.Edit != nil {
-		return *run.Edit
-	}
-	if run.Cfg.Account.ID != "" {
+	var src autoRunSettings
+	switch {
+	case run.Edit != nil:
+		src = *run.Edit
+	case run.Cfg.Account.ID != "":
 		// Trading parameters stay frozen with the run. Notification and
 		// alert settings follow the global dialog unless this run saved its
 		// own copy, so older runs keep their previous behaviour.
-		src := a.autoSettingsFromGlobal()
+		src = a.autoSettingsFromGlobal()
 		src.SizeMode, src.SizePct, src.Amount = run.Cfg.SizeMode, run.Cfg.SizePct, run.Cfg.Amount
 		src.SL, src.TP, src.AllowShort = run.Cfg.SL, run.Cfg.TP, run.Cfg.AllowShort
 		src.MaxOrders, src.AccountID = run.Cfg.MaxOrders, run.Cfg.Account.ID
@@ -108,9 +189,16 @@ func (a *application) autoSettingsFor(run *autoTradeRuntime) autoRunSettings {
 		if run.Cfg.AlertCustom {
 			src.SignalHook, src.SignalWebhook, src.SignalMessage = run.Cfg.SignalHook, run.Cfg.SignalWebhook, run.Cfg.SignalMessage
 		}
-		return src
+	default:
+		src = a.autoSettingsFromGlobal()
 	}
-	return a.autoSettingsFromGlobal()
+	if id := strings.TrimSpace(run.AccountID); id != "" {
+		src.AccountID = id
+	}
+	if strings.TrimSpace(src.AccountID) == "" {
+		src.AccountID = a.apiDefaultAccountID()
+	}
+	return src
 }
 
 func normalizeAutoSettings(src autoRunSettings, account trading.Config, custom bool) autoRunCfg {
@@ -1079,7 +1167,7 @@ func (a *application) captureAutoRuns() {
 			Key: at.Key, IndID: at.IndID, Symbol: at.Symbol, Interval: at.Interval,
 			Strategy: at.Strategy, Native: at.Native, Orders: at.Orders,
 			LastAt: at.LastAt, LastMessage: at.LastMessage, Primary: true,
-			Edit: at.Edit,
+			AccountID: a.autoRunAccountID(&at), Edit: at.Edit,
 		})
 	}
 	for _, r := range a.autoRuns {
@@ -1087,7 +1175,7 @@ func (a *application) captureAutoRuns() {
 			Key: r.Key, IndID: r.IndID, Symbol: r.Symbol, Interval: r.Interval,
 			Strategy: r.Strategy, Native: r.Native,
 			Orders: r.Orders, LastAt: r.LastAt, LastMessage: r.LastMessage,
-			Edit: r.Edit,
+			AccountID: a.autoRunAccountID(&r), Edit: r.Edit,
 		})
 	}
 	a.set.AutoTrade.Runs = runs
@@ -1100,8 +1188,18 @@ func (a *application) restoreAutoRuns() {
 	a.autoTrade = autoTradeRuntime{}
 	a.autoRuns = nil
 	for _, st := range a.set.AutoTrade.Runs {
+		accountID := strings.TrimSpace(st.AccountID)
+		if accountID == "" && st.Edit != nil {
+			accountID = strings.TrimSpace(st.Edit.AccountID)
+		}
+		if accountID == "" {
+			// Runs saved before account selection existed are pinned to the
+			// default API account instead of following the trading toolbar.
+			accountID = a.apiDefaultAccountID()
+		}
 		run := autoTradeRuntime{
-			Key: st.Key, IndID: st.IndID, Symbol: st.Symbol, Interval: st.Interval,
+			Key:       autoRunKeyForAccount(st.IndID, st.Symbol, st.Interval, accountID),
+			AccountID: accountID, IndID: st.IndID, Symbol: st.Symbol, Interval: st.Interval,
 			Strategy: st.Strategy, Native: st.Native, Orders: st.Orders,
 			LastAt: st.LastAt, LastMessage: lang.T("已停止"),
 			Edit: st.Edit, Seen: map[string]bool{}, resync: true,
@@ -1117,12 +1215,21 @@ func (a *application) restoreAutoRuns() {
 // autoLogBelongsToRun reports whether an order record was mirrored by run.
 // Records carry the run key from 0.16.5 on; older ones are matched by what
 // they do carry so their history is not lost.
-func autoLogBelongsToRun(o autoOrderLog, run *autoTradeRuntime) bool {
+func (a *application) autoLogBelongsToRun(o autoOrderLog, run *autoTradeRuntime) bool {
 	if run == nil {
 		return false
 	}
 	if o.Key != "" && run.Key != "" {
-		return o.Key == run.Key
+		if o.Key == run.Key {
+			return true
+		}
+		// A three-part key predates account isolation. Attribute that history
+		// only to the run migrated to the default API account, so a second
+		// account on the same market does not double-count old orders.
+		if strings.Count(o.Key, "|") == 2 && run.AccountID == a.apiDefaultAccountID() {
+			return o.Key == autoRunBaseKey(run.Key)
+		}
+		return false
 	}
 	return o.Strategy == run.Strategy && o.Interval == run.Interval &&
 		(o.Symbol == run.Native || o.Symbol == run.Symbol)
@@ -1135,7 +1242,7 @@ func autoLogBelongsToRun(o autoOrderLog, run *autoTradeRuntime) bool {
 func (a *application) autoRunActivity(run *autoTradeRuntime) (orders int, lastAt time.Time, message string) {
 	a.loadAutoOrders()
 	for _, o := range a.autoOrders {
-		if !autoLogBelongsToRun(o, run) {
+		if !a.autoLogBelongsToRun(o, run) {
 			continue
 		}
 		// A rejected order stays in the records tab for audit, but it was
@@ -1243,12 +1350,53 @@ func (a *application) runningAutoRuns() []*autoTradeRuntime {
 // newAutoRunOn builds a run bound to a strategy on any chart cell. This lets
 // one account run several strategies at once, each on its own market and
 // interval, without switching the active chart.
-func (a *application) newAutoRunOn(indID int64, name, symbol, interval string) *autoTradeRuntime {
+func (a *application) newAutoRunOn(indID int64, name, symbol, interval string, accountID ...string) *autoTradeRuntime {
+	id := a.apiDefaultAccountID()
+	if len(accountID) > 0 && strings.TrimSpace(accountID[0]) != "" {
+		id = strings.TrimSpace(accountID[0])
+	}
 	return &autoTradeRuntime{
-		Key:   autoRunKey(indID, symbol, interval),
+		Key: autoRunKeyForAccount(indID, symbol, interval, id), AccountID: id,
 		IndID: indID, Symbol: symbol, Interval: interval,
 		Strategy: name, Seen: map[string]bool{},
 	}
+}
+
+// autoCandidateAccounts lists the API accounts a new run can be bound to. A
+// run with no explicit selection is pinned to the default API account, never
+// to whichever account the trading toolbar happens to show.
+func (a *application) autoCandidateAccounts() []string {
+	profiles := a.realAccountProfiles()
+	if len(profiles) == 0 {
+		return []string{""}
+	}
+	ids := make([]string, 0, len(profiles))
+	for _, p := range profiles {
+		ids = append(ids, trading.ProfileID(p))
+	}
+	return ids
+}
+
+// findAutoRunsForChart returns every run bound to a chart strategy, across all
+// API accounts. A signal belongs to each of them, not just the first match.
+func (a *application) findAutoRunsForChart(indID int64, symbol, interval string) []*autoTradeRuntime {
+	var out []*autoTradeRuntime
+	for _, run := range a.allAutoRuns() {
+		if run.IndID == indID && run.Symbol == symbol && run.Interval == interval {
+			out = append(out, run)
+		}
+	}
+	return out
+}
+
+// findAutoRunForChart returns one run bound to a chart strategy, used only for
+// display defaults. Live signals use findAutoRunsForChart to reach every run.
+func (a *application) findAutoRunForChart(indID int64, symbol, interval string) *autoTradeRuntime {
+	runs := a.findAutoRunsForChart(indID, symbol, interval)
+	if len(runs) == 0 {
+		return nil
+	}
+	return runs[0]
 }
 
 // autoCandidates lists every usable strategy on every chart, including the
@@ -1256,6 +1404,7 @@ func (a *application) newAutoRunOn(indID int64, name, symbol, interval string) *
 func (a *application) autoCandidates() []autoTradeRuntime {
 	var out []autoTradeRuntime
 	seen := map[string]bool{}
+	accounts := a.autoCandidateAccounts()
 	for _, cl := range a.allCells() {
 		for i := range cl.indicators {
 			ind := &cl.indicators[i]
@@ -1263,12 +1412,14 @@ func (a *application) autoCandidates() []autoTradeRuntime {
 			if !ok || !strategyKindUsable(k) {
 				continue
 			}
-			key := autoRunKey(ind.ID, cl.symbol, cl.interval)
-			if seen[key] || a.findAutoRun(key) != nil {
-				continue
+			for _, accountID := range accounts {
+				key := autoRunKeyForAccount(ind.ID, cl.symbol, cl.interval, accountID)
+				if seen[key] || a.findAutoRun(key) != nil {
+					continue
+				}
+				seen[key] = true
+				out = append(out, *a.newAutoRunOn(ind.ID, lang.T(k.name), cl.symbol, cl.interval, accountID))
 			}
-			seen[key] = true
-			out = append(out, *a.newAutoRunOn(ind.ID, lang.T(k.name), cl.symbol, cl.interval))
 		}
 	}
 	return out
@@ -1293,13 +1444,14 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	}
 	candidate := *run
 	candidate.Cfg = cfg
-	for _, other := range a.allAutoRuns() {
-		if other == run || !other.On || !a.autoRunsConflict(other, &candidate) {
-			continue
-		}
-		run.Error = lang.F("同一品种 %s 已有运行中的策略，请先停止后再启动", run.Symbol)
+	if clash := a.conflictingAutoRun(&candidate, run); clash != nil {
+		run.Error = lang.F("账户 %s 的品种 %s 已有运行中的策略，请先停止后再启动", tradingProfileLabel(cfg.Account), run.Symbol)
 		return false
 	}
+	// The account is part of a run's identity: a key saved before account
+	// isolation is upgraded so two accounts can hold the same chart binding.
+	run.AccountID = cfg.Account.ID
+	run.Key = autoRunKeyForAccount(run.IndID, run.Symbol, run.Interval, run.AccountID)
 	// Existing runs use only their own frozen/edited cap. The settings dialog's
 	// input buffer belongs to a new current-chart run (armAutoTrade); applying
 	// it here would overwrite a saved per-run limit with a stale global value.
@@ -1368,17 +1520,17 @@ func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *
 			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(controls)
 		})
 	}
-	label := lang.F("账户已移除（%s）", run.EditDraft.AccountID)
-	if cfg, err := a.autoAccountByID(run.EditDraft.AccountID); err == nil {
-		label = tradingProfileLabel(cfg)
-	}
+	label := a.autoAccountLabelForID(run.EditDraft.AccountID)
 	ui.Column(c).FillWidth().Padding(10, 12, 12, 12).Gap(6).Margin(10, 0, 4, 0).Background(k.field).Radius(8).Children(func() {
 		ui.Text(c, lang.T("修改后需重新启动该策略才会生效；编辑时已停止运行。")).FontSize(11.5).TextColor(t.TextMuted)
+		ui.Text(c, lang.T("不同账户可运行相同品种；同一账户同一品种只能有一个运行。")).FontSize(11).TextColor(t.TextMuted)
 		field("API 账户", func() {
 			a.paperMenuButton(c, t, k, "run-account-"+run.Key, label, lang.T("选择自动交易 API 账户"), &run.AccountMenu, nil, func() {
 				ui.Column(c).Width(320).Padding(6).Gap(2).Children(func() {
-					if paperChoice(c, t, k, "run-account-toolbar-"+run.Key, lang.T("跟随交易工具栏（启动时冻结）"), strings.TrimSpace(run.EditDraft.AccountID) == "", false) {
-						run.EditDraft.AccountID, run.AccountMenu = "", false
+					if id := a.apiDefaultAccountID(); id != "" {
+						if paperChoice(c, t, k, "run-account-default-"+run.Key, lang.F("API 默认账户（%s）", a.autoAccountLabelForID(id)), strings.TrimSpace(run.EditDraft.AccountID) == id, false) {
+							run.EditDraft.AccountID, run.AccountMenu = id, false
+						}
 					}
 					for _, p := range a.realAccountProfiles() {
 						id := trading.ProfileID(p)
@@ -1456,11 +1608,30 @@ func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *
 					run.EditDraft.MaxOrders = 0
 				}
 				saved := run.EditDraft
-				run.Edit, run.EditOpen, run.AccountMenu = &saved, false, false
-				a.afterBuild(func() {
-					a.save()
-					a.notify(lang.T("策略设置已保存，重新启动后生效"), "")
-				})
+				saved.AccountID = strings.TrimSpace(saved.AccountID)
+				if saved.AccountID == "" {
+					saved.AccountID = a.apiDefaultAccountID()
+				}
+				probe := *run
+				probe.AccountID, probe.Edit = saved.AccountID, &saved
+				if cfg, err := a.runCfg(&probe); err != nil {
+					run.LastMessage = err.Error()
+				} else {
+					probe.Cfg = cfg // compare the new account, not the frozen old one
+					if clash := a.conflictingAutoRun(&probe, run); clash != nil {
+						// The account is now part of a run's identity: refuse a
+						// switch that would put two live runs on one position.
+						run.LastMessage = lang.F("账户 %s 的品种 %s 已有运行中的策略，请选择其他账户或先停止", tradingProfileLabel(cfg.Account), run.Symbol)
+					} else {
+						run.AccountID = saved.AccountID
+						run.Key = autoRunKeyForAccount(run.IndID, run.Symbol, run.Interval, saved.AccountID)
+						run.Edit, run.EditOpen, run.AccountMenu = &saved, false, false
+						a.afterBuild(func() {
+							a.save()
+							a.notify(lang.T("策略设置已保存，重新启动后生效"), "")
+						})
+					}
+				}
 			}
 			if ui.Button(c.Key("run-cancel-"+run.Key), lang.T("取消")).Clicked() {
 				run.EditOpen, run.AccountMenu = false, false
@@ -1487,7 +1658,7 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 	ui.Column(c).FillWidth().Padding(0, 28, 24, 16).Children(func() {
 		// --- Running strategies ---
 		heading("运行中的策略", lang.F("%d 个", len(a.runningAutoRuns())), nil)
-		sectionNote(c, t, "每个策略独立启停，使用各自启动时的仓位、止盈止损与账户；同一品种只允许一个运行。")
+		sectionNote(c, t, "每个策略独立启停，使用各自启动时的仓位、止盈止损与账户；不同账户可运行相同品种，同一账户同一品种只能有一个运行。")
 
 		rows := a.allAutoRuns()
 		if len(rows) == 0 {
@@ -1517,7 +1688,7 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 						if logOrders > 0 {
 							shownOrders, shownAt = logOrders, logAt
 						}
-						ui.Text(c, lang.F("%s · %s · %s", status,
+						ui.Text(c, lang.F("%s · %s · %s · %s", status, a.autoAccountLabelForID(run.AccountID),
 							lang.F("%d 笔", shownOrders), runTimeText(shownAt))).FontSize(10.5).TextColor(ink).SingleLine()
 					})
 					if ui.Button(c.Key("auto-run-edit-"+run.Key), lang.T("编辑")).Clicked() {
@@ -1551,7 +1722,7 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 
 		// --- Add a strategy from any chart ---
 		heading("添加策略", "", nil)
-		sectionNote(c, t, "可为任意图表的策略启动独立运行；同一品种只能有一个运行中的策略。")
+		sectionNote(c, t, "可为任意图表与 API 账户启动独立运行；不同账户可运行相同品种，同一账户同一品种只会有一个运行。")
 		candidates := a.autoCandidates()
 		if len(candidates) == 0 {
 			ui.Text(c, lang.T("各图表都没有可运行的策略。先在图表上添加策略脚本。")).
@@ -1567,7 +1738,7 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 					if id, err := a.autoIdentityFor(&cand); err == nil {
 						native = id.Symbol
 					}
-					ui.Text(c, lang.F("交易所品种 %s", native)).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, lang.F("交易所品种 %s · 账户 %s", native, a.autoAccountLabelForID(cand.AccountID))).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
 				})
 				if ui.PrimaryButton(c.Key("auto-cand-add-"+cand.Key), lang.T("添加")).Clicked() {
 					a.afterBuild(func() { a.addCandidate(cand) })
