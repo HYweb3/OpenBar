@@ -68,3 +68,23 @@ func TestLegacyProfilesKeepStableIdentityAndCanBecomeDefault(t *testing.T) {
 		t.Fatal("accepted duplicate legacy classic account")
 	}
 }
+
+func TestLegacyProfilesWithDifferentKeysAreDistinct(t *testing.T) {
+	first := Config{Exchange: Binance, Market: Perpetual, APIKey: "key-one", Secret: "secret-one"}
+	second := Config{Exchange: Binance, Market: Perpetual, APIKey: "key-two", Secret: "secret-two"}
+	a, b := ProfileID(first), ProfileID(second)
+	if a == b {
+		t.Fatalf("two legacy accounts share one id %q", a)
+	}
+	if a != ProfileID(first) || b != ProfileID(second) {
+		t.Fatal("legacy ids are not stable across lookups")
+	}
+	file := filepath.Join(t.TempDir(), "keys.json")
+	if err := SaveConfigs(file, []Config{first, second}); err != nil {
+		t.Fatalf("two different legacy accounts were rejected: %v", err)
+	}
+	loaded, err := LoadConfigs(file)
+	if err != nil || len(loaded) != 2 || loaded[0].ID != a || loaded[1].ID != b {
+		t.Fatalf("legacy ids changed after reload: %+v %v", loaded, err)
+	}
+}

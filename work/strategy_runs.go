@@ -133,6 +133,18 @@ func (a *application) apiDefaultAccountID() string {
 }
 
 // autoAccountLabelForID renders a selected account for status messages.
+// autoAccountShortLabelForID is the compact account label for run rows. The
+// full exchange/market/environment label stays available in the hover hint.
+func (a *application) autoAccountShortLabelForID(id string) string {
+	if strings.TrimSpace(id) == "" {
+		return lang.T("默认")
+	}
+	if cfg, err := a.autoAccountByID(id); err == nil {
+		return shortText(tradingAccountName(cfg), 12)
+	}
+	return lang.T("账户已移除")
+}
+
 func (a *application) autoAccountLabelForID(id string) string {
 	if strings.TrimSpace(id) == "" {
 		return lang.T("API 默认账户")
@@ -725,6 +737,29 @@ func autoEntryPositionSide(st *autoAccountState, side string, reduceOnly bool) s
 	return "short"
 }
 
+// autoRunStrategyStillUsable checks that a run's frozen indicator still points
+// at a usable strategy script. Changing an indicator to a non-strategy (or
+// deleting it) must stop the run visibly instead of leaving it "running"
+// while silently producing no signals.
+func (a *application) autoRunStrategyStillUsable(run *autoTradeRuntime) bool {
+	if run == nil || run.IndID <= 0 {
+		return true // legacy runs follow the chart's current strategy
+	}
+	cl := a.autoRunCell(run)
+	if cl == nil {
+		return true // missing chart is reported by runBarTimes
+	}
+	for i := range cl.indicators {
+		ind := &cl.indicators[i]
+		if ind.ID != run.IndID {
+			continue
+		}
+		k, ok := kindOf(ind.Kind)
+		return ok && strategyKindUsable(k) && k.script != nil
+	}
+	return false
+}
+
 // runResultSignals reuses the primary chart VM only while it displays this
 // run's live data. Other runs recompute from their own bound chart.
 func (a *application) runResultSignals(run *autoTradeRuntime) []pine.StrategySignal {
@@ -1164,7 +1199,7 @@ func (a *application) captureAutoRuns() {
 	if a.autoTrade.Key != "" || a.autoTrade.Strategy != "" || a.autoTrade.On {
 		at := a.autoTrade
 		runs = append(runs, autoRunState{
-			Key: at.Key, IndID: at.IndID, Symbol: at.Symbol, Interval: at.Interval,
+			RunID: at.RunID, Key: at.Key, IndID: at.IndID, Symbol: at.Symbol, Interval: at.Interval,
 			Strategy: at.Strategy, Native: at.Native, Orders: at.Orders,
 			LastAt: at.LastAt, LastMessage: at.LastMessage, Primary: true,
 			AccountID: a.autoRunAccountID(&at), Edit: at.Edit,
@@ -1172,7 +1207,7 @@ func (a *application) captureAutoRuns() {
 	}
 	for _, r := range a.autoRuns {
 		runs = append(runs, autoRunState{
-			Key: r.Key, IndID: r.IndID, Symbol: r.Symbol, Interval: r.Interval,
+			RunID: r.RunID, Key: r.Key, IndID: r.IndID, Symbol: r.Symbol, Interval: r.Interval,
 			Strategy: r.Strategy, Native: r.Native,
 			Orders: r.Orders, LastAt: r.LastAt, LastMessage: r.LastMessage,
 			AccountID: a.autoRunAccountID(&r), Edit: r.Edit,
@@ -1197,7 +1232,12 @@ func (a *application) restoreAutoRuns() {
 			// default API account instead of following the trading toolbar.
 			accountID = a.apiDefaultAccountID()
 		}
+		runID := strings.TrimSpace(st.RunID)
+		if runID == "" {
+			runID = realClientID()
+		}
 		run := autoTradeRuntime{
+			RunID:     runID,
 			Key:       autoRunKeyForAccount(st.IndID, st.Symbol, st.Interval, accountID),
 			AccountID: accountID, IndID: st.IndID, Symbol: st.Symbol, Interval: st.Interval,
 			Strategy: st.Strategy, Native: st.Native, Orders: st.Orders,
@@ -1356,7 +1396,8 @@ func (a *application) newAutoRunOn(indID int64, name, symbol, interval string, a
 		id = strings.TrimSpace(accountID[0])
 	}
 	return &autoTradeRuntime{
-		Key: autoRunKeyForAccount(indID, symbol, interval, id), AccountID: id,
+		RunID: realClientID(),
+		Key:   autoRunKeyForAccount(indID, symbol, interval, id), AccountID: id,
 		IndID: indID, Symbol: symbol, Interval: interval,
 		Strategy: name, Seen: map[string]bool{},
 	}
@@ -1455,6 +1496,9 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	// Existing runs use only their own frozen/edited cap. The settings dialog's
 	// input buffer belongs to a new current-chart run (armAutoTrade); applying
 	// it here would overwrite a saved per-run limit with a stale global value.
+	if run.RunID == "" {
+		run.RunID = realClientID()
+	}
 	run.Cfg = cfg
 	id, err := a.autoIdentityFor(run)
 	if err != nil {
@@ -1465,7 +1509,7 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	// Entries are the cap counter. Leaving a previous session's value behind
 	// would make a freshly started run refuse every new position forever.
 	run.On, run.Error, run.Wait, run.Orders, run.Entries = true, "", "", 0, 0
-	run.Session, run.ClosingSide = realClientID(), 0
+	run.Session, run.ClosingSide, run.ClosingAt = realClientID(), 0, time.Time{}
 	run.Halted = false
 	run.HaltClientID, run.HaltChecking, run.HaltChecked = "", false, time.Time{}
 	run.HaltConfig, run.HaltSymbol = trading.Config{}, ""
@@ -1640,6 +1684,21 @@ func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *
 	})
 }
 
+// autoJournalWarning surfaces an order-journal write failure in the manager
+// and records tab. Rows stay in memory and are written on the next append,
+// but the user must be told that persistence is currently broken.
+func (a *application) autoJournalWarning(c *ui.Context, t *ui.Theme, k palette) {
+	a.loadAutoOrders()
+	if a.autoOrdersErr == "" {
+		return
+	}
+	ui.Row(c.Key("auto-journal-warning")).FillWidth().Padding(7, 9).Margin(0, 0, 6, 0).
+		Background(k.down.Alpha(0.12)).Radius(6).Children(func() {
+		ui.Text(c, lang.F("交易记录写入失败：%s；本次信号已暂存内存，写入恢复后会自动补齐。", a.autoOrdersErr)).
+			FontSize(11).TextColor(k.downInk)
+	})
+}
+
 func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 	a.loadAutoOrders()
 	// Same page rhythm as the Settings tab: a thin rule above each heading,
@@ -1659,6 +1718,7 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 		// --- Running strategies ---
 		heading("运行中的策略", lang.F("%d 个", len(a.runningAutoRuns())), nil)
 		sectionNote(c, t, "每个策略独立启停，使用各自启动时的仓位、止盈止损与账户；不同账户可运行相同品种，同一账户同一品种只能有一个运行。")
+		a.autoJournalWarning(c, t, k)
 
 		rows := a.allAutoRuns()
 		if len(rows) == 0 {
@@ -1688,8 +1748,11 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 						if logOrders > 0 {
 							shownOrders, shownAt = logOrders, logAt
 						}
-						ui.Text(c, lang.F("%s · %s · %s · %s", status, a.autoAccountLabelForID(run.AccountID),
-							lang.F("%d 笔", shownOrders), runTimeText(shownAt))).FontSize(10.5).TextColor(ink).SingleLine()
+						shortStatus := lang.F("%s · %s · %s · %s", status, a.autoAccountShortLabelForID(run.AccountID),
+							lang.F("%d 笔", shownOrders), runTimeText(shownAt))
+						fullStatus := lang.F("%s · %s · %s · %s", status, a.autoAccountLabelForID(run.AccountID),
+							lang.F("%d 笔", shownOrders), runTimeText(shownAt))
+						ui.Text(c, shortStatus).FontSize(10.5).TextColor(ink).SingleLine().Tooltip(fullStatus)
 					})
 					if ui.Button(c.Key("auto-run-edit-"+run.Key), lang.T("编辑")).Clicked() {
 						a.afterBuild(func() {
@@ -1720,32 +1783,103 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 			})
 		}
 
-		// --- Add a strategy from any chart ---
+		// --- Add a strategy from any chart: accounts on the left, their
+		// strategies on the right, mirroring the exchange API account layout.
 		heading("添加策略", "", nil)
-		sectionNote(c, t, "可为任意图表与 API 账户启动独立运行；不同账户可运行相同品种，同一账户同一品种只会有一个运行。")
+		sectionNote(c, t, "左侧选择 API 账户，右侧为该账户可添加的策略；不同账户可添加相同品种，同一账户同一品种只会有一个运行。")
 		candidates := a.autoCandidates()
-		if len(candidates) == 0 {
-			ui.Text(c, lang.T("各图表都没有可运行的策略。先在图表上添加策略脚本。")).
-				FontSize(11.5).TextColor(t.TextMuted)
+		accounts := a.autoCandidateAccounts()
+		selected := strings.TrimSpace(a.autoAddAccountID)
+		valid := false
+		for _, id := range accounts {
+			if id == selected {
+				valid = true
+				break
+			}
 		}
-		for _, cand := range candidates {
-			cand := cand
-			ui.Row(c.Key("auto-cand-"+cand.Key)).FillWidth().MinHeight(38).Padding(4, 8).Gap(8).
-				AlignItems(ui.Center).Background(k.field).Radius(6).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, nonEmpty(cand.Strategy, cand.Symbol, cand.Interval)).FontSize(12).SingleLine()
-					native := ""
-					if id, err := a.autoIdentityFor(&cand); err == nil {
-						native = id.Symbol
+		if !valid {
+			selected = a.apiDefaultAccountID()
+			for _, id := range accounts {
+				if id == selected {
+					valid = true
+					break
+				}
+			}
+			if !valid && len(accounts) > 0 {
+				selected = accounts[0]
+			}
+			a.autoAddAccountID = selected
+		}
+		ui.Row(c.Key("auto-add-layout")).FillWidth().Gap(20).AlignItems(ui.Start).Padding(4, 0, 0, 0).Children(func() {
+			ui.Column(c).Width(220).Shrink(0).Gap(6).Children(func() {
+				ui.Text(c, lang.T("选择 API 账户")).FontSize(12).FontWeight(600).TextColor(t.Text)
+				if len(accounts) == 0 {
+					ui.Text(c, lang.T("还没有 API 账户。先在交易所 API 页面添加。")).FontSize(11.5).TextColor(t.TextMuted).Padding(8)
+				}
+				for _, id := range accounts {
+					id := id
+					label := a.autoAccountShortLabelForID(id)
+					full := a.autoAccountLabelForID(id)
+					row := ui.Column(c.Key("auto-add-account-"+id)).FillWidth().Padding(8, 10).Gap(2).Radius(6).Label(full)
+					switch {
+					case id == selected:
+						row.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
+					case row.Hovered():
+						row.Background(k.hover).Border(1, k.line)
+					default:
+						row.Border(1, k.line)
 					}
-					ui.Text(c, lang.F("交易所品种 %s · 账户 %s", native, a.autoAccountLabelForID(cand.AccountID))).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
-				})
-				if ui.PrimaryButton(c.Key("auto-cand-add-"+cand.Key), lang.T("添加")).Clicked() {
-					a.afterBuild(func() { a.addCandidate(cand) })
+					row.Cursor(ui.CursorPointer)
+					row.Children(func() {
+						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+							ink := t.Text
+							if id == selected {
+								ink = k.accent
+							}
+							ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(ink).SingleLine().Grow(1).MinWidth(0).Tooltip(full)
+							if id == a.apiDefaultAccountID() {
+								ui.Text(c, lang.T("默认")).FontSize(10).TextColor(t.TextMuted).Shrink(0)
+							}
+						})
+						ui.Text(c, full).FontSize(10).TextColor(t.TextMuted).SingleLine().Tooltip(full)
+					})
+					if row.Clicked() {
+						a.autoAddAccountID = id
+					}
 				}
 			})
-		}
-
+			ui.Box(c).Width(1).AlignSelf(ui.Stretch).Background(k.line).Shrink(0)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+				ui.Text(c, lang.F("%s · 可添加策略", a.autoAccountLabelForID(selected))).FontSize(12).
+					FontWeight(600).TextColor(t.Text).SingleLine().MinWidth(0)
+				shown := 0
+				for _, cand := range candidates {
+					if cand.AccountID != selected {
+						continue
+					}
+					shown++
+					cand := cand
+					ui.Row(c.Key("auto-cand-"+cand.Key)).FillWidth().MinHeight(44).Padding(6, 8).Gap(8).
+						AlignItems(ui.Center).Background(k.field).Radius(6).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+							ui.Text(c, nonEmpty(cand.Strategy, cand.Symbol, cand.Interval)).FontSize(12).SingleLine()
+							native := ""
+							if id, err := a.autoIdentityFor(&cand); err == nil {
+								native = id.Symbol
+							}
+							line := lang.F("%s · %s · %s", native, cand.Symbol, cand.Interval)
+							ui.Text(c, line).FontSize(10.5).TextColor(t.TextMuted).SingleLine().Tooltip(line)
+						})
+						if ui.PrimaryButton(c.Key("auto-cand-add-"+cand.Key), lang.T("添加")).Clicked() {
+							a.afterBuild(func() { a.addCandidate(cand) })
+						}
+					})
+				}
+				if shown == 0 {
+					ui.Text(c, lang.T("该账户在当前图表中没有可添加的策略。")).FontSize(11.5).TextColor(t.TextMuted).Padding(8)
+				}
+			})
+		})
 	})
 }
 
@@ -1772,6 +1906,7 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 			}
 		})
 		sectionNote(c, t, "仅记录策略自动镜像的订单，按时间倒序；重启程序后仍保留。")
+		a.autoJournalWarning(c, t, k)
 		if len(a.autoOrders) == 0 {
 			ui.Text(c, lang.T("暂无自动交易订单。")).FontSize(12).TextColor(t.TextMuted).Padding(6, 0, 4, 0)
 		} else {

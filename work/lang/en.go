@@ -2055,4 +2055,13 @@ var en = map[string]string{
 	"还没有现货成交":                "No spot trades yet",
 	"还没有永续成交":                "No perpetual trades yet",
 	"需要同一个币的币安现货和永续":         "Needs the coin's Binance spot pair and perpetual",
+	"默认":                     "Default",
+	"账户已移除":                  "Account removed",
+	"策略指标已被删除或改为非策略，运行已暂停；请重新选择策略":      "The strategy indicator was deleted or changed to a non-strategy. Run paused; select a strategy again.",
+	"平仓后持仓无法确认，已解除等待；请人工核对，后续信号按新收盘价处理": "Position after close could not be confirmed. Wait released; check manually. Later signals use the newest closed bar.",
+	"交易记录写入失败：%s；本次信号已暂存内存，写入恢复后会自动补齐。": "Order journal write failed: %s. Signals are held in memory and will be written once storage recovers.",
+	"选择 API 账户":                       "Select API account",
+	"还没有 API 账户。先在交易所 API 页面添加。":      "No API account yet. Add one on the Exchange API page.",
+	"%s · 可添加策略":                     "%s · strategies to add",
+	"该账户在当前图表中没有可添加的策略。":             "No strategies to add for this account on the current charts.",
 }

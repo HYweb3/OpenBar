@@ -1526,3 +1526,26 @@ func TestAutoRunLegacyKeyMigratesToDefaultAccount(t *testing.T) {
 		t.Fatalf("legacy run would trade account %q, want acct", cfg.Account.ID)
 	}
 }
+
+// The add-strategy pane is split like the exchange API page: accounts on the
+// left, that account's strategies on the right, with an explicit selection.
+func TestAddStrategyPaneSplitByAccount(t *testing.T) {
+	a, _ := multiAuto(t)
+	cfgB := a.trading.Profiles[0]
+	cfgB.ID, cfgB.Name, cfgB.APIKey = "acct-b", "Second account", "key-b"
+	a.trading.Profiles = append(a.trading.Profiles, cfgB)
+	a.autoAddAccountID = "acct-b"
+	a.autoState().Dialog = true
+	a.autoTab = 1
+	tt := newTester(a, true)
+	tt.Frame()
+	if !tt.HasText("选择 API 账户") || !tt.HasText("可添加策略") {
+		t.Fatalf("two-pane add section missing: %v", tt.Texts())
+	}
+	if !tt.HasText("Second account ·") {
+		t.Fatalf("right pane did not show the selected account: %v", tt.Texts())
+	}
+	if !tt.HasText("默认") {
+		t.Fatalf("default-account badge missing: %v", tt.Texts())
+	}
+}

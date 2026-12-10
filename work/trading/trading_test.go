@@ -465,6 +465,10 @@ func TestCredentialStoreAndSnapshotIsolation(t *testing.T) {
 	if e := SaveConfigs(file, cs); e != nil {
 		t.Fatal(e)
 	}
+	// Legacy accounts gain a stable ID on their first save.
+	for i := range cs {
+		cs[i].ID = ProfileID(cs[i])
+	}
 	got, e := LoadConfigs(file)
 	if e != nil || len(got) != 2 || got[1] != cs[1] {
 		t.Fatalf("store round trip %v %v", got, e)

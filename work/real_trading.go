@@ -31,7 +31,8 @@ type realAction struct {
 	Old              []trading.Order
 	SL, TP, SizeNote string
 	Covered          map[string]string
-	Auto             bool // mirrored from a strategy signal, for the alert text
+	Auto             bool   // mirrored from a strategy signal, for the alert text
+	RunID            string // stable run identity, for callbacks after an account edit
 	RunKey           string
 	Strategy         string
 	Interval         string
@@ -169,7 +170,8 @@ type realTradingState struct {
 	Orders, History                                                                    []trading.Order
 	BalanceErr, PositionErr, OrderErr, HistoryErr, Message, MappingErr                 string
 	Updated, HistoryAt, LeverageAt                                                     time.Time
-	Pending                                                                            *realAction
+	Pending                                                                            *realAction // manual order awaiting confirmation
+	AutoPending                                                                        *realAction // strategy order awaiting submission; never shares the manual dialog
 	Editing                                                                            *trading.Position
 	identity                                                                           realIdentity
 	gen                                                                                int
@@ -417,6 +419,7 @@ func (a *application) stopRealTrading() {
 	s.On = false
 	s.Levels = nil
 	s.Pending = nil
+	s.AutoPending = nil
 	s.Editing = nil
 	s.ReportOpen = false
 	if s.pollStop != nil {
@@ -735,16 +738,33 @@ func realClientID() string {
 	return "ob" + hex.EncodeToString(b)
 }
 
+// confirmRealTrade submits the manual order waiting in the review dialog.
 func (a *application) confirmRealTrade() {
 	s := &a.realTrade
 	if s.Pending == nil {
 		return
 	}
 	action := *s.Pending
-	// Consume the reviewed action up front. Every failure path below returns
-	// with Pending cleared, so one rejected order cannot stall all later
-	// manual orders and every strategy run behind it.
 	s.Pending = nil
+	a.submitRealAction(action)
+}
+
+// confirmAutoTrade submits a strategy order from its own slot. An unconfirmed
+// manual dialog lives in Pending and must never hold up any strategy run.
+func (a *application) confirmAutoTrade() {
+	s := &a.realTrade
+	if s.AutoPending == nil {
+		return
+	}
+	action := *s.AutoPending
+	s.AutoPending = nil
+	a.submitRealAction(action)
+}
+
+// submitRealAction sends an already-reviewed action. Every failure path calls
+// fail, so one rejected order cannot stall later orders or strategy runs.
+func (a *application) submitRealAction(action realAction) {
+	s := &a.realTrade
 	// A mirrored order is reported back to its run on every failure path, so
 	// a signal that never reached the exchange is never counted as an order.
 	fail := func(msg string) {

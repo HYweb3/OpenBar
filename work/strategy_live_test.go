@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -1578,5 +1579,141 @@ func TestAutoPercentSizingRequiresFreshBalance(t *testing.T) {
 	}
 	if !strings.Contains(note, "刷新") {
 		t.Fatalf("stale balance note does not explain the skip: %q", note)
+	}
+}
+
+// A manual order left open for confirmation must not hold up any strategy.
+// The two paths use separate slots; only an in-flight exchange write delays
+// an automatic order.
+func TestManualPendingDoesNotBlockAutoOrder(t *testing.T) {
+	a, res, f := liveAuto(t)
+	at := a.autoState()
+	last := closeLastBar(a)
+	bars, _ := a.displayBars()
+	at.LastBarT = bars[len(bars)-2].T
+	res.Signals = []pine.StrategySignal{{Bar: len(bars) - 1, Time: last.T,
+		Kind: "entry", ID: "L", Side: 1, Price: last.C, Qty: 2}}
+	injectAutoResult(t, a, res)
+	a.realTrade.Pending = &realAction{Kind: "entry", Identity: a.realTrade.identity,
+		Request: trading.OrderRequest{Symbol: "BTCUSDT", Side: "buy", Amount: "0.001"}}
+	a.pollAutoTrade()
+	if len(f.places) != 1 {
+		t.Fatalf("manual confirmation dialog blocked the auto order: places=%d wait=%q", len(f.places), at.Wait)
+	}
+	if a.realTrade.Pending == nil {
+		t.Fatal("auto path consumed the manual dialog's pending action")
+	}
+}
+
+// Two accounts on the same chart must each receive their own frozen template
+// when neither is armed. Taking the first match previously silenced or
+// mis-priced the second account's alert.
+func TestStoppedAccountsOnSharedChartGetOwnAlerts(t *testing.T) {
+	a, res := armedAuto(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	hook := &bridgeHookTransport{}
+	a.webhookHTTP = &http.Client{Transport: hook}
+	a.spawn = func(fn func()) { fn() }
+	a.autoState().IndID = a.indicators[0].ID
+
+	cfgB := a.trading.Profiles[0]
+	cfgB.ID, cfgB.Name, cfgB.APIKey = "acct-b", "acct-b", "key-b"
+	a.trading.Profiles = append(a.trading.Profiles, cfgB)
+
+	first := a.autoState()
+	first.Key = autoRunKeyForAccount(first.IndID, a.symbol, a.interval, "acct")
+	first.RunID, first.Session, first.On = "run-a", "session-a", false
+	first.Cfg.AlertCustom, first.Cfg.SignalHook = true, true
+	first.Cfg.SignalWebhook, first.Cfg.SignalMessage = "https://hook.invalid/a", "A-{{live_amount}}"
+
+	second := a.newAutoRunOn(first.IndID, "other", a.symbol, a.interval, "acct-b")
+	second.RunID, second.Session, second.On = "run-b", "session-b", false
+	second.Cfg = a.snapshotAutoRunCfg()
+	second.Cfg.Account = cfgB
+	second.Cfg.AlertCustom, second.Cfg.SignalHook = true, true
+	second.Cfg.SignalWebhook, second.Cfg.SignalMessage = "https://hook.invalid/b", "B-{{live_amount}}"
+	a.autoRuns = append(a.autoRuns, *second)
+
+	last := closeLastBar(a)
+	bars, _ := a.displayBars()
+	first.SignalT = bars[len(bars)-2].T
+	res.Signals = []pine.StrategySignal{{Bar: len(bars) - 1, Time: last.T,
+		Kind: "entry", ID: "L", Side: 1, Price: 100, Qty: 2}}
+	injectAutoResult(t, a, res)
+	a.strategySignalHook()
+	if len(hook.payloads) != 2 {
+		t.Fatalf("alerts = %d, want one per account: %q", len(hook.payloads), hook.payloads)
+	}
+	joined := strings.Join(hook.payloads, "|")
+	if !strings.Contains(joined, "A-") || !strings.Contains(joined, "B-") {
+		t.Fatalf("alerts did not use each run's template: %q", hook.payloads)
+	}
+	if a.autoState().SignalKey != autoRunKey(first.IndID, a.symbol, a.interval) {
+		t.Fatalf("signal cursor left the chart binding: %q", a.autoState().SignalKey)
+	}
+}
+
+// Editing a run's account changes its key while the exchange is still
+// answering. The stable binding id must carry the result to the same run.
+func TestAutoResultFollowsRunIDAfterKeyChange(t *testing.T) {
+	a, _, _ := liveAuto(t)
+	run := a.autoState()
+	run.RunID, run.Session, run.Key = "stable-id", "session-1", "old-key"
+	other := autoTradeRuntime{Key: "old-key", RunID: "other-id", Session: "session-1"}
+	if got := a.autoResultRun(run.RunID, "old-key", run.Session, &other); got != run {
+		t.Fatalf("callback did not find its own run: %v", got)
+	}
+	run.Key = "new-key|acct-b"
+	if got := a.autoResultRun(run.RunID, "old-key", run.Session, &other); got != run {
+		t.Fatalf("account edit lost the in-flight callback: %v", got)
+	}
+	if got := a.autoResultRun(run.RunID, "old-key", "different-session", &other); got != nil {
+		t.Fatalf("old session was accepted: %v", got)
+	}
+}
+
+// A close whose position query keeps failing must not leave the guard on
+// forever; it expires with an explicit message and a fresh bar cursor.
+func TestClosingGuardExpiresWithWarning(t *testing.T) {
+	a, res, f := liveAuto(t)
+	at := a.autoState()
+	last := closeLastBar(a)
+	bars, _ := a.displayBars()
+	at.LastBarT = bars[len(bars)-2].T
+	res.Signals = []pine.StrategySignal{{Bar: len(bars) - 1, Time: last.T,
+		Kind: "entry", ID: "L", Side: 1, Price: last.C, Qty: 2}}
+	injectAutoResult(t, a, res)
+	f.positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.002", MarkPrice: "100"}}
+	st := a.autoAccountStateFor(at.Cfg.Account)
+	st.Positions = f.positions
+	at.ClosingSide, at.ClosingAt = 1, time.Now().Add(-2*autoCloseGuardTimeout)
+	a.pollAutoTrade()
+	if at.ClosingSide != 0 {
+		t.Fatalf("stale closing guard was not released: %d", at.ClosingSide)
+	}
+	if !strings.Contains(at.Error, "持仓无法确认") {
+		t.Fatalf("guard expiry has no visible reason: %q", at.Error)
+	}
+	if !at.resync {
+		t.Fatal("guard expiry did not resync the bar cursor")
+	}
+}
+
+// Changing a bound indicator into a non-strategy must visibly stop the run
+// instead of leaving it armed with no signals.
+func TestNonStrategyIndicatorPausesRun(t *testing.T) {
+	a, _, _ := liveAuto(t)
+	at := a.autoState()
+	at.IndID = a.indicators[0].ID
+	if len(a.indicators) == 0 {
+		t.Fatal("test setup: no indicator")
+	}
+	a.indicators[0].Kind = "ma"
+	a.pollAutoTrade()
+	if at.On {
+		t.Fatal("run stayed armed after its strategy was changed")
+	}
+	if !strings.Contains(at.Error, "非策略") {
+		t.Fatalf("pause reason = %q", at.Error)
 	}
 }

@@ -85,7 +85,13 @@ func SaveConfigs(path string, configs []Config) error {
 		if e := c.Validate(); e != nil {
 			return e
 		}
-		records = append(records, storedConfig{ID: c.ID, Name: c.Name, Default: c.Default, Exchange: c.Exchange, Market: c.Market, AccountMode: c.AccountMode, APIKey: c.APIKey, Secret: c.Secret, Passphrase: c.Passphrase, Demo: c.Demo})
+		id := c.ID
+		if id == "" {
+			// Migrate a legacy credential file once: persist the stable id so
+			// future edits keep the same run bindings and account caches.
+			id = ProfileID(c)
+		}
+		records = append(records, storedConfig{ID: id, Name: c.Name, Default: c.Default, Exchange: c.Exchange, Market: c.Market, AccountMode: c.AccountMode, APIKey: c.APIKey, Secret: c.Secret, Passphrase: c.Passphrase, Demo: c.Demo})
 	}
 	b, e := json.MarshalIndent(records, "", "  ")
 	if e != nil {

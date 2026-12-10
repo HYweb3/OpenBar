@@ -293,6 +293,7 @@ type application struct {
 	autoHooksReadErr  bool
 	autoHookSeen      map[string]bool // signals already posted, deduped across frame and poll
 	autoTab           int             // active tab of the strategy auto-trade dialog
+	autoAddAccountID  string          // selected API account in the manager's add-strategy pane
 	tradeNotifyOn     bool
 
 	// What leaves the window, main.go's: a desktop notification, text and

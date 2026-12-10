@@ -2,11 +2,15 @@ package trading
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 )
 
 // ProfileID keeps old credential files addressable until their next save.
+// A legacy file has no ID: the API-key fingerprint makes two different
+// accounts distinct while staying stable across reloads, so they cannot share
+// a run key or an account cache.
 func ProfileID(c Config) string {
 	if c.ID != "" {
 		return c.ID
@@ -15,7 +19,9 @@ func ProfileID(c Config) string {
 	if c.Exchange == Bitget && mode == "" {
 		mode = "classic"
 	}
-	return fmt.Sprintf("legacy-%s-%s-%s-%t", c.Exchange, c.Market, mode, c.Demo)
+	base := fmt.Sprintf("%s|%s|%s|%t", c.Exchange, c.Market, mode, c.Demo)
+	sum := sha256.Sum256([]byte(base + "|" + c.APIKey))
+	return fmt.Sprintf("legacy-%s-%s-%s-%t-%s", c.Exchange, c.Market, mode, c.Demo, hex.EncodeToString(sum[:])[:12])
 }
 
 func NewProfileID() (string, error) {

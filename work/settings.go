@@ -199,6 +199,7 @@ type autoTradeSettings struct {
 // absent: a restart never re-arms a run, and the user must arm it again with
 // the account and settings they want at that time.
 type autoRunState struct {
+	RunID       string           `json:",omitempty"` // stable binding id for in-flight callbacks
 	Key         string           `json:",omitempty"`
 	IndID       int64            `json:",omitempty"`
 	Symbol      string           `json:",omitempty"`
