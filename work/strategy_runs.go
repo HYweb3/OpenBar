@@ -1021,8 +1021,14 @@ func (a *application) appendAutoOrder(log autoOrderLog) {
 		a.autoOrders[matched] = log
 	} else {
 		a.autoOrders = append([]autoOrderLog{log}, a.autoOrders...)
-		if len(a.autoOrders) > 1000 {
-			a.autoOrders = a.autoOrders[:1000]
+	}
+	if len(a.autoOrders) > autoOrdersArchiveLimit {
+		if _, err := a.archiveOldAutoOrders(); err != nil {
+			// Keep every row in the active journal when archiving fails. This
+			// is a visibility problem, not a reason to block trading.
+			a.autoArchiveErr = lang.F("自动交易记录归档失败：%s；旧记录仍保留在主记录中", err)
+		} else {
+			a.autoArchiveErr = ""
 		}
 	}
 	a.sortAutoOrders()
@@ -1689,6 +1695,12 @@ func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *
 // but the user must be told that persistence is currently broken.
 func (a *application) autoJournalWarning(c *ui.Context, t *ui.Theme, k palette) {
 	a.loadAutoOrders()
+	if a.autoArchiveErr != "" {
+		ui.Row(c.Key("auto-archive-warning")).FillWidth().Padding(7, 9).Margin(0, 0, 6, 0).
+			Background(k.down.Alpha(0.12)).Radius(6).Children(func() {
+			ui.Text(c, a.autoArchiveErr).FontSize(11).TextColor(k.downInk)
+		})
+	}
 	if a.autoOrdersErr == "" {
 		return
 	}
@@ -1887,6 +1899,18 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 // table with a CSV export, independent of the run manager.
 func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 	a.loadAutoOrders()
+	rows := a.autoOrders
+	if a.autoArchiveDate != "" {
+		if a.autoArchiveOrders == nil {
+			loaded, err := a.loadAutoArchive(a.autoArchiveDate)
+			if err != nil {
+				a.autoArchiveErr = lang.F("历史存档读取失败：%s", err)
+			} else {
+				a.autoArchiveOrders, a.autoArchiveErr = loaded, ""
+			}
+		}
+		rows = a.autoArchiveOrders
+	}
 	rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
 	heading := func(title, count string, extra func()) {
 		rule()
@@ -1900,14 +1924,39 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	ui.Column(c).FillWidth().Padding(0, 28, 24, 16).Children(func() {
 		// --- Order records ---
-		heading("策略自动交易订单记录", lang.F("%d 条", len(a.autoOrders)), func() {
-			if ui.Button(c.Key("auto-order-export"), lang.T("导出 CSV")).FontSize(11).Label(lang.T("把全部策略订单记录导出为 CSV 文件")).Clicked() {
-				a.later = append(a.later, func() { a.exportAutoOrdersCSV() })
+		title := "策略自动交易订单记录"
+		if a.autoArchiveDate != "" {
+			title = lang.F("%s 存档", a.autoArchiveDate)
+		}
+		heading(title, lang.F("%d 条", len(rows)), func() {
+			if ui.Button(c.Key("auto-order-export"), lang.T("导出 CSV")).FontSize(11).Label(lang.T("把当前显示的订单记录导出为 CSV 文件")).Clicked() {
+				a.later = append(a.later, func() { a.exportAutoOrdersCSV(rows) })
 			}
 		})
-		sectionNote(c, t, "仅记录策略自动镜像的订单，按时间倒序；重启程序后仍保留。")
+		if dates := a.autoArchiveDates(); len(dates) > 0 {
+			ui.Row(c.Key("auto-archive-picker")).FillWidth().Gap(6).AlignItems(ui.Center).Padding(0, 0, 6, 0).Children(func() {
+				ui.Text(c, lang.T("历史存档")).FontSize(11).TextColor(t.TextMuted).Shrink(0)
+				if ui.Button(c.Key("auto-archive-current"), lang.T("最近记录")).FontSize(11).Clicked() {
+					a.autoArchiveDate, a.autoArchiveOrders = "", nil
+				}
+				for i, d := range dates {
+					if i >= 8 {
+						break
+					}
+					d := d
+					label := d
+					if len(label) >= 5 {
+						label = label[5:]
+					}
+					if ui.Button(c.Key("auto-archive-"+d), label).FontSize(11).Label(d).Clicked() {
+						a.autoArchiveDate, a.autoArchiveOrders = d, nil
+					}
+				}
+			})
+		}
+		sectionNote(c, t, lang.F("仅记录策略自动镜像的订单，按时间倒序；重启程序后仍保留。超过 %d 条时，较早的整日记录自动存入历史存档。", autoOrdersArchiveLimit))
 		a.autoJournalWarning(c, t, k)
-		if len(a.autoOrders) == 0 {
+		if len(rows) == 0 {
 			ui.Text(c, lang.T("暂无自动交易订单。")).FontSize(12).TextColor(t.TextMuted).Padding(6, 0, 4, 0)
 		} else {
 			// Table header, aligned with the data rows below.
@@ -1920,7 +1969,7 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 				ui.Text(c, lang.T("估算盈亏")).FontSize(11).TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
 			})
 			ui.Column(c).FillWidth().Padding(2, 0, 6, 0).Children(func() {
-				for i, o := range a.autoOrders {
+				for i, o := range rows {
 					if i >= 100 {
 						break
 					}
@@ -2056,17 +2105,20 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 
 // exportAutoOrdersCSV writes every persisted strategy order to a CSV file.
 // It mirrors the columns shown in the manager table and never opens a trade.
-func (a *application) exportAutoOrdersCSV() {
+func (a *application) exportAutoOrdersCSV(rows []autoOrderLog) {
 	a.loadAutoOrders()
 	a.loadAutoHooks()
-	if len(a.autoOrders) == 0 {
+	if len(rows) == 0 {
+		rows = a.autoOrders
+	}
+	if len(rows) == 0 {
 		a.notify(lang.T("暂无自动交易订单。"), "")
 		return
 	}
 	quote := a.realQuote()
 	var buf bytes.Buffer
 	buf.WriteString("time,symbol,interval,strategy,signal,signal_key,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n")
-	for _, o := range a.autoOrders {
+	for _, o := range rows {
 		pnl, currency := "", ""
 		if o.HasPnL {
 			pnl = strconv.FormatFloat(o.PnL, 'f', 8, 64)

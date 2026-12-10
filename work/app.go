@@ -287,7 +287,10 @@ type application struct {
 	autoOrdersLoaded  bool
 	autoOrdersErr     string
 	autoOrdersReadErr bool
-	autoHooks         []autoHookLog // persisted webhook pushes, newest first
+	autoArchiveDate   string         // selected dated archive, empty = active journal
+	autoArchiveOrders []autoOrderLog // rows loaded from the selected archive
+	autoArchiveErr    string         // archive failures warn only; they never block entries
+	autoHooks         []autoHookLog  // persisted webhook pushes, newest first
 	autoHooksLoaded   bool
 	autoHooksErr      string
 	autoHooksReadErr  bool

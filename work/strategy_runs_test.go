@@ -525,7 +525,7 @@ func TestExportAutoOrdersCSV(t *testing.T) {
 		savedName, saved = name, data
 		return "/tmp/" + name, nil
 	}
-	a.exportAutoOrdersCSV()
+	a.exportAutoOrdersCSV(nil)
 	if !strings.HasPrefix(savedName, "auto-orders-") || !strings.HasSuffix(savedName, ".csv") {
 		t.Fatalf("bad CSV name %q", savedName)
 	}
