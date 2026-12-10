@@ -2012,10 +2012,11 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-// autoOrderSymbolMinWidth is the floor for the symbol/strategy column: wider
-// than the old auto-sized column so more of a clipped name is visible, without
-// letting it collapse when other columns take their share.
-const autoOrderSymbolMinWidth = 210
+// autoOrderSymbolMinWidth is a modest floor for the symbol/strategy column so
+// it keeps enough room for a clipped name even in a narrow window. The 620px
+// dialog gives the grow column more than this; hiding the fee column is what
+// widened it, so the floor stays small enough not to overflow the dialog.
+const autoOrderSymbolMinWidth = 120
 
 // autoOrdersView is the "自动交易记录" tab: every mirrored strategy order in a
 // table with a CSV export, independent of the run manager.

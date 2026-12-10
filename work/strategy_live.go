@@ -1311,13 +1311,7 @@ func (a *application) autoDialog(c *ui.Context, t *ui.Theme, k palette) {
 	ww, wh := c.Size()
 		dialogBase(c.Key("auto-dialog"), &at.Dialog, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		// The order log is a wide table; give it a wider panel so the
-		// symbol/strategy column can show more of a clipped name.
-		dialogW := float32(620)
-		if a.autoTab == 2 {
-			dialogW = 800
-		}
-		panel.Width(min(dialogW, ww-32)).Height(min(620, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
+		panel.Width(min(620, ww-32)).Height(min(620, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
 			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("策略自动交易"))
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
 			dialogHeader(c, t, k, "策略自动交易", "关闭", func() { at.Dialog, at.StrategyMenu = false, false; a.save() })
