@@ -172,8 +172,12 @@ func loadLoc(name string) *time.Location {
 // which starts a pair's day at midnight UTC.
 func (a *application) pineEnv() (pine.Env, string) {
 	iv, _ := intervalOf(a.interval)
+	// chart.fg_color / chart.bg_color follow the chart theme the last frame
+	// drew with (a.pal). A package-level palette has a zero value before the
+	// first render; leave the colors unset there so Pine uses its defaults.
+	fg, bg := packColor(a.pal.text), packColor(a.pal.bg)
 	env := pine.Env{Tick: a.tick(a.symbol), Ticker: a.symbol, IntervalMs: iv.ms, Period: tvPeriod(iv.ms), Loc: time.UTC,
-		DayOf: midnights(time.UTC)}
+		DayOf: midnights(time.UTC), FgColor: fg, BgColor: bg}
 	if in, ok := market.InstrumentOf(a.symbol); ok {
 		env.DayOf, env.Loc = in.SessionStart, newYork
 		switch {
@@ -186,7 +190,7 @@ func (a *application) pineEnv() (pine.Env, string) {
 	if n := len(a.bars); n > 0 && iv.ms > 0 {
 		env.LastClosed = time.Now().UnixMilli()+a.clock >= a.bars[n-1].T+iv.ms
 	}
-	return env, fmt.Sprint(a.symbol, iv.ms, env.Tick, env.LastClosed)
+	return env, fmt.Sprint(a.symbol, iv.ms, env.Tick, env.LastClosed, fg, bg)
 }
 
 // tvPeriod is a bar size as TradingView's timeframe.period has it.

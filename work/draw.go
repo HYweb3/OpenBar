@@ -334,6 +334,16 @@ func (a *application) rising(i int) bool {
 	return a.barRising(a.bars, i)
 }
 
+// packColor is a ui.Color in Pine's packed RGBA layout (R<<24|G<<16|B<<8|A),
+// used to hand the chart's fg/bg theme colors to scripts. A fully transparent
+// color packs to zero, which Pine treats as "not set" and falls back.
+func packColor(c ui.Color) uint32 {
+	if c.A == 0 {
+		return 0
+	}
+	return uint32(c.R)<<24 | uint32(c.G)<<16 | uint32(c.B)<<8 | uint32(c.A)
+}
+
 // luma is a color's lightness, 0 black to 1 white.
 func luma(c ui.Color) float64 {
 	return (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255

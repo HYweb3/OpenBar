@@ -747,6 +747,8 @@ func init() {
 		"timenow":             func(m *Machine) float64 { return float64(time.Now().UnixMilli()) },
 		"syminfo.mintick":     func(m *Machine) float64 { return m.tick() },
 		"syminfo.mincontract": func(m *Machine) float64 { return m.minContract() },
+		"chart.fg_color":      func(m *Machine) float64 { return m.fgColor() },
+		"chart.bg_color":      func(m *Machine) float64 { return m.bgColor() },
 		"barstate.isfirst":    func(m *Machine) float64 { return boolF(m.i == 0) },
 		"barstate.islast":     func(m *Machine) float64 { return boolF(m.i == m.n-1) },
 		"barstate.isnew":      func(m *Machine) float64 { return 1 },

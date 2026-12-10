@@ -1194,6 +1194,23 @@ func (m *Machine) minContract() float64 {
 	return 1
 }
 
+// fgColor and bgColor are chart.fg_color / chart.bg_color. The host fills
+// them from the active chart theme; where it gives none, use the light
+// theme's ink and paper so a table using them stays readable.
+func (m *Machine) fgColor() float64 {
+	if m.env.FgColor != 0 {
+		return float64(m.env.FgColor)
+	}
+	return float64(colors["black"])
+}
+
+func (m *Machine) bgColor() float64 {
+	if m.env.BgColor != 0 {
+		return float64(m.env.BgColor)
+	}
+	return float64(colors["white"])
+}
+
 func (m *Machine) dayOf(t int64) int64 {
 	if m.env.DayOf != nil {
 		return m.env.DayOf(t)

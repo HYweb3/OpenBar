@@ -192,6 +192,8 @@ type Shape struct {
 type Env struct {
 	Tick        float64 // syminfo.mintick
 	MinContract float64 // syminfo.mincontract, the exchange's minimum order unit
+	FgColor     uint32  // chart.fg_color, packed RGBA; zero uses the light default
+	BgColor     uint32  // chart.bg_color, packed RGBA; zero uses the light default
 	Ticker      string
 	IntervalMs  int64
 	Period      string // timeframe.period: "1", "60", "240", "D", "W"
