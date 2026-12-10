@@ -4,6 +4,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -412,5 +414,89 @@ func TestLiveKindFollowsItsData(t *testing.T) {
 	alert.update(k, nil, "", bars, 1, pine.Env{}, "", nil)
 	if !math.IsNaN(alert.at(0, 4)) {
 		t.Fatalf("no app: %v", alert.at(0, 4))
+	}
+}
+
+// TestDragPanesToReorder (#58): an indicator's pane, dragged by its legend
+// row onto another pane, takes that pane's place, going down below it and
+// up above it; the overlays keep their order and the file keeps the new one.
+func TestDragPanesToReorder(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	for _, key := range []string{"ma", "rsi", "ema", "macd", "cci"} {
+		k, _ := kindOf(key)
+		a.addIndicator(k)
+	}
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	order := func(pane bool) []string {
+		var out []string
+		for _, ind := range a.indicators {
+			if k, _ := kindOf(ind.Kind); k.pane == pane {
+				out = append(out, ind.Kind)
+			}
+		}
+		return out
+	}
+	row := func(key string) ui.Rect {
+		t.Helper()
+		for _, ind := range a.indicators {
+			if ind.Kind == key {
+				k, _ := kindOf(key)
+				if r, ok := tt.Find(strings.TrimSpace(k.short + " " + ind.paramText())); ok {
+					return r
+				}
+			}
+		}
+		t.Fatalf("no legend row for %s", key)
+		return ui.Rect{}
+	}
+	pane := func(key string) ui.Rect {
+		_, panes := a.layout(a.boxH - timeH)
+		for _, pn := range panes {
+			if a.indicators[pn.idx].Kind == key {
+				return ui.Rect{X: chartLeft(a), Y: chartTop(a) + pn.y, W: a.plotW, H: pn.h}
+			}
+		}
+		t.Fatalf("no pane for %s", key)
+		return ui.Rect{}
+	}
+	drag := func(from, onto string) {
+		t.Helper()
+		f, o := row(from), pane(onto)
+		x0, y0 := f.X+10, f.Y+f.H/2
+		x1, y1 := o.X+o.W/2, o.Y+o.H/2
+		tt.Move(x0, y0)
+		tt.Frame()
+		tt.Press(x0, y0)
+		for s := float32(0); s <= 1; s += 0.25 {
+			tt.Move(x0+(x1-x0)*s, y0+(y1-y0)*s)
+			tt.Frame()
+		}
+		shot(t, tt, "pane-drag-over")
+		tt.Release(x1, y1)
+		tt.Frame()
+		tt.Frame()
+	}
+	drag("rsi", "cci")
+	if want := []string{"macd", "cci", "rsi"}; !slices.Equal(order(true), want) {
+		t.Fatalf("RSI dragged down onto CCI: %v, want %v", order(true), want)
+	}
+	drag("rsi", "macd")
+	if want := []string{"rsi", "macd", "cci"}; !slices.Equal(order(true), want) {
+		t.Fatalf("RSI dragged up onto MACD: %v, want %v", order(true), want)
+	}
+	if want := []string{"ma", "ema"}; !slices.Equal(order(false), want) {
+		t.Fatalf("the overlays moved: %v", order(false))
+	}
+	var kinds []string
+	for _, ind := range loadSettings(a.file).Charts[0].Indicators {
+		if k, _ := kindOf(ind.Kind); k.pane {
+			kinds = append(kinds, ind.Kind)
+		}
+	}
+	if !slices.Equal(kinds, order(true)) {
+		t.Fatalf("saved %v, shown %v", kinds, order(true))
 	}
 }

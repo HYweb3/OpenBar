@@ -121,7 +121,7 @@ func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 			if kind, ok := kindOf(a.indicators[j].Kind); ok && !kind.pane {
 				over++
 				if !a.indCollapsed {
-					a.legendRow(c, t, k, &a.indicators[j], kind, i)
+					a.legendRow(c, t, k, &a.indicators[j], kind, i, false)
 					a.switches(c, t, k, &a.indicators[j], kind)
 				}
 			}
@@ -131,6 +131,7 @@ func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 		}
 	})
 	_, panes := a.layout(a.boxH - timeH)
+	dragging := false
 	for _, pn := range panes {
 		ind := &a.indicators[pn.idx]
 		kind, _ := kindOf(ind.Kind)
@@ -139,10 +140,62 @@ func (a *application) legends(c *ui.Context, t *ui.Theme, k palette, i int) {
 			paneLegend.IgnoreInput(true)
 		}
 		paneLegend.Children(func() {
-			a.legendRow(c, t, k, ind, kind, i)
+			dragging = a.legendRow(c, t, k, ind, kind, i, len(panes) > 1) || dragging
 			a.switches(c, t, k, ind, kind)
 		})
 	}
+	if len(panes) > 1 {
+		a.paneDrops(c, k, panes, dragging)
+	}
+}
+
+// paneDrag is an indicator's pane dragged by its legend row, to go above
+// or below another pane.
+type paneDrag struct{ id int64 }
+
+// paneDrops are where a pane dragged by its legend row can go: onto another
+// pane, whose edge it comes in by shows, it takes that pane's place. They
+// stay when no pane is dragged, letting the pointer through, as the drop
+// comes in the frame after the drag ends.
+func (a *application) paneDrops(c *ui.Context, k palette, panes []paneBox, dragging bool) {
+	for _, pn := range panes {
+		id := a.indicators[pn.idx].ID
+		kind, _ := kindOf(a.indicators[pn.idx].Kind)
+		drop := ui.Box(c.Key(fmt.Sprintf("pane-drop-%d", id))).Absolute().Top(pn.y).Height(pn.h).Left(0).Right(axisW).
+			Label(lang.F("放到 %s 的位置", kind.short))
+		if !dragging {
+			drop.PassThrough()
+		}
+		if over, ok := ui.DragOver[paneDrag](drop); ok && over.id != id {
+			// A bar on the side the pane comes in by: going down, it lands below.
+			if a.paneIndex(over.id) < pn.idx {
+				drop.BorderWidth(0, 0, 2, 0)
+			} else {
+				drop.BorderWidth(2, 0, 0, 0)
+			}
+			drop.BorderColor(k.accent).Background(k.accent.Alpha(0.06))
+		}
+		if got, ok := ui.Drop[paneDrag](drop); ok {
+			a.afterBuild(func() { a.movePane(got.id, id) })
+		}
+	}
+}
+
+func (a *application) paneIndex(id int64) int {
+	return slices.IndexFunc(a.indicators, func(ind indicator) bool { return ind.ID == id })
+}
+
+// movePane puts indicator id's pane where onto's is, the panes between
+// making room: going down it lands below onto, going up above it.
+func (a *application) movePane(id, onto int64) {
+	from, to := a.paneIndex(id), a.paneIndex(onto)
+	if from < 0 || to < 0 || from == to {
+		return
+	}
+	ind := a.indicators[from]
+	// Taken out first, onto is one to the left going down: to is just past it.
+	a.indicators = slices.Insert(slices.Delete(slices.Clone(a.indicators), from, from+1), to, ind)
+	a.save()
 }
 
 var switchIcon = svg("<rect x='1.5' y='4.5' width='13' height='7' rx='3.5'/><circle cx='11' cy='8' r='1.6'/>")
@@ -179,11 +232,15 @@ func (a *application) switches(c *ui.Context, t *ui.Theme, k palette, ind *indic
 
 // legendRow is ind's row in a legend: its name, parameters and values at
 // bar i in its lines' colors and, on hover, its buttons. Hidden, it is
-// grey and keeps the button to show it.
-func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indicator, kind *indKind, i int) {
+// grey and keeps the button to show it. With drag, it drags its pane above
+// or below another, and reports whether it is.
+func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indicator, kind *indKind, i int, drag bool) bool {
 	id := ind.ID
 	row := ui.Row(c.Key(fmt.Sprintf("ind-%d", id))).Height(22).Padding(0, 4).Gap(2).AlignItems(ui.Center).Radius(4).
 		Label(strings.TrimSpace(kind.short + " " + ind.paramText()))
+	if drag {
+		row.Drag(paneDrag{id}).Cursor(ui.CursorGrab).Tooltip(lang.T("拖动可上下调整副图顺序"))
+	}
 	hovered := row.Hovered()
 	if hovered {
 		row.Background(a.set.Chart.Background.or(k.bg)).Border(1, k.line)
@@ -329,6 +386,7 @@ func (a *application) legendRow(c *ui.Context, t *ui.Theme, k palette, ind *indi
 			fixedText(c, spans...).Margin(0, 4)
 		}
 	})
+	return row.Dragging()
 }
 
 // legendFold, under the rows of the indicators over the candles, folds
