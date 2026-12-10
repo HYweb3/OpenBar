@@ -2052,47 +2052,77 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 					ui.Row(c.Key("auto-order-"+strconv.Itoa(i))).FillWidth().MinHeight(64).Gap(6).AlignItems(ui.Center).
 						BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).Children(func() {
 						ui.Text(c, autoOrderTime(o.Time)).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted).Width(92).Shrink(0).SingleLine()
-						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+						// Every line in this column is single-line and can be clipped,
+						// so build their full text once and hover to show it all.
+						tipLines := []string{o.Symbol + " · " + o.Interval}
+						sub := o.Strategy
+						if o.Signal != "" {
+							sub += " · " + o.Signal
+						}
+						if o.Account != "" {
+							sub += " · " + o.Account
+						}
+						tipLines = append(tipLines, sub)
+						var statusText, statusLabel string
+						var statusInk ui.Color
+						if o.Status != "" {
+							statusLabel, statusInk = lang.T("失败原因：%s"), k.down
+							if isAutoPendingStatus(o.Status) {
+								statusLabel, statusInk = lang.T("状态：%s"), t.TextMuted
+							}
+							statusText = lang.F(statusLabel, o.Status)
+							tipLines = append(tipLines, statusText)
+						}
+						var paramsText, basisText string
+						if o.Params != "" {
+							paramsText = lang.F("参数：%s", o.Params)
+							tipLines = append(tipLines, paramsText)
+						}
+						if o.SizeBasis != "" {
+							basisText = lang.F("数量依据：%s", o.SizeBasis)
+							tipLines = append(tipLines, basisText)
+						}
+						var hookText, hookPayload string
+						var hookInk ui.Color
+						h := a.findAutoHook(o.HookID)
+						if !o.HookOn {
+							hookText = o.HookState
+							if hookText == "" {
+								hookText = lang.T("Webhook 未启用")
+							}
+							hookInk = t.TextMuted
+							tipLines = append(tipLines, hookText)
+						} else if h == nil {
+							hookText, hookInk = lang.T("Webhook 未推送"), t.TextMuted
+							tipLines = append(tipLines, hookText)
+						} else {
+							hookText, hookInk = lang.T("Webhook 已推送"), k.up
+							if !h.Done {
+								hookText, hookInk = lang.T("Webhook 推送中"), t.TextMuted
+							} else if h.Status != "" {
+								hookText, hookInk = lang.F("Webhook 推送失败：%s", h.Status), k.down
+							}
+							tipLines = append(tipLines, hookText)
+							hookPayload = lang.F("推送内容：%s", shortText(h.Payload, 200))
+							tipLines = append(tipLines, hookPayload)
+						}
+						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Tooltip(strings.Join(tipLines, "\n")).Children(func() {
 							ui.Text(c, o.Symbol+" · "+o.Interval).FontSize(11).FontFeatures("tnum").SingleLine()
-							sub := o.Strategy
-							if o.Signal != "" {
-								sub += " · " + o.Signal
-							}
-							if o.Account != "" {
-								sub += " · " + o.Account
-							}
 							ui.Text(c, sub).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
-							if o.Status != "" {
-								label, ink := lang.T("失败原因：%s"), k.down
-								if isAutoPendingStatus(o.Status) {
-									label, ink = lang.T("状态：%s"), t.TextMuted
-								}
-								ui.Text(c, lang.F(label, o.Status)).FontSize(9.5).TextColor(ink).MinWidth(0)
+							if statusText != "" {
+								ui.Text(c, statusText).FontSize(9.5).TextColor(statusInk).MinWidth(0)
 							}
-							if o.Params != "" {
-								ui.Text(c, lang.F("参数：%s", o.Params)).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							if paramsText != "" {
+								ui.Text(c, paramsText).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
 							}
-							if o.SizeBasis != "" {
-								ui.Text(c, lang.F("数量依据：%s", o.SizeBasis)).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+							if basisText != "" {
+								ui.Text(c, basisText).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
 							}
-							if !o.HookOn {
-								state := o.HookState
-								if state == "" {
-									state = lang.T("Webhook 未启用")
-								}
-								ui.Text(c, state).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
-							} else if h := a.findAutoHook(o.HookID); h == nil {
-								ui.Text(c, lang.T("Webhook 未推送")).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
-							} else {
-								text, ink := lang.T("Webhook 已推送"), k.up
-								if !h.Done {
-									text, ink = lang.T("Webhook 推送中"), t.TextMuted
-								} else if h.Status != "" {
-									text, ink = lang.F("Webhook 推送失败：%s", h.Status), k.down
-								}
-								ui.Text(c, text).FontSize(9.5).TextColor(ink).SingleLine()
-								ui.Text(c, lang.F("推送内容：%s", shortText(h.Payload, 200))).FontSize(9.5).
-									TextColor(t.TextMuted).SingleLine()
+							if hookText != "" {
+								ui.Text(c, hookText).FontSize(9.5).TextColor(hookInk).SingleLine()
+							}
+							if hookPayload != "" {
+								ui.Text(c, hookPayload).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
 							}
 						})
 						ui.Row(c).Width(46).Shrink(0).AlignItems(ui.Center).Children(func() {

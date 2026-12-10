@@ -357,10 +357,23 @@ func TestTabsFollowTheirMarkets(t *testing.T) {
 	a.quotes["SOLUSDT"] = market.Ticker{Symbol: "SOLUSDT", Open: 2, Last: 4}
 	tt.Frame()
 	tt.Frame()
-	// The strip shows no price, so a tab keeps its width as prices tick.
+	// The strip shows each tab's price, and it stays right: a tab not shown
+	// keeps the price its market is at now, not the one it had when left.
+	last, _, ok, _ := a.tabMove(1)
+	if !ok || last != 3 {
+		t.Fatalf("the tab not shown: last=%v ok=%v, want 3", last, ok)
+	}
+	if !tt.HasText("3.0000") || !tt.HasText("4.0000") {
+		t.Fatalf("the strip does not keep the prices the tabs were left at: %q", tt.Texts())
+	}
+	// A price change updates the figure but, in its fixed-width slot with
+	// tabular digits, never resizes the tab.
 	before, _ := tt.Find("显示标签 ETH")
 	a.quotes["ETHUSDT"] = market.Ticker{Symbol: "ETHUSDT", Open: 2, Last: 12345.678}
 	tt.Frame()
+	if want := a.commaPrice("ETHUSDT", 12345.678); !tt.HasText(want) {
+		t.Fatalf("the strip did not show the new price %q: %q", want, tt.Texts())
+	}
 	if after, _ := tt.Find("显示标签 ETH"); after.W != before.W {
 		t.Fatalf("the tab went from %v wide to %v as its price moved", before.W, after.W)
 	}
@@ -578,6 +591,35 @@ func TestTabAddAsksFirst(t *testing.T) {
 	}
 	if a.symbol != "ETHUSDT" {
 		t.Fatalf("the market picked: %q", a.symbol)
+	}
+}
+
+// TestTabStripShowsTheMove: the tab shows the move of its market beside the
+// price, as the headline below does, from the same day's open.
+func TestTabStripShowsTheMove(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	day := a.dayStart(time.Now())
+	a.quotes["BTCUSDT"] = market.Ticker{Symbol: "BTCUSDT", Open: 78000, Last: 79853}
+	a.dayOpens["BTCUSDT"] = dayOpen{day: day, price: 78000}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("+2.38%") {
+		t.Fatalf("the tab shows %q", tt.Texts())
+	}
+}
+
+// TestTabStripKeepsItsMove: with the day's open not in yet, the tab shows the
+// 24 hours' move, so the number beside the price does not come and go.
+func TestTabStripKeepsItsMove(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	a.quotes["BTCUSDT"] = market.Ticker{Symbol: "BTCUSDT", Open: 78000, Last: 79853}
+	delete(a.dayOpens, "BTCUSDT")
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("+2.38%") {
+		t.Fatalf("the tab shows %q", tt.Texts())
 	}
 }
 

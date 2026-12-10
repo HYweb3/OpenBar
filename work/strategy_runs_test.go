@@ -568,6 +568,57 @@ func TestAutoDialogTradeLogTab(t *testing.T) {
 	shot(t, tt, "auto-trade-log-tab")
 }
 
+// The middle column of a trade-log row clips its single-line fields; hovering
+// it reveals their full text in a tooltip, including the strategy, signal,
+// account and parameters that would not otherwise fit.
+func TestAutoDialogTradeLogRowHoverShowsFullText(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.autoTab = 2
+	longStrategy := "超级趋势均线交叉加仓策略长名称"
+	a.autoOrders = []autoOrderLog{{
+		Time: "2026-01-01T00:00:00Z", Strategy: longStrategy, Signal: "LongBreakout",
+		Action: "买入", Symbol: "BTCUSDT", Interval: "1h", Amount: 0.002, Price: 100,
+		Account: "币安真钱主账户A", Params: "fast=12 slow=26 threshold=0.0045",
+		SizeBasis: "按账户保证金 1000 USDT 与杠杆 5x 计算",
+		Status:    "API 返回 400，订单数量小于最小名义价值 5 USDT",
+	}}
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	// A tooltip renders each line as its own node, so count the nodes carrying
+	// each clipped field before and after the hover.
+	fields := []string{"超级趋势均线交叉加仓策略长名称", "LongBreakout", "币安真钱主账户A", "fast=12 slow=26 threshold=0.0045", "按账户保证金 1000 USDT 与杠杆 5x 计算"}
+	countWith := func(substr string) int {
+		n := 0
+		for _, text := range tt.Texts() {
+			if strings.Contains(text, substr) {
+				n++
+			}
+		}
+		return n
+	}
+	before := make(map[string]int, len(fields))
+	for _, f := range fields {
+		before[f] = countWith(f)
+	}
+	r, ok := tt.Find("BTCUSDT · 1h")
+	if !ok {
+		t.Fatalf("no symbol line in row: %v", tt.Texts())
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	// The tooltip carries every clipped field, so each shows once more.
+	for _, f := range fields {
+		if got := countWith(f); got <= before[f] {
+			t.Fatalf("hover did not reveal %q (%d -> %d): %v", f, before[f], got, tt.Texts())
+		}
+	}
+	shot(t, tt, "auto-trade-log-row-hover")
+}
+
 // A direct API order still pushes the configured signal webhook: an alert
 // follows the signal, not the execution channel.
 func TestAutoOrderSignalWebhookStatus(t *testing.T) {

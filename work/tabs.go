@@ -22,6 +22,20 @@ type tab struct {
 // title bar's height: the window's buttons sit at its right end.
 const tabBarHeight = 32
 
+// The price and move a tab shows live in slots of a fixed width. Together
+// with tnum's equal-width digits, a tick changes a figure's digits but never
+// the tab's width, so the strip never jitters as markets move.
+const (
+	tabPriceSlot = float32(84) // room for a price like 123,456.78
+	tabMoveSlot  = float32(52) // room for a move like +12.34%
+)
+
+// tabQuote renders one figure in its slot, tabular and on one line.
+func tabQuote(c *ui.Context, text string, color ui.Color, width float32) ui.Element {
+	return ui.RichText(c, ui.Span{Text: text, Size: 12, Color: color, Features: "tnum"}).
+		SingleLine().Shrink(0).Width(width)
+}
+
 // tabLabel is what tab i is called: the market it shows, or 标签 and its
 // number for one with no market at all. Nothing of it is the user's to type.
 func (a *application) tabLabel(i int) string {
@@ -310,6 +324,31 @@ func (a *application) tabSymbol(i int) string {
 	return cs[min(max(a.tabs[i].Active, 0), len(cs)-1)].Symbol
 }
 
+// tabMove is what tab i's market last traded at, as the toolbar's headline
+// shows it for the tab shown, and the move the tab's strip writes beside it.
+// The move is the one since the day began; until that open is in, the 24
+// hours', so a tab never loses the number between two opens.
+func (a *application) tabMove(i int) (last, chg float64, ok, moved bool) {
+	sym := a.symbol
+	if i == a.set.Tab {
+		last, _, chg, ok, moved = a.lastPrice()
+	} else {
+		sym = a.tabSymbol(i)
+		q, hasQ := a.quotes[sym]
+		if sym == "" || !hasQ {
+			return 0, 0, false, false
+		}
+		last, ok = q.Last, true
+		chg, moved = a.change(sym, q)
+	}
+	if ok && !moved {
+		if q, hasQ := a.quotes[sym]; hasQ && q.Open > 0 {
+			chg, moved = q.Change(), true
+		}
+	}
+	return last, chg, ok, moved
+}
+
 // tabSymbols are the markets the tabs show, the ones hidden too: their
 // quotes and day's opens are followed, so a tab coming up has its price and
 // move at once.
@@ -328,7 +367,7 @@ func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int) {
 	root, _ := layoutOf(a.tabs[i].Layout)
 	shown := i == a.set.Tab
 	row := ui.Row(c.Key(fmt.Sprintf("tab-%d", i))).Height(26).Padding(2, 9).Gap(6).Radius(5).
-		AlignItems(ui.Center).Shrink(0).MaxWidth(280).ClipX().Cursor(ui.CursorPointer).
+		AlignItems(ui.Center).Shrink(0).MaxWidth(460).ClipX().Cursor(ui.CursorPointer).
 		Label(lang.F("显示标签 %s", label)).Tooltip(lang.T("点击换品种，拖动调整顺序")).Drag(tabDrag{i})
 	if over, ok := ui.DragOver[tabDrag](row); ok && over.i != i {
 		// A bar on the side the tab dragged lands on.
@@ -351,10 +390,11 @@ func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int) {
 	sym := a.tabSymbol(i)
 	closed := false
 	row.Children(func() {
-		// What the tab shows, as a browser's: the market's icon and name, and no
-		// price, whose ticks would change the tab's width. The ink is the top
-		// bar's below it: the tab shown is known by its band, not by another
-		// colour.
+		// What the tab shows, as TradingView's: the market's icon and name,
+		// its last price and move. The price and move sit in fixed-width
+		// slots with tabular numerals, so a tick changes their digits, never
+		// the tab's width. The ink is the top bar's below it: the tab shown
+		// is known by its band, not by another colour.
 		if sym == "" {
 			layoutIcon(c, root, t.TextMuted)
 		} else {
@@ -364,6 +404,19 @@ func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int) {
 		fixedText(c, ui.Span{Text: base, Size: 12, Weight: 700, Color: t.Text})
 		// The caret TradingView's tabs have: a click asks for another market.
 		ui.Icon(c, chevronIcon).Size(9, 9).Shrink(0).Rotate(90).TextColor(t.TextMuted)
+		last, chg, ok, moved := a.tabMove(i)
+		if ok {
+			tint := t.Text
+			if moved {
+				tint = k.move(chg)
+			}
+			// tabQuote pins each figure to a slot wide enough for the longest
+			// price a tab shows; tnum keeps every digit the same width.
+			tabQuote(c, a.commaPrice(sym, last), tint, tabPriceSlot)
+			if moved {
+				tabQuote(c, fmt.Sprintf("%+.2f%%", chg*100), tint, tabMoveSlot)
+			}
+		}
 		if len(a.tabs) > 1 {
 			if legendButton(c, t, k, fmt.Sprintf("tab-close-%d", i), lang.F("关闭标签 %s", label), closeIcon).Clicked() {
 				closed = true
