@@ -325,9 +325,10 @@ func (a *application) replayBar(c *ui.Context, t *ui.Theme, k palette) {
 		return
 	}
 	a.playReplay(c)
-	ui.Row(c.Key("replay-lane")).Absolute().Left(0).Right(axisW).Bottom(timeH + 12).Justify(ui.Center).PassThrough().Children(func() {
+	a.floatingBar(c, t, k, "replay", &a.set.ReplayBarX, &a.set.ReplayBarY, lang.T("拖动回放控制栏"), func(grip func()) {
 		ui.Row(c.Key("replay-bar")).Height(40).Padding(0, 6).Gap(2).AlignItems(ui.Center).Radius(8).
 			Background(k.field).Border(1, k.line).Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.25)).Label(lang.T("回放控制")).Children(func() {
+			grip()
 			if r.picking {
 				ui.Icon(c, scissorIcon).Size(16, 16).TextColor(k.accent).Margin(0, 4, 0, 6)
 				ui.Text(c, lang.T("点击一根 K 线开始回放")).FontSize(13).SingleLine().Margin(0, 8, 0, 0)

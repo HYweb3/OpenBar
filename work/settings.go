@@ -125,6 +125,11 @@ type settings struct {
 	// dragged, as a fraction of the room across and down the chart; the
 	// defaults (0.5, 1) dock it bottom-centre. See real_trading_view.go.
 	RealBarX, RealBarY float64
+	// PaperBarX, PaperBarY and ReplayBarX, ReplayBarY keep the paper
+	// trading and the replay bars where they were dragged, as fractions of
+	// the room the chart leaves them; (0.5, 1) docks them bottom-centre.
+	PaperBarX, PaperBarY   float64
+	ReplayBarX, ReplayBarY float64
 	// RealTagsHidden hides the chart's live order/PnL pills while keeping
 	// their price lines. The zero value keeps them visible for old settings.
 	RealTagsHidden bool `json:",omitempty"`
@@ -228,6 +233,10 @@ func defaultSettings() settings {
 		Paper:        paperSettings{Acct: newPaperAccount(paperDefaultCapital, 1)},
 		RealBarX:     0.5,
 		RealBarY:     1,
+		PaperBarX:    0.5,
+		PaperBarY:    1,
+		ReplayBarX:   0.5,
+		ReplayBarY:   1,
 		AutoTrade: autoTradeSettings{
 			SizeMode: "percent", SizePct: 0.5,
 		},
@@ -299,8 +308,9 @@ func parseSettings(data []byte) settings {
 		seen[k] = true
 		return drop
 	})
-	s.FavX, s.FavY = min(max(s.FavX, 0), 1), min(max(s.FavY, 0), 1)
-	s.RealBarX, s.RealBarY = min(max(s.RealBarX, 0), 1), min(max(s.RealBarY, 0), 1)
+	for _, f := range []*float64{&s.FavX, &s.FavY, &s.RealBarX, &s.RealBarY, &s.PaperBarX, &s.PaperBarY, &s.ReplayBarX, &s.ReplayBarY} {
+		*f = min(max(*f, 0), 1)
+	}
 	s.CustomIntervals = slices.DeleteFunc(s.CustomIntervals, func(k string) bool {
 		iv, ok := intervalOf(k)
 		return !ok || !iv.custom()

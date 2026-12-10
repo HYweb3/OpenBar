@@ -42,6 +42,8 @@ func init() {
 		"数据过期":                 "Stale",
 		"拖动真实交易工具栏":            "Drag the live trading bar",
 		"按住拖动工具栏":              "Hold to drag the bar",
+		"拖动模拟交易工具栏":            "Drag the paper trading bar",
+		"拖动回放控制栏":              "Drag the replay bar",
 		"刷新真实账户":               "Refresh the live account",
 		"真实持仓 %s · %s · 盈亏 %s": "Live position %s · %s · PnL %s",
 		"真实委托 %s · %s":         "Live order %s · %s",

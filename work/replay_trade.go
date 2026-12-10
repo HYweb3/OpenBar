@@ -103,8 +103,14 @@ func (a *application) replayTradeControls(c *ui.Context, t *ui.Theme, k palette,
 	orderBtn("replay-sell", lang.T("卖出"), lang.T("按当前回放收盘价卖出 / 平多"), k.down, k.downInk, -1)
 
 	flatOff := r.sim.Pos.Side == 0
-	flat := ui.ButtonBase(c.Key("replay-flat")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
+	// Tight, it is its icon only, as the paper bar's 平仓 is.
+	flat := ui.ButtonBase(c.Key("replay-flat")).Height(28).Shrink(0).Center().Radius(6).
 		Label(lang.T("平仓")).Tooltip(lang.T("按当前回放收盘价平掉持仓"))
+	if tight {
+		flat.Width(26)
+	} else {
+		flat.PaddingX(padX)
+	}
 	flatInk := t.Text
 	if flatOff {
 		flat.Disabled(true).Border(1, k.line.Alpha(0.6))
@@ -116,7 +122,11 @@ func (a *application) replayTradeControls(c *ui.Context, t *ui.Theme, k palette,
 		}
 	}
 	if flat.Children(func() {
-		fixedText(c, ui.Span{Text: lang.T("平仓"), Size: 12.5, Weight: 500, Color: flatInk})
+		if tight {
+			ui.Icon(c, clearIcon).Size(15, 15).TextColor(flatInk)
+		} else {
+			fixedText(c, ui.Span{Text: lang.T("平仓"), Size: 12.5, Weight: 500, Color: flatInk})
+		}
 	}).Clicked() && !flatOff {
 		a.afterBuild(a.replayFlatten)
 	}

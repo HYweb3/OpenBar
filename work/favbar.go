@@ -93,12 +93,64 @@ func (a *application) favAt() (float32, float32) {
 func (a *application) moveFav(dx, dy float32) {
 	rw, rh := a.favRoom()
 	x, y := a.favAt()
+	dropAt(&a.set.FavX, &a.set.FavY, x, y, dx, dy, rw, rh)
+}
+
+// dropAt moves a dragged bar's top left x, y by dx, dy, keeping it in the
+// room rw × rh it may travel, and keeps it in fx, fy as fractions of that
+// room: the bar holds its place as the window resizes.
+func dropAt(fx, fy *float64, x, y, dx, dy, rw, rh float32) {
 	x, y = min(max(x+dx, 0), rw), min(max(y+dy, 0), rh)
 	if rw > 0 {
-		a.set.FavX = float64(x / rw)
+		*fx = float64(x / rw)
 	}
 	if rh > 0 {
-		a.set.FavY = float64(y / rh)
+		*fy = float64(y / rh)
+	}
+}
+
+// dragGrip is the handle a bar floating over the charts is dragged by: move
+// takes each step of the drag, and the drop is saved.
+func (a *application) dragGrip(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, w, h, icon float32, move func(dx, dy float32)) {
+	grip := ui.Box(c.Key(key)).Width(w).Height(h).Shrink(0).Center().Radius(4).Cursor(ui.CursorGrab).Label(label).Tooltip(tip)
+	if grip.Hovered() || grip.Dragging() {
+		grip.Background(k.hover)
+	}
+	grip.Children(func() { ui.Icon(c, gripIcon).Size(icon, icon).TextColor(t.TextMuted) })
+	if dx, dy, ok := grip.Dragged(); ok && (dx != 0 || dy != 0) {
+		move(dx, dy)
+		c.Invalidate()
+	}
+	if _, _, ended := grip.DragEnded(); ended {
+		a.save()
+	}
+}
+
+// floatingBar lays out a toolbar over the chart, sized to its controls,
+// where it was dragged: fx, fy are fractions of the room it leaves in the
+// chart, off the price axis and clear of the time axis, the default (0.5, 1)
+// docking it bottom-centre. Spacers growing fx : 1-fx and fy : 1-fy place it,
+// so it keeps its spot as its controls come and go; what they took is the
+// room a drag moves it in. bar lays the bar out, putting grip, its handle
+// labelled label, first.
+func (a *application) floatingBar(c *ui.Context, t *ui.Theme, k palette, key string, fx, fy *float64, label string, bar func(grip func())) {
+	var dx, dy float32
+	grip := func() {
+		a.dragGrip(c, t, k, key+"-grip", label, lang.T("按住拖动工具栏"), 14, 30, 13, func(x, y float32) { dx, dy = x, y })
+	}
+	var left, right, top, bottom ui.Element
+	ui.Column(c.Key(key + "-lane")).Absolute().Left(0).Top(0).Right(axisW).Bottom(timeH + 12).PassThrough().Children(func() {
+		top = ui.Box(c.Key(key + "-top")).Grow(float32(*fy)).PassThrough()
+		ui.Row(c.Key(key + "-row")).PassThrough().Children(func() {
+			left = ui.Box(c.Key(key + "-left")).Grow(float32(*fx)).PassThrough()
+			bar(grip)
+			right = ui.Box(c.Key(key + "-right")).Grow(float32(1 - *fx)).PassThrough()
+		})
+		bottom = ui.Box(c.Key(key + "-bottom")).Grow(float32(1 - *fy)).PassThrough()
+	})
+	if dx != 0 || dy != 0 {
+		l, r, tp, b := left.Bounds(), right.Bounds(), top.Bounds(), bottom.Bounds()
+		dropAt(fx, fy, l.W, tp.H, dx, dy, l.W+r.W, tp.H+b.H)
 	}
 }
 
@@ -129,19 +181,7 @@ func (a *application) favBar(c *ui.Context, t *ui.Theme, k palette) {
 	bar := ui.Row(c.Key("fav-bar")).Absolute().Left(x).Top(y).Height(favButton+8).Padding(0, 4).Gap(2).AlignItems(ui.Center).
 		Radius(7).Background(k.field).Border(1, k.line).Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.22)).Label(lang.T("常用工具栏"))
 	bar.Children(func() {
-		grip := ui.Box(c.Key("fav-grip")).Width(favGrip).Height(favButton).Center().Radius(4).Cursor(ui.CursorGrab).
-			Label(lang.T("拖动常用工具栏")).Tooltip(lang.T("按住拖动"))
-		if grip.Hovered() || grip.Dragging() {
-			grip.Background(k.hover)
-		}
-		grip.Children(func() { ui.Icon(c, gripIcon).Size(17, 17).TextColor(t.TextMuted) })
-		if dx, dy, ok := grip.Dragged(); ok && (dx != 0 || dy != 0) {
-			a.moveFav(dx, dy)
-			c.Invalidate()
-		}
-		if _, _, ended := grip.DragEnded(); ended {
-			a.save()
-		}
+		a.dragGrip(c, t, k, "fav-grip", lang.T("拖动常用工具栏"), lang.T("按住拖动"), favGrip, favButton, 17, a.moveFav)
 		for _, kind := range a.set.FavTools {
 			tl, ok := toolOf(kind)
 			if !ok {
