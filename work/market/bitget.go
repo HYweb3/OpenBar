@@ -122,7 +122,25 @@ func (b Bitget) Klines(ctx context.Context, symbol, interval string, end int64, 
 	if err := b.call(ctx, path, q, &r); err != nil {
 		return nil, fmt.Errorf("bitget klines: %w", err)
 	}
-	return parseBitgetKlines(r)
+	bars, err := parseBitgetKlines(r)
+	if err != nil {
+		return nil, err
+	}
+	// /candles returns fewer bars than asked on longer intervals (spot and
+	// perps: ~540 for 4h, 360 for 6h, 180 for 12h at a limit of 1000), and
+	// fewer still the older the end. The app treats a short initial answer
+	// as "reached the start" and stops scrolling, so on the initial load
+	// (end == 0) top up from the history endpoint until limit bars. Grouped
+	// intervals call Klines for their base the same way, so they too come
+	// back full and do not trip atStart.
+	if end == 0 && len(bars) > 0 && len(bars) < limit {
+		older, err := b.historyKlines(ctx, symbol, interval, bars[0].T-1, limit-len(bars))
+		if err != nil {
+			return bars, nil // keep what /candles gave rather than fail the feed
+		}
+		bars = append(older, bars...)
+	}
+	return bars, nil
 }
 
 // historyKlines pages the /history-candles endpoint until it has limit bars

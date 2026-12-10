@@ -97,6 +97,42 @@ func TestBitgetKlinesPerp(t *testing.T) {
 	}
 }
 
+// /candles may return fewer bars than asked on long intervals (e.g. 4h gives
+// ~540 of 1000). The initial load must top up from history so the app does
+// not treat a short answer as "reached the start" and stop scrolling.
+func TestBitgetKlinesInitialTopsUpFromHistory(t *testing.T) {
+	ctx := context.Background()
+	const iv = 4 * 3600_000
+	recent := []string{`["1796652000000","2","3","1","2.5","20"]`, `["1796655600000","3","4","2","3.5","10"]`}
+	older := []string{`["1796644800000","1","2","0.5","1.5","30"]`}
+	var asked []string
+	c := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		u := r.URL.String()
+		asked = append(asked, u)
+		var rows []string
+		if strings.Contains(u, "history-candles") {
+			rows = older
+		} else {
+			rows = recent
+		}
+		body := `{"code":"00000","data":[` + strings.Join(rows, ",") + `]}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+	})}
+	got, err := (Bitget{HTTP: c, Market: "USDT-FUTURES"}).Klines(ctx, "BITGET:BTCUSDT.P", "4h", 0, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("initial bars = %d, want 3 (2 recent + 1 history)", len(got))
+	}
+	if got[0].T != 1796644800000 || got[2].T != 1796655600000 {
+		t.Fatalf("bars not oldest-first with history in front: %+v", got)
+	}
+	if !strings.Contains(asked[1], "history-candles") {
+		t.Fatalf("initial top-up did not call history: %v", asked)
+	}
+}
+
 // Older than about 30 days /candles answers nothing: the history endpoint
 // serves those bars on both product lines.
 func TestBitgetHistoryKlines(t *testing.T) {
