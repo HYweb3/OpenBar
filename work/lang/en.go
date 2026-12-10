@@ -2071,4 +2071,8 @@ var en = map[string]string{
 	"把当前显示的订单记录导出为 CSV 文件":      "Export the currently displayed orders to CSV",
 	"%s 存档": "%s archive",
 	"仅记录策略自动镜像的订单，按时间倒序；重启程序后仍保留。超过 %d 条时，较早的整日记录自动存入历史存档。": "Only strategy-mirrored orders are recorded, newest first; they survive restarts. Once the count exceeds %d, older full days move into dated archives.",
+	"周期筛选":           "Filter by period",
+	"周期筛选 %s":        "Period filter %s",
+	"%s · 可添加策略（%d）": "%s · strategies to add (%d)",
+	"该周期暂无可添加策略，点「全部」查看其他周期。": "No strategies for this period. Tap All to see the others.",
 }

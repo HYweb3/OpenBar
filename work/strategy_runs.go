@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1822,6 +1823,39 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 			}
 			a.autoAddAccountID = selected
 		}
+		// Period chips follow the bars this account actually has, in chart
+		// time order. A filter left over from another account resets.
+		accountIntervals := []string{}
+		seenInterval := map[string]bool{}
+		for _, cand := range candidates {
+			if cand.AccountID != selected || strings.TrimSpace(cand.Interval) == "" || seenInterval[cand.Interval] {
+				continue
+			}
+			seenInterval[cand.Interval] = true
+			accountIntervals = append(accountIntervals, cand.Interval)
+		}
+		ivOrder := func(key string) int64 {
+			if iv, ok := intervalOf(key); ok {
+				return iv.ms
+			}
+			return math.MaxInt64
+		}
+		sort.Slice(accountIntervals, func(i, j int) bool {
+			li, lj := ivOrder(accountIntervals[i]), ivOrder(accountIntervals[j])
+			if li != lj {
+				return li < lj
+			}
+			return accountIntervals[i] < accountIntervals[j]
+		})
+		if a.autoAddInterval != "" && !seenInterval[a.autoAddInterval] {
+			a.autoAddInterval = ""
+		}
+		matchCount := 0
+		for _, cand := range candidates {
+			if cand.AccountID == selected && (a.autoAddInterval == "" || cand.Interval == a.autoAddInterval) {
+				matchCount++
+			}
+		}
 		ui.Row(c.Key("auto-add-layout")).FillWidth().Gap(20).AlignItems(ui.Start).Padding(4, 0, 0, 0).Children(func() {
 			ui.Column(c).Width(220).Shrink(0).Gap(6).Children(func() {
 				ui.Text(c, lang.T("选择 API 账户")).FontSize(12).FontWeight(600).TextColor(t.Text)
@@ -1862,11 +1896,42 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 			})
 			ui.Box(c).Width(1).AlignSelf(ui.Stretch).Background(k.line).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-				ui.Text(c, lang.F("%s · 可添加策略", a.autoAccountLabelForID(selected))).FontSize(12).
+				ui.Text(c, lang.F("%s · 可添加策略（%d）", a.autoAccountLabelForID(selected), matchCount)).FontSize(12).
 					FontWeight(600).TextColor(t.Text).SingleLine().MinWidth(0)
+				ui.Row(c.Key("auto-add-interval-filter")).FillWidth().Gap(4).AlignItems(ui.Center).Padding(0, 0, 2, 0).Children(func() {
+					ui.Text(c, lang.T("周期筛选")).FontSize(11).TextColor(t.TextMuted).Shrink(0)
+					keys := append([]string{""}, accountIntervals...)
+					for _, key := range keys {
+						key := key
+						label := lang.T("全部")
+						if key != "" {
+							label = key
+							if iv, ok := intervalOf(key); ok {
+								label = iv.name()
+							}
+						}
+						chosen := strings.TrimSpace(a.autoAddInterval) == key
+						chip := ui.ButtonBase(c.Key("auto-add-iv-" + key)).Height(24).PaddingX(7).Center().Radius(4).
+							Cursor(ui.CursorPointer).Label(lang.F("周期筛选 %s", label)).Tooltip(label)
+						ink := t.Text
+						switch {
+						case chosen:
+							chip.Background(k.chosen)
+							ink = k.accent
+						case chip.Hovered():
+							chip.Background(k.hover)
+						}
+						chip.Children(func() {
+							ui.Text(c, label).FontSize(11).TextColor(ink).SingleLine()
+						})
+						if chip.Clicked() {
+							a.autoAddInterval = key
+						}
+					}
+				})
 				shown := 0
 				for _, cand := range candidates {
-					if cand.AccountID != selected {
+					if cand.AccountID != selected || (a.autoAddInterval != "" && cand.Interval != a.autoAddInterval) {
 						continue
 					}
 					shown++
@@ -1888,7 +1953,11 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 					})
 				}
 				if shown == 0 {
-					ui.Text(c, lang.T("该账户在当前图表中没有可添加的策略。")).FontSize(11.5).TextColor(t.TextMuted).Padding(8)
+					if a.autoAddInterval != "" {
+						ui.Text(c, lang.T("该周期暂无可添加策略，点「全部」查看其他周期。")).FontSize(11.5).TextColor(t.TextMuted).Padding(8)
+					} else {
+						ui.Text(c, lang.T("该账户在当前图表中没有可添加的策略。")).FontSize(11.5).TextColor(t.TextMuted).Padding(8)
+					}
 				}
 			})
 		})

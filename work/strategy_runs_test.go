@@ -1549,3 +1549,40 @@ func TestAddStrategyPaneSplitByAccount(t *testing.T) {
 		t.Fatalf("default-account badge missing: %v", tt.Texts())
 	}
 }
+
+// The add-strategy pane filters its right-hand list by chart period, so a
+// busy account with many charts can be narrowed to one timeframe.
+func TestAddStrategyIntervalFilter(t *testing.T) {
+	a, _ := multiAuto(t)
+	cfgB := a.trading.Profiles[0]
+	cfgB.ID, cfgB.Name, cfgB.APIKey = "acct-b", "Second account", "key-b"
+	a.trading.Profiles = append(a.trading.Profiles, cfgB)
+	a.autoAddAccountID, a.autoAddInterval = "acct", ""
+	a.autoState().Dialog = true
+	a.autoTab = 1
+	tt := newTester(a, true)
+	tt.Frame()
+	if !tt.HasText("周期筛选") || !tt.HasText("可添加策略（2）") {
+		t.Fatalf("interval chips missing: %v", tt.Texts())
+	}
+
+	click(t, tt, "周期筛选 4小时")
+	if a.autoAddInterval != "4h" {
+		t.Fatalf("period filter = %q, want 4h", a.autoAddInterval)
+	}
+	if !tt.HasText("可添加策略（1）") {
+		t.Fatalf("list did not narrow to one period: %v", tt.Texts())
+	}
+
+	click(t, tt, "周期筛选 全部")
+	if a.autoAddInterval != "" || !tt.HasText("可添加策略（2）") {
+		t.Fatalf("All did not restore the list: filter=%q %v", a.autoAddInterval, tt.Texts())
+	}
+
+	// A period that the selected account no longer has resets to All.
+	a.autoAddInterval = "3m"
+	tt.Frame()
+	if a.autoAddInterval != "" {
+		t.Fatalf("unavailable period kept: %q", a.autoAddInterval)
+	}
+}
