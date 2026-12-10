@@ -97,192 +97,102 @@ func TestBitgetKlinesPerp(t *testing.T) {
 	}
 }
 
-// /candles may return fewer bars than asked on long intervals (e.g. 4h gives
-// ~540 of 1000). The initial load must top up from history so the app does
-// not treat a short answer as "reached the start" and stop scrolling.
-func TestBitgetKlinesInitialTopsUpFromHistory(t *testing.T) {
-	ctx := context.Background()
-	const iv = 4 * 3600_000
-	recent := []string{`["1796652000000","2","3","1","2.5","20"]`, `["1796655600000","3","4","2","3.5","10"]`}
-	older := []string{`["1796644800000","1","2","0.5","1.5","30"]`}
-	var asked []string
-	c := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		u := r.URL.String()
-		asked = append(asked, u)
+// bitgetFake answers like Bitget: /candles keeps the bars that opened by
+// endTime but holds only the newest recent of them; /history-candles keeps
+// the bars that closed by endTime, at most 200 a page and 90 days a window.
+// The market lists bars every iv from listed to newest.
+func bitgetFake(t *testing.T, perp bool, gran string, iv, listed, newest int64, recent int) *http.Client {
+	return &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		num := func(k string, def int64) int64 {
+			if s := q.Get(k); s != "" {
+				fmt.Sscan(s, &def)
+			}
+			return def
+		}
+		end, start, limit := num("endTime", newest), num("startTime", 0), int(num("limit", 100))
+		want := "/api/v2/spot/"
+		if perp {
+			want = "/api/v2/mix/"
+			if q.Get("productType") != "USDT-FUTURES" {
+				t.Errorf("no productType: %s", r.URL)
+			}
+		}
+		if !strings.HasPrefix(r.URL.Path, want) {
+			t.Errorf("asked %s, want %s…", r.URL, want)
+		}
+		if q.Get("granularity") != gran {
+			t.Errorf("granularity %q, want %q", q.Get("granularity"), gran)
+		}
+		keep := func(bar int64) bool { return bar <= end && bar > newest-int64(recent)*iv }
+		if strings.HasSuffix(r.URL.Path, "/history-candles") {
+			if limit > 200 {
+				t.Errorf("history limit %d over 200", limit)
+			}
+			if end-start > 90*24*3600_000 {
+				t.Errorf("history window %dd over 90 days", (end-start)/(24*3600_000))
+			}
+			keep = func(bar int64) bool { return bar+iv <= end && bar >= start }
+		}
 		var rows []string
-		if strings.Contains(u, "history-candles") {
-			rows = older
-		} else {
-			rows = recent
+		for bar := newest; bar >= listed && len(rows) < limit; bar -= iv {
+			if keep(bar) {
+				rows = append([]string{fmt.Sprintf(`["%d","1","2","0.5","1.5","10"]`, bar)}, rows...)
+			}
 		}
 		body := `{"code":"00000","data":[` + strings.Join(rows, ",") + `]}`
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
 	})}
-	got, err := (Bitget{HTTP: c, Market: "USDT-FUTURES"}).Klines(ctx, "BITGET:BTCUSDT.P", "4h", 0, 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 3 {
-		t.Fatalf("initial bars = %d, want 3 (2 recent + 1 history)", len(got))
-	}
-	if got[0].T != 1796644800000 || got[2].T != 1796655600000 {
-		t.Fatalf("bars not oldest-first with history in front: %+v", got)
-	}
-	if !strings.Contains(asked[1], "history-candles") {
-		t.Fatalf("initial top-up did not call history: %v", asked)
-	}
 }
 
-// Older than about 30 days /candles answers nothing: the history endpoint
-// serves those bars on both product lines.
-func TestBitgetHistoryKlines(t *testing.T) {
-	old := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC).UnixMilli()
-	body := fmt.Sprintf(`{"code":"00000","data":[["%d","1","2","0.5","1.5","30"]]}`, old)
+// Scrolling back page by page, as the chart does, must reach the listing
+// with every bar once: across /candles' end, the history endpoint's 200-bar
+// pages and its 90-day windows. Asking history for the old end dropped one
+// bar at every seam (it keeps closed bars), and the perpetuals' daily chart
+// opened with /candles' 90 bars only.
+func TestBitgetKlinesPageWithoutGaps(t *testing.T) {
+	const hour, day = int64(3600_000), int64(86400_000)
 	for _, tc := range []struct {
-		perp       bool
-		path, gran string
-		symbol     string
+		name, interval, gran, symbol string
+		perp                         bool
+		iv                           int64
+		recent                       int
 	}{
-		{false, "/spot/market/history-candles", "1h", "BITGET:BTCUSDT"},
-		{true, "/mix/market/history-candles", "1H", "BITGET:BTCUSDT.P"},
+		{"spot 1h", "1h", "1h", "BITGET:BTCUSDT", false, hour, 720},
+		{"perp 1h", "1h", "1H", "BITGET:BTCUSDT.P", true, hour, 720},
+		{"perp 1d", "1d", "1Dutc", "BITGET:BTCUSDT.P", true, day, 90},
+		{"spot 1w", "1w", "1Wutc", "BITGET:BTCUSDT", false, 7 * day, 100},
 	} {
-		var asked []string
-		c := answers(&asked, "history-candles", body, "candles", `{"code":"00000","data":[]}`)
-		b := Bitget{HTTP: c}
+		newest := time.Now().UnixMilli() / tc.iv * tc.iv
+		listed := newest - 2500*tc.iv
+		b := Bitget{HTTP: bitgetFake(t, tc.perp, tc.gran, tc.iv, listed, newest, tc.recent)}
 		if tc.perp {
 			b.Market = "USDT-FUTURES"
 		}
-		got, err := b.Klines(context.Background(), tc.symbol, "1h", old, 3)
-		if err != nil {
-			t.Fatal(err)
+		var all []Bar
+		end := int64(0)
+		for page := 0; ; page++ {
+			bars, err := b.Klines(context.Background(), tc.symbol, tc.interval, end, 1000)
+			if err != nil {
+				t.Fatalf("%s page %d: %v", tc.name, page, err)
+			}
+			if page == 0 && len(bars) != 1000 {
+				t.Errorf("%s: first page has %d bars, want 1000", tc.name, len(bars))
+			}
+			if len(bars) == 0 {
+				break
+			}
+			all = append(bars, all...)
+			end = bars[0].T - 1
 		}
-		if len(got) != 1 || got[0].T != old || got[0].C != 1.5 {
-			t.Fatalf("%s: history bars = %+v", tc.symbol, got)
+		if len(all) != 2501 || all[0].T != listed || all[len(all)-1].T != newest {
+			t.Fatalf("%s: %d bars from %d to %d, want 2501 from %d to %d", tc.name, len(all), all[0].T, all[len(all)-1].T, listed, newest)
 		}
-		if len(asked) == 0 {
-			t.Fatalf("%s: no request", tc.symbol)
-		}
-		u := asked[0]
-		for _, part := range []string{tc.path, "granularity=" + tc.gran, "endTime=" + fmt.Sprint(old), "startTime=", "limit=3"} {
-			if !contains(u, part) {
-				t.Errorf("%s history URL %q missing %q", tc.symbol, u, part)
+		for i := 1; i < len(all); i++ {
+			if all[i].T != all[i-1].T+tc.iv {
+				t.Fatalf("%s: bar %d opens at %d after %d", tc.name, i, all[i].T, all[i-1].T)
 			}
 		}
-	}
-}
-
-// loadOlder asks for 1000 bars, but /history-candles caps its limit at 200.
-// The feed must page until it has them all, oldest first, and stop if a page
-// comes back empty or the endpoint repeats a page (ignores endTime).
-func TestBitgetHistoryKlinesPaging(t *testing.T) {
-	const iv = 3600_000
-	ctx := context.Background()
-	oldest := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-	// Serve one fixed, contiguous history grid so paging can be asserted.
-	// Each request answers the page ending at its asked endTime: 200, then
-	// 200, then 100 for a limit of 500. Bars open every iv, oldest first.
-	var asked []string
-	page := 0
-	c := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		u := r.URL.String()
-		asked = append(asked, u)
-		if !strings.Contains(u, "history-candles") {
-			t.Fatalf("paged request went to %s, want history-candles", u)
-		}
-		limit := 200
-		if v := r.URL.Query().Get("limit"); v != "" {
-			fmt.Sscan(v, &limit)
-		}
-		if limit > 200 {
-			t.Errorf("page limit %d exceeds Bitget's 200 cap: %s", limit, u)
-		}
-		var end int64
-		fmt.Sscan(r.URL.Query().Get("endTime"), &end)
-		sizes := []int{200, 200, 100}
-		n := sizes[page]
-		page++
-		// All bars are on the same grid anchored at 'oldest'; hand back the
-		// n most recent ones not opening after end, oldest first.
-		last := (end - oldest) / iv
-		var rows []string
-		for k := last - int64(n) + 1; k <= last; k++ {
-			tm := oldest + k*iv
-			rows = append(rows, fmt.Sprintf(`["%d","1","2","0.5","1.5","10"]`, tm))
-		}
-		body := `{"code":"00000","data":[` + strings.Join(rows, ",") + `]}`
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
-	})}
-	got, err := (Bitget{HTTP: c}).Klines(ctx, "BITGET:BTCUSDT", "1h", oldest+500*iv, 500)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 500 {
-		t.Fatalf("paged bars = %d, want 500", len(got))
-	}
-	for i := 1; i < len(got); i++ {
-		if got[i].T != got[i-1].T+iv {
-			t.Fatalf("bars not contiguous/oldest-first at %d: %d then %d", i, got[i-1].T, got[i].T)
-		}
-	}
-	if len(asked) != 3 {
-		t.Fatalf("asked %d pages, want 3: %v", len(asked), asked)
-	}
-	// times near 2026-01-01 are older than 30 days, so all went to history.
-	for i, u := range asked {
-		if !strings.Contains(u, "startTime=") || !strings.Contains(u, "endTime=") {
-			t.Errorf("page %d missing time bounds: %s", i, u)
-		}
-		if !strings.Contains(u, fmt.Sprintf("limit=%d", []int{200, 200, 100}[i])) {
-			t.Errorf("page %d wrong limit: %s", i, u)
-		}
-	}
-}
-
-// Long intervals (daily, weekly) must cap the startTime..endTime window:
-// Bitget rejects spans over ~90 days with 40017. A naive (n+2)-bars window
-// is 202+ days for 1d and would never load any earlier bars.
-func TestBitgetHistoryKlinesCapsWindowForDaily(t *testing.T) {
-	const day = 86400_000
-	ctx := context.Background()
-	oldest := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-	var asked []string
-	c := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		u := r.URL.String()
-		asked = append(asked, u)
-		var end, start int64
-		fmt.Sscan(r.URL.Query().Get("endTime"), &end)
-		fmt.Sscan(r.URL.Query().Get("startTime"), &start)
-		if span := end - start; span > bitgetHistoryWindow.Milliseconds() {
-			t.Errorf("span %dms exceeds Bitget's ~90d cap (%dms): %s", span, bitgetHistoryWindow.Milliseconds(), u)
-		}
-		// Answer with one day per day of the window, oldest first, capped
-		// by the page limit so paging must issue more than one request.
-		limit := 200
-		fmt.Sscan(r.URL.Query().Get("limit"), &limit)
-		n := int((end - start) / day)
-		if n > limit {
-			n = limit
-		}
-		if n < 1 {
-			n = 1
-		}
-		var rows []string
-		for k := n - 1; k >= 0; k-- {
-			tm := end - int64(k)*day
-			rows = append(rows, fmt.Sprintf(`["%d","1","2","0.5","1.5","10"]`, tm))
-		}
-		body := `{"code":"00000","data":[` + strings.Join(rows, ",") + `]}`
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
-	})}
-	got, err := (Bitget{HTTP: c}).Klines(ctx, "BITGET:BTCUSDT.P", "1d", oldest+150*day, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 100 {
-		t.Fatalf("daily paged bars = %d, want 100", len(got))
-	}
-	if len(asked) < 2 {
-		t.Fatalf("daily window capped, so paging needs >1 request; got %d: %v", len(asked), asked)
 	}
 }
 
@@ -295,9 +205,9 @@ func TestBitgetHistoryKlinesRepeatedPage(t *testing.T) {
 	c := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		u := r.URL.String()
 		asked = append(asked, u)
-		// Always answer the same 200 bars regardless of endTime.
+		// Always answer the same 200 bars, oldest first, regardless of endTime.
 		var rows []string
-		for i := 199; i >= 0; i-- {
+		for i := range 200 {
 			tm := oldest + int64(i)*iv
 			rows = append(rows, fmt.Sprintf(`["%d","1","2","0.5","1.5","10"]`, tm))
 		}
@@ -425,10 +335,6 @@ func TestBitgetParseMessages(t *testing.T) {
 	bars, times, err := parseBitgetCandles(m.Data)
 	if err != nil || len(bars) != 2 || times[1] != 1796655660000 || bars[0].C != 3.5 || bars[1].C != 4 {
 		t.Fatalf("candles: %+v %v err=%v", bars, times, err)
-	}
-	bar, at, err := parseBitgetCandle(m.Data)
-	if err != nil || at != 1796655660000 || bar.C != 4 || bar.V != 12 {
-		t.Fatalf("newest candle: %+v at=%d err=%v", bar, at, err)
 	}
 	// An error frame is surfaced.
 	if _, err := parseBitgetMessage([]byte(`{"event":"error","code":30016,"msg":"Param error"}`)); err == nil {
