@@ -194,6 +194,32 @@ func TestExchangeTradingProfileIsolation(t *testing.T) {
 	}
 }
 
+func TestExchangeTradingMarketRestrictions(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.chooseTradingProfile(trading.Bybit, trading.Perpetual, false)
+	if a.trading.Config.Market != trading.Perpetual {
+		t.Fatalf("Bybit market = %q, want perpetual", a.trading.Config.Market)
+	}
+	// Switching to a spot-only venue must not carry over the perpetual choice.
+	a.chooseTradingProfile(trading.Coinbase, trading.Perpetual, false)
+	if a.trading.Config.Market != trading.Spot {
+		t.Fatalf("Coinbase market = %q, want spot", a.trading.Config.Market)
+	}
+	if got := trading.DefaultMarket(trading.Hyperliquid, trading.Spot); got != trading.Perpetual {
+		t.Fatalf("Hyperliquid default market = %q, want perpetual", got)
+	}
+	tt := newTester(a, true)
+	tt.Frame()
+	if !tt.HasText("现货") {
+		t.Fatal("spot-only account does not show its market")
+	}
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, "USDT 永续") {
+			t.Fatalf("spot-only account still offers perpetual market: %q", text)
+		}
+	}
+}
+
 func TestExchangeTradingBitgetAccountModesKeepSeparateKeys(t *testing.T) {
 	a, _ := tradingTestApp()
 	a.chooseTradingProfile(trading.Bitget, trading.Perpetual, false)

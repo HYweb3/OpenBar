@@ -197,6 +197,7 @@ func TestHyperliquidFullFlow(t *testing.T) {
 	// A deterministic test key (never used on a live venue).
 	secret := "012345678901234567890123456789012345678901234567890123456789abcd"
 	addr := "0x0000000000000000000000000000000000000001"
+	var marketPrices []string
 	routes := map[string]func(*http.Request) (int, string){
 		"POST /info type=clearinghouseState": func(r *http.Request) (int, string) {
 			return 200, `{"marginSummary":{"accountValue":"120"},"withdrawable":"100","assetPositions":[{"position":{"coin":"BTC","szi":"0.01","entryPx":"59000","markPx":"60000","unrealizedPnl":"10","leverage":{"value":"5","type":"cross"}}}]}`
@@ -207,6 +208,9 @@ func TestHyperliquidFullFlow(t *testing.T) {
 		"POST /info type=allMids": func(r *http.Request) (int, string) {
 			return 200, `{"BTC":"60000"}`
 		},
+		"POST /info type=l2Book": func(r *http.Request) (int, string) {
+			return 200, `{"coin":"BTC","levels":[[{"px":"59900","sz":"2"}],[{"px":"60100","sz":"2"}]],"time":"1700000000000"}`
+		},
 		"POST /info type=openOrders": func(r *http.Request) (int, string) {
 			return 200, `[{"oid":7,"cloid":"0x00000000000000000000000000000001","coin":"BTC","side":"B","orderType":"limit","sz":"0.01","limitPx":"59000","timestamp":1700000000000}]`
 		},
@@ -214,16 +218,25 @@ func TestHyperliquidFullFlow(t *testing.T) {
 			return 200, `[{"oid":7,"coin":"BTC","side":"B","sz":"0.01","px":"60000","timestamp":1700000000000}]`
 		},
 		"POST /exchange": func(r *http.Request) (int, string) {
-			// Verify the signature's V is a valid Ethereum recovery id.
+			// Verify the signature's V is a valid Ethereum recovery id and
+			// capture the wire price of IOC market orders.
 			var env struct {
 				Signature struct {
 					V int `json:"v"`
 				} `json:"signature"`
+				Action struct {
+					Orders []struct {
+						Price string `json:"p"`
+					} `json:"orders"`
+				} `json:"action"`
 			}
 			b, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(b, &env)
 			if env.Signature.V != 27 && env.Signature.V != 28 {
 				t.Errorf("invalid signature V=%d", env.Signature.V)
+			}
+			if len(env.Action.Orders) == 1 {
+				marketPrices = append(marketPrices, env.Action.Orders[0].Price)
 			}
 			return 200, `{"status":"ok","response":{"type":"default","data":{"statuses":[{"resting":{"oid":9,"status":"new"}}]}}}`
 		},
@@ -257,6 +270,9 @@ func TestHyperliquidFullFlow(t *testing.T) {
 	if _, e = c.Place(context.Background(), OrderRequest{Symbol: "BTCUSDT", Side: "sell", Type: "market", Amount: "0.01", ReduceOnly: true, ClientID: "ob3"}); e != nil {
 		t.Fatalf("close: %v", e)
 	}
+	if len(marketPrices) != 2 || marketPrices[0] != "60160.1" || marketPrices[1] != "59840.1" {
+		t.Fatalf("market prices from l2Book = %v, want [60160.1 59840.1]", marketPrices)
+	}
 	if _, e = c.Protect(context.Background(), ps[0], "55000", "65000"); e != nil {
 		t.Fatalf("protect: %v", e)
 	}
@@ -276,8 +292,14 @@ func TestCoinbaseFullFlow(t *testing.T) {
 			}
 			return 200, `{"accounts":[{"uuid":"1","currency":"USDT","available_balance":{"value":"100"},"hold":{"value":"20"}}]}`
 		},
-		"GET /api/v3/brokerage/orders/active": func(r *http.Request) (int, string) {
-			return 200, `{"orders":[{"order_id":"1","client_order_id":"ob1","product_id":"BTC-USD","side":"BUY","order_type":"LIMIT","order_amount":{"value":"0.01"},"order_price":{"value":"60000"},"status":"OPEN"}]}`
+		"GET /api/v3/brokerage/orders/historical/batch": func(r *http.Request) (int, string) {
+			if got := r.URL.Query().Get("product_id"); got != "BTC-USD" {
+				t.Errorf("product_id = %q, want BTC-USD", got)
+			}
+			if got := r.URL.Query().Get("order_status"); got != "OPEN" {
+				t.Errorf("order_status = %q, want OPEN", got)
+			}
+			return 200, `{"orders":[{"order_id":"1","client_order_id":"ob1","product_id":"BTC-USD","side":"BUY","order_type":"LIMIT","status":"OPEN","created_time":"2023-11-14T22:13:20Z","filled_size":"0","filled_value":"0","average_filled_price":"0","order_configuration":{"limit_limit_gtc":{"base_size":"0.01","limit_price":"60000","post_only":false}}}]}`
 		},
 		"POST /api/v3/brokerage/orders": func(r *http.Request) (int, string) {
 			return 200, `{"success":true,"order":{"order_id":"2"}}`
@@ -292,7 +314,7 @@ func TestCoinbaseFullFlow(t *testing.T) {
 		t.Fatalf("balances: %v %+v", e, bs)
 	}
 	os, e := c.Orders(context.Background(), "BTC-USD", false)
-	if e != nil || len(os) != 1 || os[0].ID != "1" {
+	if e != nil || len(os) != 1 || os[0].ID != "1" || os[0].Amount != "0.01" || os[0].Price != "60000" {
 		t.Fatalf("orders: %v %+v", e, os)
 	}
 	o, e := c.Place(context.Background(), OrderRequest{Symbol: "BTC-USD", Side: "buy", Type: "market", Amount: "0.01", ClientID: "ob2", QuantityUnit: "base"})

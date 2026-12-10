@@ -36,19 +36,29 @@ type coinbaseAccount struct {
 	Hold             coinbaseAmount `json:"hold"`
 }
 
+// Advanced Trade returns order amounts as plain strings inside
+// order_configuration (not as {"value": ...} objects). Keeping the real wire
+// shape here matters: the mock in the old tests used the wrong shape and
+// would have hidden empty Amount/Price fields in live account rows.
+type coinbaseConfig struct {
+	BaseSize   string `json:"base_size"`
+	QuoteSize  string `json:"quote_size"`
+	LimitPrice string `json:"limit_price"`
+	StopPrice  string `json:"stop_price"`
+}
+
 type coinbaseOrder struct {
-	OrderID       string         `json:"order_id"`
-	ClientOrderID string         `json:"client_order_id"`
-	ProductID     string         `json:"product_id"`
-	Side          string         `json:"side"`
-	OrderType     string         `json:"order_type"`
-	OrderAmount   coinbaseAmount `json:"order_amount"`
-	OrderPrice    coinbaseAmount `json:"order_price"`
-	FilledValue   coinbaseAmount `json:"filled_value"`
-	TotalFees     coinbaseAmount `json:"total_fees"`
-	Status        string         `json:"status"`
-	CreatedAt     string         `json:"created_time"`
-	AverageFill   coinbaseAmount `json:"average_filled_price"`
+	OrderID       string                    `json:"order_id"`
+	ClientOrderID string                    `json:"client_order_id"`
+	ProductID     string                    `json:"product_id"`
+	Side          string                    `json:"side"`
+	OrderType     string                    `json:"order_type"`
+	Status        string                    `json:"status"`
+	CreatedAt     string                    `json:"created_time"`
+	FilledSize    string                    `json:"filled_size"`
+	FilledValue   string                    `json:"filled_value"`
+	AverageFill   string                    `json:"average_filled_price"`
+	OrderConfig   map[string]coinbaseConfig `json:"order_configuration"`
 }
 
 func cbB64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -140,11 +150,30 @@ func (c *Client) coinbaseRequest(ctx context.Context, method, path string, q url
 }
 
 func cbOrder(o coinbaseOrder) Order {
+	amount, price, trigger := "", "", ""
+	for _, cfg := range o.OrderConfig {
+		if cfg.BaseSize != "" {
+			amount = cfg.BaseSize
+		} else if cfg.QuoteSize != "" && amount == "" {
+			amount = cfg.QuoteSize
+		}
+		if cfg.LimitPrice != "" {
+			price = cfg.LimitPrice
+		}
+		if cfg.StopPrice != "" {
+			trigger = cfg.StopPrice
+		}
+	}
+	filled := o.FilledSize
+	if filled == "" {
+		filled = o.FilledValue
+	}
 	return Order{
 		ID: o.OrderID, ClientID: o.ClientOrderID, Symbol: o.ProductID,
 		Side: strings.ToLower(o.Side), Type: strings.ToLower(o.OrderType),
-		Amount: o.OrderAmount.Value, Price: o.OrderPrice.Value, Filled: o.FilledValue.Value,
-		Status: strings.ToLower(o.Status), AvgPrice: o.AverageFill.Value, Time: o.CreatedAt,
+		Amount: amount, Price: price, Filled: filled,
+		Status: strings.ToLower(o.Status), AvgPrice: o.AverageFill, Time: o.CreatedAt,
+		TriggerPrice: trigger,
 	}
 }
 
@@ -172,12 +201,15 @@ func (c *Client) coinbaseBalances(ctx context.Context) ([]Balance, error) {
 }
 
 func (c *Client) coinbaseOrders(ctx context.Context, symbol string, history bool) ([]Order, error) {
-	q := values("symbol", symbol)
-	path := "/api/v3/brokerage/orders/historical/batch"
+	// Coinbase's documented list-orders endpoint serves both open and closed
+	// orders. The old /orders/active call and the "symbol" query parameter
+	// were not the documented shape, and live rows came back with the wrong
+	// field types. Use product_id + order_status on /orders/historical/batch.
+	q := values("product_id", symbol, "limit", "100")
 	if !history {
-		path = "/api/v3/brokerage/orders/active"
+		q.Set("order_status", "OPEN")
 	}
-	v, e := c.coinbaseRequest(ctx, "GET", path, q, nil)
+	v, e := c.coinbaseRequest(ctx, "GET", "/api/v3/brokerage/orders/historical/batch", q, nil)
 	if e != nil {
 		return nil, e
 	}
@@ -233,13 +265,27 @@ func successBool(v any) bool {
 }
 
 func (c *Client) coinbaseCancel(ctx context.Context, o Order) error {
-	ids := []string{}
-	if o.ID != "" {
-		ids = append(ids, o.ID)
+	if o.ID == "" {
+		return errors.New("Coinbase cancel requires an order ID")
 	}
-	body := map[string]any{"order_ids": ids}
-	_, e := c.coinbaseRequest(ctx, "POST", "/api/v3/brokerage/orders/batch_cancel", nil, body)
-	return e
+	body := map[string]any{"order_ids": []string{o.ID}}
+	v, e := c.coinbaseRequest(ctx, "POST", "/api/v3/brokerage/orders/batch_cancel", nil, body)
+	if e != nil {
+		return e
+	}
+	// batch_cancel answers 200 even when an individual order_id is rejected.
+	m, _ := v.(map[string]any)
+	results, e := queryRows(m["results"])
+	if e != nil {
+		return nil // older responses may omit results; the HTTP status already passed
+	}
+	for _, r := range results {
+		ok, _ := r["success"].(bool)
+		if !ok {
+			return &APIError{Exchange: Coinbase, Code: str(r, "order_id"), Message: c.redact(firstText(r, "failure_reason", "message"))}
+		}
+	}
+	return nil
 }
 
 func (c *Client) coinbasePositions(ctx context.Context, symbol string) ([]Position, error) {

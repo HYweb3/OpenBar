@@ -1,0 +1,259 @@
+package trading
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// Regression coverage for the support matrix: spot paths for Bybit/Gate,
+// history streams, and per-exchange market validation. These were initially
+// run as temporary overlay tests and are now part of the repository suite.
+
+func inspectBody(t *testing.T, r *http.Request) map[string]any {
+	t.Helper()
+	b, _ := io.ReadAll(r.Body)
+	r.Body = ioNopCloser(strings.NewReader(string(b)))
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	return m
+}
+
+func testBase64Secret(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+func TestBybitSpotFlow(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /v5/account/wallet-balance": func(r *http.Request) (int, string) {
+			if got := r.URL.Query().Get("accountType"); got != "SPOT" {
+				t.Errorf("accountType = %q, want SPOT", got)
+			}
+			return 200, `{"retCode":0,"result":{"list":[{"coin":"BTC","availableToWithdraw":"0.5","equity":"0.6","locked":"0.1"}]}}`
+		},
+		"GET /v5/order/realtime": func(r *http.Request) (int, string) {
+			if got := r.URL.Query().Get("category"); got != "spot" {
+				t.Errorf("category = %q, want spot", got)
+			}
+			return 200, `{"retCode":0,"result":{"list":[{"orderId":"1","orderLinkId":"ob1","symbol":"BTCUSDT","side":"Buy","orderType":"Limit","qty":"0.01","price":"60000","orderStatus":"New","createTime":"1700000000000"}]}}`
+		},
+		"POST /v5/order/create": func(r *http.Request) (int, string) {
+			m := inspectBody(t, r)
+			if got := str(m, "category"); got != "spot" {
+				t.Errorf("category = %q, want spot", got)
+			}
+			if got := str(m, "marketUnit"); got != "quoteCoin" {
+				t.Errorf("marketUnit = %q, want quoteCoin", got)
+			}
+			id := str(m, "orderLinkId")
+			return 200, `{"retCode":0,"result":{"orderId":"2","orderLinkId":"` + id + `"}}`
+		},
+		"POST /v5/order/cancel": func(r *http.Request) (int, string) {
+			if got := bodyField(t, r, "category"); got != "spot" {
+				t.Errorf("category = %q, want spot", got)
+			}
+			return 200, `{"retCode":0,"result":{"orderId":"2","orderLinkId":"ob2"}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Bybit, Market: Spot, APIKey: "k", Secret: "s"}, routes)
+	ctx := context.Background()
+	bs, e := c.Balances(ctx)
+	if e != nil || len(bs) != 1 || bs[0].Asset != "BTC" || bs[0].Free != "0.5" {
+		t.Fatalf("balances: %v %+v", e, bs)
+	}
+	os, e := c.Orders(ctx, "BTCUSDT", false)
+	if e != nil || len(os) != 1 || os[0].ID != "1" {
+		t.Fatalf("orders: %v %+v", e, os)
+	}
+	o, e := c.Place(ctx, OrderRequest{Symbol: "BTCUSDT", Side: "buy", Type: "market", Amount: "100", QuantityUnit: "quote", ClientID: "ob2"})
+	if e != nil || o.ID != "2" || o.ClientID != "ob2" {
+		t.Fatalf("place: %v %+v", e, o)
+	}
+	if e = c.Cancel(ctx, o); e != nil {
+		t.Fatalf("cancel: %v", e)
+	}
+	ps, e := c.Positions(ctx, "")
+	if e != nil || len(ps) != 0 {
+		t.Fatalf("spot positions: %v %+v", e, ps)
+	}
+	lev, e := c.AccountLeverages(ctx, "BTCUSDT")
+	if e != nil || len(lev) != 0 {
+		t.Fatalf("spot leverages: %v %+v", e, lev)
+	}
+}
+
+func TestGateSpotFlow(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /api/v4/spot/accounts": func(r *http.Request) (int, string) {
+			return 200, `[{"currency":"USDT","available":"100","locked":"20"}]`
+		},
+		"GET /api/v4/spot/orders": func(r *http.Request) (int, string) {
+			if got := r.URL.Query().Get("symbol"); got != "BTC_USDT" {
+				t.Errorf("symbol = %q, want BTC_USDT", got)
+			}
+			return 200, `[{"id":"1","text":"ob1","symbol":"BTC_USDT","side":"buy","size":"0.01","price":"60000","status":"open","create_time":"1700000000000"}]`
+		},
+		"POST /api/v4/spot/orders": func(r *http.Request) (int, string) {
+			m := inspectBody(t, r)
+			if got := str(m, "symbol"); got != "BTC_USDT" {
+				t.Errorf("symbol = %q, want BTC_USDT", got)
+			}
+			id := str(m, "text")
+			return 200, `{"id":"2","text":"` + id + `"}`
+		},
+		"DELETE /api/v4/spot/orders/2": func(r *http.Request) (int, string) {
+			return 200, `{"id":"2","text":"ob2"}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Gate, Market: Spot, APIKey: "k", Secret: "s"}, routes)
+	ctx := context.Background()
+	bs, e := c.Balances(ctx)
+	if e != nil || len(bs) != 1 || bs[0].Free != "100" || bs[0].Total != "120" {
+		t.Fatalf("balances: %v %+v", e, bs)
+	}
+	os, e := c.Orders(ctx, "BTC_USDT", false)
+	if e != nil || len(os) != 1 || os[0].Symbol != "BTC_USDT" {
+		t.Fatalf("orders: %v %+v", e, os)
+	}
+	o, e := c.Place(ctx, OrderRequest{Symbol: "BTC_USDT", Side: "buy", Type: "market", Amount: "100", QuantityUnit: "quote", ClientID: "ob2"})
+	if e != nil || o.ID != "2" || o.ClientID != "ob2" {
+		t.Fatalf("place: %v %+v", e, o)
+	}
+	if e = c.Cancel(ctx, o); e != nil {
+		t.Fatalf("cancel: %v", e)
+	}
+	ps, e := c.Positions(ctx, "")
+	if e != nil || len(ps) != 0 {
+		t.Fatalf("spot positions: %v %+v", e, ps)
+	}
+	lev, e := c.AccountLeverages(ctx, "BTC_USDT")
+	if e != nil || len(lev) != 0 {
+		t.Fatalf("spot leverages: %v %+v", e, lev)
+	}
+}
+
+func TestBybitHistoryOrders(t *testing.T) {
+	calls := 0
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /v5/order/history": func(r *http.Request) (int, string) {
+			calls++
+			if got := r.URL.Query().Get("category"); got != "linear" {
+				t.Errorf("category = %q, want linear", got)
+			}
+			if r.URL.Query().Get("stopOrder") == "true" {
+				return 200, `{"retCode":0,"result":{"list":[]}}`
+			}
+			return 200, `{"retCode":0,"result":{"list":[{"orderId":"h1","orderLinkId":"ob1","symbol":"BTCUSDT","side":"Buy","orderType":"Limit","qty":"0.01","price":"59000","orderStatus":"Filled","avgPrice":"59500","cumExecQty":"0.01","createTime":"1700000000000"}]}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Bybit, Market: Perpetual, APIKey: "k", Secret: "s"}, routes)
+	os, e := c.Orders(context.Background(), "BTCUSDT", true)
+	if e != nil || len(os) != 1 || os[0].ID != "h1" || os[0].AvgPrice != "59500" || os[0].Filled != "0.01" {
+		t.Fatalf("bybit history: %v %+v", e, os)
+	}
+	if calls < 2 {
+		t.Fatalf("expected real + conditional order streams, calls=%d", calls)
+	}
+}
+
+func TestGateHistoryOrders(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /api/v4/futures/usdt/orders": func(r *http.Request) (int, string) {
+			if got := r.URL.Query().Get("status"); got != "finished" {
+				t.Errorf("status = %q, want finished", got)
+			}
+			return 200, `[{"id":"h1","text":"ob1","contract":"BTC_USDT","size":"1","price":"59000","fill_price":"59500","status":"finished","create_time":"1700000000000"}]`
+		},
+		"GET /api/v4/futures/usdt/price-orders": func(r *http.Request) (int, string) {
+			return 200, `[{"id":"h2","text":"ob2","contract":"BTC_USDT","size":"-1","trigger_price":"55000","status":"finished"}]`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Gate, Market: Perpetual, APIKey: "k", Secret: "s"}, routes)
+	os, e := c.Orders(context.Background(), "BTC_USDT", true)
+	if e != nil || len(os) != 2 {
+		t.Fatalf("gate history: %v %+v", e, os)
+	}
+	found := false
+	for _, o := range os {
+		if o.ID == "h2" && o.Algo && o.TriggerPrice == "55000" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("gate price-order history missing: %+v", os)
+	}
+}
+
+func TestCoinbaseHistoryOrders(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /api/v3/brokerage/orders/historical/batch": func(r *http.Request) (int, string) {
+			if got := r.URL.Query().Get("product_id"); got != "BTC-USD" {
+				t.Errorf("product_id = %q, want BTC-USD", got)
+			}
+			if got := r.URL.Query().Get("order_status"); got != "" {
+				t.Errorf("order_status = %q, want empty for history", got)
+			}
+			return 200, `{"orders":[{"order_id":"h1","client_order_id":"ob1","product_id":"BTC-USD","side":"BUY","order_type":"LIMIT","status":"FILLED","created_time":"2023-11-14T22:13:20Z","filled_size":"0.01","filled_value":"600","average_filled_price":"60000","order_configuration":{"limit_limit_gtc":{"base_size":"0.01","limit_price":"59000"}}}]}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Coinbase, Market: Spot, APIKey: "key", Secret: testPEMKey}, routes)
+	os, e := c.Orders(context.Background(), "BTC-USD", true)
+	if e != nil || len(os) != 1 || os[0].ID != "h1" || os[0].Amount != "0.01" || os[0].Price != "59000" || os[0].Filled != "0.01" || os[0].AvgPrice != "60000" || os[0].Time == "" {
+		t.Fatalf("coinbase history: %v %+v", e, os)
+	}
+}
+
+func TestKrakenHistoryOrders(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /0/private/ClosedOrders": func(r *http.Request) (int, string) {
+			return 200, `{"error":[],"result":{"closed":{"OIDH":{"id":"OIDH","pair":"XBTUSD","side":"sell","ordertype":"limit","vol":"0.01","price":"61000","status":"closed","cl_ord_id":"ob1"}}}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Kraken, Market: Spot, APIKey: "key", Secret: testBase64Secret("secret")}, routes)
+	os, e := c.Orders(context.Background(), "XBTUSD", true)
+	if e != nil || len(os) != 1 || os[0].ID != "OIDH" || os[0].Status != "closed" {
+		t.Fatalf("kraken history: %v %+v", e, os)
+	}
+}
+
+func TestMarketSupportMatrix(t *testing.T) {
+	cases := []struct {
+		name    string
+		cfg     Config
+		wantErr bool
+	}{
+		{"bybit spot", Config{Exchange: Bybit, Market: Spot, APIKey: "k", Secret: "s"}, false},
+		{"bybit perpetual", Config{Exchange: Bybit, Market: Perpetual, APIKey: "k", Secret: "s"}, false},
+		{"gate spot", Config{Exchange: Gate, Market: Spot, APIKey: "k", Secret: "s"}, false},
+		{"gate perpetual", Config{Exchange: Gate, Market: Perpetual, APIKey: "k", Secret: "s"}, false},
+		{"hyperliquid perpetual", Config{Exchange: Hyperliquid, Market: Perpetual, APIKey: "0x0000000000000000000000000000000000000001", Secret: strings.Repeat("a", 64)}, false},
+		{"hyperliquid spot", Config{Exchange: Hyperliquid, Market: Spot, APIKey: "0x0000000000000000000000000000000000000001", Secret: strings.Repeat("a", 64)}, true},
+		{"coinbase spot", Config{Exchange: Coinbase, Market: Spot, APIKey: "key", Secret: testPEMKey}, false},
+		{"coinbase perpetual", Config{Exchange: Coinbase, Market: Perpetual, APIKey: "key", Secret: testPEMKey}, true},
+		{"kraken spot", Config{Exchange: Kraken, Market: Spot, APIKey: "key", Secret: testBase64Secret("secret")}, false},
+		{"kraken perpetual", Config{Exchange: Kraken, Market: Perpetual, APIKey: "key", Secret: testBase64Secret("secret")}, true},
+	}
+	for _, tc := range cases {
+		err := tc.cfg.Validate()
+		if (err != nil) != tc.wantErr {
+			t.Errorf("%s: err=%v, wantErr=%v", tc.name, err, tc.wantErr)
+		}
+	}
+}
+
+func TestSupportedMarketsAndDefaults(t *testing.T) {
+	if got := DefaultMarket(Hyperliquid, Spot); got != Perpetual {
+		t.Fatalf("Hyperliquid default market = %q, want perpetual", got)
+	}
+	if got := DefaultMarket(Coinbase, Perpetual); got != Spot {
+		t.Fatalf("Coinbase default market = %q, want spot", got)
+	}
+	if got := DefaultMarket(Kraken, Perpetual); got != Spot {
+		t.Fatalf("Kraken default market = %q, want spot", got)
+	}
+	if got := DefaultMarket(Bybit, Spot); got != Spot {
+		t.Fatalf("Bybit default market = %q, want spot", got)
+	}
+}

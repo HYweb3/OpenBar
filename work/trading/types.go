@@ -148,6 +148,39 @@ func clientID() (string, error) {
 	return "ob" + hex.EncodeToString(b), nil
 }
 
+// SupportedMarkets is the single source of truth for which account markets an
+// exchange adapter implements. The UI uses it to hide unsupported choices,
+// and Config.Validate uses it to reject combinations that would otherwise
+// reach an adapter that cannot serve them.
+func SupportedMarkets(ex Exchange) []Market {
+	switch ex {
+	case Coinbase, Kraken:
+		return []Market{Spot}
+	case Hyperliquid:
+		return []Market{Perpetual}
+	case Binance, OKX, Bitget, Bybit, Gate:
+		return []Market{Spot, Perpetual}
+	default:
+		return nil
+	}
+}
+
+// DefaultMarket returns the only supported market for an exchange, or the
+// requested market when it is supported. It is used when switching exchanges
+// so an existing selection never survives into an incompatible profile.
+func DefaultMarket(ex Exchange, market Market) Market {
+	markets := SupportedMarkets(ex)
+	for _, m := range markets {
+		if m == market {
+			return market
+		}
+	}
+	if len(markets) == 0 {
+		return market
+	}
+	return markets[0]
+}
+
 func (c Config) Validate() error {
 	if c.Exchange == Bitget {
 		if c.AccountMode != "" && c.AccountMode != "classic" && c.AccountMode != "unified" {
@@ -156,14 +189,25 @@ func (c Config) Validate() error {
 	} else if c.AccountMode != "" {
 		return errors.New("Account mode is only applicable to Bitget")
 	}
-	if c.Exchange != Binance && c.Exchange != OKX && c.Exchange != Bitget && c.Exchange != Bybit && c.Exchange != Gate && c.Exchange != Hyperliquid && c.Exchange != Coinbase && c.Exchange != Kraken {
+	markets := SupportedMarkets(c.Exchange)
+	if len(markets) == 0 {
 		return errors.New("Unsupported exchange")
 	}
-	if c.Market != Spot && c.Market != Perpetual {
-		return errors.New("Unsupported market")
+	validMarket := false
+	for _, m := range markets {
+		if c.Market == m {
+			validMarket = true
+			break
+		}
 	}
-	if (c.Exchange == Coinbase || c.Exchange == Kraken) && c.Market != Spot {
-		return errors.New("Coinbase and Kraken support spot accounts only")
+	if !validMarket {
+		if c.Exchange == Hyperliquid {
+			return errors.New("Hyperliquid supports perpetual accounts only")
+		}
+		if c.Exchange == Coinbase || c.Exchange == Kraken {
+			return errors.New("Coinbase and Kraken support spot accounts only")
+		}
+		return errors.New("Unsupported market")
 	}
 	if strings.TrimSpace(c.APIKey) == "" || strings.TrimSpace(c.Secret) == "" {
 		return errors.New("API key and secret are required")

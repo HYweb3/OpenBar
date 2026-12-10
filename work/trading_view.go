@@ -189,7 +189,7 @@ func (a *application) closeTrading() {
 
 func (a *application) chooseTradingProfile(exchange trading.Exchange, market trading.Market, demo bool) {
 	s := &a.trading
-	cfg := trading.Config{Exchange: exchange, Market: market, Demo: demo}
+	cfg := trading.Config{Exchange: exchange, Market: trading.DefaultMarket(exchange, market), Demo: demo}
 	if exchange == trading.Bitget && s.Config.Exchange == trading.Bitget {
 		cfg.AccountMode = s.Config.AccountMode
 	}
@@ -209,6 +209,9 @@ func (a *application) selectTradingProfile(cfg trading.Config) {
 			break
 		}
 	}
+	// A profile saved before a market restriction was added must not keep an
+	// impossible combination such as Hyperliquid spot or Kraken perpetual.
+	cfg.Market = trading.DefaultMarket(cfg.Exchange, cfg.Market)
 	s.Config = cfg
 	if cfg.Exchange == trading.OKX {
 		s.Symbol = "BTC-USDT"
@@ -832,7 +835,14 @@ func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
 				tradeTextInput(c, k, "trade-profile-name", "账户名称", &s.Config.Name, false, s.Busy).Grow(1).MinWidth(0)
 			})
 			tradeField(c, t, "市场", func() {
-				markets := []tradeOption{{string(trading.Spot), lang.T("现货")}, {string(trading.Perpetual), lang.T("USDT 永续")}}
+				markets := make([]tradeOption, 0, 2)
+				for _, m := range trading.SupportedMarkets(s.Config.Exchange) {
+					markets = append(markets, tradeOption{string(m), marketName(m)})
+				}
+				if len(markets) == 1 {
+					ui.Text(c, lang.T(markets[0].label)).FontSize(13).TextColor(t.Text).Grow(1)
+					return
+				}
 				if m, ok := tradeSegments(c, t, k, "trade-market", markets, string(s.Config.Market), s.Busy); ok {
 					a.chooseTradingProfile(s.Config.Exchange, trading.Market(m), s.Config.Demo)
 				}

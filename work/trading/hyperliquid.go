@@ -78,9 +78,49 @@ func (c *Client) hlMeta(ctx context.Context) ([]hlUniverse, error) {
 func hlCoin(symbol string) string { return strings.TrimSuffix(strings.ToUpper(symbol), "USDT") }
 
 // Hyperliquid has no native market order. We emulate one with an IOC limit
-// order priced beyond the current mid by a bounded slippage, so closes and
-// market entries still work without resting on the book.
-const hlMarketSlippage = 0.01 // 1%
+// order. Prefer the top of the L2 book (best ask for buys, best bid for sells)
+// with a small aggressive buffer; the old mid ±1% fallback remains only when
+// the book endpoint is unavailable.
+const (
+	hlMarketBuffer   = 0.001 // 0.1% beyond the touching quote
+	hlMarketSlippage = 0.01  // 1% cap for the mid-price fallback
+)
+
+// hlBookPrice reads the first level of Hyperliquid's l2Book snapshot. levels[0]
+// is bids and levels[1] is asks; both are sorted best-first by the venue.
+func (c *Client) hlBookPrice(ctx context.Context, symbol string, buy bool) (string, error) {
+	v, e := c.hlInfo(ctx, map[string]any{"type": "l2Book", "coin": hlCoin(symbol)})
+	if e != nil {
+		return "", e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return "", errors.New("Invalid Hyperliquid order book response")
+	}
+	levels, ok := m["levels"].([]any)
+	if !ok || len(levels) < 2 {
+		return "", errors.New("Invalid Hyperliquid order book levels")
+	}
+	idx := 1 // asks
+	if !buy {
+		idx = 0 // bids
+	}
+	rows, ok := levels[idx].([]any)
+	if !ok || len(rows) == 0 {
+		return "", errors.New("Hyperliquid order book side is empty")
+	}
+	px := str(obj(rows[0]), "px")
+	f, e := strconv.ParseFloat(px, 64)
+	if e != nil || f <= 0 {
+		return "", errors.New("Invalid Hyperliquid order book price")
+	}
+	if buy {
+		f *= 1 + hlMarketBuffer
+	} else {
+		f *= 1 - hlMarketBuffer
+	}
+	return strconv.FormatFloat(f, 'f', 6, 64), nil
+}
 
 func (c *Client) hlMid(ctx context.Context, symbol string) (string, error) {
 	v, e := c.hlInfo(ctx, map[string]any{"type": "allMids"})
@@ -306,20 +346,27 @@ func (c *Client) hlPlace(ctx context.Context, r OrderRequest) (Order, error) {
 	price := r.Price
 	tif := "Gtc"
 	if r.Type == "market" {
-		mid, e := c.hlMid(ctx, r.Symbol)
+		p, e := c.hlBookPrice(ctx, r.Symbol, r.Side == "buy")
 		if e != nil {
-			return Order{}, e
+			// The public book endpoint can be briefly unavailable. Fall back to
+			// the previously verified mid-price behavior rather than dropping
+			// an exit signal.
+			mid, midErr := c.hlMid(ctx, r.Symbol)
+			if midErr != nil {
+				return Order{}, e
+			}
+			m, err := strconv.ParseFloat(mid, 64)
+			if err != nil || m <= 0 {
+				return Order{}, errors.New("Invalid Hyperliquid mid price")
+			}
+			if r.Side == "buy" {
+				m *= 1 + hlMarketSlippage
+			} else {
+				m *= 1 - hlMarketSlippage
+			}
+			p = strconv.FormatFloat(m, 'f', 6, 64)
 		}
-		m, e := strconv.ParseFloat(mid, 64)
-		if e != nil || m <= 0 {
-			return Order{}, errors.New("Invalid Hyperliquid mid price")
-		}
-		if r.Side == "buy" {
-			m *= 1 + hlMarketSlippage
-		} else {
-			m *= 1 - hlMarketSlippage
-		}
-		price = strconv.FormatFloat(m, 'f', 6, 64)
+		price = p
 		tif = "Ioc"
 	}
 	wirePrice, e := hlWireFloat(price)
