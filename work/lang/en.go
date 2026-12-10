@@ -6,6 +6,7 @@ var en = map[string]string{
 	"Webhook 记录读取失败，已暂停信号推送，请核对记录文件": "Webhook history could not be read. Signal delivery is paused; check the history file",
 	"旧持仓保护单仍在，后续下单已暂停；请核对并撤销残留保护单":   "Old position protection orders remain. Further orders are paused; verify and cancel the remaining protection orders.",
 	"估算盈亏":                      "Estimated P&L",
+	"累计盈亏":                      "Cumulative P&L",
 	"已提交":                       "Submitted",
 	"已提交 %s 信号%s请求 %s":          "Submitted %s signal %s request for %s",
 	"已提交 %s 信号平仓请求 %s":          "Submitted %s signal close request for %s",

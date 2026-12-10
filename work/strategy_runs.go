@@ -959,6 +959,23 @@ func autoOrderPnL(entry, close, qty float64, side string) (float64, bool) {
 	return pnl, true
 }
 
+// autoOrderCumulativePnL returns, for each row, the running total of the
+// estimated P&L up to and including that row in trading order. Rows are stored
+// newest-first, so it walks from the oldest (tail) forward; the newest row
+// carries the total of every estimate, and rows without an estimate add zero.
+// The returned slice is indexed to match rows.
+func autoOrderCumulativePnL(rows []autoOrderLog) []float64 {
+	out := make([]float64, len(rows))
+	running := 0.0
+	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].HasPnL {
+			running += rows[i].PnL
+		}
+		out[i] = running
+	}
+	return out
+}
+
 func (a *application) autoOrdersPath() string {
 	if a.file == "" {
 		return ""
@@ -1980,6 +1997,7 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		rows = a.autoArchiveOrders
 	}
+	cumulative := autoOrderCumulativePnL(rows)
 	rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
 	heading := func(title, count string, extra func()) {
 		rule()
@@ -2036,6 +2054,7 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 				ui.Text(c, lang.T("数量")).FontSize(11).TextColor(t.TextMuted).Width(62).Shrink(0).TextAlign(ui.End).SingleLine()
 				ui.Text(c, lang.T("价格")).FontSize(11).TextColor(t.TextMuted).Width(66).Shrink(0).TextAlign(ui.End).SingleLine()
 				ui.Text(c, lang.T("估算盈亏")).FontSize(11).TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
+				ui.Text(c, lang.T("累计盈亏")).FontSize(11).TextColor(t.TextMuted).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
 			})
 			ui.Column(c).FillWidth().Padding(2, 0, 6, 0).Children(func() {
 				for i, o := range rows {
@@ -2137,6 +2156,8 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 						} else {
 							ui.Text(c, "").Width(72).Shrink(0)
 						}
+						cum := cumulative[i]
+						ui.Text(c, a.realSignedMoney(cum)).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(k.move(cum)).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
 					})
 				}
 			})
@@ -2215,9 +2236,10 @@ func (a *application) exportAutoOrdersCSV(rows []autoOrderLog) {
 		return
 	}
 	quote := a.realQuote()
+	cumulative := autoOrderCumulativePnL(rows)
 	var buf bytes.Buffer
-	buf.WriteString("time,symbol,interval,strategy,signal,signal_key,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n")
-	for _, o := range rows {
+	buf.WriteString("time,symbol,interval,strategy,signal,signal_key,action,side,amount,price,entry,pnl,pnl_currency,cumulative_pnl,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n")
+	for i, o := range rows {
 		pnl, currency := "", ""
 		if o.HasPnL {
 			pnl = strconv.FormatFloat(o.PnL, 'f', 8, 64)
@@ -2238,9 +2260,10 @@ func (a *application) exportAutoOrdersCSV(rows []autoOrderLog) {
 				}
 			}
 		}
+		cumulativePnL := strconv.FormatFloat(cumulative[i], 'f', 8, 64)
 		row := []string{
 			o.Time, o.Symbol, o.Interval, o.Strategy, o.Signal, o.Sig, o.Action, o.Side,
-			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, o.Account, o.Status, o.Params, o.SizeBasis,
+			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, cumulativePnL, o.Account, o.Status, o.Params, o.SizeBasis,
 			hookOn, o.HookState, hookStatus, hookPayload,
 		}
 		buf.WriteString(strings.Join(quoteCSVFields(row), ","))

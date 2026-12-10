@@ -511,6 +511,28 @@ func TestAutoOrderPnL(t *testing.T) {
 	}
 }
 
+// autoOrderCumulativePnL sums estimates in trading order: newest-first rows
+// walk from the oldest tail forward, so the newest row carries the grand total
+// and rows without an estimate contribute nothing.
+func TestAutoOrderCumulativePnL(t *testing.T) {
+	rows := []autoOrderLog{
+		{Time: "2026-01-03T00:00:00Z", PnL: 2, HasPnL: true},   // newest
+		{Time: "2026-01-02T00:00:00Z", Action: "买入"},           // no estimate
+		{Time: "2026-01-01T00:00:00Z", PnL: -0.5, HasPnL: true}, // oldest
+	}
+	got := autoOrderCumulativePnL(rows)
+	// oldest (-0.5) → +0 → newest (+2) = 1.5; each row holds the total up to it.
+	want := []float64{1.5, -0.5, -0.5}
+	for i := range want {
+		if math.Abs(got[i]-want[i]) > 1e-9 {
+			t.Fatalf("cumulative[%d] = %v, want %v", i, got[i], want[i])
+		}
+	}
+	if c := autoOrderCumulativePnL(nil); len(c) != 0 {
+		t.Fatalf("nil rows gave %v", c)
+	}
+}
+
 // exportAutoOrdersCSV writes a header and every record, with PnL only on closes.
 func TestExportAutoOrdersCSV(t *testing.T) {
 	a := testApp()
@@ -530,7 +552,7 @@ func TestExportAutoOrdersCSV(t *testing.T) {
 		t.Fatalf("bad CSV name %q", savedName)
 	}
 	text := string(saved)
-	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,signal_key,action,side,amount,price,entry,pnl,pnl_currency,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n") {
+	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,signal_key,action,side,amount,price,entry,pnl,pnl_currency,cumulative_pnl,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n") {
 		t.Fatalf("bad CSV header: %q", text)
 	}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
@@ -547,6 +569,11 @@ func TestExportAutoOrdersCSV(t *testing.T) {
 	if !strings.Contains(lines[2], ",0.02000000,USDT,") {
 		t.Fatalf("close row missing PnL: %q", lines[2])
 	}
+	// The cumulative estimate (0.02) follows the currency field on each row;
+	// the entry row has an empty currency, the close row has USDT.
+	if !strings.Contains(lines[1], ",,0.02000000,Binance") || !strings.Contains(lines[2], ",USDT,0.02000000,Binance") {
+		t.Fatalf("rows missing cumulative PnL: %q / %q", lines[1], lines[2])
+	}
 }
 
 // The trade-log tab renders a table header and a close row's PnL value.
@@ -560,7 +587,7 @@ func TestAutoDialogTradeLogTab(t *testing.T) {
 	}
 	tt := newTester(a, true)
 	tt.Frame()
-	for _, want := range []string{"导出 CSV", "标的 / 策略", "盈亏", "BTCUSDT · 1h", "+0.02 USDT"} {
+	for _, want := range []string{"导出 CSV", "标的 / 策略", "盈亏", "累计盈亏", "BTCUSDT · 1h", "+0.02 USDT"} {
 		if !tt.HasText(want) {
 			t.Fatalf("trade-log tab missing %q: %v", want, tt.Texts())
 		}
