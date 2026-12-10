@@ -76,6 +76,12 @@ func parseBitget(body []byte, result any) error {
 // /history-candles; without it scrolling left stops about a month early.
 const bitgetRecentCandles = 30 * 24 * time.Hour
 
+// bitgetHistoryPage is the largest limit Bitget's /history-candles accepts.
+// Asking for more is rejected: spot answers 40020, perpetuals 40053 with
+// "limit should be between 1~200". loadOlder asks for 1000, so history pages
+// must be fetched a page at a time.
+const bitgetHistoryPage = 200
+
 // Klines returns up to limit (at most 1000) bars opening at or before end,
 // oldest first, as Binance.Klines. Bitget's spot and its perpetuals take
 // different names for the same sizes, so each asks for its own and the rest
@@ -86,6 +92,11 @@ func (b Bitget) Klines(ctx context.Context, symbol, interval string, end int64, 
 			return nil, err
 		}
 		return g.klines(ctx, b, symbol, end, limit, 1000)
+	}
+	// /candles only reaches back about 30 days. Older ends must use the
+	// history endpoint, whose limit caps at 200 and so needs paging.
+	if end > 0 && end < time.Now().Add(-bitgetRecentCandles).UnixMilli() {
+		return b.historyKlines(ctx, symbol, interval, end, limit)
 	}
 	q := url.Values{
 		"symbol":      {b.code(symbol)},
@@ -100,23 +111,67 @@ func (b Bitget) Klines(ctx context.Context, symbol, interval string, end int64, 
 		path = "/mix/market/candles"
 		q.Set("productType", b.Market)
 	}
-	// /candles only reaches back about 30 days. For older ends ask the
-	// history endpoint, which also needs a start to bound the window.
-	if end > 0 && end < time.Now().Add(-bitgetRecentCandles).UnixMilli() {
-		path = "/spot/market/history-candles"
-		if b.perp() {
-			path = "/mix/market/history-candles"
-		}
-		if iv, ok := ParseInterval(interval); ok {
-			start := end - int64(limit+2)*iv.Ms()
-			q.Set("startTime", strconv.FormatInt(max(start, 0), 10))
-		}
-	}
 	var r [][]string
 	if err := b.call(ctx, path, q, &r); err != nil {
 		return nil, fmt.Errorf("bitget klines: %w", err)
 	}
 	return parseBitgetKlines(r)
+}
+
+// historyKlines pages the /history-candles endpoint until it has limit bars
+// opening at or before end, oldest first. Each request asks for at most
+// bitgetHistoryPage bars and moves endTime to just before the page's oldest
+// bar. A start bounds the window so the endpoint is not asked for all time;
+// it is kept wide enough for the page plus the one that would complete it.
+func (b Bitget) historyKlines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error) {
+	path := "/spot/market/history-candles"
+	if b.perp() {
+		path = "/mix/market/history-candles"
+	}
+	var ivms int64
+	if iv, ok := ParseInterval(interval); ok {
+		ivms = iv.Ms()
+	}
+	var out []Bar
+	var prevOldest int64
+	for end > 0 && len(out) < limit {
+		n := min(bitgetHistoryPage, limit-len(out))
+		q := url.Values{
+			"symbol":      {b.code(symbol)},
+			"granularity": {bitgetGranularity(interval, b.perp())},
+			"limit":       {strconv.Itoa(n)},
+			"endTime":     {strconv.FormatInt(end, 10)},
+		}
+		if b.perp() {
+			q.Set("productType", b.Market)
+		}
+		if ivms > 0 {
+			start := end - int64(n+2)*ivms
+			q.Set("startTime", strconv.FormatInt(max(start, 0), 10))
+		}
+		var rows [][]string
+		if err := b.call(ctx, path, q, &rows); err != nil {
+			return nil, fmt.Errorf("bitget history klines: %w", err)
+		}
+		got, err := parseBitgetKlines(rows)
+		if err != nil {
+			return nil, err
+		}
+		if len(got) == 0 {
+			break
+		}
+		// The history endpoint answers oldest first. A page must reach older
+		// bars than the one before; if it does not, the endpoint ignored
+		// endTime and handed back the same page. Stop instead of prepending
+		// the same bars forever.
+		if prevOldest > 0 && got[0].T >= prevOldest {
+			break
+		}
+		prevOldest = got[0].T
+		out = append(got, out...)
+		end = got[0].T - 1
+	}
+	return out, nil
 }
 
 // Bitget names the same bars differently on its spot and its futures APIs:
