@@ -870,6 +870,11 @@ func (a *application) runPineEnv(run *autoTradeRuntime, bars []market.Bar) pine.
 	ms := iv.Ms()
 	env := pine.Env{Tick: a.tick(run.Symbol), Ticker: run.Symbol, IntervalMs: ms,
 		Period: tvPeriod(ms), Loc: time.UTC, DayOf: midnights(time.UTC)}
+	// syminfo.mincontract is the frozen account's exchange lot rule, so a
+	// strategy sizing by it rounds to a quantity that venue accepts.
+	if sp, ok := trading.OrderSpec(run.Cfg.Account.Exchange, run.Native); ok && sp.MinQty > 0 {
+		env.MinContract = sp.MinQty
+	}
 	if in, ok := market.InstrumentOf(run.Symbol); ok {
 		env.DayOf, env.Loc = in.SessionStart, newYork
 		switch {
@@ -939,7 +944,7 @@ type autoOrderLog struct {
 	Side      string  `json:"side,omitempty"`   // long / short of the closed position
 	PnL       float64 `json:"pnl,omitempty"`    // pre-submit price estimate, excluding fees and slippage
 	HasPnL    bool    `json:"has_pnl,omitempty"`
-	Fee       float64 `json:"fee,omitempty"`    // round-trip fee estimate on a close (both sides)
+	Fee       float64 `json:"fee,omitempty"`        // round-trip fee estimate on a close (both sides)
 	Params    string  `json:"params,omitempty"`     // settings snapshot used for this order
 	SizeBasis string  `json:"size_basis,omitempty"` // how the order amount was sized from the account
 	HookOn    bool    `json:"hook_on,omitempty"`    // signal webhook enabled when mirrored

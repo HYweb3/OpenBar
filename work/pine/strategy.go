@@ -7,6 +7,15 @@ import (
 	"candle/market"
 )
 
+// Pine's strategy.closedtrades and strategy.opentrades are numbers (the
+// counts) that are also namespaces for trade getters such as
+// closedtrades.exit_comment(t) and opentrades.entry_id(t). The object tags let
+// the compiler route a dotted call on the count to those getters.
+const (
+	objClosedTrades = "strategy.closedtrades"
+	objOpenTrades   = "strategy.opentrades"
+)
+
 // StrategyConfig holds the capital, sizing, fee, and execution parameters
 // declared by strategy(...).
 type StrategyConfig struct {
@@ -1496,12 +1505,24 @@ func initStrategyBuiltins() {
 			return m.strat.grossLoss
 		})
 	}
-	builtinVars["strategy.closedtrades"] = func(*compiler) cx {
-		return numX(func(m *Machine) float64 {
+	// closedtrades and opentrades are counts as numbers, and at the same time
+	// the namespaces of Pine's trade getters (closedtrades.exit_comment(t),
+	// opentrades.entry_id(t)). Keep the count as the value and tag the object
+	// so c.method routes those getters to initStrategyTradeMethods.
+	builtinVars[objClosedTrades] = func(*compiler) cx {
+		return objX(objClosedTrades, func(m *Machine) float64 {
 			if m.strat == nil {
 				return 0
 			}
 			return float64(len(m.strat.trades))
+		})
+	}
+	builtinVars[objOpenTrades] = func(*compiler) cx {
+		return objX(objOpenTrades, func(m *Machine) float64 {
+			if m.strat == nil {
+				return 0
+			}
+			return float64(len(m.strat.lots))
 		})
 	}
 	builtinVars["strategy.wintrades"] = func(*compiler) cx {
@@ -1527,5 +1548,61 @@ func initStrategyBuiltins() {
 			}
 			return m.strat.cfg.InitialCapital
 		})
+	}
+	initStrategyTradeMethods()
+}
+
+// initStrategyTradeMethods registers the getters Pine hangs off
+// strategy.closedtrades and strategy.opentrades. Pine indexes trades from
+// zero in the order they happened: trades[0] is the first close, and lots[0]
+// the first still-open position. An out-of-range or missing index reads as
+// an empty string, like Pine's na string.
+//
+// No trade data needs copying: execClose already stores strategy.exit()'s
+// comment in StrategyTrade.ExitID (its id when no comment was given), and
+// each open lot keeps the entry id from strategy.entry().
+func initStrategyTradeMethods() {
+	objMethods[objClosedTrades] = map[string]objMethod{}
+	objMethods[objOpenTrades] = map[string]objMethod{}
+
+	closedString := map[string]func(StrategyTrade) string{
+		"exit_comment": func(t StrategyTrade) string { return t.ExitID },
+		"entry_id":     func(t StrategyTrade) string { return t.EntryID },
+	}
+	for name, field := range closedString {
+		get := field
+		objMethods[objClosedTrades][name] = objMethod{
+			params: []string{"id", "index"},
+			build: func(_ *compiler, o objArgs, _ bool) cx {
+				idx := o.num("index", math.NaN())
+				return cx{k: kStr, s: func(m *Machine) string {
+					if m.strat == nil {
+						return ""
+					}
+					n := idx(m)
+					if math.IsNaN(n) || n < 0 || n >= float64(len(m.strat.trades)) {
+						return ""
+					}
+					return get(m.strat.trades[int(n)])
+				}}
+			},
+		}
+	}
+
+	objMethods[objOpenTrades]["entry_id"] = objMethod{
+		params: []string{"id", "index"},
+		build: func(_ *compiler, o objArgs, _ bool) cx {
+			idx := o.num("index", math.NaN())
+			return cx{k: kStr, s: func(m *Machine) string {
+				if m.strat == nil {
+					return ""
+				}
+				n := idx(m)
+				if math.IsNaN(n) || n < 0 || n >= float64(len(m.strat.lots)) {
+					return ""
+				}
+				return m.strat.lots[int(n)].entryID
+			}}
+		},
 	}
 }

@@ -742,13 +742,14 @@ func init() {
 		}
 	}
 	series := map[string]func(m *Machine) float64{
-		"last_bar_index":   func(m *Machine) float64 { return float64(m.n - 1) },
-		"last_bar_time":    func(m *Machine) float64 { return float64(m.bars[m.n-1].T) },
-		"timenow":          func(m *Machine) float64 { return float64(time.Now().UnixMilli()) },
-		"syminfo.mintick":  func(m *Machine) float64 { return m.tick() },
-		"barstate.isfirst": func(m *Machine) float64 { return boolF(m.i == 0) },
-		"barstate.islast":  func(m *Machine) float64 { return boolF(m.i == m.n-1) },
-		"barstate.isnew":   func(m *Machine) float64 { return 1 },
+		"last_bar_index":      func(m *Machine) float64 { return float64(m.n - 1) },
+		"last_bar_time":       func(m *Machine) float64 { return float64(m.bars[m.n-1].T) },
+		"timenow":             func(m *Machine) float64 { return float64(time.Now().UnixMilli()) },
+		"syminfo.mintick":     func(m *Machine) float64 { return m.tick() },
+		"syminfo.mincontract": func(m *Machine) float64 { return m.minContract() },
+		"barstate.isfirst":    func(m *Machine) float64 { return boolF(m.i == 0) },
+		"barstate.islast":     func(m *Machine) float64 { return boolF(m.i == m.n-1) },
+		"barstate.isnew":      func(m *Machine) float64 { return 1 },
 		"barstate.isconfirmed": func(m *Machine) float64 {
 			return boolF(m.i < m.n-1 || m.env.LastClosed)
 		},

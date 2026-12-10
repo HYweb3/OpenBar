@@ -15,6 +15,7 @@ import (
 
 	"candle/market"
 	"candle/pine"
+	"candle/trading"
 )
 
 func main() {
@@ -70,7 +71,11 @@ func main() {
 	if iv, ok := market.ParseInterval(*interval); ok {
 		ivms = iv.Ms()
 	}
-	env := pine.Env{Tick: 0.01, Ticker: *symbol, IntervalMs: ivms, Period: *interval, Loc: time.UTC, LastClosed: true}
+	minContract := 0.0
+	if sp, ok := trading.OrderSpec(trading.Binance, *symbol); ok {
+		minContract = sp.MinQty
+	}
+	env := pine.Env{Tick: 0.01, MinContract: minContract, Ticker: *symbol, IntervalMs: ivms, Period: *interval, Loc: time.UTC, LastClosed: true}
 	res := script.Run(nil, bars, nil, 0, env).Strategy
 	if res == nil {
 		fail(fmt.Errorf("no strategy result"))

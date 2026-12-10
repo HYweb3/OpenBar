@@ -1183,6 +1183,17 @@ func (m *Machine) tick() float64 {
 	return 0.01
 }
 
+// minContract is syminfo.mincontract: the smallest order unit of the symbol.
+// Strategies use it to round position sizes down to a tradable lot. Where the
+// host gives no exchange size rule, one is the safe floor: it never asks for
+// a fraction an exchange could reject.
+func (m *Machine) minContract() float64 {
+	if m.env.MinContract > 0 {
+		return m.env.MinContract
+	}
+	return 1
+}
+
 func (m *Machine) dayOf(t int64) int64 {
 	if m.env.DayOf != nil {
 		return m.env.DayOf(t)
