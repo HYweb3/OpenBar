@@ -939,6 +939,7 @@ type autoOrderLog struct {
 	Side      string  `json:"side,omitempty"`   // long / short of the closed position
 	PnL       float64 `json:"pnl,omitempty"`    // pre-submit price estimate, excluding fees and slippage
 	HasPnL    bool    `json:"has_pnl,omitempty"`
+	Fee       float64 `json:"fee,omitempty"`    // round-trip fee estimate on a close (both sides)
 	Params    string  `json:"params,omitempty"`     // settings snapshot used for this order
 	SizeBasis string  `json:"size_basis,omitempty"` // how the order amount was sized from the account
 	HookOn    bool    `json:"hook_on,omitempty"`    // signal webhook enabled when mirrored
@@ -959,17 +960,30 @@ func autoOrderPnL(entry, close, qty float64, side string) (float64, bool) {
 	return pnl, true
 }
 
-// autoOrderCumulativePnL returns, for each row, the running total of the
-// estimated P&L up to and including that row in trading order. Rows are stored
-// newest-first, so it walks from the oldest (tail) forward; the newest row
-// carries the total of every estimate, and rows without an estimate add zero.
-// The returned slice is indexed to match rows.
+// autoTradeFeeRate is the per-side fee: 0.05% (万分之五) of the traded
+// notional, charged on both the entry and the exit of a round trip.
+const autoTradeFeeRate = 0.0005
+
+// autoOrderFee estimates the round-trip fee of a close from the entry and exit
+// prices and the base quantity: each side costs rate × price × quantity.
+func autoOrderFee(entry, close, qty float64) float64 {
+	if entry <= 0 || close <= 0 || qty <= 0 {
+		return 0
+	}
+	return (entry + close) * qty * autoTradeFeeRate
+}
+
+// autoOrderCumulativePnL returns, for each row, the running total of the net
+// P&L (estimate minus the round-trip fee) up to and including that row in
+// trading order. Rows are stored newest-first, so it walks from the oldest
+// (tail) forward; the newest row carries the total, and rows without an
+// estimate add zero. The returned slice is indexed to match rows.
 func autoOrderCumulativePnL(rows []autoOrderLog) []float64 {
 	out := make([]float64, len(rows))
 	running := 0.0
 	for i := len(rows) - 1; i >= 0; i-- {
 		if rows[i].HasPnL {
-			running += rows[i].PnL
+			running += rows[i].PnL - rows[i].Fee
 		}
 		out[i] = running
 	}
@@ -2054,6 +2068,7 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 				ui.Text(c, lang.T("数量")).FontSize(11).TextColor(t.TextMuted).Width(62).Shrink(0).TextAlign(ui.End).SingleLine()
 				ui.Text(c, lang.T("价格")).FontSize(11).TextColor(t.TextMuted).Width(66).Shrink(0).TextAlign(ui.End).SingleLine()
 				ui.Text(c, lang.T("估算盈亏")).FontSize(11).TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
+				ui.Text(c, lang.T("手续费")).FontSize(11).TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
 				ui.Text(c, lang.T("累计盈亏")).FontSize(11).TextColor(t.TextMuted).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
 			})
 			ui.Column(c).FillWidth().Padding(2, 0, 6, 0).Children(func() {
@@ -2156,6 +2171,11 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 						} else {
 							ui.Text(c, "").Width(72).Shrink(0)
 						}
+						if o.HasPnL && o.Fee > 0 {
+							ui.Text(c, a.realMoney(o.Fee)).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
+						} else {
+							ui.Text(c, "").Width(72).Shrink(0)
+						}
 						cum := cumulative[i]
 						ui.Text(c, a.realSignedMoney(cum)).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(k.move(cum)).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
 					})
@@ -2238,12 +2258,13 @@ func (a *application) exportAutoOrdersCSV(rows []autoOrderLog) {
 	quote := a.realQuote()
 	cumulative := autoOrderCumulativePnL(rows)
 	var buf bytes.Buffer
-	buf.WriteString("time,symbol,interval,strategy,signal,signal_key,action,side,amount,price,entry,pnl,pnl_currency,cumulative_pnl,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n")
+	buf.WriteString("time,symbol,interval,strategy,signal,signal_key,action,side,amount,price,entry,pnl,pnl_currency,fee,cumulative_pnl,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n")
 	for i, o := range rows {
-		pnl, currency := "", ""
+		pnl, currency, fee := "", "", ""
 		if o.HasPnL {
 			pnl = strconv.FormatFloat(o.PnL, 'f', 8, 64)
 			currency = quote
+			fee = strconv.FormatFloat(o.Fee, 'f', 8, 64)
 		}
 		hookOn, hookStatus, hookPayload := "false", "", ""
 		if o.HookOn {
@@ -2263,7 +2284,7 @@ func (a *application) exportAutoOrdersCSV(rows []autoOrderLog) {
 		cumulativePnL := strconv.FormatFloat(cumulative[i], 'f', 8, 64)
 		row := []string{
 			o.Time, o.Symbol, o.Interval, o.Strategy, o.Signal, o.Sig, o.Action, o.Side,
-			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, cumulativePnL, o.Account, o.Status, o.Params, o.SizeBasis,
+			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, fee, cumulativePnL, o.Account, o.Status, o.Params, o.SizeBasis,
 			hookOn, o.HookState, hookStatus, hookPayload,
 		}
 		buf.WriteString(strings.Join(quoteCSVFields(row), ","))

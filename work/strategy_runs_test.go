@@ -511,18 +511,29 @@ func TestAutoOrderPnL(t *testing.T) {
 	}
 }
 
-// autoOrderCumulativePnL sums estimates in trading order: newest-first rows
-// walk from the oldest tail forward, so the newest row carries the grand total
-// and rows without an estimate contribute nothing.
+// autoOrderFee charges 万分之五 on both the entry and the exit notional.
+func TestAutoOrderFee(t *testing.T) {
+	// entry 100, exit 110, qty 2 → (100+110)*2*0.0005 = 0.21
+	if fee := autoOrderFee(100, 110, 2); math.Abs(fee-0.21) > 1e-9 {
+		t.Fatalf("fee = %v, want 0.21", fee)
+	}
+	if fee := autoOrderFee(0, 110, 2); fee != 0 {
+		t.Fatalf("zero entry gave fee %v", fee)
+	}
+}
+
+// autoOrderCumulativePnL sums net estimates (P&L minus fee) in trading order:
+// newest-first rows walk from the oldest tail forward, so the newest row
+// carries the grand total and rows without an estimate contribute nothing.
 func TestAutoOrderCumulativePnL(t *testing.T) {
 	rows := []autoOrderLog{
-		{Time: "2026-01-03T00:00:00Z", PnL: 2, HasPnL: true},   // newest
-		{Time: "2026-01-02T00:00:00Z", Action: "买入"},           // no estimate
-		{Time: "2026-01-01T00:00:00Z", PnL: -0.5, HasPnL: true}, // oldest
+		{Time: "2026-01-03T00:00:00Z", PnL: 2, Fee: 0.2, HasPnL: true},    // newest, net 1.8
+		{Time: "2026-01-02T00:00:00Z", Action: "买入"},                      // no estimate
+		{Time: "2026-01-01T00:00:00Z", PnL: -0.5, Fee: 0.1, HasPnL: true}, // oldest, net -0.6
 	}
 	got := autoOrderCumulativePnL(rows)
-	// oldest (-0.5) → +0 → newest (+2) = 1.5; each row holds the total up to it.
-	want := []float64{1.5, -0.5, -0.5}
+	// oldest net -0.6 → +0 → newest net +1.8 = 1.2; each row holds the total up to it.
+	want := []float64{1.2, -0.6, -0.6}
 	for i := range want {
 		if math.Abs(got[i]-want[i]) > 1e-9 {
 			t.Fatalf("cumulative[%d] = %v, want %v", i, got[i], want[i])
@@ -539,7 +550,7 @@ func TestExportAutoOrdersCSV(t *testing.T) {
 	a.file = filepath.Join(t.TempDir(), "settings.json")
 	a.autoOrders = []autoOrderLog{
 		{Time: "2026-01-01T00:00:00Z", Strategy: "MA", Signal: "Long", Action: "买入", Symbol: "BTCUSDT", Interval: "1h", Amount: 0.002, Price: 100, Account: "Binance"},
-		{Time: "2026-01-02T00:00:00Z", Strategy: "MA", Signal: "Exit", Action: "平仓", Symbol: "BTCUSDT", Interval: "1h", Amount: 0.002, Price: 110, Entry: 100, Side: "long", PnL: 0.02, HasPnL: true, Account: "Binance"},
+		{Time: "2026-01-02T00:00:00Z", Strategy: "MA", Signal: "Exit", Action: "平仓", Symbol: "BTCUSDT", Interval: "1h", Amount: 0.002, Price: 110, Entry: 100, Side: "long", PnL: 0.02, Fee: 0.005, HasPnL: true, Account: "Binance"},
 	}
 	var savedName string
 	var saved []byte
@@ -552,7 +563,7 @@ func TestExportAutoOrdersCSV(t *testing.T) {
 		t.Fatalf("bad CSV name %q", savedName)
 	}
 	text := string(saved)
-	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,signal_key,action,side,amount,price,entry,pnl,pnl_currency,cumulative_pnl,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n") {
+	if !strings.HasPrefix(text, "time,symbol,interval,strategy,signal,signal_key,action,side,amount,price,entry,pnl,pnl_currency,fee,cumulative_pnl,account,status,params,size_basis,hook_on,hook_state,hook_status,hook_payload\n") {
 		t.Fatalf("bad CSV header: %q", text)
 	}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
@@ -569,10 +580,11 @@ func TestExportAutoOrdersCSV(t *testing.T) {
 	if !strings.Contains(lines[2], ",0.02000000,USDT,") {
 		t.Fatalf("close row missing PnL: %q", lines[2])
 	}
-	// The cumulative estimate (0.02) follows the currency field on each row;
-	// the entry row has an empty currency, the close row has USDT.
-	if !strings.Contains(lines[1], ",,0.02000000,Binance") || !strings.Contains(lines[2], ",USDT,0.02000000,Binance") {
-		t.Fatalf("rows missing cumulative PnL: %q / %q", lines[1], lines[2])
+	// Fields after currency are fee then cumulative net P&L. The entry row has
+	// an empty currency/fee; the close row has USDT and a 0.005 fee. Both carry
+	// a cumulative net of 0.015 (0.02 estimate − 0.005 fee).
+	if !strings.Contains(lines[1], ",,,0.01500000,Binance") || !strings.Contains(lines[2], ",USDT,0.00500000,0.01500000,Binance") {
+		t.Fatalf("rows missing fee / cumulative net P&L: %q / %q", lines[1], lines[2])
 	}
 }
 
@@ -583,11 +595,11 @@ func TestAutoDialogTradeLogTab(t *testing.T) {
 	a.autoTab = 2
 	a.autoOrders = []autoOrderLog{
 		{Time: "2026-01-01T00:00:00Z", Strategy: "MA", Signal: "Long", Action: "买入", Symbol: "BTCUSDT", Interval: "1h", Amount: 0.002, Price: 100},
-		{Time: "2026-01-02T00:00:00Z", Strategy: "MA", Signal: "Exit", Action: "平仓", Symbol: "BTCUSDT", Interval: "1h", Amount: 0.002, Price: 110, Entry: 100, Side: "long", PnL: 0.02, HasPnL: true},
+		{Time: "2026-01-02T00:00:00Z", Strategy: "MA", Signal: "Exit", Action: "平仓", Symbol: "BTCUSDT", Interval: "1h", Amount: 0.002, Price: 110, Entry: 100, Side: "long", PnL: 0.02, Fee: 0.01, HasPnL: true},
 	}
 	tt := newTester(a, true)
 	tt.Frame()
-	for _, want := range []string{"导出 CSV", "标的 / 策略", "盈亏", "累计盈亏", "BTCUSDT · 1h", "+0.02 USDT"} {
+	for _, want := range []string{"导出 CSV", "标的 / 策略", "盈亏", "手续费", "累计盈亏", "BTCUSDT · 1h", "+0.02 USDT", "0.01 USDT"} {
 		if !tt.HasText(want) {
 			t.Fatalf("trade-log tab missing %q: %v", want, tt.Texts())
 		}

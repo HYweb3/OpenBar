@@ -1180,11 +1180,16 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	}
 	pnl, hasPnL := autoOrderPnL(entry, logPrice, pnlQty, side)
 	hasPnL = hasPnL && pnlKnown
+	fee := 0.0
+	if hasPnL {
+		fee = autoOrderFee(entry, logPrice, pnlQty)
+	}
 	hookOn, hookState := a.signalHookState(at.Key)
 	hookID := a.postSignalAlert(at.Key, at.Symbol, at.Interval, a.autoRunEntry(at), sig, sig.Time, math.Abs(logAmt))
 	log := a.autoSignalLogBase(at.Key, at.Strategy, pos.Symbol, at.Interval, &at.Cfg, sig)
 	log.Action, log.Amount, log.Price = lang.T("平仓"), logAmt, logPrice
 	log.Entry, log.Side, log.PnL, log.HasPnL = entry, side, pnl, hasPnL
+	log.Fee = fee
 	log.HookOn, log.HookState, log.HookID = hookOn, hookState, hookID
 	log.Status = autoPendingStatus(lang.T("订单已提交，等待交易所确认"))
 	// Journal before dispatch so a timeout or crash still leaves a row.
