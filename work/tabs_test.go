@@ -357,12 +357,12 @@ func TestTabsFollowTheirMarkets(t *testing.T) {
 	a.quotes["SOLUSDT"] = market.Ticker{Symbol: "SOLUSDT", Open: 2, Last: 4}
 	tt.Frame()
 	tt.Frame()
-	last, chg, ok, _ := a.tabMove(1)
-	if !ok || last != 3 || chg <= 0 {
-		t.Fatalf("the tab not shown: %v %v %v, want 3 and a rise", last, chg, ok)
-	}
-	if !tt.HasText("3.0000") || !tt.HasText("4.0000") {
-		t.Fatal("the strip keeps the prices the tabs were left at")
+	// The strip shows no price, so a tab keeps its width as prices tick.
+	before, _ := tt.Find("显示标签 ETH")
+	a.quotes["ETHUSDT"] = market.Ticker{Symbol: "ETHUSDT", Open: 2, Last: 12345.678}
+	tt.Frame()
+	if after, _ := tt.Find("显示标签 ETH"); after.W != before.W {
+		t.Fatalf("the tab went from %v wide to %v as its price moved", before.W, after.W)
 	}
 	// Closing one stops following its market.
 	a.closeTab(2)
@@ -581,36 +581,6 @@ func TestTabAddAsksFirst(t *testing.T) {
 	}
 }
 
-// TestTabStripShowsTheMove: the tab shows the move of its market beside the
-// price, as the headline below does, from the same day's open.
-func TestTabStripShowsTheMove(t *testing.T) {
-	a := testApp()
-	tt := newTester(a, true)
-	day := a.dayStart(time.Now())
-	a.quotes["BTCUSDT"] = market.Ticker{Symbol: "BTCUSDT", Open: 78000, Last: 79853}
-	a.dayOpens["BTCUSDT"] = dayOpen{day: day, price: 78000}
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText("+2.38%") {
-		t.Fatalf("the tab shows %q", tt.Texts())
-	}
-	shot(t, tt, "tab-move")
-}
-
-// TestTabStripKeepsItsMove: with the day's open not in yet, the tab shows the
-// 24 hours' move, so the number beside the price does not come and go.
-func TestTabStripKeepsItsMove(t *testing.T) {
-	a := testApp()
-	tt := newTester(a, true)
-	a.quotes["BTCUSDT"] = market.Ticker{Symbol: "BTCUSDT", Open: 78000, Last: 79853}
-	delete(a.dayOpens, "BTCUSDT")
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText("+2.38%") {
-		t.Fatalf("the tab shows %q", tt.Texts())
-	}
-}
-
 // TestTabsBundleStopsTheirFeeds: a bundle taken in is the one chart area, so
 // the tabs not shown stop their feeds with the rest, not left streaming.
 func TestTabsBundleStopsTheirFeeds(t *testing.T) {
@@ -631,6 +601,17 @@ func TestTabsBundleStopsTheirFeeds(t *testing.T) {
 
 // TestTabsTakeTheTitleBar: the strip of tabs is the title bar, the window's
 // buttons at its end, so the toolbar under it reaches the window's edge.
+// On macOS the first tab keeps a gap from the traffic lights, as wide as
+// the one between two of them.
+func TestTabsClearTheTrafficLights(t *testing.T) {
+	tt := newTester(testApp(), true)
+	tt.SetTitleBar(ui.TitleBar{Height: tabBarHeight, Left: 78, Bottom: 22})
+	tt.Frame()
+	if r, ok := tt.Find("显示标签 BTC"); !ok || r.X < 78+10 {
+		t.Fatalf("the first tab is at %+v, against the traffic lights", r)
+	}
+}
+
 func TestTabsTakeTheTitleBar(t *testing.T) {
 	tt := newTester(testApp(), true)
 	if r, ok := tt.Find("图表设置"); !ok || r.X+r.W <= 1320-138 || r.Y < tabBarHeight {

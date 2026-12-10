@@ -1493,7 +1493,7 @@ func (a *application) choose(sym string) {
 	if sym != a.symbol {
 		a.openSynced(sym, a.interval)
 	}
-	if tab >= 0 { // the strip's price comes from the quotes, so follow it
+	if tab >= 0 { // the tab's new market is followed, as tabSymbols says
 		a.watchQuotes()
 	}
 }

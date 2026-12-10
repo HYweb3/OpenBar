@@ -357,7 +357,7 @@ func TestWatchDetail(t *testing.T) {
 	tt.Release(grip.X+40, gy-40)
 	tt.Frame()
 	tt.Frame()
-	if a.set.Chart.WatchDetailH != 176+40 || loadSettings(a.file).Chart.WatchDetailH != 176+40 {
+	if a.set.Chart.WatchDetailH != 212+40 || loadSettings(a.file).Chart.WatchDetailH != 212+40 {
 		t.Fatalf("dragged 40 up: %v high, saved %v", a.set.Chart.WatchDetailH, loadSettings(a.file).Chart.WatchDetailH)
 	}
 	click(t, tt, "收起商品详情")

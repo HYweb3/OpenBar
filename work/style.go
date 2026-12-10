@@ -93,7 +93,7 @@ func defaultStyle() style {
 		Title: true, Values: true, Change: true, VolumeValue: true, Logo: true,
 		NoOverlap: true, IndValues: true, Countdown: true, HighLowMarks: true, Weekday: true, DateFormat: "2006-01-02",
 		VertGrid: true, HorzGrid: true, BreakWidth: 1, TextSize: 12, TopMargin: 8, BottomMargin: 22, RightBars: 6,
-		WatchH: 220, WatchW: watchW, WatchDetail: true, WatchDetailH: 176,
+		WatchH: 220, WatchW: watchW, WatchDetail: true, WatchDetailH: 212,
 	}
 }
 
@@ -141,7 +141,9 @@ func (st *style) fix() {
 		st.WatchW = d.WatchW
 	}
 	st.WatchW = min(max(st.WatchW, watchMinW), watchMaxW)
-	if st.WatchDetailH == 0 {
+	// 176, the default before, cut a perpetual's last row of figures: a
+	// height never dragged takes the one now.
+	if st.WatchDetailH == 0 || st.WatchDetailH == 176 {
 		st.WatchDetailH = d.WatchDetailH
 	}
 	st.WatchDetailH = min(max(st.WatchDetailH, detailMinH), detailMaxH)

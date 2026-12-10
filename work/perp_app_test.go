@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"candle/market"
 )
 
@@ -248,5 +250,34 @@ func TestSearchRanksPairsInDollars(t *testing.T) {
 	}
 	if b, q := splitPair("ETHBTC"); b != "ETH" || q != "BTC" {
 		t.Fatalf("ETHBTC is %s in %s", b, q)
+	}
+}
+
+// A perpetual's detail shows its four figures whole at the height it
+// starts at; dragged lower, the last row is a scroll away.
+func TestPerpDetailFits(t *testing.T) {
+	a := perpApp()
+	a.open("BTCUSDT.P", "1h")
+	a.loading, a.bars, a.stream = false, fakeBars(600, 3_600_000), live
+	a.funding, a.fundingOf = market.Funding{Mark: 79953.4, Rate: 0.00004967, Next: time.Now().Add(time.Hour).UnixMilli()}, "BTCUSDT.P"
+	a.quotes["BTCUSDT.P"] = market.Ticker{Symbol: "BTCUSDT.P", Open: 79000, Last: 79950, QuoteVolume: 2e10}
+	tt := newTester(a, false)
+	whole := func() (ui.Rect, bool) {
+		r, ok := tt.Find("24 小时成交额")
+		return r, ok && r.H > 13
+	}
+	if r, ok := whole(); !ok {
+		t.Fatalf("the turnover's row is cut at the height the detail starts at: %+v", r)
+	}
+	a.set.Chart.WatchDetailH = detailMinH + 30
+	tt.Frame()
+	if r, ok := whole(); ok {
+		t.Fatalf("the turnover's row fits %v high: %+v", detailMinH+30, r)
+	}
+	g, _ := tt.Find("标记价格")
+	tt.Scroll(g.X, g.Y, 0, 200)
+	tt.Frame()
+	if r, ok := whole(); !ok {
+		t.Fatalf("the turnover's row cannot be scrolled to: %+v", r)
 	}
 }
