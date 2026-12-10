@@ -66,6 +66,28 @@ var lotSpecs = map[Exchange]map[string]LotSpec{
 		"ADA":  {Step: 1, MinQty: 1, MinNotional: 5},
 		"TRX":  {Step: 1, MinQty: 1, MinNotional: 5},
 	},
+	// Bybit V5 linear: qty is base coins, verified from /v5/market/instruments-info.
+	Bybit: {
+		"BTC":  {Step: 0.001, MinQty: 0.001, MinNotional: 5},
+		"ETH":  {Step: 0.01, MinQty: 0.01, MinNotional: 5},
+		"SOL":  {Step: 0.01, MinQty: 0.01, MinNotional: 5},
+		"XRP":  {Step: 0.1, MinQty: 0.1, MinNotional: 5},
+		"DOGE": {Step: 1, MinQty: 1, MinNotional: 5},
+	},
+	// Gate USDT futures: qty is contract count (Face = quanto_multiplier).
+	Gate: {
+		"BTC":  {Step: 1, MinQty: 1, Face: 0.0001, Contracts: true},
+		"ETH":  {Step: 1, MinQty: 1, Face: 0.01, Contracts: true},
+		"SOL":  {Step: 1, MinQty: 1, Face: 1, Contracts: true},
+		"XRP":  {Step: 1, MinQty: 1, Face: 10, Contracts: true},
+		"DOGE": {Step: 1, MinQty: 1, Face: 10, Contracts: true},
+	},
+	// Hyperliquid: qty is base coins; szDecimals from /info meta.
+	Hyperliquid: {
+		"BTC": {Step: 0.00001, MinQty: 0.00001, MinNotional: 10},
+		"ETH": {Step: 0.0001, MinQty: 0.0001, MinNotional: 10},
+		"SOL": {Step: 0.01, MinQty: 0.01, MinNotional: 10},
+	},
 }
 
 // OrderSpec returns the verified lot rules for an exchange symbol.

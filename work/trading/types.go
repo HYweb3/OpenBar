@@ -16,11 +16,16 @@ type Exchange string
 type Market string
 
 const (
-	Binance   Exchange = "binance"
-	OKX       Exchange = "okx"
-	Bitget    Exchange = "bitget"
-	Spot      Market   = "spot"
-	Perpetual Market   = "perpetual"
+	Binance     Exchange = "binance"
+	OKX         Exchange = "okx"
+	Bitget      Exchange = "bitget"
+	Bybit       Exchange = "bybit"
+	Gate        Exchange = "gate"
+	Hyperliquid Exchange = "hyperliquid"
+	Coinbase    Exchange = "coinbase"
+	Kraken      Exchange = "kraken"
+	Spot        Market   = "spot"
+	Perpetual   Market   = "perpetual"
 )
 
 // Credentials are excluded from ordinary JSON snapshots. SaveConfigs is the disk boundary.
@@ -91,7 +96,7 @@ func (e *PartialError) Error() string {
 func (e *PartialError) Unwrap() error { return e.Cause }
 
 var decimalPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]+)?$`)
-var symbolPattern = regexp.MustCompile(`^[A-Z0-9]+(-[A-Z0-9]+){0,2}$`)
+var symbolPattern = regexp.MustCompile(`^[A-Z0-9]+([-_][A-Z0-9]+){0,2}$`)
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9]{1,32}$`)
 
 func number(s string) bool {
@@ -151,19 +156,41 @@ func (c Config) Validate() error {
 	} else if c.AccountMode != "" {
 		return errors.New("Account mode is only applicable to Bitget")
 	}
-	if c.Exchange != Binance && c.Exchange != OKX && c.Exchange != Bitget {
+	if c.Exchange != Binance && c.Exchange != OKX && c.Exchange != Bitget && c.Exchange != Bybit && c.Exchange != Gate && c.Exchange != Hyperliquid && c.Exchange != Coinbase && c.Exchange != Kraken {
 		return errors.New("Unsupported exchange")
 	}
 	if c.Market != Spot && c.Market != Perpetual {
 		return errors.New("Unsupported market")
 	}
+	if (c.Exchange == Coinbase || c.Exchange == Kraken) && c.Market != Spot {
+		return errors.New("Coinbase and Kraken support spot accounts only")
+	}
 	if strings.TrimSpace(c.APIKey) == "" || strings.TrimSpace(c.Secret) == "" {
 		return errors.New("API key and secret are required")
 	}
-	if c.Exchange != Binance && strings.TrimSpace(c.Passphrase) == "" {
+	// Binance and OKX/Bitget need a passphrase in addition to key/secret.
+	// Bybit V5 uses key+secret only. Gate uses key+secret only. Hyperliquid is
+	// a wallet-signing DEX: APIKey carries the wallet address and Secret the
+	// private key; neither uses a passphrase.
+	if c.Exchange != Binance && c.Exchange != Bybit && c.Exchange != Gate && c.Exchange != Hyperliquid && c.Exchange != Coinbase && c.Exchange != Kraken && strings.TrimSpace(c.Passphrase) == "" {
 		return errors.New("Passphrase is required")
 	}
+	if c.Exchange == Hyperliquid {
+		if !strings.HasPrefix(strings.TrimSpace(c.APIKey), "0x") || len(strings.TrimSpace(c.APIKey)) != 42 {
+			return errors.New("Hyperliquid wallet address must start with 0x and be 42 characters")
+		}
+		key := strings.TrimPrefix(strings.TrimSpace(c.Secret), "0x")
+		if len(key) != 64 {
+			return errors.New("Hyperliquid private key must be 32-byte hex")
+		}
+		if _, e := hex.DecodeString(key); e != nil {
+			return errors.New("Hyperliquid private key must be 32-byte hex")
+		}
+	}
 	for _, s := range []string{c.APIKey, c.Secret, c.Passphrase} {
+		if c.Exchange == Coinbase && strings.Contains(s, "-----BEGIN") {
+			continue // Coinbase stores a multi-line PEM private key
+		}
 		if strings.ContainsAny(s, "\r\n") {
 			return errors.New("Invalid credential characters")
 		}
@@ -175,15 +202,32 @@ func (c *Client) validateSymbol(symbol string) error {
 	if len(symbol) > 50 || !symbolPattern.MatchString(symbol) {
 		return errors.New("Enter an exchange-native symbol")
 	}
-	if c.cfg.Exchange == OKX {
+	switch c.cfg.Exchange {
+	case OKX:
 		if c.cfg.Market == Perpetual && !strings.HasSuffix(symbol, "-USDT-SWAP") {
 			return errors.New("Only USDT perpetual symbols are supported")
 		}
 		if c.cfg.Market == Spot && strings.Count(symbol, "-") != 1 {
 			return errors.New("Use an OKX spot symbol such as BTC-USDT")
 		}
-	} else if strings.Contains(symbol, "-") || (c.cfg.Market == Perpetual && !strings.HasSuffix(symbol, "USDT")) {
-		return errors.New("Use a native symbol such as BTCUSDT; perpetuals must settle in USDT")
+	case Coinbase:
+		if strings.Count(symbol, "-") != 1 || !strings.HasSuffix(symbol, "-USD") {
+			return errors.New("Use a Coinbase symbol such as BTC-USD")
+		}
+	case Kraken:
+		if strings.ContainsAny(symbol, "-_") || len(symbol) < 6 {
+			return errors.New("Use a Kraken pair such as XBTUSD")
+		}
+	case Gate:
+		// Gate native symbols use BTC_USDT; internal normalized symbols use BTCUSDT.
+		native := strings.Replace(symbol, "_", "", 1)
+		if !strings.HasSuffix(native, "USDT") || strings.Count(native, "USDT") != 1 {
+			return errors.New("Use a Gate symbol such as BTC_USDT; perpetuals must settle in USDT")
+		}
+	default:
+		if strings.Contains(symbol, "-") || (c.cfg.Market == Perpetual && !strings.HasSuffix(symbol, "USDT")) {
+			return errors.New("Use a native symbol such as BTCUSDT; perpetuals must settle in USDT")
+		}
 	}
 	return nil
 }
@@ -250,6 +294,16 @@ func (c *Client) Place(ctx context.Context, r OrderRequest) (Order, error) {
 		return c.binancePlace(ctx, r)
 	case OKX:
 		return c.okxPlace(ctx, r)
+	case Bybit:
+		return c.bybitPlace(ctx, r)
+	case Gate:
+		return c.gatePlace(ctx, r)
+	case Hyperliquid:
+		return c.hlPlace(ctx, r)
+	case Coinbase:
+		return c.coinbasePlace(ctx, r)
+	case Kraken:
+		return c.krakenPlace(ctx, r)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaPlace(ctx, r)
@@ -349,6 +403,16 @@ func (c *Client) ProtectWithClientIDs(ctx context.Context, p Position, stopLoss,
 			o, e = c.binanceProtect(ctx, p, v.price, v.kind, id)
 		case OKX:
 			o, e = c.okxProtect(ctx, p, v.price, v.kind, id)
+		case Bybit:
+			o, e = c.bybitProtect(ctx, p, v.price, v.kind, id)
+		case Gate:
+			o, e = c.gateProtect(ctx, p, v.price, v.kind, id)
+		case Hyperliquid:
+			o, e = c.hlProtect(ctx, p, v.price, v.kind, id)
+		case Coinbase:
+			o, e = c.coinbaseProtect(ctx, p, v.price, v.kind, id)
+		case Kraken:
+			o, e = c.krakenProtect(ctx, p, v.price, v.kind, id)
 		default:
 			if c.cfg.AccountMode == "unified" {
 				o, e = c.utaProtect(ctx, p, v.price, v.kind, id)

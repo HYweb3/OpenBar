@@ -1,0 +1,329 @@
+package trading
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// Gate.io V4 adapter. Spot sizes are base coins; USDT perpetual sizes are
+// contract counts (each contract holds quanto_multiplier base coins), which
+// is why the lot book marks Gate perps as Contracts.
+
+// gateSymbol converts OpenBar's BTCUSDT into Gate's BTC_USDT without
+// doubling an already-native underscore form.
+func gateSymbol(symbol string) string {
+	if strings.Contains(symbol, "_") {
+		return strings.ToUpper(symbol)
+	}
+	return strings.Replace(strings.ToUpper(symbol), "USDT", "_USDT", 1)
+}
+
+func gateOrder(r map[string]any, contract bool) Order {
+	o := Order{
+		ID:           firstText(r, "id"),
+		ClientID:     firstText(r, "client_order_id", "text"),
+		Symbol:       firstText(r, "contract", "symbol"),
+		Side:         strings.ToLower(str(r, "side")),
+		Amount:       str(r, "size"),
+		Price:        str(r, "price"),
+		AvgPrice:     str(r, "fill_price"),
+		Filled:       str(r, "filled_total"),
+		Status:       strings.ToLower(firstText(r, "status", "state")),
+		TriggerPrice: str(r, "trigger_price"),
+		Time:         firstText(r, "create_time", "update_time"),
+		ReduceOnly:   str(r, "reduce_only") == "true",
+	}
+	if contract {
+		o.Symbol = strings.ReplaceAll(o.Symbol, "_", "")
+	}
+	if o.Amount == "" {
+		o.Amount = str(r, "initial_size")
+	}
+	return o
+}
+
+func (c *Client) gateBalances(ctx context.Context) ([]Balance, error) {
+	path := "/api/v4/spot/accounts"
+	if c.cfg.Market == Perpetual {
+		path = "/api/v4/futures/usdt/accounts"
+	}
+	v, e := c.request(ctx, "GET", path, nil, nil, "")
+	if e != nil {
+		return nil, e
+	}
+	if c.cfg.Market == Perpetual {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, errors.New("Invalid Gate futures account response")
+		}
+		free := firstText(m, "available")
+		total := firstText(m, "total")
+		if !number(free) || !number(total) {
+			return nil, errors.New("Invalid Gate futures balance amount")
+		}
+		return []Balance{{Asset: "USDT", Free: free, Total: total, Locked: str(m, "locked")}}, nil
+	}
+	rs, err := queryRows(v)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Balance, 0, len(rs))
+	for _, r := range rs {
+		b := Balance{Asset: str(r, "currency"), Free: str(r, "available"), Locked: str(r, "locked")}
+		if b.Asset == "" || !number(b.Free) || !number(b.Locked) {
+			return nil, errors.New("Invalid Gate spot balance row")
+		}
+		b.Total = add(b.Free, b.Locked)
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+func (c *Client) gateOrders(ctx context.Context, symbol string, history bool) ([]Order, error) {
+	native := gateSymbol(symbol)
+	base := "/api/v4/spot/orders"
+	q := values("symbol", native, "limit", historyLimit(history))
+	if history {
+		q.Set("status", "finished")
+	} else {
+		q.Set("status", "open")
+	}
+	if c.cfg.Market == Perpetual {
+		base = "/api/v4/futures/usdt/orders"
+		q = values("contract", native, "limit", historyLimit(history))
+		if history {
+			q.Set("status", "finished")
+		} else {
+			q.Set("status", "open")
+		}
+	}
+	v, e := c.request(ctx, "GET", base, q, nil, "")
+	if e != nil {
+		return nil, e
+	}
+	rs, err := queryRows(v)
+	if err != nil {
+		return nil, err
+	}
+	var out []Order
+	for _, r := range rs {
+		if str(r, "id") == "" {
+			return nil, errors.New("Invalid Gate order row")
+		}
+		out = append(out, gateOrder(r, c.cfg.Market == Perpetual))
+	}
+	if c.cfg.Market == Perpetual {
+		// Gate stores triggered TP/SL exits in a separate price-order stream.
+		v, e = c.request(ctx, "GET", "/api/v4/futures/usdt/price-orders", values("contract", native, "limit", historyLimit(history)), nil, "")
+		if e != nil {
+			return out, e
+		}
+		rs, err = queryRows(v)
+		if err != nil {
+			return out, err
+		}
+		for _, r := range rs {
+			if str(r, "id") == "" {
+				continue
+			}
+			o := gateOrder(r, true)
+			o.Algo = true
+			o.Type = "trigger"
+			setExitTrigger(&o)
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func (c *Client) gatePositions(ctx context.Context, symbol string) ([]Position, error) {
+	v, e := c.request(ctx, "GET", "/api/v4/futures/usdt/positions", nil, nil, "")
+	if e != nil {
+		return nil, e
+	}
+	rs, err := queryRows(v)
+	if err != nil {
+		return nil, err
+	}
+	var out []Position
+	for _, r := range rs {
+		size := str(r, "size")
+		if str(r, "contract") == "" || !number(size) || !nonzero(size) {
+			continue
+		}
+		sym := strings.ReplaceAll(str(r, "contract"), "_", "")
+		if symbol != "" && gateSymbol(sym) != gateSymbol(symbol) {
+			continue
+		}
+		side := "long"
+		if strings.HasPrefix(size, "-") {
+			side = "short"
+		}
+		mode := strings.ToLower(str(r, "margin_mode"))
+		if mode != "isolated" {
+			mode = "cross"
+		}
+		out = append(out, Position{
+			Symbol: sym, Side: side, Amount: abs(size),
+			EntryPrice: str(r, "entry_price"), MarkPrice: str(r, "mark_price"),
+			UnrealizedPnL: str(r, "unrealised_pnl"), MarginMode: mode,
+			PositionSide: "net", Leverage: str(r, "leverage"),
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) gatePlace(ctx context.Context, r OrderRequest) (Order, error) {
+	body := map[string]any{"text": r.ClientID}
+	if c.cfg.Market == Spot {
+		native := gateSymbol(r.Symbol)
+		body["symbol"] = native
+		body["side"] = r.Side
+		body["type"] = map[string]string{"market": "market", "limit": "limit"}[r.Type]
+		body["amount"] = r.Amount
+		body["time_in_force"] = "gtc"
+		if r.Type == "limit" {
+			body["price"] = r.Price
+		}
+		if r.QuantityUnit == "quote" {
+			body["amount"] = r.Amount
+		}
+	} else {
+		native := gateSymbol(r.Symbol)
+		size, e := strconv.ParseInt(r.Amount, 10, 64)
+		if e != nil || size == 0 {
+			return Order{}, errors.New("Gate perpetual size must be an integer contract count")
+		}
+		if r.Side == "sell" {
+			size = -size
+		}
+		body["contract"] = native
+		body["size"] = size
+		body["price"] = "0"
+		body["tif"] = "ioc"
+		body["reduce_only"] = r.ReduceOnly
+		if r.Type == "limit" {
+			body["price"] = r.Price
+			body["tif"] = "gtc"
+		}
+		if r.stopLoss != "" {
+			body["stp_act"] = true
+		}
+	}
+	path := "/api/v4/spot/orders"
+	if c.cfg.Market == Perpetual {
+		path = "/api/v4/futures/usdt/orders"
+	}
+	v, e := c.request(ctx, "POST", path, nil, body, r.ClientID)
+	if e != nil {
+		return Order{}, e
+	}
+	ack, e := c.acknowledged(v, "id", "text", r.ClientID, true)
+	if e != nil {
+		return Order{}, e
+	}
+	o := Order{ID: str(ack, "id"), ClientID: r.ClientID}
+	return completeOrder(o, r), nil
+}
+
+func (c *Client) gateCancel(ctx context.Context, o Order) error {
+	native := gateSymbol(o.Symbol)
+	path := "/api/v4/spot/orders/" + o.ID
+	q := values("symbol", native)
+	if c.cfg.Market == Perpetual {
+		path = "/api/v4/futures/usdt/orders/" + o.ID
+		q = nil
+	}
+	v, e := c.request(ctx, "DELETE", path, q, nil, o.ClientID)
+	if e != nil {
+		return e
+	}
+	_, e = c.acknowledged(v, "id", "text", o.ClientID, o.ID == "")
+	return e
+}
+
+func (c *Client) gateProtect(ctx context.Context, p Position, price, kind, id string) (Order, error) {
+	contract := gateSymbol(p.Symbol)
+	size, e := strconv.ParseInt(p.Amount, 10, 64)
+	if e != nil || size <= 0 {
+		return Order{}, errors.New("Gate protection size must be an integer contract count")
+	}
+	if p.Side == "short" {
+		size = -size
+	}
+	body := map[string]any{
+		"contract":      contract,
+		"size":          size,
+		"close":         true,
+		"trigger_price": price,
+		"trigger_type":  "2",
+		"order_type":    "market",
+		"text":          id,
+	}
+	if p.Side == "long" {
+		body["trigger_type"] = "2" // falls below
+	} else {
+		body["trigger_type"] = "1" // rises above
+	}
+	if kind == "take_profit" {
+		if p.Side == "long" {
+			body["trigger_type"] = "1"
+		} else {
+			body["trigger_type"] = "2"
+		}
+	}
+	v, e := c.request(ctx, "POST", "/api/v4/futures/usdt/price-orders", nil, body, id)
+	if e != nil {
+		return Order{}, e
+	}
+	ack, e := c.acknowledged(v, "id", "text", id, true)
+	if e != nil {
+		return Order{}, e
+	}
+	o := Order{ID: str(ack, "id"), ClientID: id, Algo: true, Type: kind, TriggerPrice: price, Symbol: p.Symbol, ReduceOnly: true}
+	setExitTrigger(&o)
+	return o, nil
+}
+
+func (c *Client) gateLeverages(ctx context.Context, symbol string) ([]LeverageSetting, error) {
+	v, e := c.request(ctx, "GET", "/api/v4/futures/usdt/positions", nil, nil, "")
+	if e != nil {
+		return nil, e
+	}
+	rs, err := queryRows(v)
+	if err != nil {
+		return nil, err
+	}
+	var out []LeverageSetting
+	for _, r := range rs {
+		sym := strings.ReplaceAll(str(r, "contract"), "_", "")
+		if sym == "" || symbol != "" && sym != symbol {
+			continue
+		}
+		mode := strings.ToLower(str(r, "margin_mode"))
+		if mode != "isolated" {
+			mode = "cross"
+		}
+		out = appendLeverage(out, sym, mode, "net", str(r, "leverage"))
+	}
+	return out, nil
+}
+
+func (c *Client) gatePositionMode(ctx context.Context) (string, error) {
+	v, e := c.request(ctx, "GET", "/api/v4/futures/usdt/positions", nil, nil, "")
+	if e != nil {
+		return "", e
+	}
+	rs, err := queryRows(v)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range rs {
+		if strings.EqualFold(str(r, "mode"), "dual") {
+			return "hedge", nil
+		}
+	}
+	return "net", nil
+}

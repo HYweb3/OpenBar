@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -54,6 +55,25 @@ func NewClient(cfg Config, h *http.Client) (*Client, error) {
 		host = "https://www.okx.com"
 	case Bitget:
 		host = "https://api.bitget.com"
+	case Bybit:
+		host = "https://api.bybit.com"
+		if cfg.Demo {
+			host = "https://api-testnet.bybit.com"
+		}
+	case Gate:
+		host = "https://api.gateio.ws"
+		if cfg.Demo {
+			host = "https://api-testnet.gateapi.io"
+		}
+	case Hyperliquid:
+		host = "https://api.hyperliquid.xyz"
+		if cfg.Demo {
+			host = "https://api.hyperliquid-testnet.xyz"
+		}
+	case Coinbase:
+		host = "https://api.coinbase.com"
+	case Kraken:
+		host = "https://api.kraken.com"
 	}
 	return &Client{cfg: cfg, http: &copyHTTP, host: host, now: time.Now}, nil
 }
@@ -147,6 +167,33 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 				headers.Set("paptrading", "1")
 			}
 		}
+		if c.cfg.Exchange == Bybit {
+			// Bybit V5 signs timestamp + apiKey + recvWindow + (query for GET / JSON for POST).
+			ts := strconv.FormatInt(stamp.UnixMilli(), 10)
+			recv := "5000"
+			payload := ts + c.cfg.APIKey + recv
+			if method == "GET" {
+				payload += requestPath
+			} else {
+				payload += string(raw)
+			}
+			headers.Set("X-BAPI-API-KEY", c.cfg.APIKey)
+			headers.Set("X-BAPI-TIMESTAMP", ts)
+			headers.Set("X-BAPI-RECV-WINDOW", recv)
+			headers.Set("X-BAPI-SIGN", hex.EncodeToString(mac(c.cfg.Secret, payload)))
+		}
+		if c.cfg.Exchange == Gate {
+			// Gate V4 signs method + path + query + hex(SHA512(body)) + timestamp with HMAC-SHA512.
+			ts := strconv.FormatInt(stamp.UnixMilli(), 10)
+			bodyHash := sha512.Sum512(raw)
+			payload := method + "\n" + path + "\n" + q.Encode() + "\n" + hex.EncodeToString(bodyHash[:]) + "\n" + ts
+			h := hmac.New(sha512.New, []byte(c.cfg.Secret))
+			_, _ = h.Write([]byte(payload))
+			headers.Set("KEY", c.cfg.APIKey)
+			headers.Set("Timestamp", ts)
+			headers.Set("SIGN", hex.EncodeToString(h.Sum(nil)))
+			headers.Set("Accept", "application/json")
+		}
 		r, e := http.NewRequestWithContext(ctx, method, c.host+requestPath, bytes.NewReader(raw))
 		if e != nil {
 			return nil, errors.New("Could not construct exchange request")
@@ -205,14 +252,25 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 		m, _ := result.(map[string]any)
 		code := str(m, "code")
 		failed := resp.StatusCode < 200 || resp.StatusCode >= 300
-		if c.cfg.Exchange == Binance {
+		switch c.cfg.Exchange {
+		case Binance:
 			failed = failed || strings.HasPrefix(code, "-")
-		} else {
-			success := "0"
-			if c.cfg.Exchange == Bitget {
-				success = "00000"
+		case Bitget:
+			failed = failed || code != "00000"
+		case Bybit:
+			// Bybit returns retCode inside every response, including errors.
+			if rc := str(m, "retCode"); rc != "" && rc != "0" {
+				code = rc
+				failed = true
 			}
-			failed = failed || code != success
+		case Gate:
+			// Gate errors carry a label/message instead of a numeric code.
+			if !failed {
+				code = str(m, "label")
+				failed = code != ""
+			}
+		default:
+			failed = failed || code != "0"
 		}
 		if failed {
 			if write && (resp.StatusCode >= 500 || code == "-1007" || code == "40010" || code == "40725" || code == "45001" || code == "50004") {
@@ -221,7 +279,7 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 			if code == "" {
 				code = strconv.Itoa(resp.StatusCode)
 			}
-			msg := str(m, "msg")
+			msg := firstText(m, "msg", "retMsg", "message")
 			if msg == "" {
 				msg = "Exchange rejected request"
 			}
@@ -230,7 +288,13 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 		if c.cfg.Exchange == Binance {
 			return result, nil
 		}
+		if c.cfg.Exchange == Gate {
+			return result, nil
+		}
 		data := m["data"]
+		if c.cfg.Exchange == Bybit {
+			data = m["result"]
+		}
 		if data == nil {
 			if c.cfg.Exchange == Bitget && method == "POST" && strings.HasPrefix(path, "/api/v3/trade/cancel-strategy-order") {
 				return nil, nil
@@ -380,6 +444,16 @@ func (c *Client) Balances(ctx context.Context) ([]Balance, error) {
 		return c.binanceBalances(ctx)
 	case OKX:
 		return c.okxBalances(ctx)
+	case Bybit:
+		return c.bybitBalances(ctx)
+	case Gate:
+		return c.gateBalances(ctx)
+	case Hyperliquid:
+		return c.hlBalances(ctx)
+	case Coinbase:
+		return c.coinbaseBalances(ctx)
+	case Kraken:
+		return c.krakenBalances(ctx)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaBalances(ctx)
@@ -396,6 +470,16 @@ func (c *Client) Orders(ctx context.Context, symbol string, history bool) ([]Ord
 		return c.binanceOrders(ctx, symbol, history)
 	case OKX:
 		return c.okxOrders(ctx, symbol, history)
+	case Bybit:
+		return c.bybitOrders(ctx, symbol, history)
+	case Gate:
+		return c.gateOrders(ctx, symbol, history)
+	case Hyperliquid:
+		return c.hlOrders(ctx, symbol, history)
+	case Coinbase:
+		return c.coinbaseOrders(ctx, symbol, history)
+	case Kraken:
+		return c.krakenOrders(ctx, symbol, history)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaOrders(ctx, symbol, history)
@@ -417,6 +501,16 @@ func (c *Client) Positions(ctx context.Context, symbol string) ([]Position, erro
 		return c.binancePositions(ctx, symbol)
 	case OKX:
 		return c.okxPositions(ctx, symbol)
+	case Bybit:
+		return c.bybitPositions(ctx, symbol)
+	case Gate:
+		return c.gatePositions(ctx, symbol)
+	case Hyperliquid:
+		return c.hlPositions(ctx, symbol)
+	case Coinbase:
+		return c.coinbasePositions(ctx, symbol)
+	case Kraken:
+		return c.krakenPositions(ctx, symbol)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaPositions(ctx, symbol)
@@ -439,6 +533,16 @@ func (c *Client) Cancel(ctx context.Context, o Order) error {
 		return c.binanceCancel(ctx, o)
 	case OKX:
 		return c.okxCancel(ctx, o)
+	case Bybit:
+		return c.bybitCancel(ctx, o)
+	case Gate:
+		return c.gateCancel(ctx, o)
+	case Hyperliquid:
+		return c.hlCancel(ctx, o)
+	case Coinbase:
+		return c.coinbaseCancel(ctx, o)
+	case Kraken:
+		return c.krakenCancel(ctx, o)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaCancel(ctx, o)

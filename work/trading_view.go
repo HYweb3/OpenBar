@@ -215,6 +215,12 @@ func (a *application) selectTradingProfile(cfg trading.Config) {
 		if cfg.Market == trading.Perpetual {
 			s.Symbol = "BTC-USDT-SWAP"
 		}
+	} else if cfg.Exchange == trading.Gate {
+		s.Symbol = "BTC_USDT"
+	} else if cfg.Exchange == trading.Coinbase {
+		s.Symbol = "BTC-USD"
+	} else if cfg.Exchange == trading.Kraken {
+		s.Symbol = "XBTUSD"
 	} else {
 		s.Symbol = "BTCUSDT"
 	}
@@ -349,6 +355,16 @@ func brokerName(e trading.Exchange) string {
 		return "OKX"
 	case trading.Bitget:
 		return "Bitget"
+	case trading.Bybit:
+		return "Bybit"
+	case trading.Gate:
+		return "Gate"
+	case trading.Hyperliquid:
+		return "Hyperliquid"
+	case trading.Coinbase:
+		return "Coinbase"
+	case trading.Kraken:
+		return "Kraken"
 	}
 	return string(e)
 }
@@ -621,7 +637,7 @@ func (a *application) tradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 			// The exchange, the account it is on, and the pages.
 			ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 0, 24).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					exchanges := []tradeOption{{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)}}
+					exchanges := []tradeOption{{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)}, {string(trading.Bybit), brokerName(trading.Bybit)}, {string(trading.Gate), brokerName(trading.Gate)}, {string(trading.Hyperliquid), brokerName(trading.Hyperliquid)}, {string(trading.Coinbase), brokerName(trading.Coinbase)}, {string(trading.Kraken), brokerName(trading.Kraken)}}
 					if ex, ok := tradeSegments(c, t, k, "trade-exchange", exchanges, string(s.Config.Exchange), s.Busy); ok {
 						a.chooseTradingProfile(trading.Exchange(ex), s.Config.Market, s.Config.Demo)
 					}
@@ -849,7 +865,9 @@ func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
 			tradeField(c, t, "API Secret", func() {
 				tradeTextInput(c, k, "trade-secret", "API Secret", &s.Config.Secret, true, s.Busy).Grow(1).MinWidth(0)
 			})
-			if s.Config.Exchange != trading.Binance {
+			if s.Config.Exchange == trading.Hyperliquid {
+				ui.Text(c, lang.T("Hyperliquid 使用钱包地址与私钥：API Key 填 0x 地址，API Secret 填私钥；无 Passphrase。")).FontSize(12).TextColor(t.TextMuted).Grow(1)
+			} else if s.Config.Exchange != trading.Binance && s.Config.Exchange != trading.Bybit && s.Config.Exchange != trading.Gate {
 				tradeField(c, t, "API Passphrase", func() {
 					tradeTextInput(c, k, "trade-passphrase", "API Passphrase", &s.Config.Passphrase, true, s.Busy).Grow(1).MinWidth(0)
 				})
@@ -905,6 +923,12 @@ func (a *application) tradeSymbolInput(c *ui.Context, t *ui.Theme, k palette) {
 		if s.Config.Market == trading.Perpetual {
 			example = "BTC-USDT-SWAP"
 		}
+	} else if s.Config.Exchange == trading.Gate {
+		example = "BTC_USDT"
+	} else if s.Config.Exchange == trading.Coinbase {
+		example = "BTC-USD"
+	} else if s.Config.Exchange == trading.Kraken {
+		example = "XBTUSD"
 	}
 	tradeTextInput(c, k, "trade-symbol", "交易所原生品种代码", &s.Symbol, false, s.Busy).Width(200).Placeholder(example)
 	ui.Text(c, lang.F("代码示例：%s", example)).FontSize(12).TextColor(t.TextMuted).SingleLine()

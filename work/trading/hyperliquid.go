@@ -1,0 +1,412 @@
+package trading
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Hyperliquid adapter. Public queries use POST /info (no auth). Private
+// writes use signed L1 actions at POST /exchange, using the wallet address in
+// APIKey and the private key in Secret.
+
+type hlUniverse struct {
+	Asset    int    `json:"-"`
+	Name     string `json:"name"`
+	Decimals int    `json:"szDecimals"`
+}
+
+func (c *Client) hlInfo(ctx context.Context, req map[string]any) (any, error) {
+	b, e := json.Marshal(req)
+	if e != nil {
+		return nil, e
+	}
+	r, e := http.NewRequestWithContext(ctx, "POST", c.host+"/info", bytes.NewReader(b))
+	if e != nil {
+		return nil, errors.New("Could not construct Hyperliquid request")
+	}
+	r.Header.Set("Content-Type", "application/json")
+	resp, e := c.http.Do(r)
+	if e != nil {
+		return nil, &UnknownOutcome{ClientID: str(req, "type")}
+	}
+	defer resp.Body.Close()
+	raw, e := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024+1))
+	if e != nil || len(raw) > 8*1024*1024 {
+		return nil, errors.New("Invalid Hyperliquid response")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &APIError{Exchange: Hyperliquid, Code: strconv.Itoa(resp.StatusCode), Message: c.redact(string(raw))}
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var out any
+	if d.Decode(&out) != nil {
+		return nil, errors.New("Invalid Hyperliquid response JSON")
+	}
+	return out, nil
+}
+
+func (c *Client) hlMeta(ctx context.Context) ([]hlUniverse, error) {
+	v, e := c.hlInfo(ctx, map[string]any{"type": "meta"})
+	if e != nil {
+		return nil, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("Invalid Hyperliquid metadata")
+	}
+	rs, e := queryRows(m["universe"])
+	if e != nil {
+		return nil, e
+	}
+	out := make([]hlUniverse, 0, len(rs))
+	for i, r := range rs {
+		out = append(out, hlUniverse{Asset: i, Name: str(r, "name"), Decimals: int(leverageValue(str(r, "szDecimals")))})
+	}
+	return out, nil
+}
+
+func hlCoin(symbol string) string { return strings.TrimSuffix(strings.ToUpper(symbol), "USDT") }
+
+// Hyperliquid has no native market order. We emulate one with an IOC limit
+// order priced beyond the current mid by a bounded slippage, so closes and
+// market entries still work without resting on the book.
+const hlMarketSlippage = 0.01 // 1%
+
+func (c *Client) hlMid(ctx context.Context, symbol string) (string, error) {
+	v, e := c.hlInfo(ctx, map[string]any{"type": "allMids"})
+	if e != nil {
+		return "", e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return "", errors.New("Invalid Hyperliquid mid-price response")
+	}
+	px := str(m, hlCoin(symbol))
+	if !positive(px) {
+		return "", errors.New("Hyperliquid mid price is unavailable for " + hlCoin(symbol))
+	}
+	return px, nil
+}
+
+func hlAsset(coins []hlUniverse, symbol string) (int, bool) {
+	coin := hlCoin(symbol)
+	for _, c := range coins {
+		if c.Name == coin {
+			return c.Asset, true
+		}
+	}
+	return 0, false
+}
+
+func (c *Client) hlExchange(ctx context.Context, action any, nonce int64, clientID string) (map[string]any, error) {
+	priv, e := hlPrivateKey(c.cfg.Secret)
+	if e != nil {
+		return nil, e
+	}
+	signature, e := hlSignAction(priv, action, nonce, !c.cfg.Demo)
+	if e != nil {
+		return nil, e
+	}
+	body := map[string]any{"action": action, "nonce": nonce, "signature": signature}
+	b, e := json.Marshal(body)
+	if e != nil {
+		return nil, e
+	}
+	r, e := http.NewRequestWithContext(ctx, "POST", c.host+"/exchange", bytes.NewReader(b))
+	if e != nil {
+		return nil, errors.New("Could not construct Hyperliquid exchange request")
+	}
+	r.Header.Set("Content-Type", "application/json")
+	resp, e := c.http.Do(r)
+	if e != nil {
+		return nil, &UnknownOutcome{ClientID: clientID}
+	}
+	defer resp.Body.Close()
+	raw, e := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
+	if e != nil || len(raw) > 4*1024*1024 {
+		return nil, &UnknownOutcome{ClientID: clientID}
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var out map[string]any
+	if d.Decode(&out) != nil {
+		return nil, &UnknownOutcome{ClientID: clientID}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || strings.EqualFold(str(out, "status"), "err") {
+		return nil, &APIError{Exchange: Hyperliquid, Code: strconv.Itoa(resp.StatusCode), Message: c.redact(firstText(out, "message", "response"))}
+	}
+	return out, nil
+}
+
+func hlCloid(id string) *string {
+	if id == "" {
+		return nil
+	}
+	lower := strings.ToLower(id)
+	if !strings.HasPrefix(lower, "0x") {
+		lower = "0x" + lower
+	}
+	if len(lower) != 34 {
+		return nil
+	}
+	return &lower
+}
+
+func hlOrderStatus(o map[string]any) (string, error) {
+	rs, e := queryRows(o["response"])
+	if e != nil || len(rs) == 0 {
+		return "", errors.New("Invalid Hyperliquid order response")
+	}
+	for _, r := range rs {
+		if msg := str(r, "error"); msg != "" {
+			return "", errors.New(msg)
+		}
+	}
+	return "ok", nil
+}
+
+func (c *Client) hlBalances(ctx context.Context) ([]Balance, error) {
+	v, e := c.hlInfo(ctx, map[string]any{"type": "clearinghouseState", "user": c.cfg.APIKey})
+	if e != nil {
+		return nil, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("Invalid Hyperliquid account response")
+	}
+	free := firstText(m, "withdrawable")
+	total := str(obj(m["marginSummary"]), "accountValue")
+	if !number(free) || !number(total) {
+		return nil, errors.New("Invalid Hyperliquid balance amount")
+	}
+	return []Balance{{Asset: "USDC", Free: free, Total: total, Locked: add(total, "-"+free)}}, nil
+}
+
+func hlOrderFromInfo(r map[string]any, history bool) Order {
+	o := Order{
+		ID:           str(r, "oid"),
+		ClientID:     str(r, "cloid"),
+		Symbol:       str(r, "coin") + "USDT",
+		Side:         strings.ToLower(str(r, "side")),
+		Type:         strings.ToLower(str(r, "orderType")),
+		Amount:       str(r, "sz"),
+		Price:        firstText(r, "limitPx", "px"),
+		Filled:       str(r, "filledSz"),
+		Status:       str(r, "status"),
+		Time:         str(r, "timestamp"),
+		ReduceOnly:   str(r, "reduceOnly") == "true",
+		TriggerPrice: str(r, "triggerPx"),
+	}
+	if o.Side == "b" {
+		o.Side = "buy"
+	} else if o.Side == "s" {
+		o.Side = "sell"
+	}
+	if history {
+		o.Status = "filled"
+		o.AvgPrice = str(r, "px")
+		o.Filled = o.Amount
+	}
+	return o
+}
+
+func (c *Client) hlOrders(ctx context.Context, symbol string, history bool) ([]Order, error) {
+	typ := "openOrders"
+	if history {
+		typ = "userFills"
+	}
+	v, e := c.hlInfo(ctx, map[string]any{"type": typ, "user": c.cfg.APIKey})
+	if e != nil {
+		return nil, e
+	}
+	rs, err := queryRows(v)
+	if err != nil {
+		return nil, err
+	}
+	var out []Order
+	for _, r := range rs {
+		coin := str(r, "coin")
+		if symbol != "" && hlCoin(symbol) != coin {
+			continue
+		}
+		out = append(out, hlOrderFromInfo(r, history))
+	}
+	return out, nil
+}
+
+func (c *Client) hlPositions(ctx context.Context, symbol string) ([]Position, error) {
+	v, e := c.hlInfo(ctx, map[string]any{"type": "clearinghouseState", "user": c.cfg.APIKey})
+	if e != nil {
+		return nil, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("Invalid Hyperliquid account response")
+	}
+	rs, e := queryRows(m["assetPositions"])
+	if e != nil {
+		return nil, e
+	}
+	var out []Position
+	for _, r := range rs {
+		p := obj(r["position"])
+		coin := str(p, "coin")
+		if coin == "" || symbol != "" && hlCoin(symbol) != coin {
+			continue
+		}
+		size := str(p, "szi")
+		if !number(size) || !nonzero(size) {
+			continue
+		}
+		side := "long"
+		if strings.HasPrefix(size, "-") {
+			side = "short"
+		}
+		lev := obj(p["leverage"])
+		out = append(out, Position{
+			Symbol: coin + "USDT", Side: side, Amount: abs(size),
+			EntryPrice: str(p, "entryPx"), MarkPrice: str(p, "markPx"),
+			UnrealizedPnL: str(p, "unrealizedPnl"), MarginMode: strings.ToLower(str(lev, "type")),
+			PositionSide: "net", Leverage: str(lev, "value"),
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) hlPlace(ctx context.Context, r OrderRequest) (Order, error) {
+	coins, e := c.hlMeta(ctx)
+	if e != nil {
+		return Order{}, e
+	}
+	asset, ok := hlAsset(coins, r.Symbol)
+	if !ok {
+		return Order{}, fmt.Errorf("Hyperliquid does not list %s", hlCoin(r.Symbol))
+	}
+	price := r.Price
+	tif := "Gtc"
+	if r.Type == "market" {
+		mid, e := c.hlMid(ctx, r.Symbol)
+		if e != nil {
+			return Order{}, e
+		}
+		m, e := strconv.ParseFloat(mid, 64)
+		if e != nil || m <= 0 {
+			return Order{}, errors.New("Invalid Hyperliquid mid price")
+		}
+		if r.Side == "buy" {
+			m *= 1 + hlMarketSlippage
+		} else {
+			m *= 1 - hlMarketSlippage
+		}
+		price = strconv.FormatFloat(m, 'f', 6, 64)
+		tif = "Ioc"
+	}
+	wirePrice, e := hlWireFloat(price)
+	if e != nil {
+		return Order{}, e
+	}
+	price = wirePrice
+	size, e := hlWireFloat(r.Amount)
+	if e != nil {
+		return Order{}, e
+	}
+	cloid := hlCloid(r.ClientID)
+	action := hlOrderAction{
+		Type:     "order",
+		Grouping: "na",
+		Orders: []hlOrderWire{{
+			Asset: asset, IsBuy: r.Side == "buy", Price: price, Size: size,
+			ReduceOnly: r.ReduceOnly, OrderType: hlOrderType{Limit: &hlOrderTypeLimit{Tif: tif}}, Cloid: cloid,
+		}},
+	}
+	if _, e = c.hlExchange(ctx, action, c.now().UnixMilli(), r.ClientID); e != nil {
+		return Order{}, e
+	}
+	o := Order{ClientID: r.ClientID}
+	return completeOrder(o, r), nil
+}
+
+func (c *Client) hlCancel(ctx context.Context, o Order) error {
+	coins, e := c.hlMeta(ctx)
+	if e != nil {
+		return e
+	}
+	asset, ok := hlAsset(coins, o.Symbol)
+	if !ok {
+		return errors.New("Hyperliquid symbol not listed")
+	}
+	var action any
+	if o.ClientID != "" && hlCloid(o.ClientID) != nil {
+		action = hlCancelAction{Type: "cancelByCloid", ByCloid: []hlCancelByCloid{{Asset: asset, Cloid: *hlCloid(o.ClientID)}}}
+	} else {
+		oid, e := strconv.ParseInt(o.ID, 10, 64)
+		if e != nil {
+			return errors.New("Hyperliquid order ID is invalid")
+		}
+		action = hlCancelAction{Type: "cancel", Cancels: []hlCancel{{Asset: asset, OrderID: oid}}}
+	}
+	_, e = c.hlExchange(ctx, action, c.now().UnixMilli(), o.ClientID)
+	return e
+}
+
+func (c *Client) hlProtect(ctx context.Context, p Position, trigger, kind, id string) (Order, error) {
+	coins, e := c.hlMeta(ctx)
+	if e != nil {
+		return Order{}, e
+	}
+	asset, ok := hlAsset(coins, p.Symbol)
+	if !ok {
+		return Order{}, errors.New("Hyperliquid symbol not listed")
+	}
+	px, e := hlWireFloat(trigger)
+	if e != nil {
+		return Order{}, e
+	}
+	size, e := hlWireFloat(p.Amount)
+	if e != nil {
+		return Order{}, e
+	}
+	tpsl := "sl"
+	if kind == "take_profit" {
+		tpsl = "tp"
+	}
+	action := hlOrderAction{
+		Type:     "order",
+		Grouping: "positionTpsl",
+		Orders: []hlOrderWire{{
+			Asset: asset, IsBuy: p.Side == "short", Price: "0", Size: size,
+			ReduceOnly: true, Cloid: hlCloid(id),
+			OrderType: hlOrderType{Trigger: &hlOrderTypeTrigger{IsMarket: true, TriggerPx: px, Tpsl: tpsl}},
+		}},
+	}
+	if _, e = c.hlExchange(ctx, action, c.now().UnixMilli(), id); e != nil {
+		return Order{}, e
+	}
+	o := Order{ID: "", ClientID: id, Algo: true, Type: kind, TriggerPrice: trigger, Symbol: p.Symbol, ReduceOnly: true}
+	setExitTrigger(&o)
+	return o, nil
+}
+
+func (c *Client) hlLeverages(ctx context.Context, symbol string) ([]LeverageSetting, error) {
+	ps, e := c.hlPositions(ctx, symbol)
+	if e != nil {
+		return nil, e
+	}
+	var out []LeverageSetting
+	for _, p := range ps {
+		out = appendLeverage(out, p.Symbol, p.MarginMode, "net", p.Leverage)
+	}
+	return out, nil
+}
+
+// keep time imported for build-tag-independent nonce helpers on older Go.
+var _ = time.Now
