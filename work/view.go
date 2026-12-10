@@ -46,6 +46,7 @@ var (
 	candleIcon = svg("<path d='M5 1.5v13M11 3v10'/><rect x='3' y='4.5' width='4' height='6.5' rx='.6' fill='currentColor'/><rect x='9' y='6' width='4' height='4.5' rx='.6'/>")
 	searchIcon = svg("<circle cx='7' cy='7' r='4.5'/><path d='m10.5 10.5 3.5 3.5'/>")
 	clearIcon  = svg("<path d='m4 4 8 8M12 4l-8 8'/>")
+	powerIcon  = svg("<path d='M8 1.5v6'/><path d='M4.6 4.6a5 5 0 1 0 6.8 0'/>")
 	latestIcon = svg("<path d='m4 4 4 4-4 4M9 4l4 4-4 4'/>")
 
 	// The chart's bottom controls: a bar less, a bar more, either way through

@@ -283,7 +283,8 @@ const pingEvery = 15 * time.Second
 
 // subscribe is streamFrom for the exchanges whose streams are asked for on
 // the connection: it sends each of subs, as JSON, once the connection opens,
-// and ping, unless nil, every pingEvery.
+// and ping, unless nil, every pingEvery. A string ping is sent as plain text:
+// Bitget answers a JSON ping with 30002 and closes the stream.
 func subscribe(ctx context.Context, client *http.Client, u string, subs []any, ping any, fn func([]byte) error) error {
 	c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: client})
 	if err != nil {
@@ -307,7 +308,11 @@ func subscribe(ctx context.Context, client *http.Client, u string, subs []any, p
 				case <-pctx.Done():
 					return
 				case <-t.C:
-					if wsjson.Write(pctx, c, ping) != nil {
+					if text, ok := ping.(string); ok {
+						if err := c.Write(pctx, websocket.MessageText, []byte(text)); err != nil {
+							return
+						}
+					} else if wsjson.Write(pctx, c, ping) != nil {
 						return
 					}
 				}
