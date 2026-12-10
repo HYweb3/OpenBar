@@ -173,7 +173,10 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 			recv := "5000"
 			payload := ts + c.cfg.APIKey + recv
 			if method == "GET" {
-				payload += requestPath
+				// Bybit V5 signs timestamp + apiKey + recvWindow + the raw
+				// query string only. Including the API path (requestPath) here
+				// produces a signature Bybit rejects for every private GET.
+				payload += q.Encode()
 			} else {
 				payload += string(raw)
 			}

@@ -53,7 +53,7 @@ type coinbaseOrder struct {
 
 func cbB64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-func coinbaseJWT(cfg Config, method, host, path, query string, now time.Time) (string, error) {
+func coinbaseJWT(cfg Config, method, host, path string, now time.Time) (string, error) {
 	der, _ := pemDecodeBlock([]byte(cfg.Secret))
 	if der == nil {
 		return "", errors.New("Coinbase private key must be a PEM EC key")
@@ -63,13 +63,19 @@ func coinbaseJWT(cfg Config, method, host, path, query string, now time.Time) (s
 		return "", e
 	}
 	header := map[string]string{"alg": "ES256", "kid": cfg.APIKey, "typ": "JWT"}
-	uri := method + " " + host + path
-	if query != "" {
-		uri += "?" + query
-	}
+	// Coinbase's uri claim is "<METHOD> <host+path>" with no scheme and no
+	// query string. Both the "https://" prefix and a trailing "?..." make the
+	// token fail verification on every Advanced Trade request.
+	uri := method + " " + strings.TrimPrefix(host, "https://") + path
+	// This adapter authenticates with an API key name + PEM EC (P-256) key,
+	// i.e. Coinbase's Cloud/Advanced key, whose JWT uses iss=coinbase-cloud
+	// and aud=retail_rest_api_proxy. The cdp/cdp_service pair belongs to the
+	// separate EdDSA CDP keys and is rejected for this credential type.
+	nowUnix := now.Unix()
 	payload := map[string]any{
-		"sub": cfg.APIKey, "iss": "cdp", "nbf": now.Add(-30 * time.Second).Unix(),
-		"exp": now.Add(2 * time.Minute).Unix(), "aud": "api.coinbase.com", "uri": uri,
+		"sub": cfg.APIKey, "iss": "coinbase-cloud", "nbf": now.Add(-30 * time.Second).Unix(),
+		"exp": now.Add(2 * time.Minute).Unix(), "iat": nowUnix,
+		"aud": "retail_rest_api_proxy", "uri": uri,
 	}
 	h, _ := json.Marshal(header)
 	p, _ := json.Marshal(payload)
@@ -103,7 +109,7 @@ func (c *Client) coinbaseRequest(ctx context.Context, method, path string, q url
 	if e != nil {
 		return nil, errors.New("Could not construct Coinbase request")
 	}
-	token, e := coinbaseJWT(c.cfg, method, c.host, path, q.Encode(), c.now())
+	token, e := coinbaseJWT(c.cfg, method, c.host, path, c.now())
 	if e != nil {
 		return nil, e
 	}

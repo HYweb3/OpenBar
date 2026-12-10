@@ -9,7 +9,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"math/big"
 	"strings"
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -110,10 +109,11 @@ func hlActionHash(action any, nonce int64) ([]byte, error) {
 	return keccak256(data), nil
 }
 
-func hlSignAction(priv *secp256k1.PrivateKey, action any, nonce int64, mainnet bool) (hlSignature, error) {
+// hlSignDigest builds the EIP-712 digest Hyperliquid signs for an L1 action.
+func hlSignDigest(action any, nonce int64, mainnet bool) ([]byte, error) {
 	hash, e := hlActionHash(action, nonce)
 	if e != nil {
-		return hlSignature{}, e
+		return nil, e
 	}
 	source := "b" // testnet
 	if mainnet {
@@ -126,40 +126,38 @@ func hlSignAction(priv *secp256k1.PrivateKey, action any, nonce int64, mainnet b
 	agentType := keccak256([]byte("Agent(string source,bytes32 connectionId)"))
 	domainSep := keccak256(domainType, keccak256([]byte("Exchange")), keccak256([]byte("1")), abiUint(1337), make([]byte, 32))
 	structHash := keccak256(agentType, keccak256([]byte(source)), abiWord(hash))
-	digest := keccak256([]byte{0x19, 0x01}, domainSep, structHash)
-
-	sig := secpecdsa.Sign(priv, digest)
-	rScalar, sScalar := sig.R(), sig.S()
-	rBytes, sBytes := rScalar.Bytes(), sScalar.Bytes()
-	r := new(big.Int).SetBytes(rBytes[:])
-	s := new(big.Int).SetBytes(sBytes[:])
-	// Hyperliquid expects a canonical low-s signature.
-	half := new(big.Int).Rsh(secp256k1.S256().N, 1)
-	if s.Cmp(half) > 0 {
-		s.Sub(secp256k1.S256().N, s)
-		sBytes = [32]byte{}
-		copy(sBytes[:], pad32(s.Bytes()))
-	}
-	recovery := byte(0)
-	for candidate := byte(0); candidate < 4; candidate++ {
-		compact := append([]byte{candidate + 27}, append(pad32(r.Bytes()), pad32(s.Bytes())...)...)
-		pub, compressed, e := secpecdsa.RecoverCompact(compact, digest)
-		if e == nil && compressed && pub != nil && bytes.Equal(pub.SerializeCompressed(), priv.PubKey().SerializeCompressed()) {
-			recovery = candidate
-			break
-		}
-	}
-	return hlSignature{R: "0x" + hex.EncodeToString(pad32(r.Bytes())), S: "0x" + hex.EncodeToString(pad32(s.Bytes())), V: int(recovery) + 27}, nil
+	return keccak256([]byte{0x19, 0x01}, domainSep, structHash), nil
 }
 
-func pad32(b []byte) []byte {
-	if len(b) >= 32 {
-		return b[len(b)-32:]
+func hlSignAction(priv *secp256k1.PrivateKey, action any, nonce int64, mainnet bool) (hlSignature, error) {
+	digest, e := hlSignDigest(action, nonce, mainnet)
+	if e != nil {
+		return hlSignature{}, e
 	}
-	out := make([]byte, 32)
-	copy(out[32-len(b):], b)
-	return out
+
+	// Use the library's compact-signature helper instead of recovering the
+	// public key by trial. SignCompact applies the canonical low-s rule and
+	// returns the correct recovery id in the header byte. The previous manual
+	// loop compared the `compressed` flag from RecoverCompact, which is always
+	// false for recovery codes 27..30, so V was stuck at 27 for every action.
+	// About half of Ethereum/Hyperliquid signatures need V=28; sending 27 made
+	// those orders/cancels fail signature verification on the exchange.
+	compact := secpecdsa.SignCompact(priv, digest, true)
+	// With compressed=true the header is 27 + 4 + recovery id. Ethereum's V
+	// is just 27 + recovery id (no compressed bit), so strip the 4 here.
+	recovery := int(compact[0]) - compactSigOffset - compactSigCompressedBit
+	return hlSignature{
+		R: "0x" + hex.EncodeToString(compact[1:33]),
+		S: "0x" + hex.EncodeToString(compact[33:65]),
+		V: recovery + compactSigOffset,
+	}, nil
 }
+
+const (
+	// compactSigOffset is the Ethereum recovery-id offset (27 for V=0).
+	compactSigOffset        = 27
+	compactSigCompressedBit = 4
+)
 
 func hlPrivateKey(secret string) (*secp256k1.PrivateKey, error) {
 	key := strings.TrimPrefix(strings.TrimSpace(secret), "0x")

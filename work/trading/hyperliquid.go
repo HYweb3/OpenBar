@@ -3,6 +3,7 @@ package trading
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -147,18 +148,29 @@ func (c *Client) hlExchange(ctx context.Context, action any, nonce int64, client
 	return out, nil
 }
 
+// hlCloid maps OpenBar's client ID (e.g. "ob" + 24 hex, 26 chars) onto
+// Hyperliquid's 16-byte cloid (0x + 32 hex). It must be deterministic so a
+// later cancel derives the same cloid as the original order. A raw pass-through
+// only worked for IDs that were already exactly 16 bytes, which OpenBar never
+// generates, so every cancel fell back to an empty order ID and failed.
 func hlCloid(id string) *string {
 	if id == "" {
 		return nil
 	}
 	lower := strings.ToLower(id)
-	if !strings.HasPrefix(lower, "0x") {
-		lower = "0x" + lower
+	if strings.HasPrefix(lower, "0x") && len(lower) == 34 {
+		if _, e := hex.DecodeString(lower[2:]); e == nil {
+			return &lower
+		}
 	}
-	if len(lower) != 34 {
-		return nil
+	if b, e := hex.DecodeString(strings.TrimPrefix(lower, "ob")); e == nil && len(b) == 16 {
+		v := "0x" + hex.EncodeToString(b)
+		return &v
 	}
-	return &lower
+	// Deterministic 16-byte digest of the client ID.
+	h := keccak256([]byte(id))
+	v := "0x" + hex.EncodeToString(h[:16])
+	return &v
 }
 
 func hlOrderStatus(o map[string]any) (string, error) {

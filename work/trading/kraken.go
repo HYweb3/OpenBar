@@ -36,7 +36,10 @@ func (c *Client) krakenRequest(ctx context.Context, path string, q url.Values) (
 	if e != nil {
 		return nil, errors.New("Kraken API secret must be base64")
 	}
-	sha := sha256.Sum256([]byte(nonce + path + body))
+	// Kraken signs SHA256(nonce + POST body); the URI path is only prepended
+	// at the HMAC-SHA512 stage. Including path in the SHA256 preimage (as was
+	// done here) produces a signature Kraken rejects for every private call.
+	sha := sha256.Sum256([]byte(nonce + body))
 	h := hmac.New(sha512.New, secret)
 	_, _ = h.Write(append([]byte(path), sha[:]...))
 	form, e := url.ParseQuery(body)
