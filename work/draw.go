@@ -463,6 +463,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		sc.lo, sc.hi = priceRange(bars[from : to+1])
 		sc.lo, sc.hi = a.overlayRange(from, to, sc.lo, sc.hi, ax.log)
 		sc.lo, sc.hi = compareRange(cmps, from, to, sc.lo, sc.hi, ax.log)
+		sc.lo, sc.hi = a.intradayScale(bars, from, to, sc.lo, sc.hi)
 	}
 	a.shown = sc
 	dm := mapper{v: v, w: plot.W, h: plot.H, bars: bars, iv: a.intervalMs(), sc: sc, ax: ax}
@@ -655,7 +656,9 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		a.drawGEXBands(p, plot, y, k)
 		a.drawUnderlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true})
 		a.drawLiqMap(p, plot, bars, xAt, v.spacing, y)
-		a.drawBars(p, plot, k, bars, v, from, to, y, basePrice, bw, px, mid, snap)
+		if !a.drawIntraday(p, plot, bars, v, from, to, y, k) {
+			a.drawBars(p, plot, k, bars, v, from, to, y, basePrice, bw, px, mid, snap)
+		}
 		a.drawOverlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true,
 			hx: r.X + hx, hy: r.Y + hy, over: over})
 		a.drawLiqBubbles(p, plot, bars, from, to, xAt, y, k)

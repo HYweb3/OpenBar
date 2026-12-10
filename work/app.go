@@ -1167,7 +1167,16 @@ func (a *application) feedOf(sym string) market.Feed {
 // barFeed is where sym's bars come from, as the chart shows them: a
 // future's in the regular trading hours only when the settings say. It reads
 // the settings, so it is called on the main thread and the feed handed on.
+// barFeed is where sym's bars come from, asking for minutes in place of
+// 分时: its own bar size, and the feed as it is, for every other.
 func (a *application) barFeed(sym string) market.Feed {
+	return intradayFeedOf(a.barFeedOf(sym), a.interval)
+}
+
+// barFeedOf is where sym's bars come from, as the chart shows them: a
+// future's in the regular trading hours only when the settings say. It reads
+// the settings, so it is called on the main thread and the feed handed on.
+func (a *application) barFeedOf(sym string) market.Feed {
 	if market.IsYahoo(sym) {
 		y := a.yahoo
 		y.RTH, y.ETH = a.set.FuturesRTH, a.set.StocksETH
@@ -1582,6 +1591,9 @@ func (a *application) delay() time.Duration {
 // or a future's session (9:30 or 18:00 the evening before, New York time),
 // a pair's midnight as the settings say.
 func (a *application) dayOf() func(int64) int64 {
+	if a.interval == intradayKey {
+		return a.intradayDayOf() // 分时's day is the one its bars are of
+	}
 	if in, ok := market.InstrumentOf(a.symbol); ok {
 		return in.SessionStart
 	}

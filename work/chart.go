@@ -24,6 +24,7 @@ type interval struct {
 }
 
 var intervals = []interval{
+	{"分时", "分时", "分钟", 60_000},
 	{"1m", "1分", "分钟", 60_000}, {"3m", "3分", "分钟", 180_000}, {"5m", "5分", "分钟", 300_000},
 	{"15m", "15分", "分钟", 900_000}, {"30m", "30分", "分钟", 1_800_000},
 	{"1h", "1小时", "小时", 3_600_000}, {"2h", "2小时", "小时", 7_200_000},
@@ -119,6 +120,9 @@ var typedUnits = map[string]byte{
 // 4h, 1d or d, 2D, 5日, 1w or w, 1M or M.
 func parseInterval(s string) (interval, bool) {
 	s = strings.TrimSpace(s)
+	if s == intradayKey { // 分时 is typed as its name
+		return intervalOf(s)
+	}
 	num := strings.TrimRightFunc(s, func(r rune) bool { return r < '0' || r > '9' })
 	unit, ok := typedUnits[strings.TrimSpace(s[len(num):])]
 	if !ok || unit == 'm' && num == "" {
