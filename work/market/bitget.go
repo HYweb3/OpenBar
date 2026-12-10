@@ -82,6 +82,13 @@ const bitgetRecentCandles = 30 * 24 * time.Hour
 // must be fetched a page at a time.
 const bitgetHistoryPage = 200
 
+// bitgetHistoryWindow is the widest startTime..endTime span Bitget's
+// /history-candles accepts. A span over about 90 days is rejected with 40017
+// "Parameter verification failed startTime || endTime". Short intervals fit
+// (n+2) bars in this window, but daily/weekly bars would span 200+ days, so
+// the window is capped here and the loop pages back with a fresh window.
+const bitgetHistoryWindow = 89 * 24 * time.Hour
+
 // Klines returns up to limit (at most 1000) bars opening at or before end,
 // oldest first, as Binance.Klines. Bitget's spot and its perpetuals take
 // different names for the same sizes, so each asks for its own and the rest
@@ -146,7 +153,13 @@ func (b Bitget) historyKlines(ctx context.Context, symbol, interval string, end 
 			q.Set("productType", b.Market)
 		}
 		if ivms > 0 {
-			start := end - int64(n+2)*ivms
+			window := int64(n+2) * ivms
+			// Bitget rejects spans over ~90 days (40017). Keep the window
+			// inside that cap; short intervals already fit, daily/weekly
+			// do not. A capped window returns fewer bars per page, and the
+			// loop pages back until it has limit bars.
+			window = min(window, bitgetHistoryWindow.Milliseconds())
+			start := end - window
 			q.Set("startTime", strconv.FormatInt(max(start, 0), 10))
 		}
 		var rows [][]string
@@ -503,7 +516,7 @@ func (b Bitget) Watch(ctx context.Context, symbols []string, fn func(Ticker)) er
 		if err != nil || m.Action == "" || m.Arg.Channel != "ticker" || !codes[m.Arg.InstID] {
 			return err
 		}
-		t, err := parseBitgetTickerEvent(m.Data, m.Arg.InstID)
+		t, err := b.parseBitgetTickerEvent(m.Data, m.Arg.InstID)
 		if err == nil {
 			fn(t)
 		}
@@ -513,8 +526,11 @@ func (b Bitget) Watch(ctx context.Context, symbols []string, fn func(Ticker)) er
 }
 
 // parseBitgetTickerEvent reads one ticker from a push; the ticker's own
-// symbol may be absent, so the subscribed instId names it.
-func parseBitgetTickerEvent(data []byte, code string) (Ticker, error) {
+// symbol may be absent, so the subscribed instId names it. The symbol is
+// mapped with b.id so a perpetual keeps its ".P": otherwise the quote would
+// land under BITGET:BTCUSDT while the watchlist and tabs look up
+// BITGET:BTCUSDT.P, leaving their prices blank and frozen.
+func (b Bitget) parseBitgetTickerEvent(data []byte, code string) (Ticker, error) {
 	var rows []bitgetTicker
 	if err := json.Unmarshal(data, &rows); err != nil {
 		return Ticker{}, err
@@ -527,7 +543,7 @@ func parseBitgetTickerEvent(data []byte, code string) (Ticker, error) {
 	if symbol == "" {
 		symbol = code
 	}
-	return ticker(bitgetPrefix+symbol, x.dayOpen(), x.Last, x.QuoteVolume)
+	return ticker(b.id(symbol), x.dayOpen(), x.Last, x.QuoteVolume)
 }
 
 var (

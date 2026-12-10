@@ -202,6 +202,54 @@ func TestBitgetHistoryKlinesPaging(t *testing.T) {
 	}
 }
 
+// Long intervals (daily, weekly) must cap the startTime..endTime window:
+// Bitget rejects spans over ~90 days with 40017. A naive (n+2)-bars window
+// is 202+ days for 1d and would never load any earlier bars.
+func TestBitgetHistoryKlinesCapsWindowForDaily(t *testing.T) {
+	const day = 86400_000
+	ctx := context.Background()
+	oldest := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	var asked []string
+	c := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		u := r.URL.String()
+		asked = append(asked, u)
+		var end, start int64
+		fmt.Sscan(r.URL.Query().Get("endTime"), &end)
+		fmt.Sscan(r.URL.Query().Get("startTime"), &start)
+		if span := end - start; span > bitgetHistoryWindow.Milliseconds() {
+			t.Errorf("span %dms exceeds Bitget's ~90d cap (%dms): %s", span, bitgetHistoryWindow.Milliseconds(), u)
+		}
+		// Answer with one day per day of the window, oldest first, capped
+		// by the page limit so paging must issue more than one request.
+		limit := 200
+		fmt.Sscan(r.URL.Query().Get("limit"), &limit)
+		n := int((end - start) / day)
+		if n > limit {
+			n = limit
+		}
+		if n < 1 {
+			n = 1
+		}
+		var rows []string
+		for k := n - 1; k >= 0; k-- {
+			tm := end - int64(k)*day
+			rows = append(rows, fmt.Sprintf(`["%d","1","2","0.5","1.5","10"]`, tm))
+		}
+		body := `{"code":"00000","data":[` + strings.Join(rows, ",") + `]}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+	})}
+	got, err := (Bitget{HTTP: c}).Klines(ctx, "BITGET:BTCUSDT.P", "1d", oldest+150*day, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 100 {
+		t.Fatalf("daily paged bars = %d, want 100", len(got))
+	}
+	if len(asked) < 2 {
+		t.Fatalf("daily window capped, so paging needs >1 request; got %d: %v", len(asked), asked)
+	}
+}
+
 // A page that ignores endTime (repeats its oldest bar) must end paging
 // instead of prepending the same bars forever.
 func TestBitgetHistoryKlinesRepeatedPage(t *testing.T) {
@@ -355,8 +403,14 @@ func TestBitgetParseMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tk, err := parseBitgetTickerEvent(m.Data, m.Arg.InstID)
+	tk, err := (Bitget{}).parseBitgetTickerEvent(m.Data, m.Arg.InstID)
 	if err != nil || tk.Symbol != "BITGET:BTCUSDT" || tk.Open != 100 || tk.Last != 110 {
-		t.Fatalf("ticker: %+v err=%v", tk, err)
+		t.Fatalf("spot ticker: %+v err=%v", tk, err)
+	}
+	// A perpetual's pushed ticker must keep its .P so it matches the name
+	// the watchlist and top tabs quote by; otherwise prices stay blank.
+	tk, err = (Bitget{Market: "USDT-FUTURES"}).parseBitgetTickerEvent(m.Data, m.Arg.InstID)
+	if err != nil || tk.Symbol != "BITGET:BTCUSDT.P" || tk.Last != 110 {
+		t.Fatalf("perp ticker: %+v err=%v", tk, err)
 	}
 }
