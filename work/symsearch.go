@@ -239,7 +239,7 @@ func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 
 // navShortcuts are the keys that go through the watchlist and open the
 // symbol search, as TradingView's: Space and ↓ show the next market on the
-// chart, Shift+Space and ↑ the one before; ⌘K, or a letter or 0 typed,
+// chart, Shift+Space and ↑ the one before; ⌘1 to ⌘9 a tab; ⌘K, or a letter or 0 typed,
 // opens the search with it, and a digit 1 to 9 the box switching the bar
 // size (ivQuick), which hands a stock's code on to the search. None of them is taken from a dialog, from text
 // being typed or from a drawing being drawn, moved or edited.
@@ -249,6 +249,16 @@ func (a *application) navShortcuts(c *ui.Context) {
 	}
 	c.OnWindowShortcut(ui.Cmd, ui.KeyK, func() { a.openSymSearch("") })
 	c.OnWindowShortcut(ui.Cmd, ui.KeyT, func() { a.afterBuild(func() { a.tabMenu = true }) })
+	// ⌘/Ctrl and a digit show a tab, as in a browser: 1 to 8 that one, 9 the last.
+	for key := ui.Key1; key <= ui.Key9; key++ {
+		c.OnWindowShortcut(ui.Cmd, key, func() {
+			i := int(key - ui.Key1)
+			if key == ui.Key9 {
+				i = len(a.tabs) - 1
+			}
+			a.afterBuild(func() { a.showTab(i) })
+		})
+	}
 	c.OnWindowShortcut(ui.Alt, ui.KeyA, func() { a.openAlerts(0) })
 	c.OnWindowShortcut(ui.Alt, ui.KeyB, func() { a.openStrategyTester(0) })
 	c.OnWindowShortcut(ui.Alt, ui.KeyD, a.toggleOrderBook)

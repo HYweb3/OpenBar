@@ -101,6 +101,66 @@ func TestTabStripClicks(t *testing.T) {
 	}
 }
 
+// TestTabStripAsABrowsers (#55): the middle button closes a tab let go over
+// it, not when it is dragged off first; ⌘/Ctrl and 1 to 8 show that tab, 9
+// the last.
+func TestTabStripAsABrowsers(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	for _, sym := range []string{"ETHUSDT", "SOLUSDT", "BNBUSDT"} {
+		quickTab(a)
+		a.on(a.activeCell(), func() { a.open(sym, "1h") })
+	}
+	tt.Frame()
+	tt.Frame()
+	for _, k := range []struct {
+		key  ui.Key
+		want int
+	}{{ui.Key2, 1}, {ui.Key1, 0}, {ui.Key9, 3}, {ui.Key8, 3}} {
+		tt.Key(ui.Cmd, k.key)
+		tt.Frame()
+		if a.set.Tab != k.want {
+			t.Fatalf("⌘%c shows tab %d, want %d", '1'+rune(k.key-ui.Key1), a.set.Tab, k.want)
+		}
+		if a.ivq.open {
+			t.Fatal("⌘ and a digit opened the bar size box too")
+		}
+	}
+	middle := func(label string, dx float32) {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("no %q", label)
+		}
+		x, y := center(r)
+		tt.Move(x, y)
+		tt.Frame()
+		tt.PressButton(2, x, y)
+		tt.Frame()
+		tt.Move(x+dx, y+40)
+		tt.Frame()
+		tt.ReleaseButton(2, x+dx, y+40)
+		tt.Frame()
+		tt.Frame()
+	}
+	middle("显示标签 SOL", 0) // let go off the tab: it stays
+	if len(a.tabs) != 4 {
+		t.Fatalf("a middle press let go elsewhere closed a tab: %d left", len(a.tabs))
+	}
+	r, _ := tt.Find("显示标签 SOL")
+	x, y := center(r)
+	tt.Move(x, y)
+	tt.Frame()
+	tt.PressButton(2, x, y)
+	tt.Frame()
+	tt.ReleaseButton(2, x, y)
+	tt.Frame()
+	tt.Frame()
+	if len(a.tabs) != 3 || a.tabSymbol(2) != "BNBUSDT" || a.set.Tab != 2 {
+		t.Fatalf("after a middle click on SOL: %d tabs, the third %s, showing %d", len(a.tabs), a.tabSymbol(2), a.set.Tab)
+	}
+}
+
 // TestTabDragReorders drags a tab onto another in the strip: it takes that
 // tab's place, the tab shown stays shown, a click still shows a tab, and the
 // order is the one the file keeps.

@@ -69,6 +69,7 @@ type application struct {
 	splitHeld   string                   // the line between charts being dragged
 	layoutMenu  bool                     // the layout menu is open
 	tabMenu     bool                     // the menu a new tab starts from is open
+	tabMiddle   int                      // 1 + the tab the middle button went down on, 0 for none
 	tabsSub     bool                     // the layout menu shows the ways a new tab starts
 	pendTab     *tabSettings             // the tab the search makes once it picks a market
 	watchMenu   bool                     // the menu of where the watchlist goes is open

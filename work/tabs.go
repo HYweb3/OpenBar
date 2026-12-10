@@ -329,7 +329,7 @@ func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int) {
 	shown := i == a.set.Tab
 	row := ui.Row(c.Key(fmt.Sprintf("tab-%d", i))).Height(26).Padding(2, 9).Gap(6).Radius(5).
 		AlignItems(ui.Center).Shrink(0).MaxWidth(280).ClipX().Cursor(ui.CursorPointer).
-		Label(lang.F("显示标签 %s", label)).Tooltip(lang.T("点击换品种，拖动调整顺序")).Drag(tabDrag{i})
+		Label(lang.F("显示标签 %s", label)).Tooltip(lang.T("点击换品种，拖动调整顺序，中键关闭")).Drag(tabDrag{i})
 	if over, ok := ui.DragOver[tabDrag](row); ok && over.i != i {
 		// A bar on the side the tab dragged lands on.
 		if over.i < i {
@@ -373,6 +373,17 @@ func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int) {
 	})
 	if closed { // the × closed it: the row does not show it too
 		return
+	}
+	// The middle button closes it, as a browser's tab: let go over it, as a
+	// click is.
+	if b, ok := row.PressedButton(); ok && b == 2 {
+		a.tabMiddle = i + 1
+	} else if a.tabMiddle == i+1 {
+		a.tabMiddle = 0
+		if row.Hovered() {
+			a.afterBuild(func() { a.closeTab(i) })
+			return
+		}
 	}
 	if !row.Clicked() {
 		return
