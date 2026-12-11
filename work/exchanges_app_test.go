@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"candle/lang"
 	"candle/market"
 )
 
@@ -18,6 +19,7 @@ var exchangeAPIs = []struct{ url, body string }{
 	{"api.bybit.com/v5/market/tickers?category=spot", `{"retCode":0,"retMsg":"OK","result":{"category":"spot","list":[{"symbol":"BTCUSDT","lastPrice":"60663.5","prevPrice24h":"59064.1","turnover24h":"1440696895.54"},{"symbol":"ETHUSDT","lastPrice":"1685.5","prevPrice24h":"1660.9","turnover24h":"293008551.54"}]}}`},
 	{"api.bybit.com/v5/market/tickers?category=linear", `{"retCode":0,"retMsg":"OK","result":{"category":"linear","list":[{"symbol":"BTCUSDT","lastPrice":"60635.30","prevPrice24h":"59170.00","turnover24h":"7362646172.3431"},{"symbol":"BTCPERP","lastPrice":"60461.10","prevPrice24h":"59194.50","turnover24h":"65636420.2475"}]}}`},
 	{"api.mexc.com/api/v3/ticker/24hr", `[{"symbol":"BTCUSDT","openPrice":"59050.13","lastPrice":"60664.69","quoteVolume":"9440908253.02"},{"symbol":"PEPEUSDT","openPrice":"0.0000041","lastPrice":"0.0000042","quoteVolume":"5000000"}]`},
+	{"api.hyperliquid.xyz/info", `[{"universe":[{"szDecimals":5,"name":"BTC"},{"szDecimals":0,"name":"kPEPE"}]},[{"funding":"0.00001","prevDayPx":"59000","markPx":"60600","midPx":"60601","dayNtlVlm":"2900000000"},{"funding":"-0.00004","prevDayPx":"0.0040","markPx":"0.0041","midPx":"0.0041","dayNtlVlm":"4500000"}]]`},
 	{"contract.mexc.com/api/v1/contract/ticker", `{"success":true,"code":0,"data":[{"symbol":"BTC_USDT","lastPrice":60630,"amount24":4427627484.0578,"riseFallRate":0.0397,"riseFallRatesOfTimezone":[0.0252,0.0033,0.0397]},{"symbol":"1000PEPE_USDT","lastPrice":0.0041,"amount24":30000000,"riseFallRate":0.01,"riseFallRatesOfTimezone":[0.02,0.0,0.01]}]}`},
 }
 
@@ -88,6 +90,7 @@ func TestOtherExchanges(t *testing.T) {
 		{"MEXC:1000PEPEUSDT.P", "MEXC 永续", "perp", "/USDT 永续", "MEXC"},
 		{"BTCUSDT", "Binance", "crypto", "/USDT", ""},
 		{"BTCUSDT.P", "币安永续", "perp", "/USDT 永续", ""},
+		{"HYPERLIQUID:BTCUSDC.P", "Hyperliquid 永续", "perp", "/USDC 永续", "Hyperliquid"},
 	} {
 		if venue(c.sym) != c.venue || sectionOf(c.sym) != c.section || a.after(c.sym) != c.after || exchangeTag(c.sym) != c.tag {
 			t.Errorf("%s: %q %q %q %q, want %+v", c.sym, venue(c.sym), sectionOf(c.sym), a.after(c.sym), exchangeTag(c.sym), c)
@@ -134,4 +137,30 @@ func TestOtherExchanges(t *testing.T) {
 		}
 	}
 	shot(t, tt, "bybit-perp")
+}
+
+// Hyperliquid's perpetuals load for the search as USDC ones, and its
+// exchange filter is among the perpetuals' only: it has no spot pairs.
+func TestHyperliquidSearchFilter(t *testing.T) {
+	a := perpApp()
+	a.bin.HTTP = &http.Client{Transport: exchangeTransport{}}
+	var spawned []func()
+	a.spawn = func(f func()) { spawned = append(spawned, f) }
+	a.loadExchanges()
+	for _, f := range spawned {
+		f()
+	}
+	tt := newTester(a, true)
+	click(t, tt, "切换品种")
+	click(t, tt, "永续合约")
+	pickExchange(t, tt, "Hyperliquid")
+	if !symbolRowShown(t, a, tt, "HYPERLIQUID:BTCUSDC.P") || !symbolRowShown(t, a, tt, "HYPERLIQUID:kPEPEUSDC.P") || symbolRowShown(t, a, tt, "BYBIT:BTCUSDT.P") {
+		t.Fatal("the Hyperliquid filter did not show its perpetuals alone")
+	}
+	shot(t, tt, "search-hyperliquid")
+	click(t, tt, "加密货币")
+	click(t, tt, lang.T("选择交易所"))
+	if _, ok := tt.Find(lang.F("交易所：%s", "Hyperliquid")); ok {
+		t.Fatal("a Hyperliquid filter among the spot pairs")
+	}
 }

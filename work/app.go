@@ -1296,7 +1296,10 @@ func (a *application) loadPerps() {
 func fetchOtherTickers(ctx context.Context, h *http.Client) ([]market.Ticker, error) {
 	feeds := make([]market.Crypto, 0, 2*(len(market.Exchanges)-1))
 	for _, ex := range market.Exchanges[1:] {
-		feeds = append(feeds, ex.Spot(h), ex.Perp(h))
+		if ex.Spot != nil {
+			feeds = append(feeds, ex.Spot(h))
+		}
+		feeds = append(feeds, ex.Perp(h))
 	}
 	got, errs := make([][]market.Ticker, len(feeds)), make([]error, len(feeds))
 	var wg sync.WaitGroup
