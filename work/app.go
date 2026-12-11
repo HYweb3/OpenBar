@@ -46,6 +46,7 @@ type application struct {
 	bin   market.Binance
 	yahoo market.Yahoo     // CME futures and US stocks
 	east  market.Eastmoney // the search by Chinese names
+	oanda market.Oanda     // OANDA's account: forex, metals and CFDs
 	tq    *market.TqSdk    // China's futures, with a 快期 account
 	post  func(func())     // runs fn on the main thread
 	spawn func(func())     // starts background work; the tests drop it
@@ -118,6 +119,15 @@ type application struct {
 	usLoading bool
 	usFailed  time.Time // when the list last did not come
 	usFetch   func(context.Context) ([]byte, error)
+	// oandaList are the markets the OANDA account has, read with its token;
+	// oandaKinds is the section of the search each is filed under.
+	oandaList    []market.Instrument
+	oandaByID    map[string]int
+	oandaKinds   map[string]string
+	oandaLoading bool
+	oandaGen     int // grows when the account changes; a load from before it is dropped
+	oandaFailed  time.Time
+	oandaFetch   func(context.Context) ([]byte, error)
 	// The search's instrument lists, cached on disk so it works before they
 	// come. The fetchers are fields so it can be tested without a network.
 	allFetch, perpFetch, othersFetch func(context.Context) ([]market.Ticker, error)
@@ -216,6 +226,7 @@ type application struct {
 	// were, for 取消, the 快期 account's and local API's too.
 	dialog, editing bool
 	before          style
+	oandaBefore     oandaSettings // the OANDA account as the settings opened, for 取消
 	beforeTq        [2]string
 	beforeAPI       bool
 	beforeAPIPort   int
@@ -306,6 +317,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	tq.SetLogin(set.TqUser, set.TqPass)
 	a := &application{
 		bin: bin, yahoo: market.NewYahoo(bin.HTTP), east: market.Eastmoney{HTTP: bin.HTTP},
+		oanda: market.Oanda{HTTP: bin.HTTP, Token: set.Oanda.Token, Account: set.Oanda.Account, Live: set.Oanda.Live},
 		tq: tq, post: post, file: file, set: set,
 		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
@@ -339,6 +351,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	// Read the clients at call time: tests and proxies can replace them after
 	// the application is built.
 	a.allFetch = func(ctx context.Context) ([]market.Ticker, error) { return a.bin.Tickers(ctx) }
+	a.oandaFetch = func(ctx context.Context) ([]byte, error) { return market.OandaList(ctx, bin.HTTP, a.oanda) }
 	a.perpFetch = func(ctx context.Context) ([]market.Ticker, error) {
 		return market.Exchanges[0].Perp(a.bin.HTTP).Tickers(ctx)
 	}
@@ -410,6 +423,7 @@ func (a *application) start() {
 	a.loadPerps()
 	a.loadExchanges()
 	a.loadUS()
+	a.loadOanda()
 	a.loadIcons(false)
 	a.spawn(a.syncClock)
 	a.watchUpdates()
@@ -867,16 +881,16 @@ func (a *application) foundFor(query string) *foundCache {
 	if !f.done || f.q != q || f.gen != a.searchGen || !slices.Equal(f.watch, watch) {
 		pairs := slices.Concat(a.all, a.perps, a.others)
 		if q == "" {
-			hits := browseHits(pairs, watch)
-			*f = foundCache{done: true, gen: a.searchGen, watch: slices.Clone(watch), hits: hits, groups: groupHits(hits)}
+			hits := browseHits(pairs, watch, a.oandaList)
+			*f = foundCache{done: true, gen: a.searchGen, watch: slices.Clone(watch), hits: hits, groups: groupHits(hits, a.hitSections())}
 			return f
 		}
 		local := localMarkets
 		if in, ok := market.CnContract(q); ok { // a month of China's futures: au2606
 			local = slices.Concat(local, []market.Instrument{in})
 		}
-		hits := searchAll(q, pairs, local, a.stocksFor(q), a.zhFound[q], math.MaxInt)
-		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits)}
+		hits := searchAll(q, pairs, slices.Concat(local, a.oandaList), a.stocksFor(q), a.zhFound[q], math.MaxInt)
+		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits, a.hitSections())}
 	}
 	return f
 }
@@ -960,6 +974,100 @@ func (a *application) loadUS() {
 			a.searchGen++
 		})
 	})
+}
+// applyOanda takes the settings' token, account and hosts. A list read with
+// the one before is dropped: another account has other markets.
+func (a *application) applyOanda() {
+	a.oanda.Token, a.oanda.Account, a.oanda.Live = a.set.Oanda.Token, strings.TrimSpace(a.set.Oanda.Account), a.set.Oanda.Live
+	a.oandaList, a.oandaByID, a.oandaKinds = nil, nil, nil
+	a.oandaFailed = time.Time{}
+	// A load for the old account may still be out: let the new one run, and
+	// ignore the old answer when it comes back.
+	a.oandaGen++
+	a.oandaLoading = false
+	a.searchGen++
+	a.loadOanda()
+	a.watchQuotes()
+}
+
+// oandaAccountOK tells an account number OANDA hands out from anything else:
+// digits and dashes, as 101-001-1234567-001 reads. The account names a cache
+// file and rides in OANDA's URLs, so nothing else is taken: a ".." in it would
+// write the cache outside the folder it belongs in. Its groups are not fixed,
+// so the shape is not either: accounts run from seven digits to eight between
+// the dashes.
+func oandaAccountOK(s string) bool {
+	if len(s) < 12 || len(s) > 24 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// loadOanda reads the markets the OANDA account has from the cache folder or,
+// a day old or missing, from OANDA, keeping the old one if it does not answer.
+// With no token, or an account that does not read as one, there is nothing to
+// ask.
+func (a *application) loadOanda() {
+	if a.oandaList != nil || a.oandaLoading || a.oanda.Token == "" || !oandaAccountOK(a.oanda.Account) || time.Since(a.oandaFailed) < iconRetry {
+		return
+	}
+	a.oandaLoading = true
+	gen := a.oandaGen
+	file, fetch := "", a.oandaFetch
+	if a.icons.dir != "" {
+		file = filepath.Join(a.icons.dir, "oanda-symbols-"+a.oanda.Account+".json")
+	}
+	a.spawn(func() {
+		var list []market.Instrument
+		var kinds map[string]string
+		fresh := false
+		if fi, err := os.Stat(file); file != "" && err == nil {
+			if data, err := os.ReadFile(file); err == nil {
+				list, kinds, _ = market.ParseOandaList(data)
+				fresh = list != nil && time.Since(fi.ModTime()) < iconListAge
+			}
+		}
+		if !fresh {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			data, err := fetch(ctx)
+			cancel()
+			if err == nil {
+				if got, gotKinds, err := market.ParseOandaList(data); err == nil {
+					list, kinds = got, gotKinds
+					if file != "" {
+						writeFile(file, data)
+					}
+				}
+			}
+		}
+		byID := make(map[string]int, len(list))
+		for i, in := range list {
+			byID[in.ID] = i
+		}
+		a.post(func() {
+			if gen != a.oandaGen { // the account changed while this was loading
+				return
+			}
+			a.oandaLoading = false
+			if list == nil {
+				a.oandaFailed = time.Now()
+				return
+			}
+			a.oandaList, a.oandaByID, a.oandaKinds = list, byID, kinds
+			a.searchGen++
+		})
+	})
+}
+
+// hitSections is the search's sections of the venues that have their own:
+// OANDA's pairs, indices and commodities.
+func (a *application) hitSections() map[string]string {
+	return a.oandaKinds
 }
 
 // searchUS asks Yahoo for the US stocks query names, a moment after the
@@ -1078,15 +1186,24 @@ type hitGroup struct {
 
 // groupHits parts hits, best first, by section, the section of the best
 // first: typing btc puts the coins first, nvda the stocks.
-func groupHits(hits []market.Ticker) []hitGroup {
+func groupHits(hits []market.Ticker, kinds ...map[string]string) []hitGroup {
 	var out []hitGroup
 	at := map[string]int{}
 	for _, h := range hits {
 		key := sectionOf(h.Symbol)
+		if len(kinds) > 0 {
+			if kind := kinds[0][h.Symbol]; kind != "" && (key == "oanda") {
+				key = kind
+			}
+		}
 		i, ok := at[key]
 		if !ok {
 			i, at[key] = len(out), len(out)
-			out = append(out, hitGroup{sec: sections[slices.IndexFunc(sections, func(s watchSection) bool { return s.key == key })]})
+			sec := watchSection{key: key, label: sectionLabel(key)}
+			if j := slices.IndexFunc(sections, func(s watchSection) bool { return s.key == key }); j >= 0 {
+				sec = sections[j]
+			}
+			out = append(out, hitGroup{sec: sec})
 		}
 		out[i].hits = append(out[i].hits, h)
 	}
@@ -1119,6 +1236,8 @@ func (a *application) feedOf(sym string) market.Feed {
 		return a.east
 	case market.IsCnFuture(sym):
 		return a.tq
+	case market.IsOanda(sym):
+		return a.oanda
 	}
 	ex, _ := market.ExchangeOf(sym)
 	return ex.Feed(a.bin.HTTP, sym)
@@ -1164,6 +1283,8 @@ func byFeed(names []string) (groups [][]string) {
 			return "east"
 		case market.IsCnFuture(n):
 			return "cnfuture"
+		case market.IsOanda(n):
+			return "oanda"
 		}
 		ex, _ := market.ExchangeOf(n)
 		if market.IsPerp(n) {
@@ -1179,7 +1300,7 @@ func byFeed(names []string) (groups [][]string) {
 	for _, ex := range market.Exchanges {
 		order = append(order, ex.Name, ex.Name+".P")
 	}
-	for _, s := range append(order, "yahoo", "east", "cnfuture") {
+	for _, s := range append(order, "yahoo", "east", "cnfuture", "oanda") {
 		if g := by[s]; len(g) > 0 {
 			groups = append(groups, g)
 		}
@@ -1485,6 +1606,9 @@ func (a *application) tick(sym string) float64 {
 	if s, ok := a.infos[sym]; ok && s.Tick > 0 {
 		return s.Tick
 	}
+	if i, ok := a.oandaByID[sym]; ok && a.oandaList[i].Tick > 0 {
+		return a.oandaList[i].Tick
+	}
 	in, _ := market.InstrumentOf(sym)
 	return in.Tick
 }
@@ -1496,6 +1620,15 @@ func (a *application) after(sym string) string {
 	_, quote := a.names(sym)
 	if market.IsPerp(sym) {
 		return suffix(quote) + " " + a.perpKind(sym)
+	}
+	if market.IsOanda(sym) { // what it is, as OANDA names it: "Gold/USD"
+		if s, ok := a.infos[sym]; ok && s.Desc != "" {
+			return " " + lang.T(s.Desc)
+		}
+		if i, ok := a.oandaByID[sym]; ok && a.oandaList[i].Name != "" {
+			return " " + lang.T(a.oandaList[i].Name)
+		}
+		return ""
 	}
 	if !market.IsListed(sym) {
 		return suffix(quote)
@@ -1563,6 +1696,9 @@ func (a *application) perpKind(sym string) string {
 // venue is where sym trades, and how late its prices are, for the legend:
 // 上交所, 港交所, Cboe · 晚 15 分钟.
 func venue(sym string) string {
+	if market.IsOanda(sym) {
+		return "Oanda"
+	}
 	in, ok := market.InstrumentOf(sym)
 	where := lang.T(cmp.Or(in.Venue, "美股"))
 	ex, _ := market.ExchangeOf(sym)
@@ -1588,6 +1724,9 @@ func venue(sym string) string {
 // row and the top bar, when it is not Binance's, which one without a tag
 // is: "Bybit".
 func exchangeTag(sym string) string {
+	if market.IsOanda(sym) {
+		return "Oanda"
+	}
 	if ex, ok := market.ExchangeOf(sym); ok && ex.Prefix != "" {
 		return ex.Name
 	}

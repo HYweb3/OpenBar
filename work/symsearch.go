@@ -19,6 +19,29 @@ func (a *application) filter(q string) searchFilter {
 	return searchFilter{q, a.set.SearchKind, a.set.SearchExchange}
 }
 
+// oandaSections are OANDA's own, as the search parts them: its pairs, the
+// CFDs that track an index, and the rest of its CFDs and metals.
+var oandaSections = []watchSection{
+	{"oanda_forex", "Oanda 外汇"},
+	{"oanda_index", "Oanda 指数"},
+	{"oanda_commodity", "Oanda 商品"},
+}
+
+// sectionLabel is the name a section shows under, a data source's own kind
+// among them and one of ours where the search parts one out.
+func sectionLabel(key string) string {
+	switch key {
+	case "oanda":
+		return "Oanda"
+	}
+	for _, list := range [][]watchSection{sections, oandaSections} {
+		if i := slices.IndexFunc(list, func(s watchSection) bool { return s.key == key }); i >= 0 {
+			return list[i].label
+		}
+	}
+	return key
+}
+
 var searchVenues = []struct {
 	option
 	kinds string
@@ -42,9 +65,13 @@ var searchVenues = []struct {
 	{option{"HKEX", "港交所"}, "hk"},
 	{option{"KRX", "韩国交易所"}, "kr"},
 	{option{"TSE", "东京证券交易所"}, "jp"},
+	{option{"Oanda", "Oanda"}, "oanda"},
 }
 
 func symbolExchange(sym string) string {
+	if market.IsOanda(sym) {
+		return "Oanda"
+	}
 	if ex, ok := market.ExchangeOf(sym); ok {
 		return ex.Name
 	}
@@ -52,7 +79,32 @@ func symbolExchange(sym string) string {
 	return ex
 }
 
-func browseHits(pairs []market.Ticker, watch []string) []market.Ticker {
+// browseHits is the app's version, adding the data-source markets it has read.
+func (a *application) browseHits(pairs []market.Ticker, watch []string) []market.Ticker {
+	return browseHits(pairs, watch, a.oandaList)
+}
+
+// catOfSection is the asset class a search section belongs to: the watchlist's
+// own, the perpetuals among the coins, and the venues' own kinds.
+func catOfSection(key string) string {
+	switch key {
+	case "crypto", "perp":
+		return "crypto"
+	case "us", "cn", "hk", "kr":
+		return "stock"
+	case "index", "oanda_index":
+		return "index"
+	case "fx", "oanda", "oanda_forex":
+		return "forex"
+	case "futures":
+		return "futures"
+	case "oanda_commodity":
+		return "commodity"
+	}
+	return ""
+}
+
+func browseHits(pairs []market.Ticker, watch []string, extra ...[]market.Instrument) []market.Ticker {
 	byID := make(map[string]market.Ticker, len(pairs))
 	for _, pair := range pairs {
 		byID[pair.Symbol] = pair
@@ -72,6 +124,11 @@ func browseHits(pairs []market.Ticker, watch []string) []market.Ticker {
 	}
 	for _, in := range localMarkets {
 		add(market.Ticker{Symbol: in.ID})
+	}
+	for _, list := range extra {
+		for _, in := range list {
+			add(market.Ticker{Symbol: in.ID})
+		}
 	}
 	for _, in := range market.PopularOnly() {
 		add(market.Ticker{Symbol: in.ID})
