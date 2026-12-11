@@ -32,7 +32,7 @@ func TestLongPosition(t *testing.T) {
 	a.file = filepath.Join(t.TempDir(), "settings.json")
 	m := a.mapper()
 	entry := m.snap(300, 300, false)
-	click(t, tt, "多头盈亏比")
+	clickTool(t, tt, "多头盈亏比")
 	clickPlot(tt, a, 300, 300)
 	ds := drawings(a)
 	if len(ds) != 1 || ds[0].Kind != "long" || a.tool != "" || a.sel != ds[0].ID {
@@ -77,7 +77,7 @@ func TestLongPosition(t *testing.T) {
 
 func TestShortPosition(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "空头盈亏比")
+	clickTool(t, tt, "空头盈亏比")
 	clickPlot(tt, a, 300, 300)
 	d := drawings(a)[0]
 	if d.Kind != "short" || d.Pts[1].P >= d.Pts[0].P || d.Pts[2].P <= d.Pts[0].P {
@@ -97,18 +97,18 @@ func TestPositionShots(t *testing.T) {
 	for _, dark := range []bool{true, false} {
 		a, tt := drawApp(t)
 		tt.SetDark(dark)
-		click(t, tt, "多头盈亏比")
+		clickTool(t, tt, "多头盈亏比")
 		clickPlot(tt, a, 260, 330)
-		click(t, tt, "空头盈亏比")
+		clickTool(t, tt, "空头盈亏比")
 		clickPlot(tt, a, 620, 200)
 		shot(t, tt, map[bool]string{true: "position-dark", false: "position-light"}[dark])
 	}
 	a, tt := whiteCandlesApp()
-	click(t, tt, "多头盈亏比")
+	clickTool(t, tt, "多头盈亏比")
 	clickPlot(tt, a, 260, 330)
-	click(t, tt, "空头盈亏比")
+	clickTool(t, tt, "空头盈亏比")
 	clickPlot(tt, a, 620, 200)
-	click(t, tt, "价格区间")
+	clickTool(t, tt, "价格区间")
 	clickPlot(tt, a, 420, 420)
 	clickPlot(tt, a, 520, 300)
 	shot(t, tt, "position-white-candles")
@@ -139,7 +139,7 @@ func TestPositionSize(t *testing.T) {
 // The bar of a selected position sets its account, as one step to undo.
 func TestPositionAccount(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "多头盈亏比")
+	clickTool(t, tt, "多头盈亏比")
 	clickPlot(tt, a, 300, 300)
 	r, ok := tt.Find("账户金额")
 	if !ok || a.accountPick.v != defaultAccount {
@@ -176,7 +176,7 @@ func whiteCandlesApp() (*application, *ui.Tester) {
 // their own, as TradingView's: the candles' white would be lost on white.
 func TestPositionColorsShowWhateverTheCandles(t *testing.T) {
 	a, tt := whiteCandlesApp()
-	click(t, tt, "多头盈亏比")
+	clickTool(t, tt, "多头盈亏比")
 	clickPlot(tt, a, 300, 300)
 	clickPlot(tt, a, 700, 60) // unselected, so the bar is not in the way
 	img := tt.Image()
@@ -198,7 +198,7 @@ func TestPositionColorsShowWhateverTheCandles(t *testing.T) {
 	}
 
 	a, tt = whiteCandlesApp()
-	click(t, tt, "价格区间")
+	clickTool(t, tt, "价格区间")
 	x0, y0 := win(a, 200, 350)
 	x1, y1 := win(a, 320, 200)
 	tt.Press(x0, y0)

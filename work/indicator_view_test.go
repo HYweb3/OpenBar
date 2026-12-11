@@ -500,7 +500,7 @@ func TestLiveBarsUpdateTheTail(t *testing.T) {
 func TestDialogsKeepDrawingKeys(t *testing.T) {
 	a, tt := drawApp(t)
 	a.indicators = withIndicators("ma").indicators
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	click(t, tt, "指标")
 	tt.Key(0, ui.KeyDelete)

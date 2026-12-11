@@ -150,7 +150,7 @@ func TestDrawTrendLineByClicks(t *testing.T) {
 	a, tt := drawApp(t)
 	m := a.mapper()
 	want := []point{m.snap(300, 200, false), m.snap(500, 120, false)}
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 200)
 	if a.creating == nil || len(drawings(a)) != 0 {
 		t.Fatal("one click finished a trend line")
@@ -192,7 +192,7 @@ func TestDrawingMagnetModifier(t *testing.T) {
 		t.Fatal("test point must distinguish snapping from free placement")
 	}
 	wx, wy := win(a, x, y)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	tt.ClickAtWith(ui.Cmd, wx, wy)
 	tt.Frame()
 	if ds := drawings(a); len(ds) != 1 || ds[0].Pts[0] != wantSnap || a.set.Magnet {
@@ -200,19 +200,19 @@ func TestDrawingMagnetModifier(t *testing.T) {
 	}
 
 	click(t, tt, "磁吸")
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	tt.ClickAtWith(ui.Cmd, wx, wy)
 	tt.Frame()
 	if ds := drawings(a); len(ds) != 2 || ds[1].Pts[0] != wantFree || !a.set.Magnet {
 		t.Fatalf("holding Cmd with magnet on drew %+v, want %+v", ds, wantFree)
 	}
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, x, y)
 	if ds := drawings(a); len(ds) != 3 || ds[2].Pts[0] != wantSnap {
 		t.Fatalf("the next click without Cmd drew %+v, want %+v", ds, wantSnap)
 	}
 
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 250, 140)
 	clickPlot(tt, a, 380, 170)
 	ds := drawings(a)
@@ -256,7 +256,7 @@ func TestDrawRectangleByDragging(t *testing.T) {
 
 func TestSelectMoveAndDelete(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	ds := drawings(a)
 	if len(ds) != 1 || ds[0].Kind != "hline" {
@@ -294,7 +294,7 @@ func TestSelectMoveAndDelete(t *testing.T) {
 
 func TestDragAPoint(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 200)
 	clickPlot(tt, a, 500, 120)
 	first := drawings(a)[0].Pts[0]
@@ -371,7 +371,7 @@ func TestEscapeDropsHalfADrawing(t *testing.T) {
 func TestDrawingsAreKeptByMarket(t *testing.T) {
 	a, tt := drawApp(t)
 	a.file = filepath.Join(t.TempDir(), "settings.json")
-	click(t, tt, "垂直线")
+	clickTool(t, tt, "垂直线")
 	clickPlot(tt, a, 300, 200)
 	if s := loadSettings(a.file); len(s.Drawings["BTCUSDT"]) != 1 || s.Drawings["BTCUSDT"][0].Kind != "vline" {
 		t.Fatalf("saved %+v", s.Drawings)
@@ -392,7 +392,7 @@ func TestDrawingsAreKeptByMarket(t *testing.T) {
 
 func TestTrashAsksTwice(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	click(t, tt, "删除全部画线")
 	if len(drawings(a)) != 1 {

@@ -198,7 +198,7 @@ func TestDashedLine(t *testing.T) {
 // once, 取消 puts it back, 确认 keeps it as one step to undo.
 func TestDrawingSettingsDialog(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 300)
 	clickPlot(tt, a, 600, 200)
 	if len(drawings(a)) != 1 {
@@ -282,7 +282,7 @@ func TestSaveAsDefault(t *testing.T) {
 // does on the others.
 func TestHiddenOnAnInterval(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 250)
 	id := drawings(a)[0].ID
 	a.openDrawing(id)
@@ -316,7 +316,7 @@ func k(*application) palette { return paletteFor(true) }
 // chart's zone, on the bar nearest it.
 func TestTypedCoordinates(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 300)
 	clickPlot(tt, a, 600, 200)
 	a.openDrawing(drawings(a)[0].ID)

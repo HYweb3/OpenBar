@@ -32,7 +32,7 @@ func dragPlot(tt *ui.Tester, a *application, x, y, dx, dy float32) {
 // another market starts with nothing to undo.
 func TestUndoRedo(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	drawn := drawings(a)[0].Pts[0].P
 	dragPlot(tt, a, 600, 201, 0, 60)
@@ -78,7 +78,7 @@ func TestUndoRedo(t *testing.T) {
 
 func TestCopyAndPaste(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 200)
 	clickPlot(tt, a, 500, 120)
 	orig := drawings(a)[0]
@@ -108,7 +108,7 @@ func TestCopyAndPaste(t *testing.T) {
 // A locked drawing can be selected but not moved: dragging it pans the chart.
 func TestLockedDrawingStaysPut(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	click(t, tt, "锁定画线")
 	d := drawings(a)[0]
@@ -154,7 +154,7 @@ func TestTextSize(t *testing.T) {
 // A horizontal line takes a price typed into the bar, as one step to undo.
 func TestHorizontalLinePrice(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	drawn := drawings(a)[0].Pts[0].P
 	r, ok := tt.Find("价格")
@@ -252,7 +252,7 @@ func TestBarShots(t *testing.T) {
 // past the time a second click would make a double click.
 func drawTrend(t *testing.T) (*application, *ui.Tester) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 300)
 	clickPlot(tt, a, 500, 200)
 	press(tt, 0, ui.KeyEscape)
@@ -265,7 +265,7 @@ func drawTrend(t *testing.T) (*application, *ui.Tester) {
 // opens the settings; a double click later still opens them.
 func TestPressOnJustDrawnDrags(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 300)
 	clickPlot(tt, a, 500, 200)
 	before := slices.Clone(drawings(a)[0].Pts)

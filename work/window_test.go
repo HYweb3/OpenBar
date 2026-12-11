@@ -38,7 +38,7 @@ func TestDrawToolsFoldAway(t *testing.T) {
 	}
 
 	click(t, tt, "画图工具栏：展开")
-	if _, ok := tt.Find("趋势线"); !ok || !a.set.DrawTools || chartLeft(a) != toolsW+panelGap {
+	if _, ok := tt.Find("光标"); !ok || !a.set.DrawTools || chartLeft(a) != toolsW+panelGap {
 		t.Fatalf("画图 did not show the column: kept %v, the chart from x %v", a.set.DrawTools, chartLeft(a))
 	}
 	tt.SetDark(true)
