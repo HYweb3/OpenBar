@@ -305,6 +305,14 @@ func (a *application) fresherThanQuote(b market.Bar) bool {
 // which says them once.
 func (a *application) headline(c *ui.Context, t *ui.Theme, k palette) {
 	base, _ := a.names(a.symbol)
+	// As wide as the longest of the tabs' names, in whole pixels: going from
+	// tab to tab moves nothing on the bar after it.
+	nameW := float32(0)
+	for _, sym := range append(a.tabSymbols(), a.symbol) {
+		b, _ := a.names(sym)
+		w, _ := c.MeasureText(0, ui.Span{Text: b, Size: 15, Weight: 700})
+		nameW = max(nameW, float32(math.Ceil(float64(w)))+1)
+	}
 	ui.Row(c).Shrink(0).Gap(6).Padding(0, 14, 0, 6).AlignItems(ui.Center).Children(func() {
 		name := ui.Row(c.Key("headline-symbol")).Shrink(0).Height(28).PaddingX(6).Gap(5).Radius(6).AlignItems(ui.Center).
 			Cursor(ui.CursorPointer).Label(lang.T("切换品种")).Tooltip(lang.F("切换品种（%sK）", cmdKey))
@@ -312,7 +320,7 @@ func (a *application) headline(c *ui.Context, t *ui.Theme, k palette) {
 			name.Background(k.hover)
 		}
 		name.Children(func() {
-			ui.Text(c, base).FontSize(15).FontWeight(700).SingleLine().Shrink(0)
+			ui.Text(c, base).FontSize(15).FontWeight(700).SingleLine().Shrink(0).Width(nameW)
 			ui.Icon(c, chevronIcon).Size(9, 9).Shrink(0).Rotate(90).TextColor(t.TextMuted)
 		})
 		if name.Clicked() {

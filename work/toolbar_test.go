@@ -140,3 +140,28 @@ func TestIntervalRowHoldsStill(t *testing.T) {
 		t.Errorf("the bar size shown sits on %v, not the bar's %v", got, want)
 	}
 }
+
+// TestToolbarHoldsAcrossTabs: going from tab to tab, the names of their
+// markets long and short, moves nothing on the bar after the name.
+func TestToolbarHoldsAcrossTabs(t *testing.T) {
+	a := testApp()
+	for _, s := range []string{"1000PEPEUSDT", "SOLUSDT"} {
+		a.addTab(tabSettings{Charts: []chartSettings{{Symbol: s, Interval: "1h"}}})
+	}
+	tt := newTester(a, false)
+	var first ui.Rect
+	for i := range 3 {
+		a.showTab(i)
+		tt.Frame()
+		tt.Frame()
+		r, ok := tt.Find(onBarName("1分"))
+		if !ok {
+			t.Fatalf("tab %d has no 1分 on the bar", i)
+		}
+		if i == 0 {
+			first = r
+		} else if r != first {
+			t.Errorf("on %s 1分 is at %+v, on the first tab at %+v", a.symbol, r, first)
+		}
+	}
+}
