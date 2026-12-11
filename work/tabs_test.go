@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"os"
 	"path/filepath"
 	"slices"
@@ -193,6 +194,15 @@ func TestTabDragReorders(t *testing.T) {
 		}
 		tt.Frame()
 		shot(t, tt, "tab-drag-over")
+		// No bar marks where the tab lands: the strip keeps its own colours.
+		img, strip := tt.Image(), image.Rect(0, 0, 1320, tabBarHeight)
+		for y := strip.Min.Y; y < strip.Max.Y; y++ {
+			for x := strip.Min.X; x < strip.Max.X; x++ {
+				if near8(img.RGBAAt(x, y), paletteFor(true).accent, 12) {
+					t.Fatalf("dragging %s onto %s marks the strip at %d,%d", from, onto, x, y)
+				}
+			}
+		}
 		tt.Release(o.X+o.W/2, o.Y+o.H/2)
 		tt.Frame()
 		tt.Frame()
@@ -417,7 +427,10 @@ func TestTabsFollowTheirMarkets(t *testing.T) {
 	a.quotes["SOLUSDT"] = market.Ticker{Symbol: "SOLUSDT", Open: 2, Last: 4}
 	tt.Frame()
 	tt.Frame()
-	// The strip shows no price, so a tab keeps its width as prices tick.
+	if !tt.HasText("3.0000") || !tt.HasText("4.0000") {
+		t.Fatalf("the strip keeps the prices the tabs were left at: %q", tt.Texts())
+	}
+	// Every tab is as wide, so one keeps its width as its price ticks.
 	before, _ := tt.Find("显示标签 ETH")
 	a.quotes["ETHUSDT"] = market.Ticker{Symbol: "ETHUSDT", Open: 2, Last: 12345.678}
 	tt.Frame()
@@ -638,6 +651,66 @@ func TestTabAddAsksFirst(t *testing.T) {
 	}
 	if a.symbol != "ETHUSDT" {
 		t.Fatalf("the market picked: %q", a.symbol)
+	}
+}
+
+// TestTabStripShowsTheMove: the tab shows the move of its market beside the
+// price, as the headline below does, from the same day's open; with that open
+// not in yet, the 24 hours' move, so the number does not come and go.
+func TestTabStripShowsTheMove(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	a.quotes["BTCUSDT"] = market.Ticker{Symbol: "BTCUSDT", Open: 78000, Last: 79853}
+	a.dayOpens["BTCUSDT"] = dayOpen{day: a.dayStart(time.Now()), price: 78000}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("+2.38%") {
+		t.Fatalf("the tab shows %q", tt.Texts())
+	}
+	delete(a.dayOpens, "BTCUSDT")
+	tt.Frame()
+	if !tt.HasText("+2.38%") {
+		t.Fatalf("without the day's open the tab shows %q", tt.Texts())
+	}
+}
+
+// TestTabShownJoinsTheToolbar: the tab shown is the toolbar's colour down to
+// the strip's foot, its foot curving into the toolbar on both sides, while
+// the strip around it is a colour of its own, in both themes.
+func TestTabShownJoinsTheToolbar(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		a := testApp()
+		tt := newTester(a, dark)
+		for _, sym := range []string{"ETHUSDT", "SOLUSDT"} {
+			quickTab(a)
+			a.on(a.activeCell(), func() { a.open(sym, "1h") })
+		}
+		a.showTab(1)
+		tt.Frame()
+		tt.Frame()
+		k := paletteFor(dark)
+		r, ok := tt.Find("显示标签 ETH")
+		if !ok || r.Y+r.H != tabBarHeight {
+			t.Fatalf("the tab shown is at %+v, not on the strip's foot", r)
+		}
+		img := tt.Image()
+		foot := tabBarHeight - 1
+		for _, p := range []struct {
+			what string
+			x, y int
+			want ui.Color
+		}{
+			{"the tab's foot", int(r.X + r.W/2), foot, k.bg},
+			{"the curve on its left", int(r.X) - 1, foot, k.bg},
+			{"the curve on its right", int(r.X+r.W) + 1, foot, k.bg},
+			{"the strip past the curve", int(r.X) - tabRound + 1, tabBarHeight - tabRound + 1, k.strip},
+			{"the strip past the tabs", 900, 4, k.strip},
+		} {
+			if got := img.RGBAAt(p.x, p.y); !near8(got, p.want, 12) {
+				t.Errorf("dark %v: %s at %d,%d is %v, want %v", dark, p.what, p.x, p.y, got, p.want)
+			}
+		}
+		shot(t, tt, "tab-joins-"+map[bool]string{false: "light", true: "dark"}[dark])
 	}
 }
 

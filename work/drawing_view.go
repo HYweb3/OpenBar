@@ -63,7 +63,7 @@ func (a *application) groupOf(kind string) (toolGroup, bool) {
 
 const (
 	toolsW    = 52  // the column of tools on the left
-	toolBtn   = 30  // a button in it, the column whole in the window as it first opens
+	toolBtn   = 29  // a button in it, the column whole in the window as it first opens
 	undoLimit = 100 // steps back the drawings remember
 )
 

@@ -15,6 +15,7 @@ import (
 // palette is the window's colors, after TradingView's.
 type palette struct {
 	bg, line, grid, field, chip, hover, chosen ui.Color
+	strip                                      ui.Color // the tabs' strip, the tab shown cut out of it in bg
 	text, muted, accent                        ui.Color
 	up, down, amber                            ui.Color
 	upInk, downInk                             ui.Color // up and down for text and lines, set by withInk
@@ -30,7 +31,7 @@ func paletteFor(dark bool) palette {
 func themePalette(dark bool) palette {
 	if dark {
 		return palette{
-			bg: ui.Hex("#131722"), line: ui.Hex("#2a2e39"), grid: ui.RGBA(255, 255, 255, 0.045),
+			bg: ui.Hex("#131722"), strip: ui.Hex("#0b0e14"), line: ui.Hex("#2a2e39"), grid: ui.RGBA(255, 255, 255, 0.045),
 			field: ui.Hex("#1e222d"), chip: ui.Hex("#2a2e39"), hover: ui.RGBA(255, 255, 255, 0.05), chosen: ui.RGBA(41, 98, 255, 0.2),
 			text: ui.Hex("#d1d4dc"), muted: ui.Hex("#787b86"), accent: ui.Hex("#2962ff"),
 			up: ui.Hex("#26a69a"), down: ui.Hex("#ef5350"), amber: ui.Hex("#f0b90b"),
@@ -38,7 +39,7 @@ func themePalette(dark bool) palette {
 		}
 	}
 	return palette{
-		bg: ui.Hex("#ffffff"), line: ui.Hex("#e0e3eb"), grid: ui.RGBA(0, 0, 0, 0.05),
+		bg: ui.Hex("#ffffff"), strip: ui.Hex("#e9ecf2"), line: ui.Hex("#e0e3eb"), grid: ui.RGBA(0, 0, 0, 0.05),
 		field: ui.Hex("#f0f3fa"), chip: ui.Hex("#f0f3fa"), hover: ui.RGBA(0, 0, 0, 0.04), chosen: ui.RGBA(41, 98, 255, 0.1),
 		text: ui.Hex("#131722"), muted: ui.Hex("#787b86"), accent: ui.Hex("#2962ff"),
 		up: ui.Hex("#089981"), down: ui.Hex("#f23645"), amber: ui.Hex("#d39e00"),

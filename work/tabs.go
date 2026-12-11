@@ -19,8 +19,17 @@ type tab struct {
 }
 
 // tabBarHeight is how much the strip of tabs takes at the window's top, the
-// title bar's height: the window's buttons sit at its right end.
-const tabBarHeight = 32
+// title bar's height: the window's buttons sit at its right end. A tab is
+// tabHeight of it, standing on its bottom, as wide as every other.
+const (
+	tabBarHeight = 40
+	tabHeight    = 34
+	tabWidth     = 168
+	tabRound     = 8 // the tab shown's top corners, and the curves into the toolbar
+	tabFade      = 14
+	// trafficLightY has the 14 tall traffic lights halfway down the strip.
+	trafficLightY = (tabBarHeight - 14) / 2
+)
 
 // tabLabel is what tab i is called: the market it shows, or 标签 and its
 // number for one with no market at all. Nothing of it is the user's to type.
@@ -282,15 +291,15 @@ var closeIcon = svg("<path d='M4 4l8 8M12 4l-8 8'/>")
 // and drags the window past its tabs.
 func (a *application) tabBar(c *ui.Context, t *ui.Theme, k palette) {
 	bar := c.TitleBar()
-	left := float32(6)
-	if bar.Left > 0 { // past the traffic lights by the room between two of them
+	left := float32(tabRound + 2) // room for the first tab's foot to curve
+	if bar.Left > 0 {             // past the traffic lights by the room between two of them
 		left = bar.Left + 10
 	}
 	ui.Row(c.Key("tab-bar")).FillWidth().Height(max(bar.Height, tabBarHeight)).Shrink(0).
-		Padding(0, bar.Right, 0, left).Gap(4).AlignItems(ui.Center).
-		Background(k.bg).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
+		Padding(0, bar.Right, 0, left).AlignItems(ui.End).Background(k.strip).Children(func() {
+		lit := false // the tab before is shown or hovered: no line between
 		for i := range a.tabs {
-			a.tabButton(c, t, k, i)
+			lit = a.tabButton(c, t, k, i, lit)
 		}
 		a.tabAddButton(c, t, k)
 		// Left over: the room to drag the window by.
@@ -323,86 +332,169 @@ func (a *application) tabSymbols() []string {
 	return syms
 }
 
-func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int) {
+// tabMove is what tab i's market last traded at, as the toolbar's headline
+// shows it for the tab shown, and its move since the day began; until that
+// open is in, the 24 hours', so the number does not come and go.
+func (a *application) tabMove(i int) (last, chg float64, ok, moved bool) {
+	sym := a.symbol
+	if i == a.set.Tab {
+		last, _, chg, ok, moved = a.lastPrice()
+	} else {
+		sym = a.tabSymbol(i)
+		q, hasQ := a.quotes[sym]
+		if sym == "" || !hasQ {
+			return 0, 0, false, false
+		}
+		last, ok = q.Last, true
+		chg, moved = a.change(sym, q)
+	}
+	if ok && !moved {
+		if q, hasQ := a.quotes[sym]; hasQ && q.Open > 0 {
+			chg, moved = q.Change(), true
+		}
+	}
+	return last, chg, ok, moved
+}
+
+// tabButton is tab i, as TradingView's: the tab shown is cut out of the strip
+// in the toolbar's colour, its foot curving into it; the others sit on the
+// strip, a line between two of them. Every tab is as wide, so the price and
+// move it shows, faded where they run out of room, never change its width.
+// afterLit says the tab before is shown or hovered; it returns whether this
+// one is.
+func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int, afterLit bool) bool {
 	label := a.tabLabel(i)
 	root, _ := layoutOf(a.tabs[i].Layout)
 	shown := i == a.set.Tab
-	row := ui.Row(c.Key(fmt.Sprintf("tab-%d", i))).Height(26).Padding(2, 9).Gap(6).Radius(5).
-		AlignItems(ui.Center).Shrink(0).MaxWidth(280).ClipX().Cursor(ui.CursorPointer).
-		Label(lang.F("显示标签 %s", label)).Tooltip(lang.T("点击换品种，拖动调整顺序，中键关闭")).Drag(tabDrag{i})
-	if over, ok := ui.DragOver[tabDrag](row); ok && over.i != i {
-		// A bar on the side the tab dragged lands on.
-		if over.i < i {
-			row.BorderWidth(0, 2, 0, 0)
-		} else {
-			row.BorderWidth(0, 0, 0, 2)
-		}
-		row.BorderColor(k.accent)
-	}
-	if got, ok := ui.Drop[tabDrag](row); ok {
+	slot := ui.Box(c.Key(fmt.Sprintf("tab-%d", i))).Width(tabWidth).MinWidth(96).Shrink(1).Height(tabHeight).
+		Cursor(ui.CursorPointer).Label(lang.F("显示标签 %s", label)).
+		Tooltip(lang.T("点击换品种，拖动调整顺序，中键关闭")).Drag(tabDrag{i})
+	if got, ok := ui.Drop[tabDrag](slot); ok {
 		a.afterBuild(func() { a.moveTab(got.i, i) })
 	}
-	switch {
-	case shown:
-		row.Background(k.chosen)
-	case row.Hovered():
-		row.Background(k.hover)
+	hovered := slot.Hovered()
+	if shown {
+		slot.Background(k.bg).Radius(tabRound, tabRound, 0, 0).ZIndex(1)
 	}
 	sym := a.tabSymbol(i)
 	closed := false
-	row.Children(func() {
-		// What the tab shows, as a browser's: the market's icon and name, and no
-		// price, whose ticks would change the tab's width. The ink is the top
-		// bar's below it: the tab shown is known by its band, not by another
-		// colour.
-		if sym == "" {
-			layoutIcon(c, root, t.TextMuted)
-		} else {
-			a.symIcon(c, sym, 16)
+	slot.Children(func() {
+		if shown {
+			tabFoot(c, k, true)
+			tabFoot(c, k, false)
 		}
-		base, _ := a.names(sym)
-		fixedText(c, ui.Span{Text: base, Size: 12, Weight: 700, Color: t.Text})
-		// The caret TradingView's tabs have: a click asks for another market.
-		ui.Icon(c, chevronIcon).Size(9, 9).Shrink(0).Rotate(90).TextColor(t.TextMuted)
-		if len(a.tabs) > 1 {
-			if legendButton(c, t, k, fmt.Sprintf("tab-close-%d", i), lang.F("关闭标签 %s", label), closeIcon).Clicked() {
-				closed = true
-				a.afterBuild(func() { a.closeTab(i) })
+		if i > 0 && !shown && !hovered && !afterLit {
+			ui.Box(c).Absolute().Left(0).Top((tabHeight-4-16)/2).Size(1, 16).Background(k.muted.Alpha(0.35))
+		}
+		if hovered && !shown {
+			// Clear of the tab shown's foot, where it curves into this one.
+			l, r := float32(2), float32(2)
+			if i == a.set.Tab+1 {
+				l = tabRound
 			}
+			if i == a.set.Tab-1 {
+				r = tabRound
+			}
+			ui.Box(c).Absolute().Left(l).Right(r).Top(0).Bottom(4).Radius(6).Background(k.hover)
 		}
+		// The tab's room above the foot the tab shown gives the toolbar: the
+		// same for every tab, so the text does not move as it is shown.
+		ui.Row(c).FillWidth().Height(tabHeight-4).Padding(0, 4, 0, 12).Gap(8).
+			AlignItems(ui.Center).Children(func() {
+			if sym == "" {
+				layoutIcon(c, root, t.TextMuted)
+			} else {
+				a.symIcon(c, sym, 18)
+			}
+			a.tabText(c, t, k, i, sym)
+			if len(a.tabs) > 1 {
+				if legendButton(c, t, k, fmt.Sprintf("tab-close-%d", i), lang.F("关闭标签 %s", label), closeIcon).Clicked() {
+					closed = true
+					a.afterBuild(func() { a.closeTab(i) })
+				}
+			}
+		})
 	})
-	if closed { // the × closed it: the row does not show it too
-		return
+	lit := shown || hovered
+	if closed { // the × closed it: the tab does not take the click too
+		return lit
 	}
 	// The middle button closes it, as a browser's tab: let go over it, as a
 	// click is.
-	if b, ok := row.PressedButton(); ok && b == 2 {
+	if b, ok := slot.PressedButton(); ok && b == 2 {
 		a.tabMiddle = i + 1
 	} else if a.tabMiddle == i+1 {
 		a.tabMiddle = 0
-		if row.Hovered() {
+		if hovered {
 			a.afterBuild(func() { a.closeTab(i) })
-			return
+			return lit
 		}
 	}
-	if !row.Clicked() {
-		return
+	if !slot.Clicked() {
+		return lit
 	}
 	// The tab shown asks for another market; one not shown comes up, and its
 	// own market is what a second click changes.
 	if shown {
 		a.afterBuild(func() { a.openSymbolForTab(i) })
-		return
+		return lit
 	}
 	a.afterBuild(func() { a.showTab(i) })
+	return lit
+}
+
+// tabFoot is the curve on the left or right of the tab shown's foot, where
+// the strip turns into the toolbar under it.
+func tabFoot(c *ui.Context, k palette, left bool) {
+	foot := ui.Box(c).Absolute().Bottom(0).Size(tabRound, tabRound).Background(k.bg)
+	corner := [4]float32{0, 0, 0, tabRound} // the strip's, rounded off over the toolbar's
+	if left {
+		foot.Left(-tabRound)
+		corner = [4]float32{0, 0, tabRound, 0}
+	} else {
+		foot.Right(-tabRound)
+	}
+	foot.Children(func() {
+		ui.Box(c).Size(tabRound, tabRound).Background(k.strip).Radius(corner[:]...)
+	})
+}
+
+// tabText is what tab i reads: the market's name, then its price and move
+// in the move's colour, cut at the × and faded there.
+func (a *application) tabText(c *ui.Context, t *ui.Theme, k palette, i int, sym string) {
+	box := ui.Row(c.Key(fmt.Sprintf("tab-text-%d", i))).Grow(1).MinWidth(0).ClipX().Gap(6).AlignItems(ui.Center)
+	if w := box.Bounds().W; w > tabFade {
+		box.MaskLinearGradient(ui.LinearGradient{Angle: 90, From: ui.Hex("#000000"), To: ui.Transparent,
+			Start: 1 - tabFade/w, End: 1})
+	}
+	box.Children(func() {
+		base, _ := a.names(sym)
+		if sym == "" {
+			base = a.tabLabel(i)
+		}
+		fixedText(c, ui.Span{Text: base, Size: 13, Weight: 600, Color: t.Text})
+		last, chg, ok, moved := a.tabMove(i)
+		if !ok {
+			return
+		}
+		tint := t.Text
+		if moved {
+			tint = k.move(chg)
+		}
+		fixedText(c, ui.Span{Text: a.commaPrice(sym, last), Size: 13, Color: tint})
+		if moved {
+			fixedText(c, ui.Span{Text: fmt.Sprintf("%+.2f%%", chg*100), Size: 13, Color: tint})
+		}
+	})
 }
 
 // tabAddButton is the + beside the last tab: it asks what the new tab starts
 // as, 全新图表 at once or one of the saved layouts, and the market comes
 // after that answer.
 func (a *application) tabAddButton(c *ui.Context, t *ui.Theme, k palette) {
-	b := ui.ButtonBase(c.Key("tab-add")).Size(24, 24).Shrink(0).Center().Radius(4).
-		Cursor(ui.CursorPointer).Label(lang.T("新建标签")).Tooltip(lang.T("新建标签"))
+	// Level with the tabs' text, on the room above the tab shown's foot.
+	b := ui.ButtonBase(c.Key("tab-add")).Size(28, 28).Shrink(0).Center().Radius(6).
+		Margin(0, 0, 4+(tabHeight-4-28)/2, 6).Cursor(ui.CursorPointer).Label(lang.T("新建标签")).Tooltip(lang.T("新建标签"))
 	switch {
 	case a.tabMenu:
 		b.Background(k.chosen)
