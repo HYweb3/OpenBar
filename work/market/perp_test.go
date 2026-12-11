@@ -25,6 +25,7 @@ func fakePerp(t *testing.T, asked *[]string) (Perp, func()) {
 			fmt.Fprint(w, `{"symbols":[
 				{"symbol":"BTCUSDT","contractType":"PERPETUAL","status":"TRADING","baseAsset":"BTC","quoteAsset":"USDT","underlyingType":"COIN","filters":[{"filterType":"PRICE_FILTER","tickSize":"0.10"}]},
 				{"symbol":"NVDAUSDT","contractType":"TRADIFI_PERPETUAL","status":"TRADING","baseAsset":"NVDA","quoteAsset":"USDT","underlyingType":"EQUITY","filters":[{"filterType":"PRICE_FILTER","tickSize":"0.01"}]},
+				{"symbol":"SKHYNIXUSDT","contractType":"TRADIFI_PERPETUAL","status":"TRADING","baseAsset":"SKHYNIX","quoteAsset":"USDT","underlyingType":"KR_EQUITY","filters":[]},
 				{"symbol":"XAUUSDT","contractType":"TRADIFI_PERPETUAL","status":"TRADING","baseAsset":"XAU","quoteAsset":"USDT","underlyingType":"COMMODITY","filters":[]},
 				{"symbol":"BTCUSDT_261225","contractType":"CURRENT_QUARTER","status":"TRADING","baseAsset":"BTC","quoteAsset":"USDT","filters":[]},
 				{"symbol":"OLDUSDT","contractType":"PERPETUAL","status":"SETTLING","baseAsset":"OLD","quoteAsset":"USDT","filters":[]}]}`)
@@ -92,8 +93,8 @@ func TestPerp(t *testing.T) {
 	if !strings.HasSuffix(asked[0], "symbol=BTCUSDT") || !strings.Contains(asked[0], "endTime=5000") {
 		t.Fatalf("asked %s", asked[0])
 	}
-	syms, err := p.Symbols(ctx, "NVDAUSDT.P", "BTCUSDT.P")
-	if err != nil || len(syms) != 2 || syms[0] != (Symbol{Name: "NVDAUSDT.P", Base: "NVDA", Quote: "USDT", Tick: 0.01, Desc: "股票永续"}) || syms[1].Tick != 0.1 {
+	syms, err := p.Symbols(ctx, "NVDAUSDT.P", "BTCUSDT.P", "SKHYNIXUSDT.P")
+	if err != nil || len(syms) != 3 || syms[0] != (Symbol{Name: "NVDAUSDT.P", Base: "NVDA", Quote: "USDT", Tick: 0.01, Desc: "股票永续"}) || syms[1].Tick != 0.1 || syms[2].Desc != "股票永续" {
 		t.Fatalf("symbols: %+v, %v", syms, err)
 	}
 	for _, n := range []string{"BTCUSDT_261225.P", "OLDUSDT.P", "ETHUSDT.P"} {
