@@ -77,6 +77,43 @@ func (c *Client) hlMeta(ctx context.Context) ([]hlUniverse, error) {
 
 func hlCoin(symbol string) string { return strings.TrimSuffix(strings.ToUpper(symbol), "USDT") }
 
+// hlAccount is the address whose balances, orders and fills the venue keeps.
+// An API wallet only signs; the exchange attributes its actions to the master
+// account. Querying the wallet's own address answers empty, which made a
+// funded account look worthless. userRole names that master.
+func (c *Client) hlAccountUser(ctx context.Context) (string, error) {
+	if c.hlAccount != "" {
+		return c.hlAccount, nil
+	}
+	c.hlAccount = c.cfg.APIKey // the safe default if userRole is unavailable
+	v, e := c.hlInfo(ctx, map[string]any{"type": "userRole", "user": c.cfg.APIKey})
+	if e != nil {
+		return c.hlAccount, nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok || strings.EqualFold(str(m, "role"), "user") {
+		return c.hlAccount, nil
+	}
+	if strings.EqualFold(str(m, "role"), "agent") {
+		if master := str(obj(m["data"]), "user"); master != "" {
+			c.hlAccount = master
+		}
+	}
+	return c.hlAccount, nil
+}
+
+// hlUnified is whether the account pools spot collateral for perps. Unified
+// and portfolio-margin accounts keep all balances in the spot state, and
+// their clearinghouseState's withdrawable is 0 even with funds available.
+func (c *Client) hlUnified(ctx context.Context, user string) bool {
+	v, e := c.hlInfo(ctx, map[string]any{"type": "userAbstraction", "user": user})
+	if e != nil {
+		return false
+	}
+	s, _ := v.(string)
+	return s == "unifiedAccount" || s == "portfolioMargin" || s == "dexAbstraction"
+}
+
 // Hyperliquid has no native market order. We emulate one with an IOC limit
 // order. Prefer the top of the L2 book (best ask for buys, best bid for sells)
 // with a small aggressive buffer; the old mid ±1% fallback remains only when
@@ -249,7 +286,57 @@ func hlOrderStatus(o map[string]any) error {
 }
 
 func (c *Client) hlBalances(ctx context.Context) ([]Balance, error) {
-	v, e := c.hlInfo(ctx, map[string]any{"type": "clearinghouseState", "user": c.cfg.APIKey})
+	user, e := c.hlAccountUser(ctx)
+	if e != nil {
+		return nil, e
+	}
+	if c.hlUnified(ctx, user) {
+		// The spot state holds every currency, with the amount locked as
+		// margin in "hold". tokenToAvailableAfterMaintenance is the venue's
+		// own spendable figure; fall back to total - hold.
+		v, e := c.hlInfo(ctx, map[string]any{"type": "spotClearinghouseState", "user": user})
+		if e != nil {
+			return nil, e
+		}
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, errors.New("Invalid Hyperliquid spot account response")
+		}
+		rows, e := queryRows(m["balances"])
+		if e != nil {
+			return nil, e
+		}
+		var out []Balance
+		for _, r := range rows {
+			coin := strings.ToUpper(str(r, "coin"))
+			total := str(r, "total")
+			hold := str(r, "hold")
+			if coin == "" || !number(total) {
+				continue
+			}
+			free := ""
+			if avails, ok := m["tokenToAvailableAfterMaintenance"].([]any); ok {
+				for _, row := range avails {
+					if pair, ok := row.([]any); ok && len(pair) == 2 {
+						token, available := str(map[string]any{"v": pair[0]}, "v"), str(map[string]any{"v": pair[1]}, "v")
+						if token == str(r, "token") && number(available) {
+							free = available
+							break
+						}
+					}
+				}
+			}
+			if free == "" {
+				free = total
+				if d, ok := subtractDecimal(total, hold); ok && positive(d) {
+					free = d
+				}
+			}
+			out = append(out, Balance{Asset: coin, Free: free, Locked: hold, Total: total})
+		}
+		return out, nil
+	}
+	v, e := c.hlInfo(ctx, map[string]any{"type": "clearinghouseState", "user": user})
 	if e != nil {
 		return nil, e
 	}
@@ -280,10 +367,18 @@ func hlOrderFromInfo(r map[string]any, history bool) Order {
 		ReduceOnly:   str(r, "reduceOnly") == "true",
 		TriggerPrice: str(r, "triggerPx"),
 	}
-	if o.Side == "b" {
+	// openOrders uses "b"/"s"; userFills uses "B"/"A".
+	switch strings.ToLower(o.Side) {
+	case "b":
 		o.Side = "buy"
-	} else if o.Side == "s" {
+	case "s", "a":
 		o.Side = "sell"
+	}
+	if o.Time == "" {
+		o.Time = str(r, "time")
+	}
+	if o.Type == "" {
+		o.Type = "market"
 	}
 	if history {
 		o.Status = "filled"
@@ -298,7 +393,11 @@ func (c *Client) hlOrders(ctx context.Context, symbol string, history bool) ([]O
 	if history {
 		typ = "userFills"
 	}
-	v, e := c.hlInfo(ctx, map[string]any{"type": typ, "user": c.cfg.APIKey})
+	user, e := c.hlAccountUser(ctx)
+	if e != nil {
+		return nil, e
+	}
+	v, e := c.hlInfo(ctx, map[string]any{"type": typ, "user": user})
 	if e != nil {
 		return nil, e
 	}
@@ -318,7 +417,11 @@ func (c *Client) hlOrders(ctx context.Context, symbol string, history bool) ([]O
 }
 
 func (c *Client) hlPositions(ctx context.Context, symbol string) ([]Position, error) {
-	v, e := c.hlInfo(ctx, map[string]any{"type": "clearinghouseState", "user": c.cfg.APIKey})
+	user, e := c.hlAccountUser(ctx)
+	if e != nil {
+		return nil, e
+	}
+	v, e := c.hlInfo(ctx, map[string]any{"type": "clearinghouseState", "user": user})
 	if e != nil {
 		return nil, e
 	}
@@ -330,6 +433,13 @@ func (c *Client) hlPositions(ctx context.Context, symbol string) ([]Position, er
 	if e != nil {
 		return nil, e
 	}
+	// clearinghouseState has an entry price but no mark price; allMids
+	// supplies the current one that protection orders are measured from.
+	mids, err := c.hlInfo(ctx, map[string]any{"type": "allMids"})
+	if err != nil {
+		mids = map[string]any{}
+	}
+	midMap, _ := mids.(map[string]any)
 	var out []Position
 	for _, r := range rs {
 		p := obj(r["position"])
@@ -346,9 +456,13 @@ func (c *Client) hlPositions(ctx context.Context, symbol string) ([]Position, er
 			side = "short"
 		}
 		lev := obj(p["leverage"])
+		mark := firstText(p, "markPx")
+		if mark == "" {
+			mark = str(midMap, coin)
+		}
 		out = append(out, Position{
 			Symbol: coin + "USDT", Side: side, Amount: abs(size),
-			EntryPrice: str(p, "entryPx"), MarkPrice: str(p, "markPx"),
+			EntryPrice: str(p, "entryPx"), MarkPrice: mark,
 			UnrealizedPnL: str(p, "unrealizedPnl"), MarginMode: strings.ToLower(str(lev, "type")),
 			PositionSide: "net", Leverage: str(lev, "value"),
 		})
@@ -391,7 +505,7 @@ func (c *Client) hlPlace(ctx context.Context, r OrderRequest) (Order, error) {
 		price = p
 		tif = "Ioc"
 	}
-	wirePrice, e := hlWireFloat(price)
+	wirePrice, e := hlWirePrice(price)
 	if e != nil {
 		return Order{}, e
 	}
@@ -451,7 +565,7 @@ func (c *Client) hlProtect(ctx context.Context, p Position, trigger, kind, id st
 	if !ok {
 		return Order{}, errors.New("Hyperliquid symbol not listed")
 	}
-	px, e := hlWireFloat(trigger)
+	px, e := hlWirePrice(trigger)
 	if e != nil {
 		return Order{}, e
 	}

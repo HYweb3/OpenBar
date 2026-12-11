@@ -124,20 +124,48 @@ func krakenOrder(r map[string]any) Order {
 	if status == "" {
 		status = str(r, "state")
 	}
-	o := Order{
-		ID: str(r, "id"), ClientID: str(r, "cl_ord_id"), Symbol: str(r, "pair"),
-		Side: strings.ToLower(str(r, "side")), Type: strings.ToLower(str(r, "ordertype")),
-		Amount: str(r, "vol"), Price: str(r, "price"), Filled: str(r, "vol_exec"),
-		AvgPrice: str(r, "avgprice"), Status: status, Time: str(r, "opentm"),
+	// OpenOrders/ClosedOrders put the pair, side, order type and limit price
+	// inside "descr"; only volumes, costs and times are top level. Reading
+	// them from the top level alone made every closed order look symbol-less
+	// and the history query silently returned no rows.
+	d := obj(r["descr"])
+	first := func(keys ...string) string {
+		if v := firstText(r, keys...); v != "" {
+			return v
+		}
+		for _, k := range keys {
+			if v := str(d, k); v != "" {
+				return v
+			}
+		}
+		return ""
 	}
-	if o.Symbol == "" {
-		o.Symbol = str(r, "symbol")
+	o := Order{
+		ID:       firstText(r, "id", "txid"),
+		ClientID: str(r, "cl_ord_id"),
+		Symbol:   first("pair", "symbol"),
+		Side:     strings.ToLower(first("side", "type")),
+		Type:     strings.ToLower(first("ordertype")),
+		Amount:   firstText(r, "vol", "amount"),
+		Filled:   str(r, "vol_exec"),
+		Status:   status,
+		Time:     str(r, "opentm"),
 	}
 	if o.Amount == "" {
 		o.Amount = str(obj(r["amount"]), "value")
 	}
+	// descr.price is the limit (0 for a market order); the top-level price
+	// is the average fill. Keep them in their own fields.
+	o.Price = str(d, "price")
+	if o.Price == "" || o.Price == "0" {
+		o.Price = firstText(r, "price")
+	}
 	if o.Price == "" {
 		o.Price = str(obj(r["price"]), "value")
+	}
+	o.AvgPrice = firstText(r, "avgprice")
+	if o.AvgPrice == "" {
+		o.AvgPrice = str(r, "price") // Kraken's filled average
 	}
 	return o
 }
@@ -180,16 +208,30 @@ func (c *Client) krakenOrders(ctx context.Context, symbol string, history bool) 
 	}
 	var out []Order
 	for _, r := range orders {
-		if symbol != "" && str(r, "pair") != symbol && str(r, "symbol") != symbol {
-			continue
-		}
 		o := krakenOrder(r)
 		if o.ID == "" {
+			continue
+		}
+		// Kraken's closed orders name the pair in descr, and its trade
+		// history uses another alias (XXBTZUSD for XBTUSD). Compare them
+		// after folding both onto the same name.
+		if symbol != "" && !krakenSamePair(o.Symbol, symbol) {
 			continue
 		}
 		out = append(out, o)
 	}
 	return out, nil
+}
+
+func krakenSamePair(a, b string) bool {
+	fold := func(s string) string {
+		s = strings.ToUpper(s)
+		for _, pair := range [][2]string{{"XXBTZ", "XBT"}, {"XETHZ", "ETH"}, {"XBT", "BTC"}, {"ZUSD", "USD"}} {
+			s = strings.ReplaceAll(s, pair[0], pair[1])
+		}
+		return s
+	}
+	return fold(a) == fold(b)
 }
 
 func (c *Client) krakenPlace(ctx context.Context, r OrderRequest) (Order, error) {

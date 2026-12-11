@@ -291,8 +291,8 @@ func TestHyperliquidFullFlow(t *testing.T) {
 	if _, e = c.Place(context.Background(), OrderRequest{Symbol: "BTCUSDT", Side: "sell", Type: "market", Amount: "0.01", ReduceOnly: true, ClientID: "ob3"}); e != nil {
 		t.Fatalf("close: %v", e)
 	}
-	if len(marketPrices) != 2 || marketPrices[0] != "60160.1" || marketPrices[1] != "59840.1" {
-		t.Fatalf("market prices from l2Book = %v, want [60160.1 59840.1]", marketPrices)
+	if len(marketPrices) != 2 || marketPrices[0] != "60160" || marketPrices[1] != "59840" {
+		t.Fatalf("market prices from l2Book = %v, want [60160 59840]", marketPrices)
 	}
 	if _, e = c.Protect(context.Background(), ps[0], "55000", "65000"); e != nil {
 		t.Fatalf("protect: %v", e)

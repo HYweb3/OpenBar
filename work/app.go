@@ -1324,9 +1324,18 @@ func fetchOtherTickers(ctx context.Context, h *http.Client) ([]market.Ticker, er
 	}
 	wg.Wait()
 	var out []market.Ticker
+	seen := make(map[string]bool)
 	for i := range feeds {
 		if errs[i] == nil {
-			out = append(out, got[i]...)
+			for _, t := range got[i] {
+				// Hyperliquid's feed serves both names of its perpetual;
+				// keep one copy of a symbol in the search list.
+				if seen[t.Symbol] {
+					continue
+				}
+				seen[t.Symbol] = true
+				out = append(out, t)
+			}
 		}
 	}
 	if len(out) == 0 {

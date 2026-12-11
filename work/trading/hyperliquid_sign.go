@@ -9,6 +9,8 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -165,6 +167,21 @@ func hlPrivateKey(secret string) (*secp256k1.PrivateKey, error) {
 		return nil, errors.New("Invalid Hyperliquid private key")
 	}
 	return secp256k1.PrivKeyFromBytes(b), nil
+}
+
+// hlWirePrice rounds a price onto Hyperliquid's tick. Its step is one unit
+// in the fourth decimal place below the price's magnitude: BTC's is 1,
+// ETH's 0.1, SOL's 0.001. A market buy's aggressive buffer produced prices
+// like 46246.462, which the venue rejects with "Order has invalid price".
+func hlWirePrice(s string) (string, error) {
+	f, e := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if e != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+		return "", errors.New("Invalid Hyperliquid price")
+	}
+	tick := math.Pow10(int(math.Floor(math.Log10(f))) - 4)
+	rounded := math.Round(f/tick) * tick
+	out := strconv.FormatFloat(rounded, 'f', 8, 64)
+	return strings.TrimRight(strings.TrimRight(out, "0"), "."), nil
 }
 
 func hlWireFloat(s string) (string, error) {

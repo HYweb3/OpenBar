@@ -85,8 +85,14 @@ func TestKrakenFuturesFullFlow(t *testing.T) {
 			}
 			return 200, `{"result":"success","openOrders":[{"order_id":"o1","cliOrdId":"ob1","symbol":"PF_XBTUSD","direction":"Buy","quantity":"1","filled":"0","limitPrice":"60000","orderType":"lmt","status":"placed","timestamp":"1700000000000","reduceOnly":false}]}`
 		},
-		"GET /derivatives/api/v3/orders/status": func(r *http.Request) (int, string) {
-			return 200, `{"result":"success","orders":[{"order_id":"o1","cliOrdId":"ob1","symbol":"PF_XBTUSD","direction":"Buy","quantity":"1","filled":"1","limitPrice":"60000","orderType":"lmt","status":"filled","timestamp":"1700000000000"}]}`
+		"GET /api/history/v3/orders": func(r *http.Request) (int, string) {
+			if r.URL.Query().Get("sort") != "desc" || r.URL.Query().Get("count") == "" {
+				t.Error("history request missing sort/count")
+			}
+			if r.Header.Get("Authent") == "" {
+				t.Error("history request missing signature")
+			}
+			return 200, `{"elements":[{"uid":"ev1","timestamp":1700000000000,"event":{"OrderPlaced":{"order":{"uid":"o1","clientId":"ob1","tradeable":"PF_XBTUSD","direction":"Buy","quantity":"1","filled":"1","limitPrice":"60000","orderType":"lmt","reduceOnly":false,"timestamp":"1700000000000"}}}}]}`
 		},
 		"GET /derivatives/api/v3/leveragepreferences": func(r *http.Request) (int, string) {
 			return 200, `{"result":"success","leveragePreferences":[{"symbol":"PF_XBTUSD","leverage":5}]}`

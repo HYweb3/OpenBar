@@ -951,7 +951,9 @@ func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Box(c).Height(8)
 			tradeHeading(c, t, "API 密钥", "密钥仅保存在本机独立账户文件，不随图表配置导出或同步。")
 			tradeField(c, t, "API Key", func() {
-				tradeTextInput(c, k, "trade-api-key", "API Key", &s.Config.APIKey, true, s.Busy).Grow(1).MinWidth(0)
+				// The key identifies the account and is safe to read back;
+				// the secret stays masked.
+				tradeTextInput(c, k, "trade-api-key", "API Key", &s.Config.APIKey, false, s.Busy).Grow(1).MinWidth(0)
 			})
 			tradeField(c, t, "API Secret", func() {
 				tradeTextInput(c, k, "trade-secret", "API Secret", &s.Config.Secret, true, s.Busy).Grow(1).MinWidth(0)

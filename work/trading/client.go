@@ -29,6 +29,10 @@ type Client struct {
 	// bearer token. It is cached per client and refreshed before expiry.
 	cbIntToken    string
 	cbIntTokenExp time.Time
+
+	// Hyperliquid account queries must name the master account, not the API
+	// wallet that signs. Resolved once from userRole and cached here.
+	hlAccount string
 }
 
 func NewClient(cfg Config, h *http.Client) (*Client, error) {

@@ -234,6 +234,30 @@ func TestKrakenHistoryOrders(t *testing.T) {
 	}
 }
 
+// Kraken's real ClosedOrders puts the pair, side and type inside "descr".
+// The earlier flat fixture let the symbol filter silently drop every row.
+func TestKrakenHistoryOrdersNestedDescr(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /0/private/ClosedOrders": func(r *http.Request) (int, string) {
+			return 200, `{"error":[],"result":{"closed":{"OIDX":{"cl_ord_id":"ob2","status":"closed","opentm":1796974552.405653,"descr":{"pair":"XBTUSD","type":"buy","ordertype":"market","price":"0"},"vol":"0.0002","vol_exec":"0.0002","price":"46602.7","cost":"9.32"}},"count":1}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Kraken, Market: Spot, APIKey: "key", Secret: testBase64Secret("secret")}, routes)
+	os, e := c.Orders(context.Background(), "XBTUSD", true)
+	if e != nil || len(os) != 1 {
+		t.Fatalf("kraken nested history: %v %+v", e, os)
+	}
+	o := os[0]
+	if o.ID != "OIDX" || o.Symbol != "XBTUSD" || o.Side != "buy" || o.Type != "market" || o.Filled != "0.0002" || o.AvgPrice != "46602.7" {
+		t.Fatalf("kraken nested order: %+v", o)
+	}
+	// Kraken's trade history calls the same market XXBTZUSD; it must still
+	// match the adapter's XBTUSD symbol.
+	if !krakenSamePair("XXBTZUSD", "XBTUSD") {
+		t.Error("XXBTZUSD and XBTUSD not matched")
+	}
+}
+
 func TestBybitAccountInfoPositionModeAndLeverage(t *testing.T) {
 	var placeIdx string
 	routes := map[string]func(*http.Request) (int, string){

@@ -30,6 +30,8 @@ var searchVenues = []struct {
 	{option{"Binance", "Binance"}, "crypto perp"},
 	{option{"Bybit", "Bybit"}, "crypto perp"},
 	{option{"MEXC", "MEXC"}, "crypto perp"},
+	{option{"Bitget", "Bitget"}, "crypto perp"},
+	{option{"Hyperliquid", "Hyperliquid"}, "crypto perp"},
 	{option{"CME", "CME"}, "futures"},
 	{option{"SHFE", "上期所"}, "futures"},
 	{option{"DCE", "大商所"}, "futures"},

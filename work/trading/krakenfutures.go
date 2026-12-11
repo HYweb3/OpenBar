@@ -182,9 +182,22 @@ func krakenFuturesDirection(side string) string {
 	return "sell"
 }
 
+func krakenFuturesSameAmount(a, b string) bool {
+	x, e1 := strconv.ParseFloat(a, 64)
+	y, e2 := strconv.ParseFloat(b, 64)
+	if e1 != nil || e2 != nil {
+		return a == b
+	}
+	d := x - y
+	if d < 0 {
+		d = -d
+	}
+	return d < 1e-12
+}
+
 func krakenFuturesOrderType(t string) string {
 	switch strings.ToLower(t) {
-	case "lmt", "post", "ioc":
+	case "lmt", "limit", "post", "ioc":
 		return "limit"
 	case "stp", "take_profit", "trigger":
 		return "stop"
@@ -199,7 +212,7 @@ func krakenFuturesOrderType(t string) string {
 func krakenFuturesOrder(r map[string]any) Order {
 	o := Order{
 		ID:           firstText(r, "order_id", "orderId", "uid"),
-		ClientID:     str(r, "cliOrdId"),
+		ClientID:     firstText(r, "cliOrdId", "clientId"),
 		Symbol:       firstText(r, "symbol", "tradeable"),
 		Side:         krakenFuturesSide(firstText(r, "side", "direction")),
 		Type:         krakenFuturesOrderType(firstText(r, "orderType", "type")),
@@ -336,13 +349,90 @@ func (c *Client) krakenFuturesBalances(ctx context.Context) ([]Balance, error) {
 	return out, nil
 }
 
+// krakenFuturesHistory reads the account's order-event history. The old
+// v3/orders/status endpoint needs explicit order IDs and answers an empty
+// list without them; the history API returns every placed, filled and
+// cancelled order and is what the UI's order history needs.
+func (c *Client) krakenFuturesHistory(ctx context.Context, symbol string) ([]Order, error) {
+	secret, e := base64.StdEncoding.DecodeString(strings.TrimSpace(c.cfg.Secret))
+	if e != nil {
+		return nil, errors.New("Kraken Futures secret must be base64 encoded")
+	}
+	path := "/api/history/v3/orders"
+	q := url.Values{"sort": {"desc"}, "count": {"100"}}
+	if symbol != "" {
+		q.Set("tradeable", symbol)
+	}
+	postData := q.Encode()
+	digest := sha256.Sum256([]byte(postData + path))
+	h := hmac.New(sha512.New, secret)
+	_, _ = h.Write(digest[:])
+	auth := base64.StdEncoding.EncodeToString(h.Sum(nil))
+	base := strings.TrimSuffix(c.host, "/derivatives/api")
+	r, e := http.NewRequestWithContext(ctx, http.MethodGet, base+path+"?"+postData, nil)
+	if e != nil {
+		return nil, errors.New("Could not construct Kraken Futures history request")
+	}
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Accept", "application/json")
+	r.Header.Set("APIKey", c.cfg.APIKey)
+	r.Header.Set("Authent", auth)
+	resp, e := c.http.Do(r)
+	if e != nil {
+		return nil, fmt.Errorf("Kraken Futures history request failed: %v", e)
+	}
+	v, e := parseKrakenFuturesResponse(resp, http.MethodGet, "")
+	if e != nil {
+		return nil, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("Invalid Kraken Futures history response")
+	}
+	var out []Order
+	seen := map[string]bool{}
+	for _, raw := range rows(m["elements"]) {
+		event := obj(raw["event"])
+		for name, value := range event {
+			body := obj(obj(value)["order"])
+			if len(body) == 0 {
+				continue
+			}
+			id := firstText(body, "uid", "order_id", "orderId")
+			if id == "" || seen[id] {
+				continue // newest event first: keep only the latest per order
+			}
+			seen[id] = true
+			o := krakenFuturesOrder(body)
+			o.Status = strings.ToLower(name)
+			switch {
+			case strings.Contains(o.Status, "cancel"):
+				o.Status = "canceled"
+			case strings.Contains(o.Status, "reject"):
+				o.Status = "rejected"
+			case nonzero(o.Filled) && (o.Amount == "" || !nonzero(o.Amount) || krakenFuturesSameAmount(o.Filled, o.Amount)):
+				o.Status = "filled"
+			default:
+				o.Status = "placed"
+			}
+			if !nonzero(o.Amount) {
+				o.Amount = o.Filled // market orders carry the fill as their quantity
+			}
+			if symbol != "" && o.Symbol != "" && o.Symbol != symbol {
+				continue
+			}
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
 func (c *Client) krakenFuturesOrders(ctx context.Context, symbol string, history bool) ([]Order, error) {
+	if history {
+		return c.krakenFuturesHistory(ctx, symbol)
+	}
 	endpoint := "v3/openorders"
 	key := "openOrders"
-	if history {
-		endpoint = "v3/orders/status"
-		key = "orders"
-	}
 	// Kraken Futures order endpoints are account-wide and do NOT accept a
 	// symbol query parameter (sending one yields authenticationError). Filter
 	// the returned rows client-side instead, as ccxt does.
