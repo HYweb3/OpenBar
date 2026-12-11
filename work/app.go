@@ -628,33 +628,6 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 	if err != nil {
 		return
 	}
-	// The first page is short to show a chart quickly. Fill the rest behind
-	// it, without holding up the live stream or the window's first frame.
-	if len(bars) == firstPageBars {
-		a.spawn(func() {
-			older, err := feed.Klines(ctx, sym, iv, bars[0].T-1, fullPageBars-firstPageBars)
-			if err != nil || ctx.Err() != nil || len(older) == 0 {
-				return
-			}
-			a.post(func() {
-				if ctx.Err() != nil {
-					return
-				}
-				a.each(f, func() {
-					if len(a.bars) == 0 {
-						return
-					}
-					keep := older[:sort.Search(len(older), func(i int) bool { return older[i].T >= a.bars[0].T })]
-					if len(keep) == 0 {
-						return
-					}
-					a.bars = append(slices.Clone(keep), a.bars...)
-					a.atStart = len(older) < fullPageBars-firstPageBars
-					a.markBarsChanged(0)
-				})
-			})
-		})
-	}
 	pause := time.Second
 	for {
 		heard := false
