@@ -208,7 +208,7 @@ func TestCoinbaseIntAuthAndFullFlow(t *testing.T) {
 			if r.URL.Query().Get("order_id") != "o2" {
 				t.Errorf("cancel order_id = %q", r.URL.Query().Get("order_id"))
 			}
-			return 200, `{"jsonrpc":"2.0","result":{"order":{"order_id":"o2","order_state":"cancelled"}}}`
+			return 200, `{"jsonrpc":"2.0","result":{"order_id":"o2","order_state":"cancelled"}}`
 		},
 	}
 	c := newRoutedClient(t, Config{Exchange: CoinbaseInt, Market: Perpetual, APIKey: "key-name", Secret: testPEMKey}, routes)

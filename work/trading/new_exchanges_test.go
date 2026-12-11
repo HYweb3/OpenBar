@@ -344,6 +344,57 @@ func TestCoinbaseFullFlow(t *testing.T) {
 	}
 }
 
+func TestCoinbasePlaceSurfacesRejection(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /api/v3/brokerage/orders": func(r *http.Request) (int, string) {
+			return 200, `{"success":false,"error_response":{"code":"UNKNOWN","msg":"account is not available"}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Coinbase, Market: Spot, APIKey: "key", Secret: testPEMKey}, routes)
+	_, e := c.Place(context.Background(), OrderRequest{Symbol: "BTC-USDC", Side: "buy", Type: "limit", Amount: "0.0001", Price: "20000", ClientID: "rej"})
+	if e == nil {
+		t.Fatal("expected a Coinbase rejection")
+	}
+	if !strings.Contains(e.Error(), "account is not available") {
+		t.Fatalf("rejection detail lost: %v", e)
+	}
+	if _, ok := e.(*UnknownOutcome); ok {
+		t.Error("definitive rejection must not be reported as UnknownOutcome")
+	}
+}
+
+func TestCoinbasePlaceAcceptsTopLevelOrderID(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /api/v3/brokerage/orders": func(r *http.Request) (int, string) {
+			return 200, `{"success":true,"order_id":"top-1","client_order_id":"cid1"}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Coinbase, Market: Spot, APIKey: "key", Secret: testPEMKey}, routes)
+	o, e := c.Place(context.Background(), OrderRequest{Symbol: "BTC-USDC", Side: "buy", Type: "limit", Amount: "0.0001", Price: "20000", ClientID: "cid1"})
+	if e != nil {
+		t.Fatalf("place: %v", e)
+	}
+	if o.ID != "top-1" {
+		t.Fatalf("order id = %q, want top-1", o.ID)
+	}
+}
+
+func TestCoinbasePlaceAcceptsSuccessResponseID(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /api/v3/brokerage/orders": func(r *http.Request) (int, string) {
+			return 200, `{"success":true,"success_response":{"order_id":"sr-1","client_order_id":"cid2","product_id":"BTC-USDC","side":"BUY"}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Coinbase, Market: Spot, APIKey: "key", Secret: testPEMKey}, routes)
+	o, e := c.Place(context.Background(), OrderRequest{Symbol: "BTC-USDC", Side: "buy", Type: "limit", Amount: "0.0001", Price: "20000", ClientID: "cid2"})
+	if e != nil {
+		t.Fatalf("place: %v", e)
+	}
+	if o.ID != "sr-1" {
+		t.Fatalf("order id = %q, want sr-1", o.ID)
+	}
+}
+
 func TestKrakenFullFlow(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"POST /0/private/Balance": func(r *http.Request) (int, string) {

@@ -268,9 +268,42 @@ func (c *Client) coinbasePlace(ctx context.Context, r OrderRequest) (Order, erro
 	}
 	m, _ := v.(map[string]any)
 	if !successBool(m["success"]) {
-		return Order{}, &UnknownOutcome{ClientID: r.ClientID}
+		// A structured error_response is a definitive venue rejection, not an
+		// unknown write outcome. Surface it so callers can tell account/API
+		// problems apart from ambiguous transport failures.
+		er := obj(m["error_response"])
+		code := firstText(er, "code", "error_code")
+		msg := firstText(er, "msg", "message", "error")
+		if msg == "" {
+			msg = firstText(m, "message", "error")
+		}
+		if code == "" {
+			code = "ORDER_REJECTED"
+		}
+		if msg == "" {
+			return Order{}, &UnknownOutcome{ClientID: r.ClientID}
+		}
+		return Order{}, &APIError{Exchange: Coinbase, Code: code, Message: msg}
 	}
-	return completeOrder(Order{ID: str(obj(m["order"]), "order_id"), ClientID: r.ClientID}, r), nil
+	// Different Advanced Trade releases return the acknowledged order either
+	// nested under "order" or with ids at the top level. Accept both so the
+	// caller always gets a cancellable order id.
+	ack := obj(m["order"])
+	if len(ack) == 0 {
+		ack = obj(m["success_response"])
+	}
+	id := firstText(ack, "order_id")
+	if id == "" {
+		id = firstText(m, "order_id")
+	}
+	clientID := firstText(ack, "client_order_id")
+	if clientID == "" {
+		clientID = firstText(m, "client_order_id")
+	}
+	if clientID == "" {
+		clientID = r.ClientID
+	}
+	return completeOrder(Order{ID: id, ClientID: clientID}, r), nil
 }
 
 func successBool(v any) bool {

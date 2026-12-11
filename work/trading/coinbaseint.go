@@ -447,7 +447,12 @@ func (c *Client) coinbaseIntCancel(ctx context.Context, o Order) error {
 	if e != nil {
 		return e
 	}
-	order := obj(obj(v)["order"])
+	// The gateway returns the cancelled order as the JSON-RPC result directly.
+	// Accept a wrapped "order" object as well for gateway variants.
+	order := obj(v)
+	if len(order) == 0 || firstText(order, "order_id", "id") != id {
+		order = obj(order["order"])
+	}
 	if len(order) == 0 || firstText(order, "order_id", "id") != id {
 		return errors.New("Coinbase International cancel was not acknowledged")
 	}
