@@ -139,13 +139,15 @@ func gexSpot(opts []market.Option) float64 {
 // underlying's price, and picks the levels.
 func buildGEX(currency string, opts []market.Option, now time.Time) gexReport {
 	r := gexReport{currency: currency, spot: gexSpot(opts), at: now}
-	byStrike := map[float64]*gexStrike{}
+	byStrike := make(map[float64]int)
 	for _, o := range opts {
-		st := byStrike[o.Strike]
-		if st == nil {
-			st = &gexStrike{strike: o.Strike}
-			byStrike[o.Strike] = st
+		i, ok := byStrike[o.Strike]
+		if !ok {
+			i = len(r.strikes)
+			byStrike[o.Strike] = i
+			r.strikes = append(r.strikes, gexStrike{strike: o.Strike})
 		}
+		st := &r.strikes[i]
 		g := optionGEX(o, o.Underlying, now)
 		if o.Call {
 			st.call += g
@@ -154,9 +156,6 @@ func buildGEX(currency string, opts []market.Option, now time.Time) gexReport {
 		}
 		st.by[gexBucketOf(o.Expiry.Sub(now))] += g
 		st.net += g
-	}
-	for _, st := range byStrike {
-		r.strikes = append(r.strikes, *st)
 	}
 	slices.SortFunc(r.strikes, func(a, b gexStrike) int { return cmp.Compare(a.strike, b.strike) })
 	r.levels = gexLevels(r.strikes, r.spot)

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"candle/market"
@@ -50,12 +52,17 @@ func readFootprintCache(file string, ivMs int64, step float64) (fpIsland, map[in
 	if file == "" {
 		return fpIsland{}, nil, false
 	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return fpIsland{}, nil, false
+	footprintWrites.Lock()
+	c := footprintWrites.latest[file]
+	footprintWrites.Unlock()
+	if c == nil {
+		data, err := os.ReadFile(file)
+		c = new(fpCacheFile)
+		if err != nil || json.Unmarshal(data, c) != nil {
+			return fpIsland{}, nil, false
+		}
 	}
-	var c fpCacheFile
-	if json.Unmarshal(data, &c) != nil || c.V != fpCacheVersion || c.Step != step || c.IvMs != ivMs || c.From >= c.To || len(c.Bars) == 0 {
+	if c.V != fpCacheVersion || c.Step != step || c.IvMs != ivMs || c.From >= c.To || len(c.Bars) == 0 {
 		return fpIsland{}, nil, false
 	}
 	s := fpIsland{from: c.From, to: c.To}
@@ -91,7 +98,7 @@ func readFootprintCache(file string, ivMs int64, step float64) (fpIsland, map[in
 // fpCacheDays UTC days of them.
 func (fp *footprint) cacheable() (from, to int64) {
 	iv := fp.ivMs
-	if fp.cache == "" || iv <= 0 || fp.since == math.MaxInt64 {
+	if iv <= 0 || fp.since == math.MaxInt64 {
 		return 0, 0
 	}
 	to = fp.newest - fp.newest%iv
@@ -110,14 +117,23 @@ func (fp *footprint) cacheable() (from, to int64) {
 	return from, to
 }
 
-// saveFootprint caches the bars the footprint has every trade of, once
-// they have changed: on the main thread, the file's one writer.
+// While a write is pending, reopening the chart can read the latest snapshot.
+var footprintWrites = struct {
+	sync.Mutex
+	latest map[string]*fpCacheFile
+}{latest: make(map[string]*fpCacheFile)}
+
+// saveFootprint copies closed bars before their owner resumes receiving trades.
 func (a *application) saveFootprint(fp *footprint) {
+	if fp.cache == "" {
+		return
+	}
 	from, to := fp.cacheable()
 	if from >= to || [2]int64{from, to} == fp.saved {
 		return
 	}
-	c := fpCacheFile{V: fpCacheVersion, Step: fp.step, IvMs: fp.ivMs, From: from, To: to}
+	c := &fpCacheFile{V: fpCacheVersion, Step: fp.step, IvMs: fp.ivMs, From: from, To: to,
+		Bars: make([]fpCacheBar, 0, min(int64(len(fp.bars)), (to-from)/fp.ivMs))}
 	for t := from; t < to; t += fp.ivMs {
 		b := fp.bars[t]
 		if b == nil {
@@ -134,10 +150,45 @@ func (a *application) saveFootprint(fp *footprint) {
 	if len(c.Bars) == 0 {
 		return
 	}
+	file := fp.cache
+	if a.spawn == nil {
+		if err := c.write(file); err != nil {
+			return
+		}
+	} else {
+		footprintWrites.Lock()
+		running := footprintWrites.latest[file] != nil
+		footprintWrites.latest[file] = c
+		footprintWrites.Unlock()
+		if !running {
+			a.spawn(func() { flushFootprint(file) })
+		}
+	}
+	fp.saved, fp.savedAt = [2]int64{from, to}, time.Now()
+}
+
+func (c *fpCacheFile) write(file string) error {
 	data, err := json.Marshal(c)
 	if err != nil {
-		return
+		return err
 	}
-	writeFile(fp.cache, data)
-	fp.saved, fp.savedAt = [2]int64{from, to}, time.Now()
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	return writeAtomic(file, data)
+}
+
+func flushFootprint(file string) {
+	footprintWrites.Lock()
+	for {
+		c := footprintWrites.latest[file]
+		footprintWrites.Unlock()
+		c.write(file)
+		footprintWrites.Lock()
+		if footprintWrites.latest[file] == c {
+			delete(footprintWrites.latest, file)
+			footprintWrites.Unlock()
+			return
+		}
+	}
 }

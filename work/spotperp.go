@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -94,7 +95,7 @@ func (s *spotPerp) barAt(t int64) *spBar {
 		case b.t == t:
 			return b
 		case b.t < t:
-			s.bars = append(s.bars[:i+1], append([]spBar{{t: t, price: b.price}}, s.bars[i+1:]...)...)
+			s.bars = slices.Insert(s.bars, i+1, spBar{t: t, price: b.price})
 			return &s.bars[i+1]
 		}
 	}

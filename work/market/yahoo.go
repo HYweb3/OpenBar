@@ -114,18 +114,13 @@ func (y Yahoo) base() string {
 // futures contract (the front month, rolled as Yahoo rolls it), "US:AAPL"
 // for a stock or ETF listed in New York, "FX:EURUSD" for a currency pair.
 type Instrument struct {
-	ID     string  // "CME:NQ", "US:AAPL"
-	Code   string  // what it reads as: "NQ", "AAPL"
-	Name   string  // "纳指 E-mini", or a company's name
-	Ticker string  // Yahoo's: "NQ=F", "AAPL"
-	Tick   float64 // the smallest price step; 0 unknown
-	Future bool
-	Delay  time.Duration // how late Yahoo shows it
-	Alias  string        // other names it is found by: "英伟达"
-	Pinyin string        // the pinyin of its Chinese names, a syllable a word: "ying wei da"
-	Rank   int           // its place among the most looked up (Popular), 1 first, 0 none
-	Index  bool          // an index (上证指数, VIX), found by its names as a future is
-	FX     bool          // a currency pair, which Yahoo has with no volume
+	ID     string // "CME:NQ", "US:AAPL"
+	Code   string // what it reads as: "NQ", "AAPL"
+	Name   string // "纳指 E-mini", or a company's name
+	Ticker string // Yahoo's: "NQ=F", "AAPL"
+	Alias  string // other names it is found by: "英伟达"
+	Pinyin string // the pinyin of its Chinese names, a syllable a word: "ying wei da"
+	Venue  string // where it trades, for the legend: "上交所", "Cboe"; "", the CME's or New York's
 	// Loc and Opens are its exchange's clock and when its day opens there,
 	// for the day lines and the 4-hour bars; nil, New York's at 9:30.
 	Loc   *time.Location
@@ -133,8 +128,13 @@ type Instrument struct {
 	// Night is when a future in China closes at night, from 21:00 the
 	// evening before its day, past midnight counted on (25:00 for 1:00); 0,
 	// a day session only.
-	Night time.Duration
-	Venue string // where it trades, for the legend: "上交所", "Cboe"; "", the CME's or New York's
+	Night  time.Duration
+	Tick   float64       // the smallest price step; 0 unknown
+	Delay  time.Duration // how late Yahoo shows it
+	Rank   int           // its place among the most looked up (Popular), 1 first, 0 none
+	Future bool
+	Index  bool // an index (上证指数, VIX), found by its names as a future is
+	FX     bool // a currency pair, which Yahoo has with no volume
 }
 
 // The CME contracts OpenBar offers. Yahoo has the micro contracts' own trades
@@ -590,6 +590,7 @@ func (y Yahoo) stream(ctx context.Context, symbol, interval string, fn func(bar 
 	}
 	size := p.size()
 	var last int64 // the newest bar's open, Unix ms
+	var delay pollDelay
 	for {
 		now := time.Now()
 		from := now.Add(-4 * day).UnixMilli()
@@ -622,10 +623,8 @@ func (y Yahoo) stream(ctx context.Context, symbol, interval string, fn func(bar 
 				fn(b, false, now.UnixMilli())
 			}
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(every):
+		if err := delay.wait(ctx, every); err != nil {
+			return err
 		}
 	}
 }
@@ -888,6 +887,7 @@ func (y Yahoo) Watch(ctx context.Context, symbols []string, fn func(Ticker)) err
 	if every == 0 {
 		every = 5 * time.Second
 	}
+	var delay pollDelay
 	for {
 		got, err := y.Quotes(ctx, symbols)
 		if err != nil {
@@ -896,10 +896,8 @@ func (y Yahoo) Watch(ctx context.Context, symbols []string, fn func(Ticker)) err
 		for _, t := range got {
 			fn(t)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(every):
+		if err := delay.wait(ctx, every); err != nil {
+			return err
 		}
 	}
 }

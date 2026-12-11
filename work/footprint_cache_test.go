@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"candle/market"
@@ -69,10 +70,64 @@ func TestFootprintCache(t *testing.T) {
 	}
 }
 
+func TestFootprintSaveWithoutCachePath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const sentinel = "existing temporary file"
+	if err := os.WriteFile(".tmp", []byte(sentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fp := newFootprint(0, 1)
+	fp.ivMs, fp.since, fp.newest = 1000, -1, 2000
+	fp.bars[1000] = &fpBar{rows: map[int64]fpRow{100: {Ask: 1}}}
+	var a application
+	a.saveFootprint(fp)
+	if data, err := os.ReadFile(".tmp"); err != nil || string(data) != sentinel {
+		t.Fatalf("synchronous save touched .tmp: %q, %v", data, err)
+	}
+	a.spawn = func(func()) { t.Fatal("queued a write with an empty cache path") }
+	a.saveFootprint(fp)
+}
+
+func TestFootprintQueuedSaves(t *testing.T) {
+	a := testApp()
+	jobs := make(chan func(), 2)
+	a.spawn = func(job func()) { jobs <- job }
+	fp := newFootprint(0, 1)
+	fp.cache, fp.ivMs = filepath.Join(t.TempDir(), "cache.json"), 1000
+	fp.since, fp.newest = -1, 2000
+	fp.bars[1000] = &fpBar{rows: map[int64]fpRow{100: {Ask: 1}}}
+	a.saveFootprint(fp)
+	fp.newest = 3000
+	fp.bars[1000].rows[100] = fpRow{Ask: 2}
+	a.saveFootprint(fp)
+	if len(jobs) != 1 {
+		t.Fatalf("%d writers for one file", len(jobs))
+	}
+	if _, err := os.Stat(fp.cache); !os.IsNotExist(err) {
+		t.Fatalf("file before worker: %v", err)
+	}
+	if island, bars, ok := readFootprintCache(fp.cache, 1000, 1); !ok || island.to != 3000 || bars[1000].Buy != 2 {
+		t.Fatal("reopened chart missed pending snapshot")
+	}
+	done := make(chan struct{})
+	go func() { (<-jobs)(); close(done) }()
+	for i := range 100 {
+		fp.bars[1000].rows[100] = fpRow{Ask: float64(i)}
+	}
+	<-done
+	if island, bars, ok := readFootprintCache(fp.cache, 1000, 1); !ok || island.to != 3000 || bars[1000].Buy != 2 {
+		t.Fatal("last snapshot did not reach disk")
+	}
+	if _, err := os.Stat(fp.cache); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The cache keeps the newest fpCacheDays UTC days of bars, however far back
 // the trades in reach.
 func TestFootprintCacheKeepsDays(t *testing.T) {
 	a := testApp()
+	a.spawn = nil
 	a.icons.dir = t.TempDir()
 	const h = 3_600_000
 	fp := newFootprint(0, 1)

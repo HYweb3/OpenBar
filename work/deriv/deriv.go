@@ -8,8 +8,6 @@ package deriv
 
 import (
 	"math"
-	"slices"
-
 	"sort"
 )
 
@@ -156,9 +154,14 @@ func (b Bucket) Total() float64 { return b.Long + b.Short }
 // Buckets puts liqs into n windows of ms each, the last the one holding
 // now, oldest first, empty ones too.
 func Buckets(liqs []Liquidation, ms int64, n int, now int64) []Bucket {
-	end := now / ms * ms
-	start := end - int64(n-1)*ms
 	out := make([]Bucket, n)
+	fillBuckets(out, liqs, ms, now)
+	return out
+}
+
+func fillBuckets(out []Bucket, liqs []Liquidation, ms, now int64) {
+	end := now / ms * ms
+	start := end - int64(len(out)-1)*ms
 	for i := range out {
 		out[i].T = start + int64(i)*ms
 	}
@@ -167,7 +170,7 @@ func Buckets(liqs []Liquidation, ms int64, n int, now int64) []Bucket {
 			continue
 		}
 		i := (l.T - start) / ms
-		if i >= int64(n) {
+		if i >= int64(len(out)) {
 			continue
 		}
 		b := &out[i]
@@ -178,7 +181,6 @@ func Buckets(liqs []Liquidation, ms int64, n int, now int64) []Bucket {
 		}
 		b.Count++
 	}
-	return out
 }
 
 // Pace is how busy liquidations are: in the newest bucket against the
@@ -208,17 +210,17 @@ func PaceOf(buckets []Bucket, floor float64) Pace {
 	if len(buckets) < 4 || last <= floor {
 		return Active
 	}
-	var before []float64
+	// The upper median meets the threshold iff a strict majority do.
+	n, below := 0, 0
 	for _, b := range buckets[:len(buckets)-1] {
 		if v := b.Total(); v > 0 {
-			before = append(before, v)
+			n++
+			if last >= v*CascadeMultiple {
+				below++
+			}
 		}
 	}
-	if len(before) < 3 {
-		return Active
-	}
-	slices.Sort(before)
-	if last >= before[len(before)/2]*CascadeMultiple {
+	if n >= 3 && below > n/2 {
 		return Cascade
 	}
 	return Active

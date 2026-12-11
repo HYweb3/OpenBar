@@ -3,11 +3,14 @@ package market
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -195,35 +198,63 @@ func ticker(symbol, open, last, quoteVolume string) (Ticker, error) {
 
 // Each row is [openTime, "open", "high", "low", "close", "volume", closeTime, ...].
 func parseKlines(body []byte) ([]Bar, error) {
-	var rows [][]any
-	if err := json.Unmarshal(body, &rows); err != nil {
+	var bars []Bar
+	if err := jsonv2.Unmarshal(body, &bars, json.DefaultOptionsV1(), klineRows); err != nil {
 		return nil, err
 	}
-	bars := make([]Bar, 0, len(rows))
-	for _, r := range rows {
-		if len(r) < 6 {
-			return nil, fmt.Errorf("kline row has %d fields", len(r))
-		}
-		t, ok := r[0].(float64)
-		if !ok {
-			return nil, fmt.Errorf("kline open time %v", r[0])
-		}
-		var s [5]string
-		for i := range s {
-			s[i], _ = r[i+1].(string)
-		}
-		bar, err := ohlcv(int64(t), s)
-		if err != nil {
-			return nil, fmt.Errorf("kline %d: %w", int64(t), err)
-		}
-		if len(r) > 9 { // the taker buy base volume
-			buy, _ := r[9].(string)
-			bar.Buy, _ = strconv.ParseFloat(buy, 64)
-		}
-		bars = append(bars, bar)
+	if bars == nil {
+		return []Bar{}, nil
 	}
 	return bars, nil
 }
+
+var klineRows = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, b *Bar) error {
+	open, err := d.ReadToken()
+	if err != nil {
+		return err
+	}
+	if open.Kind() != '[' {
+		return fmt.Errorf("expected kline row")
+	}
+	t, err := d.ReadToken()
+	if err != nil {
+		return err
+	}
+	if t.Kind() != '0' {
+		return fmt.Errorf("kline open time %v", t)
+	}
+	at, err := t.Float()
+	if err != nil {
+		return err
+	}
+	b.T = int64(at)
+	for _, dst := range [...]*float64{&b.O, &b.H, &b.L, &b.C, &b.V} {
+		t, err := d.ReadToken()
+		if err != nil {
+			return err
+		}
+		if t.Kind() != '"' {
+			return fmt.Errorf("kline %d: expected quoted price or volume", b.T)
+		}
+		*dst, err = strconv.ParseFloat(t.String(), 64)
+		if err != nil {
+			return fmt.Errorf("kline %d: %w", b.T, err)
+		}
+	}
+	for i := 6; d.PeekKind() != ']'; i++ {
+		if i == 9 && d.PeekKind() == '"' {
+			t, err := d.ReadToken()
+			if err != nil {
+				return err
+			}
+			b.Buy, _ = strconv.ParseFloat(t.String(), 64)
+		} else if err := d.SkipValue(); err != nil {
+			return err
+		}
+	}
+	_, err = d.ReadToken()
+	return err
+}))
 
 // Stream calls fn for every update of the current bar, about every 2 seconds,
 // until ctx ends or the connection drops, which Binance does to every
@@ -319,16 +350,29 @@ func subscribe(ctx context.Context, client *http.Client, u string, subs []any, p
 			}
 		}()
 	}
+	// Cancellation and the silence deadline both interrupt this connection.
+	// Register them once; a handler is allowed to take longer than silence.
+	closeConn := func() { c.CloseNow() }
+	unwatch := context.AfterFunc(ctx, closeConn)
+	defer unwatch()
+	timer := time.AfterFunc(silence, closeConn)
+	defer timer.Stop()
 	for {
-		rctx, cancel := context.WithTimeout(ctx, silence)
-		_, data, err := c.Read(rctx)
-		cancel()
+		_, data, err := c.Read(context.Background())
+		expired := !timer.Stop()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if expired {
+			return context.DeadlineExceeded
+		}
 		if err != nil {
 			return err
 		}
 		if err := fn(data); err != nil {
 			return err
 		}
+		timer.Reset(silence)
 	}
 }
 
@@ -352,9 +396,12 @@ type klineEvent struct {
 	} `json:"k"`
 }
 
+var klineEvents = sync.Pool{New: func() any { return new(klineEvent) }}
+
 func parseKlineEvent(data []byte) (Bar, bool, int64, error) {
-	var m klineEvent
-	if err := json.Unmarshal(data, &m); err != nil {
+	m := klineEvents.Get().(*klineEvent)
+	defer func() { *m = klineEvent{}; klineEvents.Put(m) }()
+	if err := json.Unmarshal(data, m); err != nil {
 		return Bar{}, false, 0, err
 	}
 	if m.Type != "kline" {
@@ -378,9 +425,12 @@ type miniTickerEvent struct {
 	} `json:"data"`
 }
 
+var miniTickerEvents = sync.Pool{New: func() any { return new(miniTickerEvent) }}
+
 func parseMiniTicker(data []byte) (Ticker, error) {
-	var m miniTickerEvent
-	if err := json.Unmarshal(data, &m); err != nil {
+	m := miniTickerEvents.Get().(*miniTickerEvent)
+	defer func() { *m = miniTickerEvent{}; miniTickerEvents.Put(m) }()
+	if err := json.Unmarshal(data, m); err != nil {
 		return Ticker{}, err
 	}
 	d := m.Data

@@ -485,6 +485,7 @@ func sortStrings(s []string) { slices.Sort(s) }
 
 // Watch polls the quotes when Yahoo's watch fails.
 func (b Backup) Watch(ctx context.Context, symbols []string, fn func(Ticker)) error {
+	var delay pollDelay
 	for {
 		got, err := b.Quotes(ctx, symbols)
 		if err != nil {
@@ -493,10 +494,8 @@ func (b Backup) Watch(ctx context.Context, symbols []string, fn func(Ticker)) er
 		for _, t := range got {
 			fn(t)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(b.every()):
+		if err := delay.wait(ctx, b.every()); err != nil {
+			return err
 		}
 	}
 }
@@ -505,6 +504,7 @@ func (b Backup) Watch(ctx context.Context, symbols []string, fn func(Ticker)) er
 // sends over the ones that are new.
 func (b Backup) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
 	var last int64
+	var delay pollDelay
 	for {
 		got, err := b.Klines(ctx, symbol, interval, 0, 4)
 		if err != nil {
@@ -516,10 +516,8 @@ func (b Backup) Stream(ctx context.Context, symbol, interval string, fn func(bar
 				fn(bar, false, time.Now().UnixMilli())
 			}
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(b.every()):
+		if err := delay.wait(ctx, b.every()); err != nil {
+			return err
 		}
 	}
 }

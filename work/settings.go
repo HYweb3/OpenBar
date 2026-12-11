@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -369,6 +371,8 @@ func (cs *chartSettings) fix() {
 	cs.Compares = fixCompares(cs.Compares, cs.Symbol)
 }
 
+var settingsJSON = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
 // saveSettings writes beside the file and renames over it, so a crash halfway
 // leaves the old one. An empty name saves nothing, for the tests. On Windows
 // an antivirus or a synced folder can hold the file a moment, failing the
@@ -385,18 +389,33 @@ func saveSettings(file string, s settings) error {
 		cs := s.Charts[min(max(s.Active, 0), len(s.Charts)-1)]
 		saved.Symbol, saved.Interval, saved.Indicators = cs.Symbol, cs.Interval, cs.Indicators
 	}
-	data, err := json.MarshalIndent(saved, "", "  ")
+	data, err := json.Marshal(saved)
 	if err != nil {
 		return err
 	}
-	return writeAtomic(file, data)
+	buf := settingsJSON.Get().(*bytes.Buffer)
+	buf.Reset()
+	if err = json.Indent(buf, data, "", "  "); err == nil {
+		err = writeAtomic(file, buf.Bytes())
+	}
+	settingsJSON.Put(buf)
+	return err
 }
 
 // writeAtomic writes data beside file and renames it over file, tried a few
 // times as saveSettings says.
 func writeAtomic(file string, data []byte) error {
 	tmp := file + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	for wait := 10 * time.Millisecond; ; wait *= 2 {
