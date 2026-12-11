@@ -28,14 +28,55 @@ var oandaSections = []watchSection{
 	{"oanda_commodity", "Oanda 商品"},
 }
 
+// bqSectionsOf is biquote's kinds as the sections the search files them in.
+func bqSectionsOf(kinds map[string]string) map[string]string {
+	out := make(map[string]string, len(kinds))
+	for id, kind := range kinds {
+		if sec := bqKindSection(kind); sec != "" {
+			out[id] = sec
+		}
+	}
+	return out
+}
+
+// bqSections are biquote's own kinds, as the venue names them, in the order
+// the filters show them.
+var bqSections = []watchSection{
+	{"bq_forex", "Biquote 外汇"},
+	{"bq_stock", "Biquote 股票"},
+	{"bq_crypto", "Biquote 加密"},
+	{"bq_commodity", "Biquote 商品"},
+	{"bq_index", "Biquote 指数"},
+}
+
+// bqKindSection is the section biquote's kind goes in, "" for a kind we do
+// not know.
+func bqKindSection(kind string) string {
+	switch kind {
+	case "Forex":
+		return "bq_forex"
+	case "Stock":
+		return "bq_stock"
+	case "Crypto":
+		return "bq_crypto"
+	case "Commodity":
+		return "bq_commodity"
+	case "Index":
+		return "bq_index"
+	}
+	return ""
+}
+
 // sectionLabel is the name a section shows under, a data source's own kind
 // among them and one of ours where the search parts one out.
 func sectionLabel(key string) string {
 	switch key {
 	case "oanda":
 		return "Oanda"
+	case "bq":
+		return "Biquote"
 	}
-	for _, list := range [][]watchSection{sections, oandaSections} {
+	for _, list := range [][]watchSection{sections, oandaSections, bqSections} {
 		if i := slices.IndexFunc(list, func(s watchSection) bool { return s.key == key }); i >= 0 {
 			return list[i].label
 		}
@@ -67,11 +108,15 @@ var searchVenues = []struct {
 	{option{"KRX", "韩国交易所"}, "kr"},
 	{option{"TSE", "东京证券交易所"}, "jp"},
 	{option{"Oanda", "Oanda"}, "oanda"},
+	{option{"Biquote", "Biquote"}, "bq"},
 }
 
 func symbolExchange(sym string) string {
 	if market.IsOanda(sym) {
 		return "Oanda"
+	}
+	if market.IsBiquote(sym) {
+		return "Biquote"
 	}
 	if ex, ok := market.ExchangeOf(sym); ok {
 		return ex.Name
