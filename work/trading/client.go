@@ -466,6 +466,20 @@ func OrderTimeText(raw string) string {
 	return raw
 }
 
+// DisplayPrice is the price shown in the order tables. Market orders carry no
+// limit price on the wire; the number a reader wants is the actual average
+// fill, which every adapter keeps in AvgPrice. A zero or empty limit price
+// must fall back to it instead of leaving the cell blank.
+func DisplayPrice(o Order) string {
+	if positive(o.Price) {
+		return o.Price
+	}
+	if positive(o.AvgPrice) {
+		return o.AvgPrice
+	}
+	return ""
+}
+
 // OrderTimeCompact is the compact form used in tight table columns: month-day
 // and time without the year. The full timestamp stays available in a tooltip.
 func OrderTimeCompact(raw string) string {

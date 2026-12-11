@@ -1089,6 +1089,7 @@ func (a *application) tradePositionSymbolInput(c *ui.Context, t *ui.Theme, k pal
 var tradeWords = map[string]string{
 	"buy": "买入", "sell": "卖出", "long": "多", "short": "空", "net": "单向", "both": "单向",
 	"market": "市价", "limit": "限价", "cross": "全仓", "crossed": "全仓", "isolated": "逐仓",
+	"stop_market": "止损市价", "take_market": "止盈市价", "stop_limit": "止损限价", "take_limit": "止盈限价", "tpsl": "止盈止损",
 }
 
 func tradeWord(s string) string {
@@ -1254,7 +1255,7 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 				cell(3, func() { tradeCellText(c, kind, t.Text) })
 				cell(4, func() { tradeCellText(c, o.Amount, t.Text) })
 				cell(5, func() { tradeCellText(c, o.Filled, t.TextMuted) })
-				cell(6, func() { tradeCellText(c, cmp.Or(o.Price, "—"), t.Text) })
+				cell(6, func() { tradeCellText(c, cmp.Or(trading.DisplayPrice(o), "—"), t.Text) })
 				cell(7, func() { tradeCellText(c, cmp.Or(o.TriggerPrice, "—"), t.Text) })
 				cell(8, func() { tradeCellText(c, o.Status, t.TextMuted) })
 				cell(9, func() {
@@ -1309,7 +1310,7 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 				cell(3, func() { tradeCellText(c, kind, t.Text) })
 				cell(4, func() { tradeCellText(c, o.Amount, t.Text) })
 				cell(5, func() { tradeCellText(c, o.Filled, t.TextMuted) })
-				cell(6, func() { tradeCellText(c, cmp.Or(o.Price, "—"), t.Text) })
+				cell(6, func() { tradeCellText(c, cmp.Or(trading.DisplayPrice(o), "—"), t.Text) })
 				cell(7, func() { tradeCellText(c, cmp.Or(o.TriggerPrice, "—"), t.Text) })
 				cell(8, func() { tradeCellText(c, o.Status, t.TextMuted) })
 				cell(9, func() {

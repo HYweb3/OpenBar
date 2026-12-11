@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,6 +26,58 @@ import (
 
 type krakenAmount struct {
 	Value string `json:"value"`
+}
+
+// Kraken only accepts cl_ord_id as a UUID, 32 hex chars, or free ASCII text up
+// to 18 chars. OpenBar's own IDs ("ob" + 24 hex) are 26 chars and Kraken
+// answers EGeneral:Invalid arguments, which reads as an unknown write
+// outcome. Encode the hex tail in base62 with a marker prefix: 17 base62
+// digits hold 96 bits, so the original ID survives a round trip and order
+// reconciliation can still match query rows by client ID.
+const krakenIDAlphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+func krakenBase62(n *big.Int, digits int) string {
+	base := big.NewInt(62)
+	b := make([]byte, digits)
+	for i := digits - 1; i >= 0; i-- {
+		rem := new(big.Int).Mod(n, base)
+		b[i] = krakenIDAlphabet[rem.Int64()]
+		n.Div(n, base)
+	}
+	return string(b)
+}
+
+func krakenWireClientID(id string) string {
+	if id == "" {
+		return ""
+	}
+	if len(id) <= 18 {
+		return id
+	}
+	if strings.HasPrefix(id, "ob") && len(id) == 26 {
+		if n, ok := new(big.Int).SetString(id[2:], 16); ok {
+			return "z" + krakenBase62(n, 17)
+		}
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "y" + krakenBase62(new(big.Int).SetBytes(sum[:13]), 17)
+}
+
+func krakenOriginalClientID(id string) string {
+	if len(id) != 18 || id[0] != 'z' {
+		return id
+	}
+	n := new(big.Int)
+	base := big.NewInt(62)
+	for _, ch := range id[1:] {
+		i := strings.IndexByte(krakenIDAlphabet, byte(ch))
+		if i < 0 {
+			return id
+		}
+		n.Mul(n, base)
+		n.Add(n, big.NewInt(int64(i)))
+	}
+	return "ob" + fmt.Sprintf("%024x", n)
 }
 
 func (c *Client) krakenRequest(ctx context.Context, path string, q url.Values) (any, error) {
@@ -76,7 +129,7 @@ func (c *Client) krakenRequest(ctx context.Context, path string, q url.Values) (
 			}
 		}
 		if resp.StatusCode >= 500 || strings.Contains(msg, "EGeneral:Invalid arguments") {
-			return nil, &UnknownOutcome{ClientID: q.Get("cl_ord_id")}
+			return nil, &UnknownOutcome{ClientID: krakenOriginalClientID(q.Get("cl_ord_id"))}
 		}
 		return nil, &APIError{Exchange: Kraken, Code: strconv.Itoa(resp.StatusCode), Message: c.redact(msg)}
 	}
@@ -142,7 +195,7 @@ func krakenOrder(r map[string]any) Order {
 	}
 	o := Order{
 		ID:       firstText(r, "id", "txid"),
-		ClientID: str(r, "cl_ord_id"),
+		ClientID: krakenOriginalClientID(str(r, "cl_ord_id")),
 		Symbol:   first("pair", "symbol"),
 		Side:     strings.ToLower(first("side", "type")),
 		Type:     strings.ToLower(first("ordertype")),
@@ -235,7 +288,10 @@ func krakenSamePair(a, b string) bool {
 }
 
 func (c *Client) krakenPlace(ctx context.Context, r OrderRequest) (Order, error) {
-	q := values("pair", r.Symbol, "type", r.Side, "ordertype", r.Type, "volume", r.Amount, "cl_ord_id", r.ClientID)
+	q := values("pair", r.Symbol, "type", r.Side, "ordertype", r.Type, "volume", r.Amount)
+	if id := krakenWireClientID(r.ClientID); id != "" {
+		q.Set("cl_ord_id", id)
+	}
 	if r.Type == "limit" {
 		q.Set("price", r.Price)
 	}

@@ -211,12 +211,15 @@ func krakenFuturesOrderType(t string) string {
 // stop-loss/take-profit and a regular limit look the same to OpenBar.
 func krakenFuturesOrder(r map[string]any) Order {
 	o := Order{
-		ID:           firstText(r, "order_id", "orderId", "uid"),
-		ClientID:     firstText(r, "cliOrdId", "clientId"),
-		Symbol:       firstText(r, "symbol", "tradeable"),
-		Side:         krakenFuturesSide(firstText(r, "side", "direction")),
-		Type:         krakenFuturesOrderType(firstText(r, "orderType", "type")),
-		Amount:       firstText(r, "quantity", "size", "amount"),
+		ID:       firstText(r, "order_id", "orderId", "uid"),
+		ClientID: firstText(r, "cliOrdId", "clientId"),
+		Symbol:   firstText(r, "symbol", "tradeable"),
+		Side:     krakenFuturesSide(firstText(r, "side", "direction")),
+		Type:     krakenFuturesOrderType(firstText(r, "orderType", "type")),
+		// Live v3/openorders reports the resting size as unfilledSize; older
+		// wire shapes (and history events) use quantity or size. Without this
+		// key the open-orders page shows an empty quantity column.
+		Amount:       firstText(r, "quantity", "size", "origSize", "unfilledSize", "amount"),
 		Filled:       firstText(r, "filled", "filledSize"),
 		Price:        firstText(r, "limitPrice", "price"),
 		TriggerPrice: firstText(r, "stopPrice", "triggerPrice"),
@@ -498,11 +501,11 @@ func (c *Client) krakenFuturesPositions(ctx context.Context, symbol string) ([]P
 			mark = marks[strings.ToUpper(sym)]
 		}
 		out = append(out, Position{
-			Symbol:        sym,
-			Side:          strings.ToLower(str(r, "side")),
-			Amount:        size,
-			EntryPrice:    firstText(r, "price", "avgPrice"),
-			MarkPrice:     mark,
+			Symbol:           sym,
+			Side:             strings.ToLower(str(r, "side")),
+			Amount:           size,
+			EntryPrice:       firstText(r, "price", "avgPrice"),
+			MarkPrice:        mark,
 			UnrealizedPnL:    firstText(r, "unrealizedPnl", "unrealisedPnl"),
 			Leverage:         str(r, "leverage"),
 			PositionSide:     "net",

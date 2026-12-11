@@ -430,3 +430,123 @@ func TestCoinbaseIntBlankSymbolOrderQueries(t *testing.T) {
 		t.Fatalf("history row = %+v", o)
 	}
 }
+
+// Live Kraken Futures openOrders reports the resting size as unfilledSize,
+// with no quantity or size key. The open-orders table must not go blank.
+func TestKrakenFuturesOpenOrderUsesUnfilledSize(t *testing.T) {
+	o := krakenFuturesOrder(map[string]any{
+		"order_id":     "a36f7147",
+		"cliOrdId":     "ob27e95086f2b74fa691a30c31",
+		"symbol":       "PF_XBTUSD",
+		"direction":    "buy",
+		"orderType":    "lmt",
+		"unfilledSize": json.Number("0.0001"),
+		"filledSize":   json.Number("0"),
+		"limitPrice":   json.Number("36888"),
+		"status":       "untouched",
+	})
+	if o.Amount != "0.0001" || o.Filled != "0" || o.Price != "36888" || o.Status != "untouched" {
+		t.Fatalf("open order = %+v", o)
+	}
+}
+
+// Kraken rejects OpenBar's 26-character cl_ord_id format. The wire ID must be
+// valid Kraken free text and decode back to the original for reconciliation.
+func TestKrakenClientIDRoundTrip(t *testing.T) {
+	for _, id := range []string{"ob3bbb8a47790e884af8b62641", "ob000000000000000000000001", "obffffffffffffffffffffffff"} {
+		wire := krakenWireClientID(id)
+		if len(wire) != 18 || strings.IndexByte(krakenIDAlphabet, wire[0]) < 0 {
+			t.Fatalf("wire id %q is not 18-char Kraken free text", wire)
+		}
+		if got := krakenOriginalClientID(wire); got != id {
+			t.Fatalf("round trip %q -> %q -> %q", id, wire, got)
+		}
+	}
+	if got := krakenOriginalClientID("someone-elses-id"); got != "someone-elses-id" {
+		t.Fatalf("unrelated cl_ord_id changed to %q", got)
+	}
+
+	// The validated wire shape is accepted by Kraken; the old one was not.
+	if strings.Contains(krakenWireClientID("ob3bbb8a47790e884af8b62641"), "ob") {
+		t.Fatal("encoded client id still contains the rejected ob prefix")
+	}
+}
+
+// A take-profit on a long closes by selling above the mark. Deribit's gateway
+// rejects stop_market there (10034 trigger_price_too_high); take_market is the
+// order type that fires when the price rises through the trigger.
+func TestCoinbaseIntTakeProfitUsesTakeMarket(t *testing.T) {
+	var orderType, trigger string
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /api/v2/public/auth": func(*http.Request) (int, string) {
+			return 200, `{"jsonrpc":"2.0","result":{"access_token":"gateway-token","expires_in":900}}`
+		},
+		"GET /api/v2/private/get_positions": func(*http.Request) (int, string) {
+			return 200, `{"jsonrpc":"2.0","result":[{"instrument_name":"BTC-USD-PERP","direction":"buy","size":"0.0012","size_currency":"0.0012","average_price":"46776.333","mark_price":"46866.59","leverage":5}]}`
+		},
+		"GET /api/v2/private/sell": func(r *http.Request) (int, string) {
+			q := r.URL.Query()
+			orderType, trigger = q.Get("type"), q.Get("trigger_price")
+			return 200, `{"jsonrpc":"2.0","result":{"order":{"order_id":"tp1","label":"` + q.Get("label") + `","instrument_name":"BTC-USD-PERP","direction":"sell","order_type":"take_market","amount":"0.0012","filled_amount":"0","trigger_price":"46968","order_state":"untriggered"}}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: CoinbaseInt, Market: Perpetual, APIKey: "key-name", Secret: testPEMKey}, routes)
+	orders, e := c.Protect(context.Background(), Position{Symbol: "BTC-USD-PERP", Side: "long", Amount: "0.0012", PositionSide: "net"}, "", "46968")
+	if e != nil || len(orders) != 1 {
+		t.Fatalf("protect: %v %+v", e, orders)
+	}
+	if orderType != "take_market" || trigger != "46968" {
+		t.Fatalf("sell params: type=%q trigger=%q", orderType, trigger)
+	}
+	if orders[0].ClientID == "" || orders[0].Symbol != "BTC-USD-PERP" {
+		t.Fatalf("protected order = %+v", orders[0])
+	}
+}
+
+// With a blank symbol filter and history checked, Binance must not degrade to
+// open orders only: the account's recent trades tell us which markets to ask
+// allOrders for, so cancelled and filled orders show up too.
+func TestBinanceBlankSymbolHistory(t *testing.T) {
+	queried := map[string]bool{}
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /fapi/v1/openOrders": func(*http.Request) (int, string) {
+			return 200, `[{"orderId":"1","clientOrderId":"ob-open","symbol":"BTCUSDT","side":"BUY","type":"LIMIT","origQty":"0.002","price":"35888","executedQty":"0","status":"NEW","time":1796991860020}]`
+		},
+		"GET /fapi/v1/openAlgoOrders": func(*http.Request) (int, string) { return 200, `[]` },
+		"GET /fapi/v1/userTrades": func(*http.Request) (int, string) {
+			return 200, `[{"symbol":"BTCUSDT","orderId":"2","time":1796979926000},{"symbol":"ETHUSDT","orderId":"3","time":1796970000000}]`
+		},
+		"GET /fapi/v1/allOrders": func(r *http.Request) (int, string) {
+			sym := r.URL.Query().Get("symbol")
+			queried[sym] = true
+			if sym == "BTCUSDT" {
+				return 200, `[{"orderId":"1","clientOrderId":"ob-open","symbol":"BTCUSDT","side":"BUY","type":"LIMIT","origQty":"0.002","price":"35888","executedQty":"0","status":"NEW","time":1796991860020},{"orderId":"2","clientOrderId":"ob-old","symbol":"BTCUSDT","side":"BUY","type":"LIMIT","origQty":"0.003","price":"23205","executedQty":"0","status":"CANCELED","time":1796979926000}]`
+			}
+			return 200, `[{"orderId":"3","clientOrderId":"ob-eth","symbol":"ETHUSDT","side":"SELL","type":"LIMIT","origQty":"0.1","price":"3000","executedQty":"0.1","status":"FILLED","time":1796970000000}]`
+		},
+		"GET /fapi/v1/allAlgoOrders": func(*http.Request) (int, string) { return 200, `[]` },
+	}
+	c := newRoutedClient(t, Config{Exchange: Binance, Market: Perpetual, APIKey: "k", Secret: "s"}, routes)
+	os, e := c.Orders(context.Background(), "", true)
+	if e != nil {
+		t.Fatalf("orders: %v", e)
+	}
+	if len(os) != 3 {
+		t.Fatalf("orders = %d, want 3 (open + BTC history + ETH history): %+v", len(os), os)
+	}
+	if !queried["BTCUSDT"] || !queried["ETHUSDT"] {
+		t.Fatalf("allOrders symbols = %v", queried)
+	}
+	for i := 1; i < len(os); i++ {
+		if os[i-1].Time < os[i].Time {
+			t.Fatalf("orders not newest first: %+v", os)
+		}
+	}
+	ids := map[string]bool{}
+	for _, o := range os {
+		ids[o.ID] = true
+	}
+	if !ids["1"] || !ids["2"] || !ids["3"] {
+		t.Fatalf("missing order ids: %v", ids)
+	}
+}

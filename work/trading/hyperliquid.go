@@ -380,7 +380,28 @@ func hlOrderFromInfo(r map[string]any, history bool) Order {
 		o.Time = str(r, "time")
 	}
 	if o.Type == "" {
-		o.Type = "market"
+		if history {
+			o.Type = "market"
+		} else {
+			// openOrders rows carry only coin/limitPx/sz/origSz/side/oid;
+			// there is no orderType, status or filledSz on the wire. Every
+			// resting order is a limit, even though the default looked like
+			// a market order in the table.
+			o.Type = "limit"
+		}
+	}
+	if !history {
+		if o.Status == "" {
+			o.Status = "open"
+		}
+		if o.Filled == "" {
+			o.Filled = "0"
+			if orig := str(r, "origSz"); number(orig) && number(o.Amount) {
+				if filled, ok := subtractDecimal(orig, o.Amount); ok && positive(filled) {
+					o.Filled = filled
+				}
+			}
+		}
 	}
 	if history {
 		o.Status = "filled"

@@ -211,3 +211,38 @@ func TestHLProtectWireLimitPrice(t *testing.T) {
 		t.Fatalf("trigger wire price = %q, want the rounded trigger price", wirePrice)
 	}
 }
+
+// Live openOrders rows have no orderType/status/filledSz. They must still
+// render as a limit order with an open status and a derived filled amount.
+func TestHLOpenOrderFields(t *testing.T) {
+	cases := []struct {
+		name       string
+		row        map[string]any
+		wantType   string
+		wantStatus string
+		wantFilled string
+		wantAmount string
+	}{
+		{
+			name:     "untouched",
+			row:      map[string]any{"coin": "BTC", "side": "B", "limitPx": "46000.0", "sz": "0.0003", "origSz": "0.0003", "oid": json.Number("632362782158"), "cloid": "0x2eea", "timestamp": json.Number("1796991101358")},
+			wantType: "limit", wantStatus: "open", wantFilled: "0", wantAmount: "0.0003",
+		},
+		{
+			name:     "partially filled",
+			row:      map[string]any{"coin": "BTC", "side": "B", "limitPx": "36888.0", "sz": "0.0004", "origSz": "0.001", "oid": json.Number("632347099630")},
+			wantType: "limit", wantStatus: "open", wantFilled: "0.0006", wantAmount: "0.0004",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			o := hlOrderFromInfo(tc.row, false)
+			if o.Type != tc.wantType || o.Status != tc.wantStatus || o.Filled != tc.wantFilled || o.Amount != tc.wantAmount {
+				t.Fatalf("open order = %+v", o)
+			}
+			if o.Side != "buy" || o.Price != tc.row["limitPx"] {
+				t.Fatalf("side/price = %q/%q", o.Side, o.Price)
+			}
+		})
+	}
+}

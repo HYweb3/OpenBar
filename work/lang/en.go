@@ -1746,6 +1746,10 @@ var en = map[string]string{
 	// Paper trading, live and in the replay: paper_live.go.
 	"市价":          "Market",
 	"限价":          "Limit",
+	"止损市价":        "Stop market",
+	"止盈市价":        "Take market",
+	"止损限价":        "Stop limit",
+	"止盈限价":        "Take limit",
 	"触发单":         "Stop",
 	"买":           "Buy",
 	"卖":           "Sell",

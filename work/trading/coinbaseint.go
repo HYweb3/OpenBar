@@ -389,14 +389,14 @@ func (c *Client) coinbaseIntPositions(ctx context.Context, symbol string) ([]Pos
 			side = "short"
 		}
 		out = append(out, Position{
-			Symbol:        sym,
-			Side:          side,
-			Amount:        size,
-			EntryPrice:    str(r, "average_price"),
-			MarkPrice:     str(r, "mark_price"),
-			UnrealizedPnL:   str(r, "floating_profit_loss"),
-			Leverage:        str(r, "leverage"),
-			PositionSide:    "net",
+			Symbol:           sym,
+			Side:             side,
+			Amount:           size,
+			EntryPrice:       str(r, "average_price"),
+			MarkPrice:        str(r, "mark_price"),
+			UnrealizedPnL:    str(r, "floating_profit_loss"),
+			Leverage:         str(r, "leverage"),
+			PositionSide:     "net",
 			LiquidationPrice: firstText(r, "estimated_liquidation_price", "liquidation_price", "liquidationPrice"),
 		})
 	}
@@ -424,7 +424,11 @@ func (c *Client) coinbaseIntPlace(ctx context.Context, r OrderRequest) (Order, e
 		q.Set("trigger", "last_price")
 	}
 	if r.takeProfit != "" {
-		q.Set("type", "stop_market")
+		// Deribit's gateway (Coinbase International) distinguishes a stop
+		// from a take: a sell stop fires below the last price while a sell
+		// take fires above it. Sending stop_market for a take-profit trigger
+		// above the mark is rejected with 10034 trigger_price_too_high.
+		q.Set("type", "take_market")
 		q.Set("trigger_price", r.takeProfit)
 		q.Set("trigger", "last_price")
 	}
@@ -486,7 +490,11 @@ func (c *Client) coinbaseIntProtect(ctx context.Context, p Position, price, kind
 	q.Set("instrument_name", p.Symbol)
 	q.Set("amount", c.coinbaseIntWireAmount(ctx, OrderRequest{Symbol: p.Symbol, Amount: p.Amount, Price: price}))
 	q.Set("label", id)
-	q.Set("type", "stop_market")
+	if kind == "take_profit" {
+		q.Set("type", "take_market")
+	} else {
+		q.Set("type", "stop_market")
+	}
 	q.Set("trigger_price", price)
 	q.Set("trigger", "last_price")
 	q.Set("reduce_only", "true")
