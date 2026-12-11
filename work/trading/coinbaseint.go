@@ -8,6 +8,8 @@ package trading
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,16 +22,28 @@ import (
 )
 
 // coinbaseIntJWT builds the CDP JWT used to authenticate against the gateway.
-// It follows the same ES256/PEM-EC scheme as Advanced Trade but omits the uri
-// claim on the auth call (the gateway derives the audience from iss/sub).
+// It accepts both PEM EC (ES256) and base64 Ed25519 (EdDSA) keys and omits the
+// uri claim on the auth call (the gateway derives the audience from iss/sub).
 func coinbaseIntJWT(cfg Config, now time.Time) (string, error) {
-	der, _ := pemDecodeBlock([]byte(cfg.Secret))
-	if der == nil {
-		return "", errors.New("Coinbase International private key must be a PEM EC key")
-	}
-	key, e := parseECKey(der)
+	key, e := parseCoinbaseKey(cfg.Secret)
 	if e != nil {
 		return "", e
+	}
+	// Coinbase now issues CDP Ed25519 keys for the derivatives gateway too.
+	if key.ed != nil {
+		nonce := make([]byte, 12)
+		if _, e := rand.Read(nonce); e != nil {
+			return "", e
+		}
+		header := map[string]any{"alg": "EdDSA", "kid": cfg.APIKey, "typ": "JWT", "nonce": cbB64(nonce)}
+		payload := map[string]any{
+			"sub": cfg.APIKey, "iss": "cdp", "aud": []string{"cdp_service"},
+			"nbf": now.Unix(), "exp": now.Add(2 * time.Minute).Unix(),
+		}
+		h, _ := json.Marshal(header)
+		p, _ := json.Marshal(payload)
+		unsigned := cbB64(h) + "." + cbB64(p)
+		return unsigned + "." + cbB64(ed25519.Sign(key.ed, []byte(unsigned))), nil
 	}
 	header := map[string]string{"alg": "ES256", "kid": cfg.APIKey, "typ": "JWT"}
 	payload := map[string]any{
@@ -40,7 +54,7 @@ func coinbaseIntJWT(cfg Config, now time.Time) (string, error) {
 	h, _ := json.Marshal(header)
 	p, _ := json.Marshal(payload)
 	unsigned := cbB64(h) + "." + cbB64(p)
-	return jwtSign(unsigned, key)
+	return jwtSign(unsigned, key.ec)
 }
 
 // coinbaseIntAuth exchanges the JWT for a bearer token, caching it until 80%
@@ -164,6 +178,41 @@ func coinbaseIntSide(s string) string {
 		return "buy"
 	}
 	return "sell"
+}
+
+// coinbaseIntWireAmount converts OpenBar's base-unit order size into the
+// gateway's USD amount for perpetual/inverse contracts. Quote-unit callers
+// already speak USD; unknown prices fall back to the caller's value so a
+// network hiccup can never silently double-size an order.
+func (c *Client) coinbaseIntWireAmount(ctx context.Context, r OrderRequest) string {
+	if strings.EqualFold(r.QuantityUnit, "quote") || strings.EqualFold(r.QuantityUnit, "usd") {
+		return r.Amount
+	}
+	px := strings.TrimSpace(r.Price)
+	if !number(px) {
+		raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "public/ticker", "params": map[string]any{"instrument_name": r.Symbol}})
+		req, e := http.NewRequestWithContext(ctx, "POST", c.host+"/public/ticker", bytes.NewReader(raw))
+		if e == nil {
+			req.Header.Set("Content-Type", "application/json")
+			resp, e := c.http.Do(req)
+			if e == nil {
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				resp.Body.Close()
+				var out map[string]any
+				if json.Unmarshal(b, &out) == nil {
+					px = firstText(obj(out["result"]), "mark_price", "last_price", "index_price")
+				}
+			}
+		}
+	}
+	if number(px) && number(r.Amount) {
+		p, _ := strconv.ParseFloat(px, 64)
+		a, _ := strconv.ParseFloat(r.Amount, 64)
+		if p > 0 && a > 0 {
+			return strconv.FormatFloat(a*p, 'f', 2, 64)
+		}
+	}
+	return r.Amount
 }
 
 // coinbaseIntOrder parses a Deribit order object (snapshot / result.order).
@@ -319,7 +368,7 @@ func (c *Client) coinbaseIntPositions(ctx context.Context, symbol string) ([]Pos
 func (c *Client) coinbaseIntPlace(ctx context.Context, r OrderRequest) (Order, error) {
 	q := url.Values{}
 	q.Set("instrument_name", r.Symbol)
-	q.Set("amount", r.Amount)
+	q.Set("amount", c.coinbaseIntWireAmount(ctx, r))
 	q.Set("label", r.ClientID)
 	if r.ReduceOnly {
 		q.Set("reduce_only", "true")
@@ -392,7 +441,7 @@ func (c *Client) coinbaseIntProtect(ctx context.Context, p Position, price, kind
 	side := closeSide(p)
 	q := url.Values{}
 	q.Set("instrument_name", p.Symbol)
-	q.Set("amount", p.Amount)
+	q.Set("amount", c.coinbaseIntWireAmount(ctx, OrderRequest{Symbol: p.Symbol, Amount: p.Amount, Price: price}))
 	q.Set("label", id)
 	q.Set("type", "stop_market")
 	q.Set("trigger_price", price)

@@ -21,7 +21,10 @@ type LotSpec struct {
 // BTC-USDT-SWAP -> BTC.
 func BaseSymbol(symbol string) string {
 	s := strings.ToUpper(strings.TrimSpace(symbol))
-	// Coinbase International instruments: BTC-USD-PERP -> BTC.
+	// Coinbase International instruments: BTC-PERPETUAL / BTC-USD-PERP -> BTC.
+	if strings.HasSuffix(s, "-PERPETUAL") {
+		return strings.TrimSuffix(s, "-PERPETUAL")
+	}
 	if i := strings.Index(s, "-USD-PERP"); i > 0 {
 		return s[:i]
 	}

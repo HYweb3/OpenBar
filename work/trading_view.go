@@ -202,6 +202,19 @@ func krakenGroupExchange(market trading.Market) trading.Exchange {
 	return trading.Kraken
 }
 
+// Coinbase Advanced Trade spot and Coinbase International perpetuals are
+// separate venues with separate credentials, but share one Coinbase tab.
+func isCoinbaseGroup(ex trading.Exchange) bool {
+	return ex == trading.Coinbase || ex == trading.CoinbaseInt
+}
+
+func coinbaseGroupExchange(market trading.Market) trading.Exchange {
+	if market == trading.Perpetual {
+		return trading.CoinbaseInt
+	}
+	return trading.Coinbase
+}
+
 // apiApplyLink returns the official API-key management page for an exchange.
 // Kraken spot and Futures use the same Kraken key page.
 func apiApplyLink(ex trading.Exchange) (string, string) {
@@ -266,7 +279,7 @@ func (a *application) selectTradingProfile(cfg trading.Config) {
 	} else if cfg.Exchange == trading.Kraken {
 		s.Symbol = "XBTUSD"
 	} else if cfg.Exchange == trading.CoinbaseInt {
-		s.Symbol = "BTC-USD-PERP"
+		s.Symbol = "BTC-PERPETUAL"
 	} else if cfg.Exchange == trading.KrakenFutures {
 		s.Symbol = "PF_XBTUSD"
 	} else {
@@ -689,11 +702,13 @@ func (a *application) tradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 			// The exchange, the account it is on, and the pages.
 			ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 0, 24).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					exchanges := []tradeOption{{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)}, {string(trading.Bybit), brokerName(trading.Bybit)}, {string(trading.Gate), brokerName(trading.Gate)}, {string(trading.Hyperliquid), brokerName(trading.Hyperliquid)}, {string(trading.Coinbase), brokerName(trading.Coinbase)}, {string(trading.Kraken), brokerName(trading.Kraken)}, {string(trading.CoinbaseInt), brokerName(trading.CoinbaseInt)}}
-					// Kraken spot and Futures share one tab; highlight either as Kraken.
+					exchanges := []tradeOption{{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)}, {string(trading.Bybit), brokerName(trading.Bybit)}, {string(trading.Gate), brokerName(trading.Gate)}, {string(trading.Hyperliquid), brokerName(trading.Hyperliquid)}, {string(trading.Coinbase), brokerName(trading.Coinbase)}, {string(trading.Kraken), brokerName(trading.Kraken)}}
+					// Kraken and Coinbase spot/perpetual share one tab each.
 					activeExchange := string(s.Config.Exchange)
 					if isKrakenGroup(s.Config.Exchange) {
 						activeExchange = string(trading.Kraken)
+					} else if isCoinbaseGroup(s.Config.Exchange) {
+						activeExchange = string(trading.Coinbase)
 					}
 					if ex, ok := tradeSegments(c, t, k, "trade-exchange", exchanges, activeExchange, s.Busy); ok {
 						a.chooseTradingProfile(trading.Exchange(ex), s.Config.Market, s.Config.Demo)
@@ -893,9 +908,9 @@ func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
 				for _, m := range trading.SupportedMarkets(s.Config.Exchange) {
 					markets = append(markets, tradeOption{string(m), marketName(m)})
 				}
-				// Kraken shares one tab: offer both markets here and map the
-				// choice onto the Kraken spot / KrakenFutures venues.
-				if isKrakenGroup(s.Config.Exchange) {
+				// Kraken and Coinbase share one tab each: offer both markets
+				// and map the choice onto their spot/perpetual venues.
+				if isKrakenGroup(s.Config.Exchange) || isCoinbaseGroup(s.Config.Exchange) {
 					markets = []tradeOption{{string(trading.Spot), marketName(trading.Spot)}, {string(trading.Perpetual), marketName(trading.Perpetual)}}
 				}
 				if len(markets) == 1 {
@@ -903,9 +918,12 @@ func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
 					return
 				}
 				if m, ok := tradeSegments(c, t, k, "trade-market", markets, string(s.Config.Market), s.Busy); ok {
-					if isKrakenGroup(s.Config.Exchange) {
+					switch {
+					case isKrakenGroup(s.Config.Exchange):
 						a.chooseTradingProfile(krakenGroupExchange(trading.Market(m)), trading.Market(m), s.Config.Demo)
-					} else {
+					case isCoinbaseGroup(s.Config.Exchange):
+						a.chooseTradingProfile(coinbaseGroupExchange(trading.Market(m)), trading.Market(m), s.Config.Demo)
+					default:
 						a.chooseTradingProfile(s.Config.Exchange, trading.Market(m), s.Config.Demo)
 					}
 				}
@@ -940,8 +958,8 @@ func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
 			})
 			if s.Config.Exchange == trading.Hyperliquid {
 				ui.Text(c, lang.T("Hyperliquid 使用钱包地址与私钥：API Key 填 0x 地址，API Secret 填私钥；无 Passphrase。")).FontSize(12).TextColor(t.TextMuted).Grow(1)
-			} else if s.Config.Exchange == trading.CoinbaseInt {
-				ui.Text(c, lang.T("Coinbase International 使用 API Key 名称与 PEM EC 私钥：API Secret 填 PEM 私钥全文；无 Passphrase。")).FontSize(12).TextColor(t.TextMuted).Grow(1)
+			} else if isCoinbaseGroup(s.Config.Exchange) {
+				ui.Text(c, lang.T("Coinbase API Key 填完整的 organizations/.../apiKeys/... 名称；API Secret 填 PEM EC 或 base64 Ed25519 私钥；无 Passphrase。")).FontSize(12).TextColor(t.TextMuted).Grow(1)
 			} else if s.Config.Exchange == trading.KrakenFutures {
 				ui.Text(c, lang.T("Kraken Futures 使用 API Key 与 Base64 密钥：API Secret 填 base64 密钥；无 Passphrase。")).FontSize(12).TextColor(t.TextMuted).Grow(1)
 			} else if s.Config.Exchange != trading.Binance && s.Config.Exchange != trading.Bybit && s.Config.Exchange != trading.Gate {
@@ -1013,7 +1031,7 @@ func (a *application) tradeSymbolInput(c *ui.Context, t *ui.Theme, k palette) {
 	} else if s.Config.Exchange == trading.Kraken {
 		example = "XBTUSD"
 	} else if s.Config.Exchange == trading.CoinbaseInt {
-		example = "BTC-USD-PERP"
+		example = "BTC-PERPETUAL"
 	} else if s.Config.Exchange == trading.KrakenFutures {
 		example = "PF_XBTUSD"
 	}

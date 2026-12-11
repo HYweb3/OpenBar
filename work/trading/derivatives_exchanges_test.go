@@ -315,8 +315,11 @@ func TestDerivativesMarketSupportAndValidation(t *testing.T) {
 	}
 	// Symbol validation.
 	c1, _ := NewClient(Config{Exchange: CoinbaseInt, Market: Perpetual, APIKey: "k", Secret: testPEMKey}, nil)
-	if e := c1.validateSymbol("BTC-USD-PERP"); e != nil {
+	if e := c1.validateSymbol("BTC-PERPETUAL"); e != nil {
 		t.Errorf("CoinbaseInt symbol: %v", e)
+	}
+	if e := c1.validateSymbol("BTC-USD-PERP"); e != nil {
+		t.Errorf("CoinbaseInt legacy symbol: %v", e)
 	}
 	if e := c1.validateSymbol("BTCUSDT"); e == nil {
 		t.Error("CoinbaseInt should reject BTCUSDT")
@@ -330,15 +333,31 @@ func TestDerivativesMarketSupportAndValidation(t *testing.T) {
 	}
 	// BaseSymbol normalization for lot specs.
 	if b := BaseSymbol("BTC-USD-PERP"); b != "BTC" {
+		t.Errorf("BaseSymbol CoinbaseInt legacy = %q", b)
+	}
+	if b := BaseSymbol("BTC-PERPETUAL"); b != "BTC" {
 		t.Errorf("BaseSymbol CoinbaseInt = %q", b)
 	}
 	if b := BaseSymbol("PF_XBTUSD"); b != "XBT" {
 		t.Errorf("BaseSymbol KrakenFutures = %q", b)
 	}
 	if _, ok := OrderSpec(CoinbaseInt, "BTC-USD-PERP"); !ok {
+		t.Error("CoinbaseInt legacy BTC spec missing")
+	}
+	if _, ok := OrderSpec(CoinbaseInt, "BTC-PERPETUAL"); !ok {
 		t.Error("CoinbaseInt BTC spec missing")
 	}
 	if _, ok := OrderSpec(KrakenFutures, "PF_XBTUSD"); !ok {
 		t.Error("KrakenFutures XBT spec missing")
+	}
+}
+
+func TestCoinbaseIntWireAmount(t *testing.T) {
+	c := newRoutedClient(t, Config{Exchange: CoinbaseInt, Market: Perpetual, APIKey: "k", Secret: testPEMKey}, nil)
+	if got := c.coinbaseIntWireAmount(t.Context(), OrderRequest{Symbol: "BTC-PERPETUAL", Amount: "0.0002", Price: "50000"}); got != "10.00" {
+		t.Errorf("base-to-USD amount = %q, want 10.00", got)
+	}
+	if got := c.coinbaseIntWireAmount(t.Context(), OrderRequest{Symbol: "BTC-PERPETUAL", Amount: "10", QuantityUnit: "quote"}); got != "10" {
+		t.Errorf("quote amount = %q, want 10", got)
 	}
 }

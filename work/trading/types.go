@@ -293,10 +293,14 @@ func (c *Client) validateSymbol(symbol string) error {
 			return errors.New("Use a Coinbase symbol such as BTC-USD")
 		}
 	case CoinbaseInt:
-		// Deribit-style instrument names: BTC-USD-PERP, ETH-USD-PERP.
-		if strings.Count(symbol, "-") != 2 || !strings.HasSuffix(symbol, "-PERP") {
-			return errors.New("Use a Coinbase International instrument such as BTC-USD-PERP")
+		// Current gateway instruments are BTC-PERPETUAL / ETH-PERPETUAL.
+		// Keep the old BTC-USD-PERP spelling for saved profiles.
+		s := strings.ToUpper(symbol)
+		if (strings.Count(s, "-") == 1 && strings.HasSuffix(s, "-PERPETUAL")) ||
+			(strings.Count(s, "-") == 2 && strings.HasSuffix(s, "-PERP")) {
+			return nil
 		}
+		return errors.New("Use a Coinbase International instrument such as BTC-PERPETUAL")
 	case Kraken:
 		if strings.ContainsAny(symbol, "-_") || len(symbol) < 6 {
 			return errors.New("Use a Kraken pair such as XBTUSD")
@@ -346,7 +350,7 @@ func (c *Client) validateOrder(r OrderRequest) error {
 	if r.QuantityUnit != "" && r.QuantityUnit != "base" && r.QuantityUnit != "quote" {
 		return errors.New("Quantity unit must be base or quote")
 	}
-	if r.QuantityUnit == "quote" && (c.cfg.Market != Spot || r.Type != "market" || r.Side != "buy") {
+	if r.QuantityUnit == "quote" && c.cfg.Exchange != CoinbaseInt && (c.cfg.Market != Spot || r.Type != "market" || r.Side != "buy") {
 		return errors.New("Quote quantity is only supported for spot market buys")
 	}
 	if c.cfg.Exchange == Bitget && c.cfg.Market == Spot && r.Type == "market" && r.Side == "buy" && r.QuantityUnit != "quote" {

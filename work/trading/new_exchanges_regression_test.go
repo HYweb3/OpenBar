@@ -234,6 +234,40 @@ func TestKrakenHistoryOrders(t *testing.T) {
 	}
 }
 
+func TestBybitAccountInfoPositionModeAndLeverage(t *testing.T) {
+	var placeIdx string
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /v5/account/info": func(r *http.Request) (int, string) {
+			return 200, `{"retCode":0,"result":{"positionMode":1}}`
+		},
+		"GET /v5/market/instruments-info": func(r *http.Request) (int, string) {
+			if r.URL.Query().Get("symbol") != "BTCUSDT" {
+				t.Errorf("leverage symbol = %q", r.URL.Query().Get("symbol"))
+			}
+			return 200, `{"retCode":0,"result":{"list":[{"symbol":"BTCUSDT","leverageFilter":{"minLeverage":"1","maxLeverage":"100","leverageStep":"0.01"}}]}}`
+		},
+		"POST /v5/order/create": func(r *http.Request) (int, string) {
+			placeIdx = bodyField(t, r, "positionIdx")
+			return 200, `{"retCode":0,"result":{"orderId":"o1","orderLinkId":"c1"}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Bybit, Market: Perpetual, APIKey: "k", Secret: "s"}, routes)
+	mode, e := c.PositionMode(t.Context())
+	if e != nil || mode != "hedge" {
+		t.Fatalf("position mode = %q, %v", mode, e)
+	}
+	lv, e := c.AccountLeverages(t.Context(), "BTCUSDT")
+	if e != nil || len(lv) != 1 || lv[0].Value != 100 {
+		t.Fatalf("leverage = %+v, %v", lv, e)
+	}
+	if _, e = c.Place(t.Context(), OrderRequest{Symbol: "BTCUSDT", Side: "buy", Type: "limit", Amount: "0.001", Price: "20000", ClientID: "c1"}); e != nil {
+		t.Fatalf("place: %v", e)
+	}
+	if placeIdx != "1" {
+		t.Errorf("hedge positionIdx = %q, want 1", placeIdx)
+	}
+}
+
 func TestMarketSupportMatrix(t *testing.T) {
 	cases := []struct {
 		name    string

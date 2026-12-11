@@ -207,6 +207,9 @@ func (c *Client) bybitPositions(ctx context.Context, symbol string) ([]Position,
 	q := values("category", "linear")
 	if symbol != "" {
 		q.Set("symbol", symbol)
+	} else {
+		// Bybit requires one of symbol / settleCoin on linear positions.
+		q.Set("settleCoin", "USDT")
 	}
 	v, e := c.request(ctx, "GET", "/v5/position/list", q, nil, "")
 	if e != nil {
@@ -263,7 +266,13 @@ func (c *Client) bybitPlace(ctx context.Context, r OrderRequest) (Order, error) 
 		body["marketUnit"] = "quoteCoin"
 	}
 	if c.cfg.Market == Perpetual {
-		body["positionIdx"] = bybitPositionIdx(Position{PositionSide: r.PositionSide}, r.Side)
+		// One-way accounts reject a non-zero positionIdx; hedge accounts
+		// require one. Query the mode instead of always sending long/short.
+		idx := "0"
+		if mode, e := c.bybitPositionMode(ctx); e == nil && mode == "hedge" {
+			idx = bybitPositionIdx(Position{PositionSide: r.PositionSide}, r.Side)
+		}
+		body["positionIdx"] = idx
 		if r.MarginMode != "" {
 			body["marginMode"] = r.MarginMode
 		}
@@ -341,32 +350,36 @@ func (c *Client) bybitProtect(ctx context.Context, p Position, price, kind, id s
 }
 
 func (c *Client) bybitLeverages(ctx context.Context, symbol string) ([]LeverageSetting, error) {
-	q := values("category", "linear")
+	// Per-symbol leverage tiers live in instruments-info under leverageFilter.
+	q := values("category", bybitCategory(c))
 	if symbol != "" {
 		q.Set("symbol", symbol)
 	}
-	v, e := c.request(ctx, "GET", "/v5/account/query", q, nil, "")
+	v, e := c.request(ctx, "GET", "/v5/market/instruments-info", q, nil, "")
 	if e != nil {
 		return nil, e
 	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return nil, errors.New("Invalid Bybit account settings")
-	}
-	sym := strings.ToUpper(firstText(m, "symbol", "sym"))
-	if symbol != "" {
-		sym = strings.ToUpper(symbol)
+	rs, e := bybitRows(v)
+	if e != nil {
+		return nil, e
 	}
 	var out []LeverageSetting
-	for _, mode := range []string{"cross", "isolated"} {
-		raw := firstText(m, mode+"Leverage", "leverage")
-		out = appendLeverage(out, sym, mode, "net", raw)
+	for _, row := range rs {
+		sym := strings.ToUpper(firstText(row, "symbol"))
+		if sym == "" || symbol != "" && sym != strings.ToUpper(symbol) {
+			continue
+		}
+		best := firstText(obj(row["leverageFilter"]), "maxLeverage", "max_leverage")
+		if best == "" {
+			best = firstText(row, "leverage", "maxLeverage", "max_leverage")
+		}
+		out = appendLeverage(out, sym, "cross", "net", best)
 	}
 	return out, nil
 }
 
 func (c *Client) bybitPositionMode(ctx context.Context) (string, error) {
-	v, e := c.request(ctx, "GET", "/v5/account/query", nil, nil, "")
+	v, e := c.request(ctx, "GET", "/v5/account/info", nil, nil, "")
 	if e != nil {
 		return "", e
 	}
@@ -375,15 +388,17 @@ func (c *Client) bybitPositionMode(ctx context.Context) (string, error) {
 		return "", errors.New("Invalid Bybit account settings")
 	}
 	switch strings.ToLower(firstText(m, "positionMode", "posMode")) {
-	case "hedge", "long_short_mode":
+	case "1", "hedge", "long_short_mode":
 		return "hedge", nil
-	case "one_way_mode", "oneway":
+	case "0", "one_way_mode", "oneway":
 		return "net", nil
 	}
 	// Bybit hedge accounts are also detectable from positionIdx on open positions.
 	ps, e := c.bybitPositions(ctx, "")
 	if e != nil {
-		return "", e
+		// Account info on standard accounts omits positionMode; with no
+		// open positions we cannot infer hedge, so assume one-way.
+		return "net", nil
 	}
 	for _, p := range ps {
 		if p.PositionSide != "net" {

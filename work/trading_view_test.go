@@ -221,10 +221,10 @@ func TestExchangeTradingMarketRestrictions(t *testing.T) {
 	if !tt.HasText("现货") {
 		t.Fatal("spot-only account does not show its market")
 	}
-	for _, text := range tt.Texts() {
-		if strings.Contains(text, "USDT 永续") {
-			t.Fatalf("spot-only account still offers perpetual market: %q", text)
-		}
+	// Coinbase spot now shares a tab with Coinbase International, so the
+	// perpetual market is offered even while the active profile is spot.
+	if !tt.HasText("USDT 永续") {
+		t.Fatal("Coinbase group must offer perpetual market")
 	}
 }
 
@@ -304,6 +304,34 @@ func TestExchangeTradingKrakenGroupSharesTabButKeepsBothMarkets(t *testing.T) {
 		if label == "" || url != want {
 			t.Fatalf("API link for %s: got %q %q, want %q", ex, label, url, want)
 		}
+	}
+}
+
+func TestExchangeTradingCoinbaseGroupSharesTabButKeepsBothMarkets(t *testing.T) {
+	a, _ := tradingTestApp()
+	if coinbaseGroupExchange(trading.Spot) != trading.Coinbase || coinbaseGroupExchange(trading.Perpetual) != trading.CoinbaseInt {
+		t.Fatal("Coinbase group market mapping is wrong")
+	}
+	a.chooseTradingProfile(trading.Coinbase, trading.Spot, false)
+	a.trading.Config.APIKey, a.trading.Config.Secret = "coinbase-spot-key", "coinbase-spot-secret"
+	a.saveTradingProfile()
+	a.chooseTradingProfile(trading.CoinbaseInt, trading.Perpetual, false)
+	if a.trading.Config.APIKey != "" {
+		t.Fatal("Coinbase International reused spot credentials")
+	}
+	a.trading.Config.APIKey, a.trading.Config.Secret = "coinbase-perp-key", "coinbase-perp-secret"
+	a.saveTradingProfile()
+	a.chooseTradingProfile(trading.Coinbase, trading.Spot, false)
+	if a.trading.Config.APIKey != "coinbase-spot-key" {
+		t.Fatal("Coinbase spot credentials were not restored")
+	}
+	a.chooseTradingProfile(trading.CoinbaseInt, trading.Perpetual, false)
+	if a.trading.Config.APIKey != "coinbase-perp-key" {
+		t.Fatal("Coinbase International credentials were not restored")
+	}
+	tt := newTester(a, true)
+	if !tt.HasText("现货") || !tt.HasText("USDT 永续") {
+		t.Fatal("Coinbase group must offer both spot and perpetual markets")
 	}
 }
 

@@ -233,6 +233,44 @@ func TestCoinbaseIntJWTClaims(t *testing.T) {
 	}
 }
 
+func TestCoinbaseIntEd25519JWTClaims(t *testing.T) {
+	seed := bytes.Repeat([]byte{9}, ed25519.SeedSize)
+	priv := ed25519.NewKeyFromSeed(seed)
+	pub := priv.Public().(ed25519.PublicKey)
+	secret := base64.StdEncoding.EncodeToString(append(append([]byte{}, seed...), pub...))
+	when := time.Unix(1700000000, 0)
+	token, e := coinbaseIntJWT(Config{Exchange: CoinbaseInt, Market: Perpetual, APIKey: "key-name", Secret: secret}, when)
+	if e != nil {
+		t.Fatal(e)
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		t.Fatalf("JWT parts = %d", len(parts))
+	}
+	var header, claims map[string]any
+	hb, _ := base64.RawURLEncoding.DecodeString(parts[0])
+	pb, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	_ = json.Unmarshal(hb, &header)
+	_ = json.Unmarshal(pb, &claims)
+	if str(header, "alg") != "EdDSA" || str(header, "kid") != "key-name" || str(header, "nonce") == "" {
+		t.Errorf("header = %+v", header)
+	}
+	if claims["sub"] != "key-name" || claims["iss"] != "cdp" {
+		t.Errorf("claims = %+v", claims)
+	}
+	aud, _ := claims["aud"].([]any)
+	if len(aud) != 1 || aud[0] != "cdp_service" {
+		t.Errorf("aud = %v", claims["aud"])
+	}
+	if _, ok := claims["uri"]; ok {
+		t.Error("gateway auth JWT must not carry a uri claim")
+	}
+	sig, _ := base64.RawURLEncoding.DecodeString(parts[2])
+	if !ed25519.Verify(pub, []byte(parts[0]+"."+parts[1]), sig) {
+		t.Error("CoinbaseInt JWT Ed25519 signature does not verify")
+	}
+}
+
 func TestHyperliquidCloidMapping(t *testing.T) {
 	// OpenBar client IDs are "ob" + 24 hex chars; they must map onto a valid
 	// 16-byte Hyperliquid cloid, deterministically, so cancels can find orders.
