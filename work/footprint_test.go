@@ -18,6 +18,15 @@ import (
 	"candle/market"
 )
 
+func footprintRow(b *fpBar, key int64) fpRow {
+	b.seal()
+	i, found := b.cellAt(key)
+	if !found {
+		return fpRow{}
+	}
+	return b.cells[i].fpRow
+}
+
 func TestFootprintAggregates(t *testing.T) {
 	const iv = 60_000
 	bars := []market.Bar{{T: 0}, {T: iv}, {T: 2 * iv}}
@@ -32,10 +41,10 @@ func TestFootprintAggregates(t *testing.T) {
 		{T: -iv - 1, Price: 90, Qty: 1, Buy: true},    // before them
 	}, bars, iv)
 	b := fp.bars[iv]
-	if b.rows[10] != (fpRow{Bid: 2, Ask: 1.5}) || b.rows[11] != (fpRow{Bid: 3}) || b.Buy != 1.5 || b.Sell != 5 {
+	if footprintRow(b, 10) != (fpRow{Bid: 2, Ask: 1.5}) || footprintRow(b, 11) != (fpRow{Bid: 3}) || b.Buy != 1.5 || b.Sell != 5 {
 		t.Fatalf("bar at %d: %+v", iv, b)
 	}
-	if fp.bars[2*iv].rows[11] != (fpRow{Ask: 4}) || fp.bars[5*iv] == nil || fp.bars[-2*iv] == nil || len(fp.bars) != 4 {
+	if footprintRow(fp.bars[2*iv], 11) != (fpRow{Ask: 4}) || fp.bars[5*iv] == nil || fp.bars[-2*iv] == nil || len(fp.bars) != 4 {
 		t.Fatalf("bars %v", fp.bars)
 	}
 }
@@ -366,8 +375,10 @@ func TestFootprintChart(t *testing.T) {
 // scaleFootprint multiplies every quantity in the footprint by f.
 func scaleFootprint(fp *footprint, f float64) {
 	for _, b := range fp.bars {
-		for k, r := range b.rows {
-			b.rows[k] = fpRow{Bid: r.Bid * f, Ask: r.Ask * f}
+		b.seal()
+		for i := range b.cells {
+			b.cells[i].Bid *= f
+			b.cells[i].Ask *= f
 		}
 		b.Buy, b.Sell = b.Buy*f, b.Sell*f
 	}
@@ -585,12 +596,17 @@ func sameBars(t *testing.T, fp *footprint, trades []market.Trade, need int64) {
 			continue
 		}
 		g := fp.bars[open]
-		if g == nil || len(g.rows) != len(w.rows) || math.Abs(g.Buy-w.Buy) > 1e-6 || math.Abs(g.Sell-w.Sell) > 1e-6 {
+		w.seal()
+		if g != nil {
+			g.seal()
+		}
+		if g == nil || len(g.cells) != len(w.cells) || math.Abs(g.Buy-w.Buy) > 1e-6 || math.Abs(g.Sell-w.Sell) > 1e-6 {
 			t.Fatalf("bar %d: %+v, want %+v", open, g, w)
 		}
-		for k, r := range w.rows {
-			if math.Abs(g.rows[k].Bid-r.Bid) > 1e-6 || math.Abs(g.rows[k].Ask-r.Ask) > 1e-6 {
-				t.Fatalf("bar %d row %d: %+v, want %+v", open, k, g.rows[k], r)
+		for i, r := range w.cells {
+			got := g.cells[i]
+			if got.key != r.key || math.Abs(got.Bid-r.Bid) > 1e-6 || math.Abs(got.Ask-r.Ask) > 1e-6 {
+				t.Fatalf("bar %d row %d: %+v, want %+v", open, i, got, r)
 			}
 		}
 	}
@@ -686,5 +702,34 @@ func TestFootprintPagesAhead(t *testing.T) {
 	sameBars(t, fp, slow.trades, fillDay-2*dayMs)
 	if m := slow.most.Load(); m < 2 {
 		t.Fatalf("at most %d page asked for at once", m)
+	}
+}
+
+func TestFootprintRetainsRequestedHistory(t *testing.T) {
+	fp := newFootprint(0, 1)
+	for day := int64(1); day <= 20; day++ {
+		at := day * dayMs
+		fp.count(market.Trade{T: at, ID: day, Price: 100, Qty: 1}, at)
+		fp.newest = at
+	}
+	fp.cover(math.MinInt64)
+	fp.trim(5 * dayMs)
+	if len(fp.bars) != 16 || !fp.complete(5*dayMs, dayMs) || fp.complete(4*dayMs, dayMs) {
+		t.Fatal("lost the requested older day or reported an evicted one complete")
+	}
+	fp.trim(20 * dayMs)
+	floor := int64(20-fpCacheDays) * dayMs
+	if len(fp.bars) != fpCacheDays+1 {
+		t.Fatalf("retained %d daily bars", len(fp.bars))
+	}
+	fp.cover(math.MinInt64)
+	if fp.complete(floor-dayMs, dayMs) {
+		t.Fatal("late backfill marked evicted history complete")
+	}
+	var anchor market.Trade
+	fp.resume = func(t market.Trade) { anchor = t }
+	fp.resumeBefore(floor - dayMs)
+	if anchor.T != floor || anchor.ID != floor/dayMs {
+		t.Fatalf("resumed at %+v", anchor)
 	}
 }
