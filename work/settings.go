@@ -78,9 +78,10 @@ type settings struct {
 	WatchCols []watchColPref `json:",omitempty"`
 	// FavTools are the drawing tools on the bar of favorites, which floats
 	// over the chart, its top left FavX and FavY of the way across and down
-	// it; FavBar shows it.
+	// it, or with FavTop sits in the top bar; FavBar shows it.
 	FavTools   []string
 	FavBar     bool
+	FavTop     bool
 	FavX, FavY float64
 	// DrawTools shows the column of drawing tools left of the charts,
 	// switched by 画图 beside the market's name; it starts folded away.

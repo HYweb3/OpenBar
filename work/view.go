@@ -223,6 +223,7 @@ func (a *application) toolbarLeft(c *ui.Context, t *ui.Theme, k palette) {
 	if a.bar.fold < foldMore {
 		a.undoButtons(c, t, k)
 	}
+	a.favTopBar(c, t, k)
 }
 
 // dragRoom is the least of the top bar left empty to drag the window by.

@@ -558,7 +558,9 @@ func (a *application) toolsColumn(c *ui.Context, t *ui.Theme, k palette) {
 				if a.set.FavBar {
 					favTip = "常用工具栏：隐藏"
 				}
-				if toolButton(c, t, k, "tool-favbar", "常用工具栏", starIcon, a.set.FavBar).Tooltip(lang.T(favTip)).Clicked() {
+				fb := toolButton(c, t, k, "tool-favbar", "常用工具栏", starIcon, a.set.FavBar).Tooltip(lang.T(favTip) + "\n" + lang.T("右键可固定到顶栏"))
+				fb.ContextMenu(a.favPlaceMenu)
+				if fb.Clicked() {
 					a.set.FavBar = !a.set.FavBar
 					a.save()
 				}

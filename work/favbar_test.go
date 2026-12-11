@@ -269,3 +269,47 @@ func TestMoveTheTradingBars(t *testing.T) {
 		}
 	}
 }
+
+// The grip's menu pins the bar to the top bar: its tools sit there, still
+// draw, and stay there after a restart; a tool's menu floats it back.
+func TestPinTheBarToTheTopBar(t *testing.T) {
+	a, tt := drawApp(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	grip, ok := tt.Find("拖动常用工具栏")
+	if !ok {
+		t.Fatal("no grip")
+	}
+	tt.RightClickAt(center(grip))
+	if err := tt.ChooseMenuItem("固定到顶栏"); err != nil {
+		t.Fatalf("%v; menu %v", err, tt.Menu())
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "favbar-top")
+	if _, ok := tt.Find("拖动常用工具栏"); ok || a.favRect() != (ui.Rect{}) {
+		t.Fatal("the bar still floats over the chart")
+	}
+	tool, ok := tt.Find("常用 水平线")
+	if !ok || tool.Y+tool.H > titleBarHeight*2 {
+		t.Fatalf("常用 水平线 at %+v, %v: not in the top bar", tool, ok)
+	}
+	if !loadSettings(a.file).FavTop {
+		t.Fatal("not saved")
+	}
+	click(t, tt, "常用 水平线")
+	clickPlot(tt, a, 300, 300)
+	if ds := drawings(a); len(ds) != 1 || ds[0].Kind != "hline" {
+		t.Fatalf("drew %+v", ds)
+	}
+
+	tool, _ = tt.Find("常用 矩形")
+	tt.RightClickAt(center(tool))
+	if err := tt.ChooseMenuItem("改为浮在图表上"); err != nil {
+		t.Fatalf("%v; menu %v", err, tt.Menu())
+	}
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("拖动常用工具栏"); !ok || a.set.FavTop {
+		t.Fatal("the bar did not float back")
+	}
+}

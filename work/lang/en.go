@@ -359,6 +359,10 @@ var en = map[string]string{
 	"按住拖动":          "Hold to drag",
 	"常用 %s":         "Favorite %s",
 	"从常用工具栏移除":      "Remove from favorites",
+	"按住拖动，右键可固定到顶栏": "Hold to drag; right-click to pin it to the top bar",
+	"右键可固定到顶栏":      "Right-click to pin it to the top bar",
+	"固定到顶栏":         "Pin to the top bar",
+	"改为浮在图表上":       "Float over the chart",
 	"加入常用工具栏":       "Add to favorites",
 
 	// The positions.
