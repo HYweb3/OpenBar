@@ -201,6 +201,7 @@ func TestSearchChinese(t *testing.T) {
 		{Symbol: "SKHYNIXUSDT.P", QuoteVolume: 1e8}, {Symbol: "SKUUUSDT.P", QuoteVolume: 1e6}, {Symbol: "SNDKUSDT.P", QuoteVolume: 1e7},
 		{Symbol: "XAUUSDT.P", QuoteVolume: 1e9}, {Symbol: "TENCENTUSDT.P", QuoteVolume: 1e6}, {Symbol: "HK0700USDT.P", QuoteVolume: 1e6},
 		{Symbol: "CLUSDT.P", QuoteVolume: 1e7}, {Symbol: "ZTSTUSDT.P", QuoteVolume: 1e9},
+		{Symbol: "牛来USDT", QuoteVolume: 1e7}, {Symbol: "牛来USDT.P", QuoteVolume: 1e7}, {Symbol: "币安人生USDT", QuoteVolume: 1e7},
 	}
 	stocks := market.WithPopular([]market.Instrument{
 		{ID: "US:SNDK", Code: "SNDK", Name: "Sandisk Corporation"},
@@ -250,6 +251,11 @@ func TestSearchChinese(t *testing.T) {
 		{"wxyy", 1, []string{"CME:MCL"}},
 		{"白银", 1, []string{"CME:SI"}},
 		{"腾讯", 10, []string{"HK0700USDT.P", "TENCENTUSDT.P", "US:TME"}},
+		// A coin the exchange names in Chinese, by its pinyin (#74).
+		{"牛来", 10, []string{"牛来USDT", "牛来USDT.P"}},
+		{"niulai", 10, []string{"牛来USDT", "牛来USDT.P"}},
+		{"nl", 10, []string{"牛来USDT", "牛来USDT.P"}},
+		{"bianrensheng", 10, []string{"币安人生USDT"}},
 	} {
 		if got := ids(c.q, c.n); !slices.Equal(got, c.want) {
 			t.Errorf("%q: %v, want %v", c.q, got, c.want)
