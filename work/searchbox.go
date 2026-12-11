@@ -491,7 +491,13 @@ func (a *application) searchField(c *ui.Context, t *ui.Theme, k palette) ui.Elem
 	el.TextCaret(ui.Rect{X: cx - b.scroll, Y: top, W: 1, H: lineH})
 	focused, scroll, composed := b.focused, b.scroll, utf8.RuneCountInString(b.compose)
 	xs := b.xs
-	place := ui.Shape(lang.T("代码、拼音或中文：PEPE、NQ、英伟达"), searchFont)
+	// The symbol search spells out what it takes; the watchlist's box, short,
+	// leaves the room to the key that opens it.
+	hint := "搜索品种"
+	if a.symSearch {
+		hint = "代码、拼音或中文：PEPE、NQ、英伟达"
+	}
+	place := ui.Shape(lang.T(hint), searchFont)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		base := r.Y + top + m.Ascent
 		p.Clip(r, 0, func() {

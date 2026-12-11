@@ -665,7 +665,7 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 // reports a click, and the section dropped on it.
 func (a *application) sectionHeading(c *ui.Context, t *ui.Theme, k palette, r watchRow) (clicked bool, dropped string) {
 	folded := slices.Contains(*a.foldedList(), r.sec.key)
-	h := ui.Row(c.Key("sec-"+r.sec.key)).FillWidth().Height(28).Shrink(0).Padding(0, 12, 0, 10).Gap(6).AlignItems(ui.Center).
+	h := ui.Row(c.Key("sec-"+r.sec.key)).FillWidth().Height(30).Shrink(0).Padding(0, 12, 0, 12).Gap(6).AlignItems(ui.Center).
 		Background(k.bg).Cursor(ui.CursorPointer).Label(lang.T(r.sec.label)).Drag(sectionDrag{r.sec.key})
 	if over, ok := ui.DragOver[sectionDrag](h); ok && over.key != r.sec.key {
 		h.Background(k.chosen)
@@ -697,7 +697,8 @@ func (a *application) sectionHeading(c *ui.Context, t *ui.Theme, k palette, r wa
 		}
 		ui.Icon(c, chevronIcon).Size(12, 12).Shrink(0).TextColor(t.TextMuted).Rotate(angle)
 		ui.Text(c, lang.T(r.sec.label)).FontSize(12).FontWeight(600).TextColor(t.TextMuted).SingleLine()
-		ui.Text(c, strconv.Itoa(r.n)).FontSize(11.5).FontFeatures("tnum").TextColor(k.muted).SingleLine()
+		ui.Text(c, strconv.Itoa(r.n)).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(k.muted).SingleLine().
+			Padding(0, 6).Radius(9).Background(k.chip)
 	})
 	return h.Clicked(), dropped
 }
@@ -709,7 +710,7 @@ var (
 	moreChevron = svg("<path d='m4.5 6 3.5 3.5L11.5 6'/>")
 )
 
-const watchBarH = 32
+const watchBarH = 36
 
 // watchBar heads the watchlist, as TradingView's: the list shown, switched
 // in its menu, where lists of the user's own are made, copied, renamed and
@@ -717,7 +718,7 @@ const watchBarH = 32
 // adds a section. Under it, a name being typed for one of those.
 func (a *application) watchBar(c *ui.Context, t *ui.Theme, k palette) {
 	d := a.deck()
-	ui.Row(c.Key("watch-bar")).FillWidth().Height(watchBarH).Shrink(0).Padding(0, 6).Gap(2).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("watch-bar")).FillWidth().Height(watchBarH).Shrink(0).Padding(0, 8).Gap(2).AlignItems(ui.Center).Children(func() {
 		name := lang.T("默认自选")
 		if d != nil {
 			name = d.Name
@@ -729,7 +730,7 @@ func (a *application) watchBar(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		b.Children(func() {
 			ui.Row(c).FillHeight().Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).FontSize(14).FontWeight(600).TextColor(k.text).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(c, name).FontSize(15).FontWeight(600).TextColor(k.text).SingleLine().Shrink(1).MinWidth(0)
 				ui.Icon(c, moreChevron).Size(12, 12).Shrink(0).TextColor(t.TextMuted)
 			})
 		})
@@ -739,6 +740,14 @@ func (a *application) watchBar(c *ui.Context, t *ui.Theme, k palette) {
 		if d != nil && legendButton(c, t, k, "add-group", "添加分区", plusIcon).Clicked() {
 			a.startNaming("group", "")
 		}
+		cols := ui.ButtonBase(c.Key("watch-columns")).Size(28, 28).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
+			Label(lang.T("自选列表的列")).Tooltip(lang.T("选择显示的列"))
+		ink := t.TextMuted
+		if cols.Hovered() {
+			cols.Background(k.hover)
+			ink = t.Text
+		}
+		cols.Children(func() { ui.Icon(c, columnsIcon).Size(15, 15).TextColor(ink) }).Menu(a.watchColsMenu)
 	})
 	if a.naming.what == "" {
 		return
@@ -872,7 +881,7 @@ func (a *application) rowMenu(m *ui.Menu, sym string) {
 func (a *application) watchDetail(c *ui.Context, t *ui.Theme, k palette) {
 	st := &a.set.Chart
 	_, wh := c.Size()
-	room := wh - topChrome - 48 - watchBarH - 28 - 120 // the search, the lists' bar, the columns' names and a few rows above it
+	room := wh - topChrome - 48 - watchBarH - 26 - 120 // the search, the lists' bar, the columns' names and a few rows above it
 	h, least := min(float32(st.WatchDetailH), room), float32(detailMinH)
 	if !st.WatchDetail {
 		h, least = 44, 44

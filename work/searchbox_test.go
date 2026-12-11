@@ -453,7 +453,7 @@ func TestSearchLeavesDrawingKeys(t *testing.T) {
 	if a.query != "" || a.sel == 0 {
 		t.Fatalf("Escape: query %q, selected %d", a.query, a.sel)
 	}
-	click(t, tt, "自选")
+	click(t, tt, "按自选排序")
 	press(tt, 0, ui.KeyDelete)
 	if len(drawings(a)) != 0 {
 		t.Fatal("Delete outside the box left the line")
