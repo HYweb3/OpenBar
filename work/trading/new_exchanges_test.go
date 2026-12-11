@@ -136,11 +136,14 @@ func TestGateFullFlow(t *testing.T) {
 		"DELETE /api/v4/futures/usdt/orders/2": func(r *http.Request) (int, string) {
 			return 200, `{"id":"2","text":"t-ob2"}`
 		},
-		"GET /api/v4/futures/usdt/price-orders": func(r *http.Request) (int, string) {
+		"GET /api/v4/futures/usdt/price_orders": func(r *http.Request) (int, string) {
 			return 200, `[]`
 		},
-		"POST /api/v4/futures/usdt/price-orders": func(r *http.Request) (int, string) {
-			return 200, `{"id":"3","text":"` + bodyField(t, r, "text") + `"}`
+		"POST /api/v4/futures/usdt/price_orders": func(r *http.Request) (int, string) {
+			return 200, `{"id":"3"}`
+		},
+		"DELETE /api/v4/futures/usdt/price_orders/3": func(r *http.Request) (int, string) {
+			return 200, `[]`
 		},
 	}
 	c := newRoutedClient(t, Config{Exchange: Gate, Market: Perpetual, APIKey: "k", Secret: "s"}, routes)

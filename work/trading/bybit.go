@@ -322,6 +322,13 @@ func (c *Client) bybitProtect(ctx context.Context, p Position, price, kind, id s
 		triggerDirection = "2"
 	}
 	side := closeSide(p)
+	// One-way accounts reject a non-zero positionIdx; hedge accounts require
+	// one. Match bybitPlace by querying the account mode instead of always
+	// deriving long/short from the position side.
+	idx := "0"
+	if mode, e := c.bybitPositionMode(ctx); e == nil && mode == "hedge" {
+		idx = bybitPositionIdx(p, side)
+	}
 	body := map[string]any{
 		"category":         "linear",
 		"symbol":           p.Symbol,
@@ -334,7 +341,7 @@ func (c *Client) bybitProtect(ctx context.Context, p Position, price, kind, id s
 		"reduceOnly":       true,
 		"closeOnTrigger":   true,
 		"orderLinkId":      id,
-		"positionIdx":      bybitPositionIdx(p, side),
+		"positionIdx":      idx,
 	}
 	v, e := c.request(ctx, "POST", "/v5/order/create", nil, body, id)
 	if e != nil {

@@ -380,6 +380,19 @@ func (c *Client) krakenFuturesPositions(ctx context.Context, symbol string) ([]P
 	if !ok {
 		return nil, errors.New("Invalid Kraken Futures positions response")
 	}
+	// openpositions has no markPrice field. Read the current mark from the
+	// public tickers endpoint so protection can validate trigger prices.
+	marks := map[string]string{}
+	if tv, te := c.krakenFuturesRequest(ctx, "GET", "v3/tickers", nil, nil, ""); te == nil {
+		if tm, ok := tv.(map[string]any); ok {
+			for _, tr := range rows(tm["tickers"]) {
+				sym := str(tr, "symbol")
+				if px := firstText(tr, "markPrice", "last"); sym != "" && positive(px) {
+					marks[strings.ToUpper(sym)] = px
+				}
+			}
+		}
+	}
 	var out []Position
 	for _, r := range krakenFuturesRows(m, "openPositions") {
 		sym := firstText(r, "symbol", "tradeable")
@@ -390,12 +403,16 @@ func (c *Client) krakenFuturesPositions(ctx context.Context, symbol string) ([]P
 		if symbol != "" && !strings.EqualFold(sym, symbol) {
 			continue
 		}
+		mark := firstText(r, "markPrice")
+		if !positive(mark) {
+			mark = marks[strings.ToUpper(sym)]
+		}
 		out = append(out, Position{
 			Symbol:        sym,
 			Side:          strings.ToLower(str(r, "side")),
 			Amount:        size,
 			EntryPrice:    firstText(r, "price", "avgPrice"),
-			MarkPrice:     firstText(r, "markPrice"),
+			MarkPrice:     mark,
 			UnrealizedPnL: firstText(r, "unrealizedPnl", "unrealisedPnl"),
 			Leverage:      str(r, "leverage"),
 			PositionSide:  "net",

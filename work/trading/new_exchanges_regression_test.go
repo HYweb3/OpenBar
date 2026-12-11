@@ -182,7 +182,7 @@ func TestGateHistoryOrders(t *testing.T) {
 			}
 			return 200, `[{"id":"h1","text":"t-ob1","contract":"BTC_USDT","size":"1","price":"59000","fill_price":"59500","status":"finished","create_time":"1700000000000"}]`
 		},
-		"GET /api/v4/futures/usdt/price-orders": func(r *http.Request) (int, string) {
+		"GET /api/v4/futures/usdt/price_orders": func(r *http.Request) (int, string) {
 			return 200, `[{"id":"h2","text":"t-ob2","contract":"BTC_USDT","size":"-1","trigger_price":"55000","status":"finished"}]`
 		},
 	}

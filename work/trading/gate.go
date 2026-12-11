@@ -127,7 +127,13 @@ func (c *Client) gateOrders(ctx context.Context, symbol string, history bool) ([
 		// Gate stores triggered TP/SL exits in a separate price-order stream.
 		// This optional endpoint is best-effort: some accounts/regions return
 		// 404 for it, which must not hide the regular open orders.
-		v, e = c.request(ctx, "GET", "/api/v4/futures/usdt/price-orders", values("contract", native, "limit", historyLimit(history)), nil, "")
+		pq := values("contract", native, "limit", historyLimit(history))
+		if history {
+			pq.Set("status", "finished")
+		} else {
+			pq.Set("status", "open")
+		}
+		v, e = c.request(ctx, "GET", "/api/v4/futures/usdt/price_orders", pq, nil, "")
 		if e != nil {
 			return out, nil
 		}
@@ -245,12 +251,21 @@ func (c *Client) gateCancel(ctx context.Context, o Order) error {
 	path := "/api/v4/spot/orders/" + o.ID
 	q := values("symbol", native)
 	if c.cfg.Market == Perpetual {
-		path = "/api/v4/futures/usdt/orders/" + o.ID
+		if o.Algo {
+			// Triggered TP/SL exits live in the price_orders stream and must be
+			// cancelled through that endpoint, not the regular order endpoint.
+			path = "/api/v4/futures/usdt/price_orders/" + o.ID
+		} else {
+			path = "/api/v4/futures/usdt/orders/" + o.ID
+		}
 		q = nil
 	}
 	v, e := c.request(ctx, "DELETE", path, q, nil, o.ClientID)
 	if e != nil {
 		return e
+	}
+	if o.Algo && c.cfg.Market == Perpetual {
+		return nil // price_orders cancel returns [] with no id/text
 	}
 	_, e = c.acknowledged(v, "id", "text", gateText(o.ClientID), o.ID == "")
 	return e
@@ -266,32 +281,48 @@ func (c *Client) gateProtect(ctx context.Context, p Position, price, kind, id st
 	if p.Side == "short" {
 		size = -size
 	}
-	body := map[string]any{
-		"contract":      contract,
-		"size":          size,
-		"close":         true,
-		"trigger_price": price,
-		"trigger_type":  "2",
-		"order_type":    "market",
-		"text":          wireID,
+	// Gate price-triggered orders use a nested {initial, trigger} structure at
+	// POST /futures/{settle}/price_orders (underscore). The old flat body at
+	// price-orders returned 404 and every protective order was lost.
+	initial := map[string]any{
+		"contract":    contract,
+		"size":        size,
+		"price":       "0", // market order once triggered
+		"tif":         "ioc",
+		"text":        wireID,
+		"reduce_only": true,
 	}
-	if p.Side == "long" {
-		body["trigger_type"] = "2" // falls below
-	} else {
-		body["trigger_type"] = "1" // rises above
+	// Use a signed partial close instead of close=true. Gate rejects close=true
+	// on hedge/dual-mode accounts ("isclose in dual mode cannot be true"); a
+	// signed size works for both one-way and dual-mode positions. rule is 2
+	// (price falls to) for a long stop / short take-profit and 1 otherwise.
+	rule := 2
+	if p.Side == "short" {
+		rule = 1
 	}
 	if kind == "take_profit" {
 		if p.Side == "long" {
-			body["trigger_type"] = "1"
+			rule = 1
 		} else {
-			body["trigger_type"] = "2"
+			rule = 2
 		}
 	}
-	v, e := c.request(ctx, "POST", "/api/v4/futures/usdt/price-orders", nil, body, wireID)
+	body := map[string]any{
+		"initial": initial,
+		"trigger": map[string]any{
+			"strategy_type": 0,
+			"price_type":    0, // latest trade price
+			"price":         price,
+			"rule":          rule,
+		},
+	}
+	v, e := c.request(ctx, "POST", "/api/v4/futures/usdt/price_orders", nil, body, wireID)
 	if e != nil {
 		return Order{}, e
 	}
-	ack, e := c.acknowledged(v, "id", "text", wireID, true)
+	// The create response is {"id": <order id>} and carries no text field, so
+	// acknowledge on id alone (clientOnly=false).
+	ack, e := c.acknowledged(v, "id", "text", wireID, false)
 	if e != nil {
 		return Order{}, e
 	}

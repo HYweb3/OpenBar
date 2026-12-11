@@ -185,6 +185,12 @@ func (c *Client) hlExchange(ctx context.Context, action any, nonce int64, client
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || strings.EqualFold(str(out, "status"), "err") {
 		return nil, &APIError{Exchange: Hyperliquid, Code: strconv.Itoa(resp.StatusCode), Message: c.redact(firstText(out, "message", "response"))}
 	}
+	// The envelope can be "ok" while an individual order is rejected. Surface
+	// that as an explicit APIError so callers never report a rejected order as
+	// placed. This is the same check for place, cancel and protective orders.
+	if e := hlOrderStatus(out); e != nil {
+		return nil, &APIError{Exchange: Hyperliquid, Code: "order_rejected", Message: c.redact(e.Error())}
+	}
 	return out, nil
 }
 
@@ -213,17 +219,33 @@ func hlCloid(id string) *string {
 	return &v
 }
 
-func hlOrderStatus(o map[string]any) (string, error) {
-	rs, e := queryRows(o["response"])
-	if e != nil || len(rs) == 0 {
-		return "", errors.New("Invalid Hyperliquid order response")
+// hlOrderStatus inspects the per-action result that Hyperliquid nests at
+// response.data.statuses[]. The envelope "status" is "ok" even when an
+// individual order was rejected, so without this check every rejection was
+// silently reported as a successful order. A status row may be an object
+// (resting/filled/error) or a plain string ("success", "waiting", or an
+// error message), depending on the action type.
+func hlOrderStatus(o map[string]any) error {
+	data := obj(obj(o["response"])["data"])
+	st, ok := data["statuses"].([]any)
+	if !ok || len(st) == 0 {
+		return nil // some actions carry no per-order statuses
 	}
-	for _, r := range rs {
-		if msg := str(r, "error"); msg != "" {
-			return "", errors.New(msg)
+	for _, raw := range st {
+		if msg, ok := raw.(string); ok {
+			low := strings.ToLower(msg)
+			if low == "success" || low == "waiting" || low == "ok" {
+				continue
+			}
+			return errors.New(msg)
+		}
+		if m, ok := raw.(map[string]any); ok {
+			if msg := str(m, "error"); msg != "" {
+				return errors.New(msg)
+			}
 		}
 	}
-	return "ok", nil
+	return nil
 }
 
 func (c *Client) hlBalances(ctx context.Context) ([]Balance, error) {

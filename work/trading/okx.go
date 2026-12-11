@@ -189,7 +189,17 @@ func (c *Client) okxPlace(ctx context.Context, r OrderRequest) (Order, error) {
 	if c.cfg.Market == Perpetual {
 		ps := r.PositionSide
 		if ps == "" {
+			// Net/one-way accounts require posSide=net. Hedge accounts reject
+			// net and need long/short derived from the order side. Query the
+			// account mode instead of always defaulting to net.
 			ps = "net"
+			if mode, e := c.PositionMode(ctx); e == nil && mode == "hedge" {
+				if strings.EqualFold(r.Side, "buy") {
+					ps = "long"
+				} else {
+					ps = "short"
+				}
+			}
 		}
 		b["posSide"] = ps
 		if r.ReduceOnly {
