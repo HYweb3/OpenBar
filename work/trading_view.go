@@ -1206,8 +1206,12 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 			// history (same algorithm the P&L report and CSV export use). Orders
 			// that did not close a lot have no figure and show a dash.
 			pnlByOrder := computeRealStats(s.Config.Exchange, s.Orders, 0, 0).PnLByOrder
-			cols := []tradeCol{{"时间", 96, false}, {"品种", 0, false}, {"方向", 44, false}, {"类型", 60, false}, {"数量", 68, true}, {"已成交", 68, true},
-				{"价格", 76, true}, {"触发价", 72, true}, {"状态", 64, false}, {"盈亏", 76, true}, {"", tradeButtonsW(c, t, "撤单"), true}}
+			// The symbol column carries the ticker plus the order/client ID, so
+			// give it a guaranteed width instead of letting it shrink to nothing
+			// when the other fixed columns are populated. PnL only holds a signed
+			// number and needs the least room.
+			cols := []tradeCol{{"时间", 90, false}, {"品种", 132, false}, {"方向", 40, false}, {"类型", 46, false}, {"数量", 56, true}, {"已成交", 56, true},
+				{"价格", 64, true}, {"触发价", 60, true}, {"状态", 50, false}, {"盈亏", 64, true}, {"", tradeButtonsW(c, t, "撤单"), true}}
 			tradeTable(c, t, k, "trade-order", cols, len(s.Orders), func(i int, cell func(int, func())) {
 				o := s.Orders[i]
 				cell(0, func() {
@@ -1267,8 +1271,10 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 		// Only perpetual markets reach this page (spot returns above), so the
 		// liquidation price column belongs here. Venues that do not report one
 		// leave it blank and the cell shows a dash.
-		cols := []tradeCol{{"品种", 0, false}, {"方向", 48, false}, {"数量", 84, true}, {"保证金", 56, false}, {"开仓价", 96, true},
-			{"标记价", 96, true}, {"强平价", 96, true}, {"未实现盈亏", 96, true}, {"", tradeButtonsW(c, t, "平仓", "设置止盈止损"), true}}
+		// Keep fixed columns compact so the growing symbol column still has
+		// room for the ticker; the two action buttons take the rest.
+		cols := []tradeCol{{"品种", 0, false}, {"方向", 44, false}, {"数量", 72, true}, {"保证金", 52, false}, {"开仓价", 80, true},
+			{"标记价", 80, true}, {"强平价", 80, true}, {"未实现盈亏", 80, true}, {"", tradeButtonsW(c, t, "平仓", "设置止盈止损"), true}}
 		tradeTable(c, t, k, "trade-position", cols, len(s.Positions), func(i int, cell func(int, func())) {
 			p := s.Positions[i]
 			cell(0, func() { ui.Text(c, p.Symbol).FontSize(13).FontWeight(600).SingleLine() })

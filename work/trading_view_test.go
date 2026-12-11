@@ -715,12 +715,13 @@ func TestCoinbaseProfilesDefaultToUSDCSymbols(t *testing.T) {
 func TestExchangeTradingOrdersShowTimeAndPnL(t *testing.T) {
 	a, f := tradingTestApp()
 	f.orders = []trading.Order{
-		{ID: "entry", Symbol: "BTCUSDT", Side: "buy", Type: "market", Amount: "0.01", Filled: "0.01", AvgPrice: "80000", Status: "filled", Time: "1765440000000"},
-		{ID: "exit", Symbol: "BTCUSDT", Side: "sell", Type: "market", Amount: "0.01", Filled: "0.01", AvgPrice: "81000", Status: "filled", Time: "1765440600000"},
+		{ID: "entry-1234567890", Symbol: "BTC_USDT-PERP", Side: "buy", Type: "market", Amount: "0.01", Filled: "0.01", AvgPrice: "80000", Status: "filled", Time: "1765440000000"},
+		{ID: "exit-9876543210", Symbol: "BTC_USDT-PERP", Side: "sell", Type: "market", Amount: "0.01", Filled: "0.01", AvgPrice: "81000", Status: "filled", Time: "1765440600000"},
 	}
 	a.trading.Tab = "orders"
 	tt := newTester(a, true)
 	click(t, tt, "刷新查询")
+	shot(t, tt, "exchange-orders-time-pnl-columns")
 	if !tt.HasText("时间") || !tt.HasText("盈亏") {
 		t.Fatal("order table missing time or PnL column")
 	}
@@ -740,6 +741,7 @@ func TestExchangeTradingPerpPositionShowsLiquidationPrice(t *testing.T) {
 	a.trading.Tab = "positions"
 	tt := newTester(a, true)
 	click(t, tt, "刷新查询")
+	shot(t, tt, "exchange-positions-liq-columns")
 	if !tt.HasText("强平价") {
 		t.Fatal("perpetual position table missing liquidation price column")
 	}
