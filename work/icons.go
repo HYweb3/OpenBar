@@ -10,7 +10,6 @@ import (
 	"hash/fnv"
 	"image"
 	"image/color"
-	"image/draw"
 	_ "image/png"
 	"math"
 	"os"
@@ -245,7 +244,7 @@ func logoDisc(img image.Image) *image.RGBA {
 	}
 	n := iconPixels
 	out := image.NewRGBA(image.Rect(0, 0, n, n))
-	draw.Draw(out, out.Bounds(), &image.Uniform{fill}, image.Point{}, draw.Src)
+	xdraw.Draw(out, out.Bounds(), &image.Uniform{fill}, image.Point{}, xdraw.Src)
 	w, h := float64(mark.Dx()), float64(mark.Dy())
 	s := logoInk * float64(n) / math.Hypot(w, h)
 	dw, dh := max(1, int(math.Round(w*s))), max(1, int(math.Round(h*s)))
