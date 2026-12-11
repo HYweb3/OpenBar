@@ -1743,6 +1743,7 @@ var en = map[string]string{
 	"买":           "Buy",
 	"卖":           "Sell",
 	"强平":          "Liquidated",
+	"强平价":         "Liq. price",
 	"模拟交易：%s 有成交": "Paper trading: an order filled on %s",
 	"先填好挂单价格":     "Enter the order's price first",
 	"可用资金不够":      "Not enough buying power",

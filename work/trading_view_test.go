@@ -708,3 +708,42 @@ func TestCoinbaseProfilesDefaultToUSDCSymbols(t *testing.T) {
 		t.Errorf("Coinbase Int symbol = %q, want BTC_USDC-PERPETUAL", a.trading.Symbol)
 	}
 }
+
+// The exchange API panel's order table leads with the exchange timestamp and
+// closes with the realized PnL reconstructed from the account's fill history;
+// perpetual positions show the venue's liquidation price.
+func TestExchangeTradingOrdersShowTimeAndPnL(t *testing.T) {
+	a, f := tradingTestApp()
+	f.orders = []trading.Order{
+		{ID: "entry", Symbol: "BTCUSDT", Side: "buy", Type: "market", Amount: "0.01", Filled: "0.01", AvgPrice: "80000", Status: "filled", Time: "1765440000000"},
+		{ID: "exit", Symbol: "BTCUSDT", Side: "sell", Type: "market", Amount: "0.01", Filled: "0.01", AvgPrice: "81000", Status: "filled", Time: "1765440600000"},
+	}
+	a.trading.Tab = "orders"
+	tt := newTester(a, true)
+	click(t, tt, "刷新查询")
+	if !tt.HasText("时间") || !tt.HasText("盈亏") {
+		t.Fatal("order table missing time or PnL column")
+	}
+	if want := trading.OrderTimeCompact("1765440000000"); !tt.HasText(want) {
+		t.Fatalf("order table did not show order time %q", want)
+	}
+	// buy 0.01 @ 80000 then sell 0.01 @ 81000 = +10 realized on the exit order.
+	if !tt.HasText("+10") {
+		t.Fatal("order table did not show the +10 realized PnL on the closing order")
+	}
+}
+
+func TestExchangeTradingPerpPositionShowsLiquidationPrice(t *testing.T) {
+	a, f := tradingTestApp()
+	a.trading.Config.Market = trading.Perpetual
+	f.positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.01", EntryPrice: "80000", MarkPrice: "80100", UnrealizedPnL: "1", LiquidationPrice: "61234.5", MarginMode: "cross"}}
+	a.trading.Tab = "positions"
+	tt := newTester(a, true)
+	click(t, tt, "刷新查询")
+	if !tt.HasText("强平价") {
+		t.Fatal("perpetual position table missing liquidation price column")
+	}
+	if !tt.HasText("61234.5") {
+		t.Fatal("perpetual position table did not show the liquidation price")
+	}
+}

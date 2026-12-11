@@ -66,7 +66,7 @@ type Order struct {
 }
 type Position struct {
 	Symbol, Side, Amount, EntryPrice, MarkPrice, UnrealizedPnL, MarginMode, PositionSide string
-	Leverage                                                                             string
+	Leverage, LiquidationPrice                                                           string
 }
 type OrderRequest struct {
 	Symbol, Side, Type, Amount, Price, PositionSide, MarginMode, ClientID, QuantityUnit string

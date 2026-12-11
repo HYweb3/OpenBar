@@ -394,9 +394,10 @@ func (c *Client) coinbaseIntPositions(ctx context.Context, symbol string) ([]Pos
 			Amount:        size,
 			EntryPrice:    str(r, "average_price"),
 			MarkPrice:     str(r, "mark_price"),
-			UnrealizedPnL: str(r, "floating_profit_loss"),
-			Leverage:      str(r, "leverage"),
-			PositionSide:  "net",
+			UnrealizedPnL:   str(r, "floating_profit_loss"),
+			Leverage:        str(r, "leverage"),
+			PositionSide:    "net",
+			LiquidationPrice: firstText(r, "estimated_liquidation_price", "liquidation_price", "liquidationPrice"),
 		})
 	}
 	return out, nil

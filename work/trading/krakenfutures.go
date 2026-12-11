@@ -503,9 +503,10 @@ func (c *Client) krakenFuturesPositions(ctx context.Context, symbol string) ([]P
 			Amount:        size,
 			EntryPrice:    firstText(r, "price", "avgPrice"),
 			MarkPrice:     mark,
-			UnrealizedPnL: firstText(r, "unrealizedPnl", "unrealisedPnl"),
-			Leverage:      str(r, "leverage"),
-			PositionSide:  "net",
+			UnrealizedPnL:    firstText(r, "unrealizedPnl", "unrealisedPnl"),
+			Leverage:         str(r, "leverage"),
+			PositionSide:     "net",
+			LiquidationPrice: firstText(r, "estLiqPx", "liquidationPrice", "liqPrice"),
 		})
 	}
 	return out, nil

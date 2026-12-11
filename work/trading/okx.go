@@ -170,7 +170,7 @@ func (c *Client) okxPositions(ctx context.Context, symbol string) ([]Position, e
 		if side != "long" && side != "short" {
 			return nil, errors.New("Unsupported OKX position mode")
 		}
-		out = append(out, Position{Symbol: sym, Side: side, Amount: abs(a), EntryPrice: str(r, "avgPx"), MarkPrice: str(r, "markPx"), UnrealizedPnL: str(r, "upl"), MarginMode: str(r, "mgnMode"), PositionSide: ps, Leverage: firstText(r, "lever")})
+		out = append(out, Position{Symbol: sym, Side: side, Amount: abs(a), EntryPrice: str(r, "avgPx"), MarkPrice: str(r, "markPx"), UnrealizedPnL: str(r, "upl"), MarginMode: str(r, "mgnMode"), PositionSide: ps, Leverage: firstText(r, "lever"), LiquidationPrice: firstText(r, "liqPx", "liquidationPrice")})
 	}
 	return out, nil
 }

@@ -467,6 +467,7 @@ func (c *Client) hlPositions(ctx context.Context, symbol string) ([]Position, er
 			EntryPrice: str(p, "entryPx"), MarkPrice: mark,
 			UnrealizedPnL: str(p, "unrealizedPnl"), MarginMode: strings.ToLower(str(lev, "type")),
 			PositionSide: "net", Leverage: str(lev, "value"),
+			LiquidationPrice: firstText(p, "liquidatedPx", "liquidationPx", "liquidationPrice"),
 		})
 	}
 	return out, nil

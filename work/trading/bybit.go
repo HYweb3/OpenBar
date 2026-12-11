@@ -249,6 +249,7 @@ func (c *Client) bybitPositions(ctx context.Context, symbol string) ([]Position,
 			MarginMode:    mode,
 			PositionSide:  bybitPositionSide(str(r, "positionIdx")),
 			Leverage:      str(r, "leverage"),
+			LiquidationPrice: firstText(r, "liqPrice", "liquidationPrice"),
 		})
 	}
 	return out, nil

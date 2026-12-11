@@ -156,7 +156,7 @@ func (c *Client) binancePositions(ctx context.Context, symbol string) ([]Positio
 		if ps != "long" && ps != "short" && ps != "net" {
 			return nil, errors.New("Unsupported Binance position mode")
 		}
-		out = append(out, Position{Symbol: str(r, "symbol"), Side: side, Amount: abs(a), EntryPrice: str(r, "entryPrice"), MarkPrice: str(r, "markPrice"), UnrealizedPnL: str(r, "unRealizedProfit"), MarginMode: str(r, "marginType"), PositionSide: ps, Leverage: firstText(r, "leverage")})
+		out = append(out, Position{Symbol: str(r, "symbol"), Side: side, Amount: abs(a), EntryPrice: str(r, "entryPrice"), MarkPrice: str(r, "markPrice"), UnrealizedPnL: str(r, "unRealizedProfit"), MarginMode: str(r, "marginType"), PositionSide: ps, Leverage: firstText(r, "leverage"), LiquidationPrice: str(r, "liquidationPrice")})
 	}
 	return out, nil
 }

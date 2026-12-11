@@ -259,6 +259,7 @@ func (c *Client) gatePositions(ctx context.Context, symbol string) ([]Position, 
 			EntryPrice: str(r, "entry_price"), MarkPrice: str(r, "mark_price"),
 			UnrealizedPnL: str(r, "unrealised_pnl"), MarginMode: mode,
 			PositionSide: "net", Leverage: str(r, "leverage"),
+			LiquidationPrice: firstText(r, "liq_price", "liquidationPrice"),
 		})
 	}
 	return out, nil

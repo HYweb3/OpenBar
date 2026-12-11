@@ -466,6 +466,21 @@ func OrderTimeText(raw string) string {
 	return raw
 }
 
+// OrderTimeCompact is the compact form used in tight table columns: month-day
+// and time without the year. The full timestamp stays available in a tooltip.
+func OrderTimeCompact(raw string) string {
+	if raw == "" {
+		return "—"
+	}
+	if ms, err := strconv.ParseInt(raw, 10, 64); err == nil && ms > 0 {
+		return time.UnixMilli(ms).Local().Format("01-02 15:04:05")
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.Local().Format("01-02 15:04:05")
+	}
+	return raw
+}
+
 // OrderTimeValue returns the epoch milliseconds used to sort fills chronologically.
 // Unparseable or missing timestamps sort last, in their original order.
 func OrderTimeValue(raw string) int64 {

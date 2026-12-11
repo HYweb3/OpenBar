@@ -215,7 +215,7 @@ func (c *Client) utaPositions(ctx context.Context, symbol string) ([]Position, e
 		default:
 			return nil, errors.New("Unsupported Bitget unified margin mode")
 		}
-		out = append(out, Position{Symbol: sym, Side: side, Amount: amount, EntryPrice: str(r, "avgPrice"), MarkPrice: str(r, "markPrice"), UnrealizedPnL: str(r, "unrealisedPnl"), MarginMode: mode, PositionSide: ps})
+		out = append(out, Position{Symbol: sym, Side: side, Amount: amount, EntryPrice: str(r, "avgPrice"), MarkPrice: str(r, "markPrice"), UnrealizedPnL: str(r, "unrealisedPnl"), MarginMode: mode, PositionSide: ps, LiquidationPrice: firstText(r, "liqPrice", "liquidationPrice")})
 	}
 	return out, nil
 }

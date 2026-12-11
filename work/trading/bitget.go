@@ -206,7 +206,7 @@ func (c *Client) bitgetPositions(ctx context.Context, symbol string) ([]Position
 		if mode == "crossed" {
 			mode = "cross"
 		}
-		out = append(out, Position{Symbol: sym, Side: side, Amount: abs(a), EntryPrice: str(r, "openPriceAvg"), MarkPrice: str(r, "markPrice"), UnrealizedPnL: str(r, "unrealizedPL"), MarginMode: mode, PositionSide: ps, Leverage: firstText(r, "leverage")})
+		out = append(out, Position{Symbol: sym, Side: side, Amount: abs(a), EntryPrice: str(r, "openPriceAvg"), MarkPrice: str(r, "markPrice"), UnrealizedPnL: str(r, "unrealizedPL"), MarginMode: mode, PositionSide: ps, Leverage: firstText(r, "leverage"), LiquidationPrice: firstText(r, "liquidationPrice", "liqPrice")})
 	}
 	return out, nil
 }

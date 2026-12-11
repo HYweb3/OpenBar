@@ -1202,11 +1202,18 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 		case len(s.Orders) == 0:
 			tradeEmpty(c, t, k, lang.T("没有订单"))
 		default:
-			cols := []tradeCol{{"品种", 0, false}, {"方向", 44, false}, {"类型", 64, false}, {"数量", 76, true}, {"已成交", 76, true},
-				{"价格", 88, true}, {"触发价", 80, true}, {"状态", 72, false}, {"", tradeButtonsW(c, t, "撤单"), true}}
+			// Realized PnL is reconstructed by pairing this account's order
+			// history (same algorithm the P&L report and CSV export use). Orders
+			// that did not close a lot have no figure and show a dash.
+			pnlByOrder := computeRealStats(s.Config.Exchange, s.Orders, 0, 0).PnLByOrder
+			cols := []tradeCol{{"时间", 96, false}, {"品种", 0, false}, {"方向", 44, false}, {"类型", 60, false}, {"数量", 68, true}, {"已成交", 68, true},
+				{"价格", 76, true}, {"触发价", 72, true}, {"状态", 64, false}, {"盈亏", 76, true}, {"", tradeButtonsW(c, t, "撤单"), true}}
 			tradeTable(c, t, k, "trade-order", cols, len(s.Orders), func(i int, cell func(int, func())) {
 				o := s.Orders[i]
 				cell(0, func() {
+					ui.Text(c, trading.OrderTimeCompact(o.Time)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().Tooltip(trading.OrderTimeText(o.Time))
+				})
+				cell(1, func() {
 					ui.Column(c).MinWidth(0).Gap(2).Children(func() {
 						ui.Text(c, o.Symbol).FontSize(13).FontWeight(600).SingleLine()
 						ui.Text(c, o.ID).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(o.ID)
@@ -1216,18 +1223,25 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 						}
 					})
 				})
-				cell(1, func() { tradeCellText(c, tradeWord(o.Side), tradeSideInk(t, k, o.Side)) })
+				cell(2, func() { tradeCellText(c, tradeWord(o.Side), tradeSideInk(t, k, o.Side)) })
 				kind := tradeWord(o.Type)
 				if o.Algo {
 					kind = lang.T("条件订单")
 				}
-				cell(2, func() { tradeCellText(c, kind, t.Text) })
-				cell(3, func() { tradeCellText(c, o.Amount, t.Text) })
-				cell(4, func() { tradeCellText(c, o.Filled, t.TextMuted) })
-				cell(5, func() { tradeCellText(c, cmp.Or(o.Price, "—"), t.Text) })
-				cell(6, func() { tradeCellText(c, cmp.Or(o.TriggerPrice, "—"), t.Text) })
-				cell(7, func() { tradeCellText(c, o.Status, t.TextMuted) })
-				cell(8, func() {
+				cell(3, func() { tradeCellText(c, kind, t.Text) })
+				cell(4, func() { tradeCellText(c, o.Amount, t.Text) })
+				cell(5, func() { tradeCellText(c, o.Filled, t.TextMuted) })
+				cell(6, func() { tradeCellText(c, cmp.Or(o.Price, "—"), t.Text) })
+				cell(7, func() { tradeCellText(c, cmp.Or(o.TriggerPrice, "—"), t.Text) })
+				cell(8, func() { tradeCellText(c, o.Status, t.TextMuted) })
+				cell(9, func() {
+					if v, ok := pnlByOrder[o.ID]; ok && v != 0 {
+						tradeCellText(c, fmt.Sprintf("%+.6g", v), k.move(v))
+					} else {
+						tradeCellText(c, "—", t.TextMuted)
+					}
+				})
+				cell(10, func() {
 					if !s.History && ui.Button(c.Key("trade-cancel-"+strconv.Itoa(i)), lang.T("撤单")).Disabled(!s.Enabled || s.Busy).Clicked() {
 						a.tradeReviewUI(tradeAction{Kind: "cancel", Order: o})
 					}
@@ -1250,8 +1264,11 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 			tradeEmpty(c, t, k, lang.T("没有持仓"))
 			return
 		}
+		// Only perpetual markets reach this page (spot returns above), so the
+		// liquidation price column belongs here. Venues that do not report one
+		// leave it blank and the cell shows a dash.
 		cols := []tradeCol{{"品种", 0, false}, {"方向", 48, false}, {"数量", 84, true}, {"保证金", 56, false}, {"开仓价", 96, true},
-			{"标记价", 96, true}, {"未实现盈亏", 96, true}, {"", tradeButtonsW(c, t, "平仓", "设置止盈止损"), true}}
+			{"标记价", 96, true}, {"强平价", 96, true}, {"未实现盈亏", 96, true}, {"", tradeButtonsW(c, t, "平仓", "设置止盈止损"), true}}
 		tradeTable(c, t, k, "trade-position", cols, len(s.Positions), func(i int, cell func(int, func())) {
 			p := s.Positions[i]
 			cell(0, func() { ui.Text(c, p.Symbol).FontSize(13).FontWeight(600).SingleLine() })
@@ -1260,12 +1277,13 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 			cell(3, func() { tradeCellText(c, tradeWord(p.MarginMode), t.TextMuted) })
 			cell(4, func() { tradeCellText(c, p.EntryPrice, t.Text) })
 			cell(5, func() { tradeCellText(c, p.MarkPrice, t.Text) })
+			cell(6, func() { tradeCellText(c, cmp.Or(p.LiquidationPrice, "—"), t.TextMuted) })
 			pnl := t.Text
 			if v, err := strconv.ParseFloat(p.UnrealizedPnL, 64); err == nil && v != 0 {
 				pnl = k.move(v)
 			}
-			cell(6, func() { tradeCellText(c, p.UnrealizedPnL, pnl) })
-			cell(7, func() {
+			cell(7, func() { tradeCellText(c, p.UnrealizedPnL, pnl) })
+			cell(8, func() {
 				ui.Row(c).Gap(6).Children(func() {
 					if ui.Button(c.Key("trade-close-"+strconv.Itoa(i)), lang.T("平仓")).Disabled(!s.Enabled || s.Busy).Clicked() {
 						a.tradeReviewUI(tradeAction{Kind: "close", Position: p})
