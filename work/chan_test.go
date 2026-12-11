@@ -87,3 +87,50 @@ func TestChanStrokesAlternate(t *testing.T) {
 		t.Fatalf("%d strokes for 13 legs", strokes)
 	}
 }
+
+// A stroke runs from its highest high to its lowest low (#73): after a top,
+// a lower low two bars on is too near to end a stroke, and a later bottom
+// above it cannot end one either, so the up stroke carries on to the next
+// higher top.
+func TestChanStrokeEndsAtItsExtreme(t *testing.T) {
+	bars := chanPath(120, 100, 130)
+	for _, b := range [][4]float64{
+		{130, 131, 128, 129}, // the top
+		{129, 129.5, 122, 123},
+		{123, 126, 110, 112}, // a lower low, two bars after the top
+		{112, 127, 115, 125},
+		{125, 128, 119, 127},
+		{126, 126, 118, 119},
+		{119, 123, 116, 117}, // a bottom far enough on, above that low
+		{117, 127, 120, 126},
+	} {
+		bars = append(bars, makeBar(len(bars), b[0], b[1], b[2], b[3]))
+	}
+	for i := 1; i <= 8; i++ {
+		bars = append(bars, makeBar(len(bars), 125+2*float64(i), 127+2*float64(i), 121+2*float64(i), 126+2*float64(i)))
+	}
+	for i := 1; i <= 8; i++ {
+		bars = append(bars, makeBar(len(bars), 143-2*float64(i), 143.5-2*float64(i), 140-2*float64(i), 141-2*float64(i)))
+	}
+	_, m := runShippedScript(t, "chan", bars, nil)
+	strokes := 0
+	for _, l := range m.Lines() {
+		if l.Width != 1 {
+			continue
+		}
+		strokes++
+		hi, lo := l.Y1, l.Y2
+		if hi < lo {
+			hi, lo = lo, hi
+		}
+		for i := int(l.X1); i <= int(l.X2); i++ {
+			if bars[i].H > hi || bars[i].L < lo {
+				t.Fatalf("stroke %.2f→%.2f over bars %d–%d, but bar %d reaches %.2f–%.2f", l.Y1, l.Y2, int(l.X1), int(l.X2), i, bars[i].L, bars[i].H)
+			}
+		}
+	}
+	if strokes == 0 {
+		t.Fatal("no stroke")
+	}
+	assertIncrementalObjectsMatch(t, "chan", bars, nil)
+}

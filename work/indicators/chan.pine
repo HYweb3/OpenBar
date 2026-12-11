@@ -32,6 +32,7 @@ int fxType = 0
 float fxPrice = na
 int fxBar = na
 int fxM = na
+bool shifted = false
 
 if na(curH)
     curH := high
@@ -66,6 +67,7 @@ else
     curHi := bar_index
     curLi := bar_index
     mCount += 1
+    shifted := true
     if not na(pre2H)
         if preH > pre2H and preH > curH
             fxType := 1
@@ -81,6 +83,10 @@ if showFx and fxType != 0
     label.new(fxBar, fxPrice, "", style = fxType == 1 ? label.style_triangledown : label.style_triangleup, color = fxType == 1 ? sellColor : buyColor, size = size.tiny)
 
 // 3. 笔：顶底分型交替，相隔够远才成笔；同向出现更高的顶或更低的底时，笔延伸过去。
+// 一笔从这段的最高点走到最低点：上一个端点和这个分型之间，合并后的 K 线有更低的
+// 低点（向下笔）或更高的高点，这个分型就还不能成笔。midH、midL 是这之间的最高、最低。
+var float midH = na
+var float midL = na
 var array<int> bT = array.new<int>()
 var array<float> bP = array.new<float>()
 var array<int> bB = array.new<int>()
@@ -106,7 +112,7 @@ if fxType != 0
                 bM.set(n - 1, fxM)
                 if showBi and n > 1
                     biLine.set_xy2(fxBar, fxPrice)
-        else if further and fxM - bM.last() >= biGap
+        else if further and fxM - bM.last() >= biGap and (na(midH) or (fxType == 1 ? midH <= fxPrice and midL >= lp : midL >= fxPrice and midH <= lp))
             if showBi
                 biLine := line.new(bB.last(), lp, fxBar, fxPrice, color = biColor, width = 1)
             bT.push(fxType)
@@ -115,6 +121,14 @@ if fxType != 0
             bM.push(fxM)
             biNew := true
             biUp := fxType == 1
+
+if shifted and bP.size() > 0
+    if bM.last() == mCount - 1
+        midH := na
+        midL := na
+    else
+        midH := na(midH) ? preH : math.max(midH, preH)
+        midL := na(midL) ? preL : math.min(midL, preL)
 
 // 新的一笔成立时，它的起点就不会再动了：线段和中枢只看这些定下来的笔。
 nb = bP.size()
