@@ -127,7 +127,19 @@ func arrowKind(kind string) (up, ok bool) {
 }
 
 func toolOf(kind string) (drawTool, bool) {
-	for _, t := range drawTools {
+	return findTool(drawTools, kind)
+}
+
+// starTools are the tools the bar of favorites can hold: the drawing tools
+// and, last as in the column, the ruler, which leaves no drawing.
+var starTools = append(slices.Clip(drawTools), drawTool{"measure", "测量", 0, rulerIcon})
+
+func starToolOf(kind string) (drawTool, bool) {
+	return findTool(starTools, kind)
+}
+
+func findTool(tools []drawTool, kind string) (drawTool, bool) {
+	for _, t := range tools {
 		if t.kind == kind {
 			return t, true
 		}

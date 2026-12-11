@@ -314,3 +314,25 @@ func TestPinTheBarToTheTopBar(t *testing.T) {
 		t.Fatal("the bar did not float back")
 	}
 }
+
+// The ruler is starred like a drawing tool (#69), and on the bar it measures;
+// the settings keep it there.
+func TestStarTheRuler(t *testing.T) {
+	a, tt := drawApp(t)
+	hover(t, tt, "测量")
+	click(t, tt, "加入常用工具栏 测量")
+	click(t, tt, "常用 测量")
+	if a.tool != "measure" {
+		t.Fatalf("tool %q", a.tool)
+	}
+	clickPlot(tt, a, 300, 300)
+	clickPlot(tt, a, 500, 200)
+	if ds := drawings(a); len(ds) != 0 {
+		t.Fatalf("the ruler drew %+v", ds)
+	}
+	file := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(file, []byte(`{"FavTools":["trend","measure"]}`), 0o644)
+	if s := loadSettings(file); !slices.Equal(s.FavTools, []string{"trend", "measure"}) {
+		t.Fatalf("loaded %v", s.FavTools)
+	}
+}

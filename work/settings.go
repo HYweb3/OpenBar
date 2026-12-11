@@ -321,7 +321,7 @@ func parseSettings(data []byte) settings {
 	}
 	seen := map[string]bool{}
 	s.FavTools = slices.DeleteFunc(s.FavTools, func(k string) bool {
-		_, ok := toolOf(k)
+		_, ok := starToolOf(k)
 		drop := !ok || seen[k]
 		seen[k] = true
 		return drop

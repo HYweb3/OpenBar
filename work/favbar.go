@@ -34,7 +34,7 @@ func (a *application) toggleFav(kind string) {
 		a.set.FavTools = slices.DeleteFunc(slices.Clone(a.set.FavTools), func(k string) bool { return k == kind })
 	} else {
 		var out []string
-		for _, tl := range drawTools {
+		for _, tl := range starTools {
 			if tl.kind == kind || a.isFav(tl.kind) {
 				out = append(out, tl.kind)
 			}
@@ -226,7 +226,7 @@ func (a *application) favPlaceMenu(m *ui.Menu) {
 func (a *application) favButtons(t *ui.Theme, k palette, size, icon, tradeW float32) {
 	selected := modelValue(a, func() string { return a.tool })
 	for _, kind := range a.set.FavTools {
-		tl, ok := toolOf(kind)
+		tl, ok := starToolOf(kind)
 		if !ok {
 			continue
 		}
@@ -266,9 +266,9 @@ func (a *application) favButtons(t *ui.Theme, k palette, size, icon, tradeW floa
 
 // toolWithStar is a tool's button in the column, with, while the pointer
 // is on it, a star that puts it on the bar of favorites or takes it off.
-func (a *application) toolWithStar(t *ui.Theme, k palette, tl drawTool) {
+func (a *application) toolWithStar(t *ui.Theme, k palette, tl drawTool) (b ui.Element) {
 	ui.Box().Key("tool-wrap-"+tl.kind).Group().Style(s.Width(toolBtn), s.Height(toolBtn), s.NoShrink(true)).Children(func() {
-		b := toolButton(t, k, "tool-"+tl.kind, tl.label, tl.icon, a.tool == tl.kind)
+		b = toolButton(t, k, "tool-"+tl.kind, tl.label, tl.icon, a.tool == tl.kind)
 		fav := a.isFav(tl.kind)
 		label, icon, col := lang.T("加入常用工具栏"), starIcon, t.TextMuted
 		if fav {
@@ -291,4 +291,5 @@ func (a *application) toolWithStar(t *ui.Theme, k palette, tl drawTool) {
 			a.pickTool(tl.kind)
 		})
 	})
+	return b
 }

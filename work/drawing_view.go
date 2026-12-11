@@ -578,9 +578,8 @@ func (a *application) toolControls(t *ui.Theme, k palette) {
 			}
 		}
 		toolSeparator(k)
-		toolButton(t, k, "tool-measure", "测量", rulerIcon, a.tool == "measure").Tooltip(lang.T("测量（光标下按住 Shift 拖动也行）")).OnClick(func() {
-			a.pickTool("measure")
-		})
+		ruler, _ := starToolOf("measure")
+		a.toolWithStar(t, k, ruler).Tooltip(lang.T("测量（光标下按住 Shift 拖动也行）"))
 		toolSeparator(k)
 		favTip := "常用工具栏：显示（工具上点 ☆ 加入）"
 		if a.set.FavBar {
