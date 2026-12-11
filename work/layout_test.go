@@ -756,3 +756,74 @@ func TestScriptsOnEveryChart(t *testing.T) {
 		t.Fatalf("deleted, still on charts %v", got)
 	}
 }
+
+// The first page is short so the chart appears quickly; the older bars arrive
+// behind the stream and grow the same bars, without a second full-page wait.
+type pagedStartupFeed struct {
+	market.Feed
+	first, older []market.Bar
+	ends         []int64
+	limits       []int
+}
+
+func (f *pagedStartupFeed) Klines(_ context.Context, _, _ string, end int64, limit int) ([]market.Bar, error) {
+	f.limits = append(f.limits, limit)
+	f.ends = append(f.ends, end)
+	if end == 0 {
+		return slices.Clone(f.first), nil
+	}
+	return slices.Clone(f.older), nil
+}
+
+func (f *pagedStartupFeed) Stream(ctx context.Context, _, _ string, fn func(market.Bar, bool, int64)) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestStartupFillsFirstPageInBackground(t *testing.T) {
+	a := testApp()
+	posts := make(chan func(), 8)
+	a.post = func(fn func()) { posts <- fn }
+	a.spawn = func(fn func()) { go fn() }
+	a.on(a.cell, func() { a.open("ETHUSDT", "5m") })
+	f := a.cell.share
+	ff := &pagedStartupFeed{first: fakeBars(firstPageBars, 300_000)}
+	older := fakeBars(fullPageBars-firstPageBars, 300_000)
+	base := ff.first[0].T
+	for i := range older {
+		older[i].T = base - int64(len(older)-i)*300_000
+	}
+	ff.older = older
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go a.feed(ctx, f, ff, "ETHUSDT", "5m", false)
+
+	// The first post shows the short page; the fill comes after it.
+	(<-posts)()
+	if len(a.bars) != firstPageBars || a.atStart {
+		t.Fatalf("first page: %d bars, atStart %v", len(a.bars), a.atStart)
+	}
+	deadline := time.After(2 * time.Second)
+	for len(a.bars) < fullPageBars {
+		select {
+		case fn := <-posts:
+			fn()
+		case <-deadline:
+			t.Fatalf("the older bars never came: %d bars", len(a.bars))
+		}
+	}
+	if len(a.bars) != fullPageBars {
+		t.Fatalf("after fill: %d bars, want %d", len(a.bars), fullPageBars)
+	}
+	if len(ff.limits) != 2 || ff.limits[0] != firstPageBars || ff.limits[1] != fullPageBars-firstPageBars {
+		t.Fatalf("klines limits %v", ff.limits)
+	}
+	if ff.ends[1] != base-1 {
+		t.Fatalf("fill end %d, want %d", ff.ends[1], base-1)
+	}
+	for i := 1; i < len(a.bars); i++ {
+		if a.bars[i-1].T >= a.bars[i].T {
+			t.Fatalf("bars out of order at %d", i)
+		}
+	}
+}

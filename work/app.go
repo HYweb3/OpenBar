@@ -529,7 +529,9 @@ func (a *application) open(sym, iv string) {
 	if beforeCompares > 0 && len(a.compares) == 0 {
 		a.restoreCompareScale()
 	}
-	a.save()
+	if !a.opening { // starting up: the settings on disk are already this
+		a.save()
+	}
 	a.loadCompares()
 	if a.cell == a.activeCell() {
 		a.syncOrderBook()
@@ -586,6 +588,14 @@ func (a *application) followFunding(ctx context.Context, f *sharedFeed, perp mar
 	}
 }
 
+// Startup asks the venue for a short first page so the chart appears in about
+// a second even when the connection is slow, then fetches the older bars in
+// the background. A full page up front can take ten seconds on a slow route.
+const (
+	firstPageBars = 300
+	fullPageBars  = 1000
+)
+
 // feed loads the newest page, then follows the live bar, reconnecting with a
 // growing pause and filling in what it missed meanwhile, for the cells f
 // feeds. A first page that does not come ends it, and the next cell to
@@ -594,7 +604,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 	if needInfo {
 		go a.lookup(ctx, []string{sym})
 	}
-	bars, err := feed.Klines(ctx, sym, iv, 0, 1000)
+	bars, err := feed.Klines(ctx, sym, iv, 0, firstPageBars)
 	if ctx.Err() != nil {
 		return
 	}
@@ -608,7 +618,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 				a.err = shorten(errText(err), 160)
 				return
 			}
-			a.bars, a.atStart = slices.Clone(bars), len(bars) < 1000
+			a.bars, a.atStart = slices.Clone(bars), len(bars) < firstPageBars
 			a.markBarsChanged(0)
 		})
 		if err == nil {
@@ -617,6 +627,33 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 	})
 	if err != nil {
 		return
+	}
+	// The first page is short to show a chart quickly. Fill the rest behind
+	// it, without holding up the live stream or the window's first frame.
+	if len(bars) == firstPageBars {
+		a.spawn(func() {
+			older, err := feed.Klines(ctx, sym, iv, bars[0].T-1, fullPageBars-firstPageBars)
+			if err != nil || ctx.Err() != nil || len(older) == 0 {
+				return
+			}
+			a.post(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				a.each(f, func() {
+					if len(a.bars) == 0 {
+						return
+					}
+					keep := older[:sort.Search(len(older), func(i int) bool { return older[i].T >= a.bars[0].T })]
+					if len(keep) == 0 {
+						return
+					}
+					a.bars = append(slices.Clone(keep), a.bars...)
+					a.atStart = len(older) < fullPageBars-firstPageBars
+					a.markBarsChanged(0)
+				})
+			})
+		})
 	}
 	pause := time.Second
 	for {
@@ -656,14 +693,14 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		case <-time.After(pause):
 		}
 		pause = min(pause*2, 30*time.Second)
-		if got, err := feed.Klines(ctx, sym, iv, 0, 1000); err == nil && len(got) > 0 {
+		if got, err := feed.Klines(ctx, sym, iv, 0, fullPageBars); err == nil && len(got) > 0 {
 			a.post(func() {
 				a.each(f, func() {
 					// Away longer than a page: start over rather than leave a
 					// hole, the replay of the bars before it too.
 					if live := a.live(); len(live) == 0 || got[0].T > live[len(live)-1].T {
 						a.replay, a.glide = replayState{}, glide{}
-						a.bars, a.atStart, a.view.offset = slices.Clone(got), len(got) < 1000, a.home()
+						a.bars, a.atStart, a.view.offset = slices.Clone(got), len(got) < fullPageBars, a.home()
 						a.markBarsChanged(0)
 						return
 					}
@@ -741,7 +778,7 @@ func (a *application) loadOlder() {
 	a.older = true
 	c, ctx, gen, sym, iv, end, feed := a.cell, a.ctx, a.gen, a.symbol, a.interval, a.bars[0].T-1, a.barFeed(a.symbol)
 	a.spawn(func() {
-		got, err := feed.Klines(ctx, sym, iv, end, 1000)
+		got, err := feed.Klines(ctx, sym, iv, end, fullPageBars)
 		a.post(func() {
 			if gen != c.gen {
 				return
@@ -761,7 +798,7 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		a.olderFailed = time.Now()
 		return
 	}
-	a.atStart = len(got) < 1000
+	a.atStart = len(got) < fullPageBars
 	if len(a.bars) > 0 {
 		got = got[:sort.Search(len(got), func(i int) bool { return got[i].T >= a.bars[0].T })]
 	}
