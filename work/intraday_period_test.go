@@ -431,3 +431,14 @@ func TestIntradayDrawsAtEveryScrollPosition(t *testing.T) {
 		}
 	}
 }
+
+// Auto trading on 分时 waits for a minute to close: the minute still trading
+// is not taken for a closed bar.
+func TestIntradayClosedBarIsTheLastWholeMinute(t *testing.T) {
+	bars := sessionBars(time.Now(), 30)
+	a, _ := intradayApp(t, bars)
+	closed, _, ok := a.closedBarTimes()
+	if want := bars[len(bars)-2].T; !ok || closed != want {
+		t.Fatalf("closed bar %d (%v), want %d: the minute still trading", closed, ok, want)
+	}
+}

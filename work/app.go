@@ -1164,9 +1164,6 @@ func (a *application) feedOf(sym string) market.Feed {
 	return ex.Feed(a.bin.HTTP, sym)
 }
 
-// barFeed is where sym's bars come from, as the chart shows them: a
-// future's in the regular trading hours only when the settings say. It reads
-// the settings, so it is called on the main thread and the feed handed on.
 // barFeed is where sym's bars come from, asking for minutes in place of
 // 分时: its own bar size, and the feed as it is, for every other.
 func (a *application) barFeed(sym string) market.Feed {

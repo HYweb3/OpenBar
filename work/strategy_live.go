@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
-	"candle/market"
 	"candle/pine"
 	"candle/trading"
 )
@@ -147,8 +146,7 @@ func (a *application) closedBarTimes() (closed, prev int64, ok bool) {
 	if n == 0 {
 		return 0, 0, false
 	}
-	iv, _ := market.ParseInterval(a.interval)
-	if time.Now().UnixMilli()+a.clock < bars[n-1].T+iv.Ms() {
+	if time.Now().UnixMilli()+a.clock < bars[n-1].T+a.intervalMs() {
 		n--
 	}
 	if n == 0 {
@@ -218,8 +216,7 @@ func (a *application) pollAutoTrade() {
 			fresh = newBarSignals(e.res.Signals, at.LastBarT, closedT, prevT)
 		}
 		at.LastBarT = closedT
-		iv, _ := market.ParseInterval(a.interval)
-		at.Queue, at.QueueUntil = autoQueue(fresh, at.Seen), time.UnixMilli(closedT+iv.Ms()-a.clock).Add(autoSignalLife)
+		at.Queue, at.QueueUntil = autoQueue(fresh, at.Seen), time.UnixMilli(closedT+a.intervalMs()-a.clock).Add(autoSignalLife)
 	}
 	if len(at.Queue) == 0 {
 		return
