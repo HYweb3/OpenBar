@@ -481,6 +481,7 @@ func syncPageOf(t *testing.T, a *application) *ui.Tester {
 // backup of what it had.
 func TestConfigBundleExportImport(t *testing.T) {
 	a := setupApp(t)
+	a.set.Oanda = oandaSettings{Token: "a-oanda-token", Account: "001-001-1234567-001"}
 	var data []byte
 	a.syncer.saveFile = func(name string, d []byte) (string, error) {
 		data = d
@@ -493,10 +494,14 @@ func TestConfigBundleExportImport(t *testing.T) {
 	if strings.Contains(string(data), "a-secret") || strings.Contains(string(data), "a-user") {
 		t.Fatal("the bundle carries the 快期 login")
 	}
+	if strings.Contains(string(data), "a-oanda-token") || strings.Contains(string(data), a.set.Oanda.Account) {
+		t.Fatal("the bundle carries the OANDA token or account")
+	}
 
 	b := testApp()
 	b.indDir, b.file = t.TempDir(), filepath.Join(t.TempDir(), "settings.json")
 	b.set.TqUser, b.set.TqPass = "b-user", "b-secret"
+	b.set.Oanda = oandaSettings{Token: "b-oanda-token", Account: "002-002-7654321-002", Live: true}
 	b.syncer.openFile = func() ([]byte, error) { return data, nil }
 	click(t, syncPageOf(t, b), "导入配置…")
 	if b.dialog {
@@ -509,6 +514,9 @@ func TestConfigBundleExportImport(t *testing.T) {
 	}
 	if b.set.TqUser != "b-user" || b.set.TqPass != "b-secret" || b.set.LocalAPI {
 		t.Fatal("the import took the other machine's login or local API")
+	}
+	if b.set.Oanda.Token != "b-oanda-token" || b.set.Oanda.Account != "002-002-7654321-002" || !b.set.Oanda.Live {
+		t.Fatalf("the import took the other machine's OANDA account: %+v", b.set.Oanda)
 	}
 	if _, err := os.Stat(filepath.Join(b.indDir, "Mine.pine")); err != nil {
 		t.Fatal("the script did not come along:", err)

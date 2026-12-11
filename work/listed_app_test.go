@@ -145,14 +145,14 @@ func TestSearchFindsListed(t *testing.T) {
 		}
 	}
 	var heads []string
-	for _, g := range groupHits(searchAll("恒生", pairs, localMarkets, stocks, nil, 10)) {
+	for _, g := range groupHits(searchAll("恒生", pairs, localMarkets, stocks, nil, 10), nil) {
 		heads = append(heads, g.sec.label)
 	}
 	if !slices.Equal(heads, []string{"港股"}) {
 		t.Fatalf("恒生 under %v", heads)
 	}
 	heads = nil
-	for _, g := range groupHits(searchAll("eurusd", append(pairs, market.Ticker{Symbol: "EURUSDT"}), localMarkets, stocks, nil, 10)) {
+	for _, g := range groupHits(searchAll("eurusd", append(pairs, market.Ticker{Symbol: "EURUSDT"}), localMarkets, stocks, nil, 10), nil) {
 		heads = append(heads, g.sec.label)
 	}
 	if !slices.Equal(heads, []string{"外汇", "加密货币"}) {

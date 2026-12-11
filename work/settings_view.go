@@ -54,6 +54,7 @@ type choice[T comparable] struct{}
 func (a *application) openSettings() {
 	defer a.publishUI()
 	a.before, a.editing, a.dialog = a.set.Chart, true, true
+	a.oandaBefore = a.set.Oanda
 	a.beforeTq = [2]string{a.set.TqUser, a.set.TqPass}
 	a.beforeAPI, a.beforeAPIPort = a.set.LocalAPI, a.set.LocalAPIPort
 	a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
@@ -100,6 +101,9 @@ func (a *application) closeSettings(keep bool) {
 			SkipClose: !a.confirmClose, SkipStop: !a.confirmStop, SkipCancel: !a.confirmCancel,
 		}
 		a.save()
+		if a.set.Oanda != a.oandaBefore {
+			a.applyOanda()
+		}
 		a.syncLocalAPI()
 		if [2]string{a.set.TqUser, a.set.TqPass} != a.beforeTq {
 			a.tq.SetLogin(a.set.TqUser, a.set.TqPass)
@@ -114,6 +118,7 @@ func (a *application) closeSettings(keep bool) {
 			applyTheme(a.before.Theme)
 		}
 		a.set.Chart = a.before
+		a.set.Oanda = a.oandaBefore
 		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
 		a.set.LocalAPI, a.set.LocalAPIPort = a.beforeAPI, a.beforeAPIPort
 		a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
@@ -508,6 +513,39 @@ func (a *application) dataPage(t *ui.Theme, k palette) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 162), s.Gap(6)).Children(func() {
 		ui.Text(lang.T("账号和密码原样存在这台电脑的 OpenBar 设置文件里，只用来登录天勤行情。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		ui.Link(lang.T("没有账号？到信易科技免费注册"), "https://www.shinnytech.com/register-intro/")
+	})
+	a.oandaSettings(t, k)
+}
+
+// oandaEnvs are the two accounts OANDA takes: the practice one, and the live.
+var oandaEnvs = []option{{"practice", "模拟盘"}, {"live", "实盘"}}
+
+// oandaSettings is the OANDA account the bars and prices come from: its
+// environment, token and account. 确认 reads its markets again.
+func (a *application) oandaSettings(t *ui.Theme, k palette) {
+	o := &a.set.Oanda
+	env := "practice"
+	if o.Live {
+		env = "live"
+	}
+	section(t, "Oanda")
+	sectionNote(t, "Oanda 账户的外汇、金属和 CFD，K 线和价格都来自 OANDA 中间价；填好 Token 和账号后确认，搜索里会出现这个账户的全部品种。")
+	row("环境", func() { a.dropdown("环境", oandaEnvs, env, func(v string) { o.Live = v == "live" }) })
+	row("账号", func() {
+		account := ui.NewSignal(o.Account)
+		ui.TextInput(account).OnChange(func() { o.Account = account.Peek() }).Key("oanda-account").
+			Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(13), s.FontFeatures("tnum"), s.Background(k.field)).Label(lang.T("账号"))
+	})
+	row("API Token", func() {
+		token := ui.NewSignal(o.Token)
+		ui.TextInput(token).OnChange(func() { o.Token = token.Peek() }).Password(true).Key("oanda-token").
+			Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(13), s.Background(k.field)).Label(lang.T("API Token"))
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 162), s.Gap(6)).Children(func() {
+		ui.Text(lang.T("Token 在 OANDA 后台「管理 API 访问」里生成，只存在这台电脑的设置文件里。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		if o.Account != "" && !oandaAccountOK(o.Account) {
+			ui.Text(lang.T("账号是数字和短横线，如 101-001-1234567-001；格式不对时不会读取这个账户的品种。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		}
 	})
 }
 
