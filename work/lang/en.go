@@ -660,6 +660,27 @@ var en = map[string]string{
 	"线性回归通道":         "Linear Regression Channel",
 	"显示回归直通道":        "Show regression channel",
 
+	// 缠论.
+	"缠论": "Chan Theory",
+	"成笔最少间隔（合并后 K 线）": "Min bars per stroke (merged)",
+	"显示分型":      "Show fractals",
+	"显示笔":       "Show strokes",
+	"显示线段":      "Show segments",
+	"显示中枢":      "Show pivot zones",
+	"显示三类买卖点":   "Show type-3 buy/sell points",
+	"笔颜色":       "Stroke color",
+	"线段颜色":      "Segment color",
+	"中枢颜色":      "Pivot zone color",
+	"买点颜色":      "Buy point color",
+	"卖点颜色":      "Sell point color",
+	"缠论：向上笔成立":  "Chan: up stroke formed",
+	"缠论：向下笔成立":  "Chan: down stroke formed",
+	"缠论：向上线段结束": "Chan: up segment ended",
+	"缠论：向下线段结束": "Chan: down segment ended",
+	"缠论：新中枢":    "Chan: new pivot zone",
+	"缠论：三类买点":   "Chan: type-3 buy point",
+	"缠论：三类卖点":   "Chan: type-3 sell point",
+
 	// The user's indicators.
 	"找不到脚本文件 %s.pine": "Script file %s.pine not found",
 	"第 %d 行：%s":       "Line %d: %s",
