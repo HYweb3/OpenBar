@@ -175,7 +175,7 @@ func (b *barFit) fit(room float32) {
 func (a *application) toolbar(c *ui.Context, t *ui.Theme, k palette) {
 	a.bar.fit(a.winW)
 	var left, right ui.Element
-	ui.Row(c).FillWidth().Height(titleBarHeight).Shrink(0).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
+	ui.Row(c).FillWidth().Height(titleBarHeight).Shrink(0).AlignItems(ui.Center).Background(k.bg).Children(func() {
 		// No name or logo: the room goes to the market.
 		left = ui.Row(c.Key("bar-left")).FillHeight().Shrink(0).AlignItems(ui.Center)
 		left.Children(func() { a.toolbarLeft(c, t, k) })

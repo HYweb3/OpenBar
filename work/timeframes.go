@@ -43,11 +43,11 @@ func (a *application) intervalBar(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	// A width of its own: restyled, a label is laid out again in the width the
 	// last frame left it, which can come out a hair short, and 5分 wrapped.
-	w, _ := c.MeasureText(0, ui.Span{Text: iv.name(), Size: 13, Weight: 500})
+	w, _ := c.MeasureText(0, ui.Span{Text: iv.name(), Size: 13, Weight: 600})
 	b.Children(func() {
 		ui.Row(c).FillHeight().Gap(6).AlignItems(ui.Center).Children(func() {
 			if !row {
-				ui.Text(c, iv.name()).FontSize(13).FontWeight(500).TextColor(k.accent).SingleLine().Width(float32(math.Ceil(float64(w))) + 1)
+				ui.Text(c, iv.name()).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine().Width(float32(math.Ceil(float64(w))) + 1)
 			}
 			ui.Icon(c, chevronIcon).Size(10, 10).Shrink(0).Rotate(90).TextColor(t.TextMuted)
 		})
@@ -143,19 +143,22 @@ func (a *application) newInterval() {
 // finds the menu's row alone.
 func (a *application) intervalChip(c *ui.Context, t *ui.Theme, k palette, iv interval) {
 	chosen := iv.key == a.interval
-	b := ui.ButtonBase(c.Key("iv-bar-" + iv.key)).Height(28).PaddingX(6).Center().Radius(4).Cursor(ui.CursorPointer).
+	b := ui.ButtonBase(c.Key("iv-bar-" + iv.key)).Height(28).PaddingX(6).Center().Cursor(ui.CursorPointer).
 		Label(lang.F("顶栏周期 %s", iv.name())).Tooltip(iv.name())
-	col := t.Text
+	// No band: the bar size shown is dark and bold, the others grey, darkening
+	// under the pointer.
+	col, weight := t.TextMuted, 400
 	switch {
 	case chosen:
-		b.Background(k.chosen)
-		col = k.accent
+		col, weight = t.Text, 600
 	case b.Hovered():
-		b.Background(k.hover)
+		col = t.Text
 	}
-	w, _ := c.MeasureText(0, ui.Span{Text: iv.name(), Size: 13}) // as intervalBar's, not to wrap
+	// As wide as it is bold, whichever it is: picking another moves nothing.
+	w, _ := c.MeasureText(0, ui.Span{Text: iv.name(), Size: 13, Weight: 600})
 	b.Children(func() {
-		ui.Text(c, iv.name()).Label(lang.F("顶栏周期 %s", iv.name())).FontSize(13).TextColor(col).SingleLine().Width(float32(math.Ceil(float64(w))) + 1)
+		ui.Text(c, iv.name()).Label(lang.F("顶栏周期 %s", iv.name())).FontSize(13).FontWeight(weight).TextColor(col).
+			SingleLine().TextAlign(ui.Center).Width(float32(math.Ceil(float64(w))) + 1)
 	})
 	if b.Clicked() {
 		a.ivMenu = false
