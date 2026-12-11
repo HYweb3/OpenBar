@@ -441,7 +441,7 @@ func TestSearchBoxPointer(t *testing.T) {
 // leave the selected drawing alone, and work on it again once it has not.
 func TestSearchLeavesDrawingKeys(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	if a.sel == 0 || len(drawings(a)) != 1 {
 		t.Fatal("no line selected")

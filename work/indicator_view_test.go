@@ -3,12 +3,15 @@ package main
 import (
 	"math"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"candle/lang"
 	"candle/market"
 )
 
@@ -497,7 +500,7 @@ func TestLiveBarsUpdateTheTail(t *testing.T) {
 func TestDialogsKeepDrawingKeys(t *testing.T) {
 	a, tt := drawApp(t)
 	a.indicators = withIndicators("ma").indicators
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	click(t, tt, "指标")
 	tt.Key(0, ui.KeyDelete)
@@ -564,4 +567,60 @@ func TestIndicatorShots(t *testing.T) {
 	hoverRow(t, tt, "BOLL 20 2")
 	click(t, tt, "指标设置")
 	shot(t, tt, "indicator-settings-light")
+}
+
+// The indicators dialog as TradingView's: a page for each category, a star
+// that keeps a kind in 收藏 without adding it, which the dialog opens on
+// once it has some, and a search over every page.
+func TestIndicatorsDialogPages(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	tt := newTester(a, true)
+	shown := func(short string) bool { _, ok := tt.Find(lang.F("添加 %s", short)); return ok }
+
+	click(t, tt, "指标")
+	if !shown("MA") || !shown("MACD") {
+		t.Fatal("全部 does not list every kind")
+	}
+	click(t, tt, "均线")
+	if !shown("EMA") || shown("MACD") {
+		t.Fatal("均线 lists more than the moving averages")
+	}
+	tt.Move(400, 400) // off the rows
+	tt.Frame()
+	if _, ok := tt.Find(lang.F("收藏 %s", "EMA")); ok {
+		t.Fatal("a star shows on a row the pointer is not on")
+	}
+	r := findBounds(t, tt, lang.F("添加 %s", "EMA"))
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	n := len(a.indicators)
+	click(t, tt, lang.F("收藏 %s", "EMA"))
+	if !slices.Equal(a.set.FavKinds, []string{"ema"}) || len(a.indicators) != n {
+		t.Fatalf("the star: favorites %v, %d indicators from %d", a.set.FavKinds, len(a.indicators), n)
+	}
+	if s := loadSettings(a.file); !slices.Equal(s.FavKinds, []string{"ema"}) {
+		t.Fatalf("favorites kept as %v", s.FavKinds)
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	click(t, tt, "指标")
+	if !shown("EMA") || shown("MA") || shown("MACD") {
+		t.Fatal("the dialog did not open on 收藏")
+	}
+	tt.Type("macd")
+	tt.Frame()
+	if !shown("MACD") {
+		t.Fatal("the search keeps to 收藏")
+	}
+	press(tt, 0, ui.KeyEnter)
+	if len(a.indicators) != n+1 || a.indicators[n].Kind != "macd" {
+		t.Fatalf("Enter added %+v", a.indicators[n:])
+	}
+
+	click(t, tt, "我的脚本")
+	if _, ok := tt.Find(lang.T("新建指标")); !ok || shown("MACD") {
+		t.Fatal("我的脚本 has not the script buttons, or lists the built-in kinds")
+	}
 }

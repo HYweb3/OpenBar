@@ -68,6 +68,8 @@ type settings struct {
 	TextTool     string  `json:",omitempty"`
 	BrushTool    string  `json:",omitempty"`
 	FibTool      string  `json:",omitempty"`
+	LineTool     string  `json:",omitempty"`
+	ProjTool     string  `json:",omitempty"`
 	OrderBook    bool    `json:",omitempty"`
 	GEX          bool    `json:",omitempty"` // the options gamma panel open
 	NotesAll     bool    `json:",omitempty"`
@@ -104,7 +106,9 @@ type settings struct {
 	// FavIntervals are the bar sizes starred in the menu, the ones the top
 	// bar keeps a click away, in its order; CustomIntervals those of the
 	// user's own, typed over the chart, which the menu has too.
-	FavIntervals    []string
+	FavIntervals []string
+	// FavKinds are the indicators starred in their dialog, by key, its 收藏.
+	FavKinds        []string `json:",omitempty"`
 	CustomIntervals []string `json:",omitempty"`
 	// Alerts are the price alerts, of every market: see alerts.go.
 	Alerts []priceAlert `json:",omitempty"`

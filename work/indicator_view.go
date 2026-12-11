@@ -497,44 +497,149 @@ func searchKinds(query string) []*indKind {
 	return out
 }
 
-// indicatorsDialog lists the kinds, those over the candles first; a click
-// adds one, the dialog staying open to add more.
+// The indicators dialog's pages besides the categories, as TradingView's:
+// the starred kinds, the user's scripts and the templates, then every kind
+// built in.
+const (
+	indPageFav  = "收藏"
+	indPageMine = "我的脚本"
+	indPageTpl  = "指标模板"
+	indPageAll  = "全部"
+)
+
+// indPageIcons are the sidebar's marks for its pages.
+var indPageIcons = map[string]*ui.SVG{
+	indPageFav:  starIcon,
+	indPageMine: svg("<path d='M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5M9 3l-2 10'/>"),
+	indPageTpl:  svg("<path d='M8 2l6 3-6 3-6-3z'/><path d='M2 8l6 3 6-3M2 11l6 3 6-3'/>"),
+	indPageAll:  svg("<rect x='2.5' y='2.5' width='4.5' height='4.5' rx='1'/><rect x='9' y='2.5' width='4.5' height='4.5' rx='1'/><rect x='2.5' y='9' width='4.5' height='4.5' rx='1'/><rect x='9' y='9' width='4.5' height='4.5' rx='1'/>"),
+	"策略":        svg("<circle cx='8' cy='8' r='5.8'/><circle cx='8' cy='8' r='2.8'/>"),
+	"形态":        svg("<path d='M2 12.5l3.5-6 2.5 3.5 2.5-5 3.5 7.5'/>"),
+	"均线":        svg("<path d='M2 10.5c2 0 2.5-4 4.5-4s2.5 3 4.5 3 2-2.5 3-2.5'/>"),
+	"通道":        svg("<path d='M2 5.5c2.5-1.5 4 .8 6-.8s4-1.6 6-.8M2 12c2.5-1.5 4 .8 6-.8s4-1.6 6-.8'/>"),
+	"趋势":        svg("<path d='M2 12l4-4 2.5 2.5L14 5'/><path d='M10.5 5H14v3.5'/>"),
+	"震荡":        svg("<path d='M2 8c1.2-4 2.4-4 3.2 0s2 4 3.2 0 2-4 3.2 0 1.6 3.2 2.4 1.6'/>"),
+	"波动":        svg("<path d='M2 8h2.5L6 4l2.5 8L10 6.5 11.2 8H14'/>"),
+	"成交量":       svg("<path d='M3.5 13V9M6.5 13V5M9.5 13V7.5M12.5 13V3.5'/>"),
+	"订单流":       svg("<path d='M2.5 4h7M2.5 7h10M2.5 10h5.5M2.5 13h11'/>"),
+}
+
+// indPageOf is the page the dialog opens on: the starred kinds when there
+// are some, else every kind.
+func (a *application) indPageOf() string {
+	if len(a.set.FavKinds) > 0 {
+		return indPageFav
+	}
+	return indPageAll
+}
+
+// indHits are the kinds the dialog lists for page and query, in the order of
+// the categories; a query searches them all, the user's among them.
+func (a *application) indHits(page, query string) []*indKind {
+	var from []*indKind
+	switch {
+	case strings.TrimSpace(query) != "":
+		from = searchKinds(query)
+	case page == indPageMine:
+		return customList()
+	case page == indPageTpl:
+		return nil
+	default:
+		from = searchKinds("")
+	}
+	var out []*indKind
+	for _, cat := range categories {
+		for _, kind := range from {
+			if kind.category != cat || strings.TrimSpace(query) == "" && !a.onPage(kind, page) {
+				continue
+			}
+			out = append(out, kind)
+		}
+	}
+	return out
+}
+
+func (a *application) onPage(kind *indKind, page string) bool {
+	switch page {
+	case indPageFav:
+		return slices.Contains(a.set.FavKinds, kind.key)
+	case indPageAll:
+		return kind.category != "自定义" // the user's are on their own page
+	}
+	return kind.category == page
+}
+
+// toggleFavKind stars key, or takes its star off.
+func (a *application) toggleFavKind(key string) {
+	if i := slices.Index(a.set.FavKinds, key); i >= 0 {
+		a.set.FavKinds = slices.Delete(a.set.FavKinds, i, i+1)
+	} else {
+		a.set.FavKinds = append(a.set.FavKinds, key)
+	}
+	a.save()
+}
+
+// The widths of the list's columns: the star, the name, the category when
+// the list mixes them, where it draws and what is on the chart.
+const (
+	indStarW  = 20
+	indNameW  = 120
+	indCatW   = 56
+	indPaneW  = 40
+	indAddedW = 78
+)
+
+// indicatorsDialog lists the kinds to add, as TradingView's: a sidebar of
+// pages, the starred, the user's scripts, the templates and the categories,
+// and the list of the page picked or of what the search finds. A click adds
+// one, the dialog staying open to add more.
 func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 	if !a.indList {
-		a.indSeen, a.indIdx, a.indReveal = "", 0, false
+		a.indSeen, a.indIdx, a.indReveal, a.indPage = "", 0, false, ""
 		return
 	}
-	_, wh := c.Size()
+	if a.indPage == "" {
+		a.indPage = a.indPageOf()
+	}
+	ww, wh := c.Size()
 	dialogBase(c.Key("indicators-dialog"), &a.indList, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(520).Height(min(640, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
-			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("添加指标"))
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "指标", "关闭指标列表", func() { a.indList = false })
-			byCategory := make(map[string][]*indKind)
-			for _, kind := range searchKinds(a.indQuery) {
-				byCategory[kind.category] = append(byCategory[kind.category], kind)
-			}
-			var hits []*indKind
-			for _, cat := range categories {
-				hits = append(hits, byCategory[cat]...)
-			}
-			if a.indSeen != a.indQuery {
-				// Enter adds the first hit the market can have.
-				a.indSeen, a.indIdx, a.indReveal = a.indQuery, 0, true
-				for i, kind := range hits {
-					if _, ok := a.liveHint(kind); ok {
-						a.indIdx = i
-						break
-					}
+		ring, shade := ui.RGBA(0, 0, 0, 0.06), ui.RGBA(0, 0, 0, 0.2)
+		if t.Dark {
+			ring, shade = ui.RGBA(255, 255, 255, 0.07), ui.RGBA(0, 0, 0, 0.55)
+		}
+		panel.Width(min(860, ww-48)).Height(min(680, wh-48)).Radius(18).Background(k.bg).Border(1, ring).
+			Shadow(0, 16, 48, 0, shade).Label(lang.T("添加指标"))
+		searching := strings.TrimSpace(a.indQuery) != ""
+		hits := a.indHits(a.indPage, a.indQuery)
+		if seen := a.indPage + "\x00" + a.indQuery; a.indSeen != seen {
+			// Enter adds the first hit the market can have.
+			a.indSeen, a.indIdx, a.indReveal = seen, 0, true
+			for i, kind := range hits {
+				if _, ok := a.liveHint(kind); ok {
+					a.indIdx = i
+					break
 				}
 			}
-			a.indIdx = min(a.indIdx, max(0, len(hits)-1))
-			ui.Row(c).FillWidth().Shrink(0).Padding(0, 24, 10, 24).Children(func() {
-				ui.Row(c).FillWidth().Height(34).Padding(0, 10).Gap(6).AlignItems(ui.Center).Radius(6).Background(k.field).Children(func() {
-					ui.Icon(c, searchIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+		}
+		a.indIdx = min(a.indIdx, max(0, len(hits)-1))
+		ui.Column(c).FillWidth().FillHeight().Children(func() {
+			ui.Row(c).FillWidth().Shrink(0).Padding(22, 20, 0, 28).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, lang.T("指标")).FontSize(22).FontWeight(700).Grow(1).SingleLine()
+				x := ui.ButtonBase(c.Key("关闭指标列表")).Size(34, 34).Center().Radius(8).Cursor(ui.CursorPointer).Label(lang.T("关闭指标列表"))
+				if x.Hovered() {
+					x.Background(k.hover)
+				}
+				if x.Children(func() { ui.Icon(c, clearIcon).Size(16, 16).TextColor(t.TextMuted) }).Clicked() {
+					a.indList = false
+				}
+			})
+			ui.Row(c).FillWidth().Shrink(0).Padding(16, 28, 10, 28).Children(func() {
+				box := ui.Row(c.Key("ind-search")).FillWidth().Height(46).Padding(0, 14).Gap(12).AlignItems(ui.Center).Radius(10).Border(1, k.line)
+				box.Children(func() {
+					ui.Icon(c, searchIcon).Size(18, 18).TextColor(t.TextMuted).Shrink(0)
 					in := ui.TextInput(c.Key("ind-query"), &a.indQuery).Grow(1).MinWidth(0).Background(ui.Transparent).Border(0, ui.Transparent).
-						Padding(0).FontSize(13).Placeholder(lang.T("搜索指标，如 MA、MACD、布林")).Label(lang.T("搜索指标")).
+						Padding(0).FontSize(16).Placeholder(lang.T("搜索指标，如 MA、MACD、布林")).Label(lang.T("搜索指标")).
 						OnTextKey(func(key ui.TextKey) bool {
 							if key.Mods == 0 && stepSearchIndex(&a.indIdx, len(hits), key.Key) {
 								a.indReveal = true
@@ -546,40 +651,126 @@ func (a *application) indicatorsDialog(c *ui.Context, t *ui.Theme, k palette) {
 						in.Focus()
 						a.indFocus = false
 					}
+					if in.Focused() {
+						box.Border(1, t.TextMuted)
+					}
 					if in.Submitted() && len(hits) > 0 {
 						a.chooseKind(hits[a.indIdx])
 					}
 				})
 			})
-			a.customButtons(c, t, k)
-			ui.Scroll(c.Key("ind-kinds")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().Padding(0, 16, 16, 16).Children(func() {
-					searching := strings.TrimSpace(a.indQuery) != ""
-					if !searching {
-						a.templates(c, t, k)
-					}
-					if len(hits) == 0 && searching {
-						ui.Text(c, lang.F("没有找到「%s」", strings.TrimSpace(a.indQuery))).FontSize(13).TextColor(t.TextMuted).Padding(12, 8)
-					}
-					for _, cat := range categories {
-						in := byCategory[cat]
-						switch {
-						case cat == "自定义" && len(in) == 0 && !searching:
-							// The buttons above already offer creating, importing and opening the folder.
-						case len(in) > 0:
-							section(c, t, cat)
+			ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Scroll(c.Key("ind-nav")).Width(220).FillHeight().Shrink(0).Children(func() {
+					ui.Column(c).FillWidth().Padding(4, 8, 16, 20).Children(func() {
+						a.indNavGroup(c, t, "个人")
+						for _, p := range []string{indPageFav, indPageMine, indPageTpl} {
+							a.indNavItem(c, t, k, p, searching)
 						}
-						for _, kind := range in {
-							a.kindRow(c, t, k, kind, kind == hits[a.indIdx])
+						a.indNavGroup(c, t, "内置")
+						a.indNavItem(c, t, k, indPageAll, searching)
+						for _, cat := range categories[1:] { // 自定义 is 我的脚本
+							a.indNavItem(c, t, k, cat, searching)
 						}
-					}
+					})
+				})
+				ui.Column(c).Grow(1).MinWidth(0).FillHeight().Padding(0, 20, 0, 8).Children(func() {
+					a.indPane(c, t, k, hits, searching)
 				})
 			})
 		})
 	})
 }
 
-func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKind, selected bool) {
+func (a *application) indNavGroup(c *ui.Context, t *ui.Theme, label string) {
+	ui.Text(c, lang.T(label)).FontSize(12).TextColor(t.TextMuted).Padding(12, 12, 4, 12).SingleLine()
+}
+
+// indNavItem is a page in the sidebar; picking one leaves the search.
+func (a *application) indNavItem(c *ui.Context, t *ui.Theme, k palette, page string, searching bool) {
+	on := a.indPage == page && !searching
+	b := ui.ButtonBase(c.Key("ind-page-" + page)).FillWidth().Height(36).Shrink(0).PaddingX(12).Radius(8).
+		Cursor(ui.CursorPointer).Label(lang.T(page)).AccessSelected(on)
+	switch {
+	case on:
+		b.Background(k.sel)
+	case b.Hovered():
+		b.Background(k.hover)
+	}
+	b.Children(func() {
+		ui.Row(c).FillWidth().FillHeight().Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, indPageIcons[page]).Size(18, 18).Shrink(0).TextColor(t.Text)
+			name := ui.Text(c, lang.T(page)).FontSize(14).SingleLine()
+			if on {
+				name.FontWeight(600)
+			}
+		})
+	})
+	if b.Clicked() {
+		a.indPage, a.indQuery, a.indFocus = page, "", true
+	}
+}
+
+// indPane is the list of the page picked, or of what the search finds.
+func (a *application) indPane(c *ui.Context, t *ui.Theme, k palette, hits []*indKind, searching bool) {
+	note := func(s string) { ui.Text(c, s).FontSize(14).TextColor(t.TextMuted).Padding(32, 12).FillWidth() }
+	switch {
+	case searching:
+		ui.Row(c).FillWidth().Height(40).Shrink(0).PaddingX(12).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, lang.T("搜索结果")).FontSize(15).FontWeight(600).SingleLine()
+			ui.Text(c, strconv.Itoa(len(hits))).FontSize(13).TextColor(t.TextMuted).SingleLine()
+		})
+		if len(hits) == 0 {
+			note(lang.F("没有找到「%s」", strings.TrimSpace(a.indQuery)))
+			return
+		}
+	case a.indPage == indPageTpl:
+		ui.Scroll(c.Key("ind-tpl")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+			ui.Column(c).FillWidth().Padding(0, 0, 16, 0).Children(func() { a.templates(c, t, k) })
+		})
+		return
+	case a.indPage == indPageMine:
+		a.customButtons(c, t, k)
+		if len(hits) == 0 {
+			note(lang.T("还没有自己的指标：新建一个，或者从 TradingView 复制 Pine 脚本后点「从剪贴板导入」。"))
+			return
+		}
+	case a.indPage == indPageFav && len(hits) == 0:
+		note(lang.T("点指标前面的 ☆ 收藏，常用的就都在这里。"))
+		return
+	}
+	mixed := searching || a.indPage == indPageFav // the categories mixed: a column says which
+	ui.Row(c).FillWidth().Height(30).Shrink(0).PaddingX(12).Gap(12).AlignItems(ui.Center).Children(func() {
+		head := func(s string, w float32) ui.Element {
+			e := ui.Text(c, lang.T(s)).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
+			if w > 0 {
+				e.Width(w)
+			}
+			return e
+		}
+		ui.Box(c).Width(indStarW).Shrink(0)
+		head("名称", indNameW)
+		head("说明", 0).Grow(1).MinWidth(0)
+		if mixed {
+			head("分类", indCatW)
+		}
+		head("位置", indPaneW)
+		ui.Box(c).Width(indAddedW).Shrink(0)
+	})
+	ui.Scroll(c.Key("ind-kinds")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().Padding(0, 0, 16, 0).Children(func() {
+			cat := ""
+			for i, kind := range hits {
+				if a.indPage == indPageAll && !searching && kind.category != cat {
+					cat = kind.category
+					ui.Text(c, lang.T(cat)).FontSize(12).TextColor(t.TextMuted).Padding(14, 12, 6, 12).SingleLine()
+				}
+				a.kindRow(c, t, k, kind, i == a.indIdx, mixed)
+			}
+		})
+	})
+}
+
+func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKind, selected, mixed bool) {
 	count := 0
 	for _, ind := range a.indicators {
 		if ind.Kind == kind.key {
@@ -587,55 +778,80 @@ func (a *application) kindRow(c *ui.Context, t *ui.Theme, k palette, kind *indKi
 		}
 	}
 	hint, ok := a.liveHint(kind) // ok false greys it out: the market cannot have it
-	row := ui.Row(c.Key("kind-"+kind.key)).FillWidth().Height(44).Shrink(0).Padding(0, 12).Gap(12).AlignItems(ui.Center).
-		Radius(6).Cursor(ui.CursorPointer).Label(lang.F("添加 %s", kind.short))
+	row := ui.Row(c.Key("kind-" + kind.key)).FillWidth().Height(40).Shrink(0).PaddingX(12).Gap(12).AlignItems(ui.Center).
+		Radius(8).Cursor(ui.CursorPointer).Label(lang.F("添加 %s", kind.short))
 	if !ok {
 		row.Cursor(ui.CursorDefault).Tooltip(hint)
 	}
-	if selected {
-		row.Background(k.accent.Alpha(0.25)).AccessSelected(true)
+	hovered := row.Hovered()
+	switch {
+	case selected:
+		row.Background(k.sel).AccessSelected(true)
 		if a.indReveal {
 			row.ScrollIntoView()
 			a.indReveal = false
 		}
-	} else if row.Hovered() {
+	case hovered:
 		row.Background(k.hover)
 	}
+	starred, acted := false, false
 	row.Children(func() {
-		name := ui.Text(c, kind.short).FontSize(13).FontWeight(600).Width(88).Shrink(0).SingleLine()
+		fav := slices.Contains(a.set.FavKinds, kind.key)
+		if fav || hovered {
+			label, icon, ink := lang.F("收藏 %s", kind.short), starIcon, t.TextMuted
+			if fav {
+				label, icon, ink = lang.F("取消收藏 %s", kind.short), starFillIcon, k.amber
+			}
+			st := ui.ButtonBase(c.Key("fav-"+kind.key)).Size(indStarW, indStarW).Shrink(0).Center().Cursor(ui.CursorPointer).Label(label).Tooltip(label)
+			if st.Hovered() && !fav {
+				ink = t.Text
+			}
+			if st.Children(func() { ui.Icon(c, icon).Size(15, 15).TextColor(ink) }).Clicked() {
+				starred = true
+				a.afterBuild(func() { a.toggleFavKind(kind.key) })
+			}
+		} else {
+			ui.Box(c).Width(indStarW).Shrink(0)
+		}
+		name := ui.Text(c, kind.short).FontSize(14).FontWeight(500).Width(indNameW).Shrink(0).SingleLine()
+		desc := lang.T(kind.name)
+		descInk := t.TextMuted
 		switch {
 		case kind.broken != "":
-			ui.Text(c, kind.broken).FontSize(12).TextColor(k.down).Grow(1).MinWidth(0).SingleLine()
+			desc, descInk = kind.broken, k.down
 		case !ok:
 			name.TextColor(t.TextMuted.Alpha(0.6))
-			ui.Text(c, lang.T(kind.name)+" · "+hint).FontSize(12).TextColor(t.TextMuted.Alpha(0.6)).Grow(1).MinWidth(0).SingleLine()
-		default:
-			ui.Text(c, lang.T(kind.name)).FontSize(13).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-			fixedText(c, span(map[bool]string{false: lang.T("主图"), true: lang.T("副图")}[kind.pane], 11, t.TextMuted, 0))
+			desc, descInk = desc+" · "+hint, t.TextMuted.Alpha(0.6)
 		}
-		if count > 0 {
-			fixedText(c, span(lang.F("已添加 %d", count), 12, k.accent, 0))
-			// Takes the one added last off the chart, the list left open.
-			if legendButton(c, t, k, "kind-del-"+kind.key, lang.F("删除 %s", kind.short), clearIcon).Clicked() {
-				var id int64
-				for _, ind := range a.indicators {
-					if ind.Kind == kind.key {
-						id = ind.ID
+		ui.Text(c, desc).FontSize(14).TextColor(descInk).Grow(1).MinWidth(0).SingleLine()
+		if mixed {
+			ui.Text(c, lang.T(cmp.Or(map[string]string{"自定义": indPageMine}[kind.category], kind.category))).FontSize(13).TextColor(t.TextMuted).Width(indCatW).Shrink(0).SingleLine()
+		}
+		ui.Text(c, map[bool]string{false: lang.T("主图"), true: lang.T("副图")}[kind.pane]).FontSize(13).TextColor(t.TextMuted).Width(indPaneW).Shrink(0).SingleLine()
+		ui.Row(c).Width(indAddedW).Shrink(0).Gap(4).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+			if count > 0 {
+				fixedText(c, span(lang.F("已添加 %d", count), 12, k.accent, 0))
+				// Takes the one added last off the chart, the list left open.
+				if legendButton(c, t, k, "kind-del-"+kind.key, lang.F("删除 %s", kind.short), clearIcon).Clicked() {
+					acted = true
+					var id int64
+					for _, ind := range a.indicators {
+						if ind.Kind == kind.key {
+							id = ind.ID
+						}
 					}
+					a.afterBuild(func() { a.deleteIndicator(id) })
 				}
-				a.afterBuild(func() { a.deleteIndicator(id) })
 			}
-		}
-		if kind.custom != "" {
-			if legendButton(c, t, k, "edit-"+kind.key, lang.F("编辑 %s", kind.short), editIcon).Clicked() {
-				a.later = append(a.later, func() { a.openEditor(kind.key, "") })
+			if kind.custom != "" {
+				if legendButton(c, t, k, "edit-"+kind.key, lang.F("编辑 %s", kind.short), editIcon).Clicked() {
+					acted = true
+					a.later = append(a.later, func() { a.openEditor(kind.key, "") })
+				}
 			}
-		}
-		if kind.broken == "" && ok {
-			ui.Icon(c, plusIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-		}
+		})
 	})
-	if row.Clicked() {
+	if row.Clicked() && !starred && !acted {
 		a.chooseKind(kind)
 	}
 }
@@ -961,11 +1177,11 @@ func (a *application) paramControl(c *ui.Context, kind *indKind, ind *indicator,
 // customButtons, under the search, make a script of the user's, take one
 // from the clipboard, and open the folder they are in.
 func (a *application) customButtons(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Row(c).FillWidth().Shrink(0).Padding(0, 24, 8, 24).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, lang.T("自己的指标（Pine Script）")).FontSize(12).TextColor(t.TextMuted).Grow(1)
-		if ui.Button(c, lang.T("新建")).Label(lang.T("新建指标")).Clicked() {
-			a.later = append(a.later, func() { a.openEditor("", newScript()) })
-		}
+	ui.Row(c).FillWidth().Shrink(0).Padding(2, 0, 8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Baseline).Children(func() {
+			ui.Text(c, lang.T("我的脚本")).FontSize(15).FontWeight(600).SingleLine().Shrink(0)
+			ui.Text(c, "Pine Script").FontSize(13).TextColor(t.TextMuted).SingleLine()
+		})
 		if ui.Button(c, lang.T("从剪贴板导入")).Clicked() {
 			a.later = append(a.later, a.importClipboard)
 		}
@@ -975,6 +1191,9 @@ func (a *application) customButtons(c *ui.Context, t *ui.Theme, k palette) {
 				writeReadme(dir)
 				openPath(dir)
 			}
+		}
+		if ui.PrimaryButton(c, lang.T("新建")).Label(lang.T("新建指标")).Clicked() {
+			a.later = append(a.later, func() { a.openEditor("", newScript()) })
 		}
 	})
 }

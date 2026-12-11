@@ -49,7 +49,34 @@ func panel(e ui.Element, k palette) ui.Element {
 const quoteRowH = 44
 
 func svg(body string) *ui.SVG {
-	return ui.MustParseSVG([]byte("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'>" + body + "</svg>"))
+	s := stroked(body, "1.4")
+	svgBodies[s] = body
+	return s
+}
+
+func stroked(body, width string) *ui.SVG {
+	return ui.MustParseSVG([]byte("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='" + width + "' stroke-linecap='round' stroke-linejoin='round'>" + body + "</svg>"))
+}
+
+// svgBodies are what each icon was drawn from, for fine.
+var (
+	svgBodies = map[*ui.SVG]string{}
+	fineIcons = map[*ui.SVG]*ui.SVG{}
+)
+
+// fine is icon with a finer stroke, for drawing it large as the tools'
+// column does: at 24 points the usual one reads heavy.
+func fine(icon *ui.SVG) *ui.SVG {
+	if f, ok := fineIcons[icon]; ok {
+		return f
+	}
+	body, ok := svgBodies[icon]
+	if !ok {
+		return icon
+	}
+	f := stroked(body, "1")
+	fineIcons[icon] = f
+	return f
 }
 
 var (
@@ -579,7 +606,12 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		HandleInput(func(ev ui.InputEvent) bool {
 			return a.onCell(cl, func() bool {
 				if ev.Kind == ui.InputPointerDown {
-					a.menuPrice = math.NaN()
+					a.menuPrice, a.menuDrawing = math.NaN(), 0
+					if ev.Button != 0 && a.tool == "" && a.creating == nil {
+						if d, _ := a.hitDrawing(a.mapper(), ev.X, ev.Y); d != nil {
+							a.menuDrawing, a.sel = d.ID, d.ID // selected, as TradingView's
+						}
+					}
 					if ev.X >= 0 && ev.X < a.plotW && ev.Y >= 0 && ev.Y < a.plotH && a.shown.hi > a.shown.lo {
 						a.menuPrice = a.roundPrice(a.symbol, a.shown.at(ev.Y, a.axis))
 					}
@@ -837,6 +869,10 @@ func cornerButton(c *ui.Context, k palette, text, tip string, on bool) ui.Elemen
 // them come and go with the price and the layout.
 func (a *application) chartMenu(m *ui.Menu, price float64) {
 	st := &a.set.Chart
+	if d := a.drawingByID(a.menuDrawing); d != nil {
+		a.stackMenu(m, d.ID)
+		m.Separator()
+	}
 	if !math.IsNaN(price) && m.Item(lang.F("复制价格 %s", a.commaPrice(a.symbol, price))).ID("copy-price").Chosen() {
 		a.copyText(a.priceText(a.symbol, price))
 	}

@@ -16,6 +16,7 @@ func TestIndicatorTemplate(t *testing.T) {
 	a.indicators[0].Params[0] = 33
 	tt := newTester(a, true)
 	click(t, tt, "指标")
+	click(t, tt, "指标模板")
 	click(t, tt, "把图上的指标存为模板")
 	shot(t, tt, "template-naming")
 	click(t, tt, "保存")

@@ -159,6 +159,7 @@ type application struct {
 	clipSym string
 	// The column's text tools under 文字: their menu.
 	textMenu           bool
+	lineMenu, projMenu bool
 	brushMenu, fibMenu bool // and those under 画笔 and 斐波那契回撤
 	// The object tree: open.
 	treeOpen bool
@@ -172,6 +173,7 @@ type application struct {
 	indIdx     int
 	indReveal  bool
 	indFocus   bool
+	indPage    string // the dialog's page: indPageFav, a category…; "" until it opens
 	indDialog  bool
 	indEditing bool
 	indEdit    int64
@@ -246,6 +248,9 @@ type application struct {
 	// menu's alert price, kept from the press because the pointer has left
 	// the candles by the time an item is chosen.
 	menuPrice float64
+	// menuDrawing is the drawing right-clicked, 0 for none: the menu puts it
+	// over or under the others and the candles.
+	menuDrawing int64
 
 	// The price alerts: the dialog and its form, the ⊕ by the price axis,
 	// each market's last price heard, for telling a crossing, and the

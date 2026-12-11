@@ -31,6 +31,7 @@ type drawing struct {
 	Size   float64 // a text's, 0 for 14; an arrow's height, 0 for 18
 	Locked bool    // kept from being moved
 	Hidden bool    `json:",omitzero"` // hidden from the chart by the object tree's eye
+	Behind bool    `json:",omitzero"` // drawn under the candles, sent there by 视觉顺序 (stack.go)
 
 	// A position's account and what the stop-loss loses of it: in percent,
 	// or with RiskAmt in money; 0 for the defaults.
@@ -526,10 +527,13 @@ func (a *application) hitDrawing(m mapper, x, y float32) (*drawing, int) {
 			return d, g
 		}
 	}
+	// The one on top first: those over the candles, then those under.
 	ds := a.set.Drawings[a.symbol]
-	for i := len(ds) - 1; i >= 0; i-- {
-		if d := &ds[i]; a.visible(d) && a.hits(m, d, x, y) {
-			return d, a.gripAt(m, d, x, y)
+	for _, behind := range []bool{false, true} {
+		for i := len(ds) - 1; i >= 0; i-- {
+			if d := &ds[i]; d.Behind == behind && a.visible(d) && a.hits(m, d, x, y) {
+				return d, a.gripAt(m, d, x, y)
+			}
 		}
 	}
 	return nil, -1
@@ -553,7 +557,7 @@ func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k pale
 	}
 	ds := a.set.Drawings[a.symbol]
 	for i := range ds {
-		if a.visible(&ds[i]) {
+		if !ds[i].Behind && a.visible(&ds[i]) {
 			a.drawOne(p, plot, m, k, &ds[i])
 		}
 	}
@@ -580,6 +584,20 @@ func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k pale
 	}
 	if hov != nil && !a.drawingLocked(hov) { // a locked drawing shows no grips
 		a.drawGrips(p, plot, m, k, hov, grips(hov), lit)
+	}
+}
+
+// drawBehind draws the drawings sent under the candles, before them; their
+// grips come with the others', over the candles.
+func (a *application) drawBehind(p *ui.Painter, plot ui.Rect, m mapper, k palette) {
+	if a.set.HideDrawings {
+		return
+	}
+	ds := a.set.Drawings[a.symbol]
+	for i := range ds {
+		if ds[i].Behind && a.visible(&ds[i]) {
+			a.drawOne(p, plot, m, k, &ds[i])
+		}
 	}
 }
 

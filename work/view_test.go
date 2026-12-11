@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"candle/lang"
 	"candle/market"
 )
 
@@ -107,6 +108,25 @@ func click(t *testing.T, tt *ui.Tester, s string) {
 	}
 	tt.Frame()
 	tt.Frame()
+}
+
+// clickTool picks the drawing tool labeled label from the tools' column:
+// its button when the column shows it, else from the menu of its group.
+func clickTool(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if _, ok := tt.Find(label); !ok {
+		for _, tl := range drawTools {
+			if lang.T(tl.label) != label {
+				continue
+			}
+			for _, g := range (&application{}).toolGroups() {
+				if slices.Contains(g.tools, tl.kind) {
+					click(t, tt, lang.T(g.more))
+				}
+			}
+		}
+	}
+	click(t, tt, label)
 }
 
 // shot saves what the tester shows, for a person to look at, when CANDLE_SHOTS
