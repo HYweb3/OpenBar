@@ -189,3 +189,20 @@ func TestFindWalls(t *testing.T) {
 		t.Fatalf("wall %v: %+v", wall, walls)
 	}
 }
+
+func TestOBIClockGapsAndRollover(t *testing.T) {
+	a := testApp()
+	a.interval = "1m"
+	f := new(bookFeed)
+	for i := range obiKeep + 2 {
+		f.add([]obiPoint{{t: int64(i) * 1000, v: float64(i)}})
+	}
+	last := int64(obiKeep+1) * 1000
+	f.add([]obiPoint{{last, 0.5}, {last + 120000, 0.7}})
+	bars := []market.Bar{{T: -59999}, {T: last}, {T: last + 60000}, {T: last + 120000}}
+	values := []float64{-1, -1, -1, -1}
+	calcOBI(a, bars, f, nil, [][]float64{values})
+	if values[0] != -1 || values[1] != 0.5 || values[2] != -1 || values[3] != 0.7 {
+		t.Fatalf("expired, repeated, missing, resumed readings: %v", values)
+	}
+}

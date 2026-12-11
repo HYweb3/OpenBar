@@ -64,7 +64,7 @@ func TestFootprintCache(t *testing.T) {
 	}
 	for open := from; open < newest; open += 3_600_000 {
 		g, w := next.fp.bars[open], cached[open]
-		if g == nil || len(g.rows) != len(w.rows) || math.Abs(g.Buy-w.Buy) > 1e-9 || math.Abs(g.Sell-w.Sell) > 1e-9 {
+		if g == nil || len(g.cells) != len(w.cells) || math.Abs(g.Buy-w.Buy) > 1e-9 || math.Abs(g.Sell-w.Sell) > 1e-9 {
 			t.Fatalf("bar %d read back %+v, want %+v", open, g, w)
 		}
 	}
@@ -98,7 +98,7 @@ func TestFootprintQueuedSaves(t *testing.T) {
 	fp.bars[1000] = &fpBar{rows: map[int64]fpRow{100: {Ask: 1}}}
 	a.saveFootprint(fp)
 	fp.newest = 3000
-	fp.bars[1000].rows[100] = fpRow{Ask: 2}
+	fp.bars[1000].cells[0].Ask = 2
 	a.saveFootprint(fp)
 	if len(jobs) != 1 {
 		t.Fatalf("%d writers for one file", len(jobs))
@@ -112,7 +112,7 @@ func TestFootprintQueuedSaves(t *testing.T) {
 	done := make(chan struct{})
 	go func() { (<-jobs)(); close(done) }()
 	for i := range 100 {
-		fp.bars[1000].rows[100] = fpRow{Ask: float64(i)}
+		fp.bars[1000].cells[0].Ask = float64(i)
 	}
 	<-done
 	if island, bars, ok := readFootprintCache(fp.cache, 1000, 1); !ok || island.to != 3000 || bars[1000].Buy != 2 {

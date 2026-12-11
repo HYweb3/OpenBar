@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"candle/lang"
+	"candle/market"
 )
 
 // The heatmap kind takes a column of the book a second, within ±3% of the
@@ -46,7 +47,7 @@ func heatColumns(now int64) []depthCol {
 	r := rand.New(rand.NewPCG(3, 4))
 	var cols []depthCol
 	for s := now/1000 - depthCap; s < now/1000; s++ {
-		c := depthCol{t: s * 1000, lo: 7760, q: make([]float32, 481)}
+		c := depthCol{t: s * 1000, lo: 7760, hi: 8240, first: 7760, q: make([]float32, 481)}
 		for i := range c.q {
 			c.q[i] = float32(r.ExpFloat64())
 		}
@@ -80,7 +81,8 @@ func TestHeatmapDraws(t *testing.T) {
 	for i := range 5 {
 		last := f.depth[len(f.depth)-1]
 		t0 = time.Now()
-		f.addDepth([]depthCol{{t: last.t + 1000, lo: last.lo, q: last.q}})
+		last.t += 1000
+		f.addDepth([]depthCol{last})
 		f.heat.update(f.depth, true)
 		if i > 0 {
 			tick += time.Since(t0) / 4
@@ -107,5 +109,24 @@ func TestHeatmapDraws(t *testing.T) {
 		f.heat.hi-f.heat.lo+1, built.Round(time.Millisecond), tick.Round(time.Microsecond), with.Round(time.Microsecond), without.Round(time.Microsecond))
 	if d := plotDiff(a, shown, tt.Image()); d < 20000 {
 		t.Fatalf("the heatmap differs from none in %d pixels", d)
+	}
+}
+
+func TestHeatmapSparseRowsStayAtOriginalPrices(t *testing.T) {
+	book := &market.Book{Bids: map[float64]float64{9700: 2.25, 10000: 0.125}, Asks: map[float64]float64{10000: 0.25, 10300: 5.5}}
+	c := depthColumn(book, 10000, 1, 120000)
+	h := new(heatmap)
+	h.update([]depthCol{c}, true)
+	tile := h.tile(1, []depthCol{c}, true)
+	if h.scale != 5.5 || tile.bmp == nil {
+		t.Fatalf("scale %v, missing tile %t", h.scale, tile.bmp == nil)
+	}
+	img := h.active
+	for row := c.lo; row <= c.hi; row++ {
+		q := map[int32]float32{9700: 2.25, 10000: .375, 10300: 5.5}[row]
+		want := uint8(math.Round(math.Pow(float64(q*(1/h.scale)), heatGamma) * 255))
+		if got := img.ColorIndexAt(0, int(h.hi-row)); got != want {
+			t.Fatalf("row %d: index %d, want %d", row, got, want)
+		}
 	}
 }

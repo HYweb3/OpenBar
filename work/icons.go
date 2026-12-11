@@ -15,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -42,7 +44,8 @@ const (
 	// at most, 52 pixels on a Retina screen, more zoomed in. A bitmap keeps its pixels and
 	// halvings for good, and some logos come at 1534×1225 (SanDisk's):
 	// 10 MB kept to draw 44 pixels.
-	iconPixels = 96
+	iconPixels = 64
+	iconLimit  = 128
 )
 
 // icons is where the icons are at. Like the rest of application it belongs
@@ -57,6 +60,8 @@ type icons struct {
 	asked    bool              // Binance gave the list this run
 	listFail time.Time         // when it last did not come
 	bitmaps  map[string]*ui.Bitmap
+	used     map[string]uint64
+	clock    uint64
 	busy     map[string]bool      // coming
 	failed   map[string]time.Time // did not come, and when
 	slots    chan struct{}        // bounds the downloads
@@ -65,7 +70,7 @@ type icons struct {
 func newIcons(dir string, list func(context.Context) (map[string]string, error), fetch func(context.Context, string) ([]byte, error)) icons {
 	return icons{
 		dir: dir, list: list, fetch: fetch,
-		bitmaps: map[string]*ui.Bitmap{}, busy: map[string]bool{}, failed: map[string]time.Time{},
+		bitmaps: map[string]*ui.Bitmap{}, used: map[string]uint64{}, busy: map[string]bool{}, failed: map[string]time.Time{},
 		slots: make(chan struct{}, iconParallel),
 	}
 }
@@ -122,6 +127,8 @@ func (a *application) loadIcons(remote bool) {
 func (a *application) icon(coin string) *ui.Bitmap {
 	ic := &a.icons
 	if b := ic.bitmaps[coin]; b != nil {
+		ic.clock++
+		ic.used[coin] = ic.clock
 		return b
 	}
 	var u string
@@ -145,23 +152,23 @@ func (a *application) icon(coin string) *ui.Bitmap {
 	file := iconFile(ic.dir, coin, u)
 	fetch, slots := ic.fetch, ic.slots
 	a.spawn(func() {
+		slots <- struct{}{}
 		data, err := os.ReadFile(file)
 		var b *ui.Bitmap
 		if err == nil {
 			b, err = decode(data)
 		}
 		if err != nil { // not kept yet, or damaged
-			slots <- struct{}{}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			data, err = fetch(ctx, u)
 			cancel()
-			<-slots
 			if err == nil {
 				if b, err = decode(data); err == nil {
 					writeFile(file, data)
 				}
 			}
 		}
+		<-slots
 		a.post(func() {
 			delete(ic.busy, coin)
 			if err != nil {
@@ -172,7 +179,20 @@ func (a *application) icon(coin string) *ui.Bitmap {
 				return
 			}
 			delete(ic.failed, coin)
+			if len(ic.bitmaps) >= iconLimit {
+				var oldest string
+				for key := range ic.bitmaps {
+					if oldest == "" || ic.used[key] < ic.used[oldest] {
+						oldest = key
+					}
+				}
+				delete(ic.used, oldest)
+				delete(ic.bitmaps, oldest)
+			}
+			b.ReleasePixels()
 			ic.bitmaps[coin] = b
+			ic.clock++
+			ic.used[coin] = ic.clock
 		})
 	})
 	return nil
@@ -180,6 +200,10 @@ func (a *application) icon(coin string) *ui.Bitmap {
 
 // decodeIcon decodes an icon, made iconPixels across at most.
 func decodeIcon(data []byte) (*ui.Bitmap, error) {
+	// A small PNG can restore its original pixels after a GPU upload.
+	if cfg, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && format == "png" && cfg.Width <= iconPixels && cfg.Height <= iconPixels && len(data) < 4*cfg.Width*cfg.Height {
+		return ui.DecodeBitmap(data)
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -187,11 +211,20 @@ func decodeIcon(data []byte) (*ui.Bitmap, error) {
 	if sz := img.Bounds().Size(); sz.X <= iconPixels && sz.Y <= iconPixels {
 		return ui.NewBitmap(img), nil
 	}
-	return ui.NewBitmap(shrink(img, iconPixels)), nil
+	return ui.NewBitmap(shrink(img, iconPixels, nil)), nil
 }
 
+// CatmullRom.NewScaler reuses the filter weights and row scratch for icons
+// from the same feed, which usually have the same source dimensions.
+type iconScaler struct {
+	size   [4]int
+	scaler xdraw.Scaler
+}
+
+var iconKernel atomic.Pointer[iconScaler]
+
 // shrink is img made n across at most, its shape kept.
-func shrink(img image.Image, n int) *image.RGBA {
+func shrink(img image.Image, n int, buf []byte) *image.RGBA {
 	sz := img.Bounds().Size()
 	w, h := sz.X, sz.Y
 	switch {
@@ -201,8 +234,23 @@ func shrink(img image.Image, n int) *image.RGBA {
 	default:
 		w, h = max(1, w*n/h), n
 	}
-	small := image.NewRGBA(image.Rect(0, 0, w, h))
-	xdraw.CatmullRom.Scale(small, small.Bounds(), img, img.Bounds(), xdraw.Src, nil)
+	var small *image.RGBA
+	if len(buf) >= 4*w*h {
+		small = &image.RGBA{Pix: buf[:4*w*h], Stride: 4 * w, Rect: image.Rect(0, 0, w, h)}
+	} else {
+		small = image.NewRGBA(image.Rect(0, 0, w, h))
+	}
+	var scaler xdraw.Scaler = xdraw.CatmullRom
+	if sz.X <= logoSide && sz.Y <= logoSide {
+		size := [4]int{w, h, sz.X, sz.Y}
+		k := iconKernel.Load()
+		if k == nil || k.size != size {
+			k = &iconScaler{size, xdraw.CatmullRom.NewScaler(w, h, sz.X, sz.Y)}
+			iconKernel.Store(k)
+		}
+		scaler = k.scaler
+	}
+	scaler.Scale(small, small.Bounds(), img, img.Bounds(), xdraw.Src, nil)
 	return small
 }
 
@@ -229,7 +277,9 @@ var (
 // else white, or dark for a mark mostly light; the mark, the room around it
 // cut off, fills it, its diagonal logoInk of the disc's width.
 func logoDisc(img image.Image) *image.RGBA {
-	src := shrink(img, 4*iconPixels)
+	scratch := logoScratch.Get().(*[4 * logoSide * logoSide]byte)
+	defer logoScratch.Put(scratch)
+	src := shrink(img, logoSide, scratch[:])
 	bg, tiled := logoTile(src)
 	if tiled { // what of a rounded tile's corners shows past the disc
 		clipToDisc(src, bg)
@@ -257,6 +307,9 @@ func logoDisc(img image.Image) *image.RGBA {
 
 // logoInk is how much of a logo's disc the mark spans corner to corner.
 const logoInk = 0.84
+const logoSide = 4 * iconPixels
+
+var logoScratch = sync.Pool{New: func() any { return new([4 * logoSide * logoSide]byte) }}
 
 // logoTile is the color of the tile a logo is drawn on: what the middles of
 // its four sides agree on, opaque. A mark on nothing has none.
@@ -435,10 +488,14 @@ func iconCoin(base string) string {
 func (a *application) marketIcon(key, fallback string, size float32, ring bool) ui.Element {
 	box := ui.Box().Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.NoShrink(true))
 	c := ui.Current()
-	if a.icons.bitmaps[key] == nil {
-		a.icon(key)
-	}
-	bitmap := modelValue(a, func() *ui.Bitmap { return a.icons.bitmaps[key] })
+	shown := a.icon(key)
+	// A mounted row owns its displayed icon even after the cache evicts it.
+	bitmap := modelValue(a, func() *ui.Bitmap {
+		if b := a.icons.bitmaps[key]; b != nil {
+			shown = b
+		}
+		return shown
+	})
 	urls := modelValue(a, func() bool { return a.icons.urls[key] != "" })
 	ui.Watch(urls.Get, func(available, _ bool) {
 		if available && a.icons.bitmaps[key] == nil {

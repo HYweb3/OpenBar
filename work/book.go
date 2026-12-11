@@ -7,6 +7,7 @@ import (
 	"context"
 	"math"
 	"slices"
+	"sort"
 	"sync/atomic"
 	"time"
 
@@ -44,14 +45,16 @@ var bookRevs atomic.Int64
 // order book panel and the order book kinds. It belongs to the main thread:
 // the stream's goroutine hands it what changed with post.
 type bookFeed struct {
-	stop  context.CancelFunc
-	top   market.OrderBook // the nearest orderBookFetchLimit levels a side
-	wall  float64          // a row this big is a wall; 0 till the book comes
-	walls []bookWall       // the walls, nearest the mid first
-	obi   []obiPoint       // one a second, oldest first
-	since int64            // when the stream began, Unix ms
-	err   string
-	rev   int64
+	stop    context.CancelFunc
+	top     market.OrderBook // the nearest orderBookFetchLimit levels a side
+	wall    float64          // a row this big is a wall; 0 till the book comes
+	walls   []bookWall       // the walls, nearest the mid first
+	obi     []float64        // exact EMA values, oldest first
+	clock   []obiRun         // first sample and any breaks in the one-second clock
+	obiBase int64            // absolute sample index of obi[0]
+	since   int64            // when the stream began, Unix ms
+	err     string
+	rev     int64
 	// The heatmap's: its columns, while wantDepth, the rows' height, and
 	// its picture.
 	wantDepth atomic.Bool
@@ -72,6 +75,8 @@ type obiPoint struct {
 	t int64
 	v float64
 }
+
+type obiRun struct{ index, t int64 }
 
 // obi is (B−A)/(B+A) of what is bid and asked within obiBand of mid.
 func obi(b *market.Book, mid float64) float64 {
@@ -300,16 +305,29 @@ func (a *application) streamBook(ctx context.Context, bs bookStreamer, sym strin
 // has may be sampled again, as its second went on.
 func (f *bookFeed) add(pts []obiPoint) {
 	for _, p := range pts {
-		if n := len(f.obi); n > 0 && f.obi[n-1].t >= p.t {
-			if f.obi[n-1].t == p.t {
-				f.obi[n-1] = p
+		index := f.obiBase + int64(len(f.obi))
+		next := int64(0)
+		if n := len(f.clock); n > 0 {
+			run := f.clock[n-1]
+			next = run.t + (index-run.index)*1000
+			if p.t <= next-1000 {
+				if p.t == next-1000 {
+					f.obi[len(f.obi)-1] = p.v
+				}
+				continue
 			}
-			continue
 		}
-		f.obi = append(f.obi, p)
+		if len(f.clock) == 0 || p.t != next {
+			f.clock = append(f.clock, obiRun{index, p.t})
+		}
+		f.obi = append(f.obi, p.v)
 	}
 	if over := len(f.obi) - obiKeep; over > 0 {
-		f.obi = slices.Delete(f.obi, 0, over)
+		f.obi = f.obi[over:]
+		f.obiBase += int64(over)
+		for len(f.clock) > 1 && f.clock[1].index <= f.obiBase {
+			f.clock = f.clock[1:]
+		}
 	}
 }
 
@@ -352,9 +370,19 @@ func (k bookKind) status(a *application) (string, bool) {
 func calcOBI(a *application, bars []market.Bar, f *bookFeed, _ []float64, out [][]float64) {
 	iv := a.intervalMs()
 	for i, b := range bars {
-		j, _ := slices.BinarySearchFunc(f.obi, b.T+iv, func(p obiPoint, t int64) int { return cmp.Compare(p.t, t) })
-		if j > 0 && f.obi[j-1].t >= b.T {
-			out[0][i] = f.obi[j-1].v
+		end := b.T + iv - 1
+		j := sort.Search(len(f.clock), func(i int) bool { return f.clock[i].t > end }) - 1
+		if j < 0 {
+			continue
+		}
+		run := f.clock[j]
+		last := f.obiBase + int64(len(f.obi)) - 1
+		if j+1 < len(f.clock) {
+			last = f.clock[j+1].index - 1
+		}
+		idx := min(last, run.index+(end-run.t)/1000)
+		if idx >= f.obiBase && run.t+(idx-run.index)*1000 >= b.T {
+			out[0][i] = f.obi[idx-f.obiBase]
 		}
 	}
 }

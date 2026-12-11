@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -71,7 +73,7 @@ func readFootprintCache(file string, ivMs int64, step float64) (fpIsland, map[in
 		if cb.T < c.From || cb.T >= c.To || cb.T%ivMs != 0 {
 			return fpIsland{}, nil, false
 		}
-		b := &fpBar{rows: make(map[int64]fpRow, len(cb.Rows)), first: market.Trade{ID: cb.First[0], T: cb.First[1]},
+		b := &fpBar{cells: make([]fpCell, 0, len(cb.Rows)), first: market.Trade{ID: cb.First[0], T: cb.First[1]},
 			N: cb.N, PQ: cb.PQ[0], P2Q: cb.PQ[1]}
 		if big := cb.Big[0]; big[2] > 0 {
 			b.bigBuy = market.Trade{T: int64(big[0]), Price: big[1], Qty: big[2], Buy: true}
@@ -80,10 +82,12 @@ func readFootprintCache(file string, ivMs int64, step float64) (fpIsland, map[in
 			b.bigSell = market.Trade{T: int64(big[0]), Price: big[1], Qty: big[2]}
 		}
 		for _, r := range cb.Rows {
-			b.rows[int64(r[0])] = fpRow{Bid: r[1], Ask: r[2]}
+			b.cells = append(b.cells, fpCell{int64(r[0]), fpRow{Bid: r[1], Ask: r[2]}})
 			b.Sell += r[1]
 			b.Buy += r[2]
 		}
+		// Version 2 files written from maps can have rows in any order.
+		slices.SortFunc(b.cells, func(a, b fpCell) int { return cmp.Compare(a.key, b.key) })
 		bars[cb.T] = b
 		if s.first.ID == 0 || b.first.ID != 0 && b.first.ID < s.first.ID {
 			s.first = b.first
@@ -139,11 +143,12 @@ func (a *application) saveFootprint(fp *footprint) {
 		if b == nil {
 			continue
 		}
-		cb := fpCacheBar{T: t, First: [2]int64{b.first.ID, b.first.T}, Rows: make([][3]float64, 0, len(b.rows)),
+		b.seal()
+		cb := fpCacheBar{T: t, First: [2]int64{b.first.ID, b.first.T}, Rows: make([][3]float64, 0, len(b.cells)),
 			N: b.N, PQ: [2]float64{b.PQ, b.P2Q}, Big: [2][3]float64{
 				{float64(b.bigBuy.T), b.bigBuy.Price, b.bigBuy.Qty}, {float64(b.bigSell.T), b.bigSell.Price, b.bigSell.Qty}}}
-		for k, r := range b.rows {
-			cb.Rows = append(cb.Rows, [3]float64{float64(k), r.Bid, r.Ask})
+		for _, r := range b.cells {
+			cb.Rows = append(cb.Rows, [3]float64{float64(r.key), r.Bid, r.Ask})
 		}
 		c.Bars = append(c.Bars, cb)
 	}
