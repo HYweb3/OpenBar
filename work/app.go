@@ -94,41 +94,39 @@ type application struct {
 	clock                                 int64   // Binance's clock minus this machine's, ms
 
 	// The watchlist and the search.
-	infos      map[string]market.Symbol
-	quotes     map[string]market.Ticker
-	all        []market.Ticker
-	allState   int             // 0 not asked, 1 loading, 2 loaded, 3 failed
-	perps      []market.Ticker // every perpetual, for the search
-	perpState  int             // as allState
-	others     []market.Ticker // the other exchanges' markets, for the search
-	funding    market.Funding  // the perpetual on the chart's, once in
-	fundingOf  string          // whose funding is in funding
-	searchKind string          // the watchlist search's section shown whole, empty for every one
-	query      string          // what is typed in the search box
-	qb         searchBox       // the box's caret, selection and composition
-	stopWatch  context.CancelFunc
-	icons      icons                          // the coins' icons
-	usFound    map[string][]market.Instrument // Yahoo's answers for US stocks, by query, until usList is in
-	usNames    map[string]string              // the stocks' names, from those answers
-	usAsking   string                         // the query being asked
-	zhFound    map[string][]market.Instrument // what Eastmoney's search found for queries in Chinese, by query
-	zhNames    map[string]string              // the US stocks' Chinese names, from those answers
-	zhAsking   string                         // the query being asked
-	usList     []market.Instrument            // the US stocks and ETFs, from Nasdaq's list
-	usByID     map[string]int                 // where in usList each ID is
-	usLoading  bool
-	usFailed   time.Time // when the list last did not come
-	usFetch    func(context.Context) ([]byte, error)
+	infos     map[string]market.Symbol
+	quotes    map[string]market.Ticker
+	all       []market.Ticker
+	allState  int             // 0 not asked, 1 loading, 2 loaded, 3 failed
+	perps     []market.Ticker // every perpetual, for the search
+	perpState int             // as allState
+	others    []market.Ticker // the other exchanges' markets, for the search
+	funding   market.Funding  // the perpetual on the chart's, once in
+	fundingOf string          // whose funding is in funding
+	query     string          // what is typed in the search box
+	qb        searchBox       // the box's caret, selection and composition
+	stopWatch context.CancelFunc
+	icons     icons                          // the coins' icons
+	usFound   map[string][]market.Instrument // Yahoo's answers for US stocks, by query, until usList is in
+	usNames   map[string]string              // the stocks' names, from those answers
+	usAsking  string                         // the query being asked
+	zhFound   map[string][]market.Instrument // what Eastmoney's search found for queries in Chinese, by query
+	zhNames   map[string]string              // the US stocks' Chinese names, from those answers
+	zhAsking  string                         // the query being asked
+	usList    []market.Instrument            // the US stocks and ETFs, from Nasdaq's list
+	usByID    map[string]int                 // where in usList each ID is
+	usLoading bool
+	usFailed  time.Time // when the list last did not come
+	usFetch   func(context.Context) ([]byte, error)
 	// The search's instrument lists, cached on disk so it works before they
 	// come. The fetchers are fields so it can be tested without a network.
 	allFetch, perpFetch, othersFetch func(context.Context) ([]market.Ticker, error)
 	searchGen                        int // grows as what the search looks through changes
 	watchList                        ui.ListState
 	found                            foundCache
-	priced                           map[string]time.Time // when the results' prices were asked for
-	dayOpens                         map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
-	ext                              map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
-	paper                            paperForm            // the live paper trading bar's order being made
+	dayOpens                         map[string]dayOpen  // Binance's markets' prices as the day began, by symbol
+	ext                              map[string]extState // US stocks' pre-market and after-hours prices, by symbol
+	paper                            paperForm           // the live paper trading bar's order being made
 	trading                          tradingState
 	realTrade                        realTradingState
 
@@ -304,7 +302,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	a := &application{
 		bin: bin, yahoo: market.NewYahoo(bin.HTTP), east: market.Eastmoney{HTTP: bin.HTTP},
 		tq: tq, post: post, file: file, set: set,
-		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, priced: map[string]time.Time{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
+		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
 		usFetch:        func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
 		spawn:          func(f func()) { go f() },
@@ -801,7 +799,6 @@ var (
 	followFlushDelay = 500 * time.Millisecond
 	searchUSDelay    = 200 * time.Millisecond
 	searchZhDelay    = 150 * time.Millisecond
-	priceHitsDelay   = 150 * time.Millisecond
 )
 
 func (a *application) follow(ctx context.Context, feed market.Feed, list []string) {
@@ -1055,49 +1052,6 @@ func (a *application) searchZh(query string) {
 // share's 600795, Hong Kong's 00700.
 func codeQuery(q string) bool {
 	return len(q) >= 3 && !strings.ContainsFunc(q, func(r rune) bool { return r < '0' || r > '9' })
-}
-
-// priceHits asks Yahoo and Eastmoney for the prices of the futures, stocks
-// and indices among the first results that have none, a moment after the
-// typing stops: the results show at once, the prices a moment after.
-func (a *application) priceHits(q string, hits []market.Ticker) {
-	var ids []string
-	for _, h := range hits[:min(len(hits), 15)] {
-		if _, ok := a.quotes[h.Symbol]; !ok && market.IsListed(h.Symbol) && time.Since(a.priced[h.Symbol]) > 30*time.Second {
-			ids = append(ids, h.Symbol)
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	for _, id := range ids {
-		a.priced[id] = time.Now()
-	}
-	a.spawn(func() {
-		time.Sleep(priceHitsDelay)
-		a.post(func() {
-			if a.searchQuery() != q { // typed on: ask for these again when they show
-				for _, id := range ids {
-					delete(a.priced, id)
-				}
-				return
-			}
-			a.spawn(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				got, _ := a.yahoo.Quotes(ctx, ids) // each takes its own
-				more, _ := a.east.Quotes(ctx, ids)
-				got = append(got, more...)
-				a.post(func() {
-					for _, t := range got {
-						if _, ok := a.quotes[t.Symbol]; !ok { // the watchlist's own are fresher
-							a.quotes[t.Symbol] = t
-						}
-					}
-				})
-			})
-		})
-	})
 }
 
 // foundCache is the search's last results, for the query, the generation of
@@ -1382,15 +1336,6 @@ func (a *application) syncClock() {
 	}
 	off := server - t0.Add(time.Since(t0)/2).UnixMilli()
 	a.post(func() { a.clock = off })
-}
-
-// pick shows sym and keeps it on the watchlist, at the top when it is new.
-func (a *application) pick(sym string) {
-	a.clearSearch()
-	a.watch(sym)
-	if sym != a.symbol {
-		a.openSynced(sym, a.interval)
-	}
 }
 
 // watch keeps sym on the watchlist shown, new at the top of its market's

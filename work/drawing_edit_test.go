@@ -62,7 +62,7 @@ func TestUndoRedo(t *testing.T) {
 			t.Fatalf("step %d: %+v, want %d drawings at %v", i, ds, s.n, s.price)
 		}
 	}
-	tt.ClickAt(1320-watchW/2, topChrome+28)
+	click(t, tt, "切换品种")
 	tt.Type("b")
 	tt.Frame()
 	tt.Frame()

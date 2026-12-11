@@ -47,10 +47,6 @@ type searchEdit struct {
 	caret, anchor int
 }
 
-const searchFontSize = 13
-
-var searchFont = ui.Font{Size: searchFontSize}
-
 // pickFont is the symbol search's field, large as TradingView's.
 var pickFont = ui.Font{Size: 20}
 
@@ -85,7 +81,7 @@ func (a *application) searchQuery() string {
 // clearSearch empties the search, as picking a market or the box's ✕ does,
 // the symbol search's filters kept.
 func (a *application) clearSearch() {
-	a.query, a.searchKind = "", ""
+	a.query = ""
 	a.searchIdx, a.searchReveal = 0, false
 	a.searchShown = searchFilter{}
 	a.visibleSearchHits = a.visibleSearchHits[:0]
@@ -297,9 +293,6 @@ func stepSearchIndex(idx *int, count int, key ui.Key) bool {
 
 func (a *application) firstFinding() string {
 	q := a.searchQuery()
-	if q == "" && !a.symSearch {
-		return ""
-	}
 	for _, g := range a.searchGroups(a.filter(q)) {
 		return g.hits[0].Symbol
 	}
@@ -322,22 +315,19 @@ func (a *application) searchKey(ev ui.InputEvent) bool {
 	switch ev.Key {
 	case ui.KeyDown, ui.KeyUp:
 		f := a.filter(a.searchQuery())
-		if ev.Mods == 0 && f == a.searchShown && (f.query != "" || a.symSearch) {
+		if ev.Mods == 0 && f == a.searchShown {
 			a.searchReveal = stepSearchIndex(&a.searchIdx, len(a.visibleSearchHits), ev.Key)
 		}
 	case ui.KeyEnter:
 		f := a.filter(a.searchQuery())
 		sym := ""
-		if f == a.searchShown && (f.query != "" || a.symSearch) && a.searchIdx < len(a.visibleSearchHits) {
+		if f == a.searchShown && a.searchIdx < len(a.visibleSearchHits) {
 			sym = a.visibleSearchHits[a.searchIdx].Symbol
 		} else {
 			sym = a.firstFinding()
 		}
-		switch {
-		case sym != "" && a.symSearch:
+		if sym != "" {
 			a.choose(sym)
-		case sym != "":
-			a.pick(sym)
 		}
 	case ui.KeyEscape:
 		if a.query == "" {
@@ -494,13 +484,7 @@ func (a *application) searchField(c *ui.Context, t *ui.Theme, k palette, font ui
 	el.TextCaret(ui.Rect{X: cx - b.scroll, Y: top, W: 1, H: lineH})
 	focused, scroll, composed := b.focused, b.scroll, utf8.RuneCountInString(b.compose)
 	xs := b.xs
-	// The symbol search spells out what it takes; the watchlist's box, short,
-	// leaves the room to the key that opens it.
-	hint := "搜索品种"
-	if a.symSearch {
-		hint = "代码、拼音或中文：PEPE、NQ、英伟达"
-	}
-	place := ui.Shape(lang.T(hint), font)
+	place := ui.Shape(lang.T("代码、拼音或中文：PEPE、NQ、英伟达"), font)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		base := r.Y + top + m.Ascent
 		p.Clip(r, 0, func() {

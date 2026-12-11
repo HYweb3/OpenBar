@@ -96,16 +96,6 @@ func (a *application) watchCols(rowW float32) []shownCol {
 	return cols
 }
 
-// searchCols are the columns of what the search finds: the last price, with
-// amount the move in price, and the move over 24 hours.
-func searchCols(amount bool) []shownCol {
-	cols := []shownCol{{"last", "最新价", priceColW}}
-	if amount {
-		cols = append(cols, shownCol{"chg", "涨跌", amountColW})
-	}
-	return append(cols, shownCol{"pct", "24h", pctColW})
-}
-
 // watchColsMenu switches the watchlist's columns of numbers on and off, the
 // market's always showing, and puts them back as they started.
 func (a *application) watchColsMenu(m *ui.Menu) {

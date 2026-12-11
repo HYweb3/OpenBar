@@ -13,14 +13,10 @@ import (
 
 type searchFilter struct{ query, kind, exchange string }
 
-// filter is what the search for q shows: in the symbol search, the category
-// and exchange picked last, kept in the settings as TradingView keeps them;
-// in the watchlist's, the section opened whole.
+// filter is what the search for q shows: the category and exchange picked
+// last, kept in the settings as TradingView keeps them.
 func (a *application) filter(q string) searchFilter {
-	if a.symSearch {
-		return searchFilter{q, a.set.SearchKind, a.set.SearchExchange}
-	}
-	return searchFilter{q, a.searchKind, ""}
+	return searchFilter{q, a.set.SearchKind, a.set.SearchExchange}
 }
 
 var searchVenues = []struct {

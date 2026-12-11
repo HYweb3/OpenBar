@@ -100,20 +100,21 @@ func TestOtherExchanges(t *testing.T) {
 		t.Fatalf("names: %s %s", base, quote)
 	}
 
-	// Picked from the search: watched, on the chart from Bybit's
-	// perpetuals, its funding followed.
+	// Found by the symbol search, watched and shown: on the chart from
+	// Bybit's perpetuals, its funding followed.
 	st := newTester(a, true)
-	a.query = "btc"
+	a.openSymSearch("btc")
 	st.Frame()
 	st.Frame()
-	for _, want := range []string{"BTC/USDT  Bybit", "BTC/USDT  MEXC", "BTC/USDT 永续  MEXC"} {
-		if _, ok := st.Find(want); !ok {
-			t.Fatalf("no row %q in the search", want)
+	for _, sym := range []string{"BYBIT:BTCUSDT", "MEXC:BTCUSDT", "MEXC:BTCUSDT.P"} {
+		if !symbolRowShown(t, a, st, sym) {
+			t.Fatalf("no row of %s in the search", sym)
 		}
 	}
 	shot(t, st, "search-exchanges")
 	spawned = nil
-	a.pick("BYBIT:BTCUSDT.P")
+	a.watch("BYBIT:BTCUSDT.P")
+	a.choose("BYBIT:BTCUSDT.P")
 	if a.set.Watch[0] != "BYBIT:BTCUSDT.P" || a.symbol != "BYBIT:BTCUSDT.P" {
 		t.Fatalf("picked: %v %s", a.set.Watch[:2], a.symbol)
 	}

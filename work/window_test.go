@@ -107,18 +107,9 @@ func TestWatchlistGoesWhereChosen(t *testing.T) {
 		t.Fatalf("dragged 60 up: band %v high, the charts end at %v", a.set.Chart.WatchH, under())
 	}
 	tt.SetDark(true)
-	tt.ClickAt(150, under()+20)
-	tt.Type("pepe")
-	tt.Frame()
-	tt.Frame()
-	if r, ok := tt.Find("PEPE/USDT"); !ok || r.X > watchW || r.Y < under() {
-		t.Fatalf("the search's PEPE at %+v, want in the band's left column", r)
+	if r, ok := tt.Find("打开品种搜索"); !ok || r.Y < under() {
+		t.Fatalf("the band's 🔍 at %+v", r)
 	}
-	tt.Move(1319, 819) // no crosshair in the picture
-	tt.Frame()
-	shot(t, tt, "watch-bottom-search-dark")
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
 
 	place("隐藏", "hidden")
 	tt.Frame()

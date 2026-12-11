@@ -258,17 +258,27 @@ func TestIntervalAndWatchlist(t *testing.T) {
 	}
 }
 
-func TestSearchPicks(t *testing.T) {
+// The watchlist has no search box of its own: the 🔍 on its bar opens the
+// symbol search, as ⌘K does, and what is picked there shows on the chart,
+// the watchlist left as it is.
+func TestWatchlistSearchButton(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	tt.ClickAt(1320-watchW/2, topChrome+28)
+	if _, ok := tt.Find(searchLabel); ok {
+		t.Fatal("a search box over the watchlist")
+	}
+	watch := slices.Clone(a.set.Watch)
+	click(t, tt, "打开品种搜索")
+	if !a.symSearch {
+		t.Fatal("the 🔍 did not open the symbol search")
+	}
 	tt.Type("pepe")
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "search")
-	click(t, tt, "PEPE/USDT")
-	if a.symbol != "PEPEUSDT" || a.set.Watch[0] != "PEPEUSDT" || a.query != "" {
-		t.Fatalf("after picking PEPE: showing %s, watch %v, query %q", a.symbol, a.set.Watch, a.query)
+	press(tt, 0, ui.KeyEnter)
+	if a.symSearch || a.symbol != "PEPEUSDT" || !slices.Equal(a.set.Watch, watch) || a.query != "" {
+		t.Fatalf("after picking PEPE: search open %v, showing %s, watch %v, query %q", a.symSearch, a.symbol, a.set.Watch, a.query)
 	}
 }
 

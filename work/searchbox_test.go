@@ -105,23 +105,16 @@ func TestSymbolSearchKeepsFilters(t *testing.T) {
 
 func TestSymbolSearchArrowSelection(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		modal bool
-		key   ui.Key
+		name string
+		key  ui.Key
 	}{
-		{"dialog down", true, ui.KeyDown},
-		{"dialog up", true, ui.KeyUp},
-		{"watchlist down", false, ui.KeyDown},
-		{"watchlist up", false, ui.KeyUp},
+		{"down", ui.KeyDown},
+		{"up", ui.KeyUp},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := testApp()
 			tt := newTester(a, true)
-			if tc.modal {
-				click(t, tt, "切换品种")
-			} else {
-				click(t, tt, searchLabel)
-			}
+			click(t, tt, "切换品种")
 			tt.Type("pepe")
 			tt.Frame()
 			press(tt, 0, tc.key)
@@ -130,8 +123,8 @@ func TestSymbolSearchArrowSelection(t *testing.T) {
 			if a.symbol != want {
 				t.Fatalf("arrows and Enter opened %s, want %s", a.symbol, want)
 			}
-			if a.watched(want) == tc.modal {
-				t.Fatalf("%s watched = %v", want, a.watched(want))
+			if a.watched(want) {
+				t.Fatalf("%s watched", want)
 			}
 		})
 	}
@@ -266,7 +259,7 @@ func TestSearchChinese(t *testing.T) {
 func TestSearchComposes(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	click(t, tt, searchLabel)
+	click(t, tt, "切换品种")
 	if active, noIME := tt.TextInputActive(); !active || noIME {
 		t.Fatalf("the search box: text input %v, input method off %v", active, noIME)
 	}
@@ -311,12 +304,13 @@ func TestSearchComposes(t *testing.T) {
 	if a.searchQuery() != "nav" {
 		t.Fatalf("at the caret: %q", a.searchQuery())
 	}
-	// Input methods drop their composition with the focus.
-	tt.ClickAt(200, 300)
+	// Input methods drop their composition with the focus: a click beside
+	// the search closes it.
+	tt.ClickAt(100, 300)
 	tt.Frame()
 	tt.Frame()
-	if a.qb.compose != "" || a.searchQuery() != "nv" {
-		t.Fatalf("after the focus left: composing %q, searching %q", a.qb.compose, a.searchQuery())
+	if a.qb.compose != "" || a.symSearch {
+		t.Fatalf("after the focus left: composing %q, search open %v", a.qb.compose, a.symSearch)
 	}
 }
 
@@ -325,7 +319,7 @@ func TestSearchComposes(t *testing.T) {
 func TestSearchBoxEdits(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	click(t, tt, searchLabel)
+	click(t, tt, "切换品种")
 	key := func(mods ui.Modifiers, k ui.Key, n int) {
 		for range n {
 			tt.Key(mods, k)
@@ -396,7 +390,7 @@ func TestSearchBoxEdits(t *testing.T) {
 func TestSearchBoxPointer(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	click(t, tt, searchLabel)
+	click(t, tt, "切换品种")
 	tt.Type("abcdef")
 	tt.Frame()
 	tt.Frame()
@@ -452,7 +446,7 @@ func TestSearchLeavesDrawingKeys(t *testing.T) {
 	if a.sel == 0 || len(drawings(a)) != 1 {
 		t.Fatal("no line selected")
 	}
-	click(t, tt, searchLabel)
+	click(t, tt, "切换品种")
 	tt.Type("bt")
 	tt.Frame()
 	press(tt, 0, ui.KeyBackspace)
@@ -465,7 +459,10 @@ func TestSearchLeavesDrawingKeys(t *testing.T) {
 	if a.query != "" || a.sel == 0 {
 		t.Fatalf("Escape: query %q, selected %d", a.query, a.sel)
 	}
-	click(t, tt, "按自选排序")
+	press(tt, 0, ui.KeyEscape) // and again: the search closes
+	if a.symSearch || a.sel == 0 {
+		t.Fatalf("Escape again: search open %v, selected %d", a.symSearch, a.sel)
+	}
 	press(tt, 0, ui.KeyDelete)
 	if len(drawings(a)) != 0 {
 		t.Fatal("Delete outside the box left the line")
@@ -535,7 +532,7 @@ func TestSearchAsksEastmoney(t *testing.T) {
 			return
 		}
 	}
-	a.query = "测试"
+	a.openSymSearch("测试")
 	tt.Frame()
 	a.query = "测试科技"
 	tt.Frame()

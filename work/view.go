@@ -24,7 +24,6 @@ const (
 	watchMinW      = 280 // and as narrow and wide as it drags
 	watchMaxW      = 640
 	chartMinW      = 360 // the charts beside it at the narrowest
-	amountMinW     = 340 // a row this wide shows the move in price too
 	detailMinH     = 120 // the market's detail under the watchlist, as low and high as it drags
 	detailMaxH     = 320
 	watchMinH      = 120 // its band under the charts at the lowest
@@ -1074,8 +1073,8 @@ func (a *application) glideStep(now time.Time, still bool) bool {
 	return true
 }
 
-// watchlist is the column on the right: the search, and the watched markets
-// or what the search finds.
+// watchlist is the column on the right: the watched markets, headed by the
+// list's bar, whose 🔍 opens the symbol search.
 func (a *application) watchlist(c *ui.Context, t *ui.Theme, k palette) {
 	if a.set.Chart.WatchFolded {
 		a.watchFoldStrip(c, t, k)
@@ -1083,16 +1082,12 @@ func (a *application) watchlist(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	w := a.watchWidth()
 	panel(ui.Column(c.Key("watch-column")), k).Width(w).FillHeight().Shrink(0).Children(func() {
-		ui.Box(c).FillWidth().Shrink(0).Padding(12, 12, 6, 12).Children(func() { a.columnSearch(c, t, k) })
+		ui.Box(c).Height(6).Shrink(0)
 		a.watchBar(c, t, k)
-		if a.searchQuery() != "" && !a.symSearch {
-			a.results(c, t, k)
-		} else {
-			nums := a.watchCols(w)
-			a.columnsHeader(c, t, k, "自选", nums, true)
-			a.watchlistRows(c, t, k, 1, nums)
-			a.watchDetail(c, t, k)
-		}
+		nums := a.watchCols(w)
+		a.columnsHeader(c, t, k, nums)
+		a.watchlistRows(c, t, k, 1, nums)
+		a.watchDetail(c, t, k)
 		a.watchSplitter(c, k, w)
 	})
 }
@@ -1215,23 +1210,9 @@ func (a *application) watchBandView(c *ui.Context, t *ui.Theme, k palette) {
 		// charts.
 		ui.Row(c).Absolute().Left(0).Right(0).Top(-watchFoldW / 2).Height(watchFoldW).Justify(ui.Center).PassThrough().
 			Children(func() { a.watchFoldButton(c, t, k, false, true) })
-		sw := a.watchWidth()
-		ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Width(sw).Shrink(0).Padding(2, 12, 8, 12).Children(func() { a.columnSearch(c, t, k) })
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() { a.watchBar(c, t, k) })
-		})
-		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			left := a.watchBand.W
-			if a.searchQuery() != "" && !a.symSearch {
-				ui.Column(c).Width(sw).FillHeight().Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(k.line).Children(func() {
-					a.results(c, t, k)
-				})
-				left -= sw
-				cols = max(int(left/watchCellW), 1)
-			}
-			cellW := (left - 8 - 16*float32(cols-1)) / float32(cols) // the grid's padding and gaps
-			ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() { a.watchlistRows(c, t, k, cols, a.watchCols(cellW)) })
-		})
+		a.watchBar(c, t, k)
+		cellW := (a.watchBand.W - 8 - 16*float32(cols-1)) / float32(cols) // the grid's padding and gaps
+		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() { a.watchlistRows(c, t, k, cols, a.watchCols(cellW)) })
 	})
 }
 
@@ -1288,20 +1269,14 @@ func (a *application) watchButton(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-// columnsHeader names the columns of quoteRow's: the market, then nums.
-// Sortable, it is the watchlist's: a click on a name sorts its sections by
-// it, high to low, then low to high, then as dragged, as TradingView's do;
-// the edges between drag the columns wider, and its menu, at its right end
-// or a right click, picks the columns shown.
-func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title string, nums []shownCol, sortable bool) {
-	padRight, gap := float32(12), float32(6)
-	if sortable {
-		padRight, gap = watchRemovePad, 0 // colGrip in each gap
-	}
-	head := ui.Row(c.Key("columns-"+title)).FillWidth().Height(26).Shrink(0).Padding(0, padRight, 0, 16).Gap(gap).AlignItems(ui.Center)
-	if sortable {
-		head.ContextMenu(a.watchColsMenu)
-	}
+// columnsHeader names the watchlist's columns: the market, then nums. A
+// click on a name sorts its sections by it, high to low, then low to high,
+// then as dragged, as TradingView's do; the edges between drag the columns
+// wider, and its menu, at its right end or a right click, picks the columns
+// shown.
+func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, nums []shownCol) {
+	head := ui.Row(c.Key("columns-自选")).FillWidth().Height(26).Shrink(0).Padding(0, watchRemovePad, 0, 16).AlignItems(ui.Center) // colGrip in each gap
+	head.ContextMenu(a.watchColsMenu)
 	head.Children(func() {
 		col := func(key, label string, w float32) {
 			label = lang.T(label)
@@ -1311,17 +1286,15 @@ func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title
 			} else {
 				b.Grow(1).MinWidth(0)
 			}
-			on := sortable && a.set.WatchSort.Col == key
+			on := a.set.WatchSort.Col == key
 			fg := t.TextMuted.Alpha(0.7)
-			if sortable {
-				b.Cursor(ui.CursorPointer).Label(lang.F("按%s排序", label))
-				if on || b.Hovered() {
-					fg = t.Text
-				}
+			b.Cursor(ui.CursorPointer).Label(lang.F("按%s排序", label))
+			if on || b.Hovered() {
+				fg = t.Text
 			}
-			// The watchlist's name column: its bar already names the list, so the
-			// header says nothing there until it is hovered or sorts.
-			quiet := sortable && key == "sym" && !on && !b.Hovered()
+			// The name column: the bar already names the list, so the header says
+			// nothing there until it is hovered or sorts.
+			quiet := key == "sym" && !on && !b.Hovered()
 			b.Children(func() {
 				chevron := func() {
 					if on {
@@ -1338,80 +1311,30 @@ func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title
 					chevron()
 				}
 			})
-			if sortable && b.Clicked() {
+			if b.Clicked() {
 				a.set.WatchSort = a.set.WatchSort.next(key)
 				a.save()
 			}
 		}
-		col("sym", title, 0)
+		col("sym", "自选", 0)
 		for _, n := range nums {
-			if sortable {
-				a.colGrip(c, k, n)
-			}
+			a.colGrip(c, k, n)
 			col(n.key, n.label, n.w)
 		}
-		if !sortable && a.symSearch { // over the rows' button that watches
-			ui.Box(c).Width(26).Shrink(0)
-		}
 	})
 }
 
-// columnSearch is the watchlist's search box; while the symbol search is
-// open over the charts, which edits the same query, it waits, empty.
-func (a *application) columnSearch(c *ui.Context, t *ui.Theme, k palette) {
-	if !a.symSearch {
-		if a.searchQuery() == "" {
-			a.searchIdx, a.searchReveal = 0, false
-			a.searchShown = searchFilter{}
-			a.visibleSearchHits = a.visibleSearchHits[:0]
-		}
-		a.searchBox(c, t, k)
-		return
-	}
-	ui.Row(c.Key("search-idle")).FillWidth().Height(34).Padding(0, 8, 0, 11).Gap(8).AlignItems(ui.Center).Radius(8).Background(k.field).Children(func() {
-		ui.Icon(c, searchIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-	})
-}
-
-// searchBox is the search: its icon, the field, which it returns, and a
-// button clearing it.
-func (a *application) searchBox(c *ui.Context, t *ui.Theme, k palette) (field ui.Element) {
-	ui.Row(c.Key("search")).FillWidth().Height(34).Padding(0, 6, 0, 11).Gap(8).AlignItems(ui.Center).Radius(8).Background(k.field).Children(func() {
-		ui.Icon(c, searchIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-		field = a.searchField(c, t, k, searchFont)
-		if a.query == "" && a.qb.compose == "" {
-			if !a.symSearch { // the watchlist's box: the key that opens the search
-				ui.Text(c, cmdKey+"K").FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(0).
-					Padding(1, 5).Radius(5).BorderWidth(1).BorderColor(k.line).Background(k.bg)
-			}
-			return
-		}
-		x := ui.ButtonBase(c.Key("clear")).Size(24, 24).Shrink(0).Center().Radius(4).Label(lang.T("清空搜索")).Cursor(ui.CursorPointer)
-		if x.Hovered() {
-			x.Background(k.hover)
-		}
-		if x.Children(func() { ui.Icon(c, clearIcon).Size(12, 12).TextColor(t.TextMuted) }).Clicked() {
-			a.clearSearch()
-		}
-	})
-	return field
-}
-
-// results lists what the search finds; picking one shows it and watches it,
-// or, in the symbol search, shows it only, a button on its row watching it.
-// The search shows the first few of each section, the section with the best
-// match first; a section's 全部 shows all of it, up to searchWhole.
+// results lists what the symbol search finds; picking one shows it, a
+// button on its row watching it. The search shows the first few of each
+// section, the section with the best match first; a category or an exchange
+// picked shows all of it, up to searchWhole.
 const (
 	searchPeek  = 4
 	searchWhole = 100
 )
 
 func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
-	pad := float32(12)
-	if a.symSearch {
-		pad = 28 // as the symbol search's rows
-	}
-	note := func(s string) { ui.Text(c, s).FontSize(12).TextColor(t.TextMuted).Padding(4, pad) }
+	note := func(s string) { ui.Text(c, s).FontSize(12).TextColor(t.TextMuted).Padding(4, 28) }
 	q := a.searchQuery()
 	a.loadUS() // asked again a while after it did not come
 	a.searchUS(q)
@@ -1426,10 +1349,6 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	f := a.filter(q)
 	groups := a.searchGroups(f)
-	if !a.symSearch && f.kind != "" && len(groups) == 0 {
-		a.searchKind, f.kind = "", ""
-		groups = a.searchGroups(f)
-	}
 	if f != a.searchShown {
 		a.searchShown, a.searchIdx, a.searchReveal = f, 0, true
 	}
@@ -1455,37 +1374,14 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 		a.perpNote(c, t)
 		return
 	}
-	// The symbol search's rows have no prices, nor a heading for each section:
-	// a row says what it is.
-	nums := searchCols(a.watchWidth() >= amountMinW)
-	if !a.symSearch {
-		a.priceHits(q, shown)
-		a.columnsHeader(c, t, k, "搜索结果", nums, false)
-	}
-	var picked, expand, toggled string
-	back := false
+	// The rows have no prices, nor a heading for each section: a row says
+	// what it is.
+	var picked, toggled string
 	ui.Scroll(c.Key("results")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 		for _, g := range groups {
-			whole := f.kind != ""
-			if !a.symSearch && a.hitGroupHeading(c, t, k, g, whole, len(g.hits) > n) {
-				if whole {
-					back = true
-				} else {
-					expand = g.sec.key
-				}
-			}
 			count := min(n, len(g.hits))
 			for _, h := range shown[:count] {
-				qt, hasQ := a.quotes[h.Symbol]
-				if h.Last > 0 {
-					qt, hasQ = h, true
-				}
-				var open, act bool
-				if a.symSearch {
-					open, act = a.pickRow(c, t, k, h.Symbol)
-				} else {
-					open, act = a.quoteRow(c, t, k, h.Symbol, qt, hasQ, rowFound, nums)
-				}
+				open, act := a.pickRow(c, t, k, h.Symbol)
 				switch {
 				case act:
 					toggled = h.Symbol
@@ -1511,14 +1407,8 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 		a.unwatch(toggled)
 	case toggled != "":
 		a.watch(toggled)
-	case picked != "" && a.symSearch:
-		a.choose(picked)
 	case picked != "":
-		a.pick(picked)
-	case expand != "":
-		a.searchKind = expand
-	case back:
-		a.searchKind = ""
+		a.choose(picked)
 	}
 }
 
@@ -1536,51 +1426,12 @@ func (a *application) perpNote(c *ui.Context, t *ui.Theme) {
 	})
 }
 
-// hitGroupHeading heads a section of the search's: its name and how many
-// it found, with 全部 to show it whole when it has more than shows, and when
-// it shows whole, 全部结果 to go back. It reports a click on either.
-func (a *application) hitGroupHeading(c *ui.Context, t *ui.Theme, k palette, g hitGroup, whole, more bool) (clicked bool) {
-	ui.Row(c.Key("hits-"+g.sec.key)).FillWidth().Height(30).Shrink(0).Padding(0, 10, 0, 12).Gap(6).AlignItems(ui.Center).Children(func() {
-		link := func(key, label, text string) {
-			b := ui.ButtonBase(c.Key(key)).Height(24).PaddingX(6).Center().Radius(4).Cursor(ui.CursorPointer).Label(lang.T(label))
-			if b.Hovered() {
-				b.Background(k.hover)
-			}
-			b.Children(func() { ui.Text(c, lang.T(text)).FontSize(12).TextColor(k.accent).SingleLine() })
-			clicked = b.Clicked()
-		}
-		if whole {
-			link("hits-back", "返回全部结果", "‹ 全部结果")
-			ui.Box(c).Grow(1)
-		}
-		ui.Text(c, lang.T(g.sec.label)).FontSize(12).FontWeight(600).TextColor(t.TextMuted).SingleLine()
-		ui.Text(c, strconv.Itoa(len(g.hits))).FontSize(11).FontFeatures("tnum").TextColor(k.muted).SingleLine()
-		if !whole {
-			ui.Box(c).Grow(1)
-			if more {
-				link("hits-all-"+g.sec.key, lang.F("查看全部%s", lang.T(g.sec.label)), "全部 ›")
-			}
-		}
-	})
-	return clicked
-}
-
-// What a quoteRow is: a market the watchlist's search found, which a click
-// watches; or one on the watchlist, which wears a flag and comes off.
-type rowKind int
-
-const (
-	rowFound rowKind = iota
-	rowWatched
-)
-
 var checkIcon = svg("<path d='m3.5 8.5 3 3 6-7'/>")
 
-// quoteRow is one market: name, last price and move over 24 hours; on the
-// watchlist, the row has a flag and a remove button. act reports a click on
-// either.
-// Listed names and crypto exchanges sit below the symbol.
-func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string, q market.Ticker, hasQ bool, kind rowKind, nums []shownCol) (open, act bool) {
+// quoteRow is one market on the watchlist: name, last price and the day's
+// move, with a flag and a remove button. act reports a click on the remove
+// button. Listed names and crypto exchanges sit below the symbol.
+func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string, q market.Ticker, hasQ bool, nums []shownCol) (open, act bool) {
 	base, _ := a.names(sym)
 	tag, label := exchangeTag(sym), base+a.after(sym)
 	if tag != "" {
@@ -1591,27 +1442,18 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 		head, sub = "", strings.TrimSpace(a.after(sym))
 	}
 	in, _ := market.InstrumentOf(sym)
-	row := ui.Row(c.Key("row-"+sym)).FillWidth().Height(quoteRowH).Shrink(0).Padding(0, 16).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
+	row := ui.Row(c.Key("row-"+sym)).FillWidth().Height(quoteRowH).Shrink(0).Padding(0, watchRemovePad, 0, 16).Gap(6).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Label(label).ContextMenu(func(m *ui.Menu) { a.rowMenu(m, sym) })
 	hovered := row.Hovered()
-	selected := kind != rowWatched && len(a.visibleSearchHits) > a.searchIdx && a.visibleSearchHits[a.searchIdx].Symbol == sym
 	switch {
-	case selected:
-		row.Background(k.accent.Alpha(0.25)).AccessSelected(true)
-		if a.searchReveal {
-			row.ScrollIntoView()
-			a.searchReveal = false
-		}
 	case sym == a.symbol:
 		row.Background(k.sel)
 	case hovered:
 		row.Background(k.sel.Alpha(0.55)) // lighter than the row shown
 	}
-	if kind == rowWatched {
-		row.Padding(0, watchRemovePad, 0, 16).ContextMenu(func(m *ui.Menu) { a.rowMenu(m, sym) })
-		if sym == a.reveal { // stepped to by the keys
-			row.ScrollIntoView()
-			a.reveal = ""
-		}
+	if sym == a.reveal { // stepped to by the keys
+		row.ScrollIntoView()
+		a.reveal = ""
 	}
 	flagged := false
 	row.Children(func() {
@@ -1636,12 +1478,7 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 		}
 		if hasQ {
 			price = a.commaPrice(sym, q.Last)
-			// The watchlist's moves count from when the day began, the search's over 24 hours.
-			chg, ok := q.Change(), true
-			if kind == rowWatched {
-				chg, ok = a.change(sym, q)
-			}
-			if ok {
+			if chg, ok := a.change(sym, q); ok { // from when the day began
 				move, pct, col = a.signedPrice(sym, q.Last-q.Last/(1+chg)), fmt.Sprintf("%+.2f%%", chg*100), k.move(chg)
 			}
 		}
@@ -1660,18 +1497,16 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 				cell(vol, 13, t.TextMuted)
 			}
 		}
-		if kind == rowWatched {
-			flagged = a.flagRibbon(c, k, sym, hovered)
-			if hovered {
-				remove := ui.ButtonBase(c.Key("watch-del-"+sym)).Absolute().Right(2).Top((quoteRowH-20)/2).Size(18, 20).Center().Radius(4).
-					Cursor(ui.CursorPointer).Label(lang.F("移出自选 %s", base)).Tooltip(lang.T("移出自选"))
-				ink := t.TextMuted
-				if remove.Hovered() {
-					remove.Background(k.chosen)
-					ink = t.Text
-				}
-				act = remove.Children(func() { ui.Icon(c, clearIcon).Size(12, 12).TextColor(ink) }).Clicked()
+		flagged = a.flagRibbon(c, k, sym, hovered)
+		if hovered {
+			remove := ui.ButtonBase(c.Key("watch-del-"+sym)).Absolute().Right(2).Top((quoteRowH-20)/2).Size(18, 20).Center().Radius(4).
+				Cursor(ui.CursorPointer).Label(lang.F("移出自选 %s", base)).Tooltip(lang.T("移出自选"))
+			ink := t.TextMuted
+			if remove.Hovered() {
+				remove.Background(k.chosen)
+				ink = t.Text
 			}
+			act = remove.Children(func() { ui.Icon(c, clearIcon).Size(12, 12).TextColor(ink) }).Clicked()
 		}
 	})
 	return row.Clicked() && !act && !flagged, act

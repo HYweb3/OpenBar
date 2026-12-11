@@ -186,12 +186,10 @@ func TestWatchDecks(t *testing.T) {
 		t.Fatalf("CHINA HK dragged to the top, the stocks' section deleted: %v", got)
 	}
 
-	// The search adds to the first section; the quotes follow the list.
-	tt.ClickAt(1320-watchW/2, topChrome+28)
-	tt.Type("pepe")
+	// Watched, a market goes in the first section; the quotes follow the list.
+	a.watch("PEPEUSDT")
+	a.choose("PEPEUSDT")
 	tt.Frame()
-	tt.Frame()
-	click(t, tt, "PEPE/USDT")
 	want := []string{"PEPEUSDT", "US:NVDA", "BTCUSDT", "SOLUSDT", "CME:NQ", "ETHUSDT", "CME:MNQ", "US:AAPL"}
 	if got := a.watchedSymbols(); a.symbol != "PEPEUSDT" || !slices.Equal(got, want) || slices.Contains(a.set.Watch, "PEPEUSDT") {
 		t.Fatalf("picked PEPE: showing %s, watched %v, by market %v", a.symbol, got, a.set.Watch)
@@ -243,19 +241,6 @@ func TestWatchKeys(t *testing.T) {
 	}
 	a.fold("crypto")
 
-	tt.ClickAt(1320-watchW/2, topChrome+28)
-	tt.Frame()
-	tt.TypeKey(0, ui.KeySpace, " ")
-	tt.Key(0, ui.KeyDown)
-	tt.Frame()
-	if a.symbol != "BTCUSDT" || a.symSearch {
-		t.Fatalf("keys in the search box: on %s, symbol search %v", a.symbol, a.symSearch)
-	}
-	a.clearSearch()
-	tt.Move(400, 400)
-	tt.ClickAt(400, 400) // the focus off the search box
-	tt.Frame()
-	tt.Frame()
 	a.openSettings()
 	tt.Frame()
 	tt.Key(0, ui.KeySpace)

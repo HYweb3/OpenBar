@@ -287,7 +287,7 @@ func TestPressActivates(t *testing.T) {
 // keep theirs. Switched on, they take the active one's at once.
 func TestSyncMarketsAndBars(t *testing.T) {
 	a := layoutApp("3h", [2]string{"ETHUSDT", "5m"}, [2]string{"SOLUSDT", "1d"})
-	a.pick("XRPUSDT")
+	a.choose("XRPUSDT")
 	if got := symbols(a); !slices.Equal(got, []string{"XRPUSDT 1h", "ETHUSDT 5m", "SOLUSDT 1d"}) {
 		t.Fatalf("unsynced: %v", got)
 	}
@@ -308,7 +308,7 @@ func TestSyncMarketsAndBars(t *testing.T) {
 		t.Fatalf("bars synced on: %v", got)
 	}
 	a.setActive(2)
-	a.pick("DOGEUSDT")
+	a.choose("DOGEUSDT")
 	a.openSynced(a.symbol, "15m")
 	if got := symbols(a); !slices.Equal(got, []string{"DOGEUSDT 15m", "DOGEUSDT 15m", "DOGEUSDT 15m"}) {
 		t.Fatalf("synced: %v", got)

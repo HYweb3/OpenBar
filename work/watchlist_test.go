@@ -220,14 +220,14 @@ func TestWatchlistOnScreen(t *testing.T) {
 	}
 	shot(t, tt, "watch-moved")
 	a.fold("futures")
-	a.pick("CME:ES")
+	a.watch("CME:ES")
 	if len(a.set.Folded) != 0 || a.set.Watch[0] != "CME:ES" {
-		t.Fatalf("picked ES: folded %v, watch %v", a.set.Folded, a.set.Watch)
+		t.Fatalf("watched ES: folded %v, watch %v", a.set.Folded, a.set.Watch)
 	}
 }
 
 // The watchlist's left edge drags it wider or narrower, kept in the
-// settings; narrower than amountMinW, the move in price goes, the percent
+// settings; too narrow for them all, the move in price goes, the percent
 // stays. Its rows keep no room for the remove button, which shows over the
 // numbers on hover.
 func TestWatchColumn(t *testing.T) {
@@ -444,7 +444,8 @@ func TestWatchColumnsPickedAndDragged(t *testing.T) {
 
 // TestWatchlistLook: the market shown is a grey row, not the accent; the
 // header leaves the name column unnamed, its bar naming the list; the
-// columns' menu is on that bar; and the search shows the key opening it.
+// columns' menu is on that bar, the 🔍 opening the symbol search beside it,
+// no search box over the list.
 func TestWatchlistLook(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		a := testApp()
@@ -463,11 +464,13 @@ func TestWatchlistLook(t *testing.T) {
 			t.Errorf("dark %v: the header still names the column 自选", dark)
 		}
 		bar, _ := tt.Find("切换自选列表")
-		if cols, ok := tt.Find("自选列表的列"); !ok || cols.Y != bar.Y+(bar.H-cols.H)/2 {
+		cols, ok := tt.Find("自选列表的列")
+		if !ok || cols.Y != bar.Y+(bar.H-cols.H)/2 {
 			t.Errorf("dark %v: the columns' menu at %+v, the bar's list at %+v", dark, cols, bar)
 		}
-		if !tt.HasText(cmdKey + "K") {
-			t.Errorf("dark %v: the search shows %q", dark, tt.Texts())
+		// No search box over the list: a 🔍 beside the columns' menu.
+		if s, ok := tt.Find("打开品种搜索"); !ok || s.Y != cols.Y || s.X+s.W > cols.X || tt.HasText(cmdKey+"K") {
+			t.Errorf("dark %v: the 🔍 at %+v, the columns' menu at %+v", dark, s, cols)
 		}
 		shot(t, tt, "watchlist-look-"+map[bool]string{false: "light", true: "dark"}[dark])
 	}

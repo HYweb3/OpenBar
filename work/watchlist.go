@@ -612,7 +612,7 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 			return
 		}
 		q, ok := a.quotes[r.sym]
-		switch opened, removed := a.quoteRow(c, t, k, r.sym, q, ok, rowWatched, nums); {
+		switch opened, removed := a.quoteRow(c, t, k, r.sym, q, ok, nums); {
 		case removed:
 			remove = r.sym
 		case opened && r.sym != a.symbol:
@@ -740,14 +740,19 @@ func (a *application) watchBar(c *ui.Context, t *ui.Theme, k palette) {
 		if d != nil && legendButton(c, t, k, "add-group", "添加分区", plusIcon).Clicked() {
 			a.startNaming("group", "")
 		}
-		cols := ui.ButtonBase(c.Key("watch-columns")).Size(28, 28).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
-			Label(lang.T("自选列表的列")).Tooltip(lang.T("选择显示的列"))
-		ink := t.TextMuted
-		if cols.Hovered() {
-			cols.Background(k.hover)
-			ink = t.Text
+		barButton := func(key, label, tip string, icon *ui.SVG) ui.Element {
+			b := ui.ButtonBase(c.Key(key)).Size(28, 28).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
+			ink := t.TextMuted
+			if b.Hovered() {
+				b.Background(k.hover)
+				ink = t.Text
+			}
+			return b.Children(func() { ui.Icon(c, icon).Size(15, 15).TextColor(ink) })
 		}
-		cols.Children(func() { ui.Icon(c, columnsIcon).Size(15, 15).TextColor(ink) }).Menu(a.watchColsMenu)
+		if barButton("watch-search", lang.T("打开品种搜索"), lang.T("搜索品种")+"  "+cmdKey+"K", searchIcon).Clicked() {
+			a.openSymSearch("")
+		}
+		barButton("watch-columns", lang.T("自选列表的列"), lang.T("选择显示的列"), columnsIcon).Menu(a.watchColsMenu)
 	})
 	if a.naming.what == "" {
 		return
