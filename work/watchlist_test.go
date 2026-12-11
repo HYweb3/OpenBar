@@ -522,11 +522,11 @@ func TestWatchlistLook(t *testing.T) {
 	}
 }
 
-// An OANDA market goes into a section of its own, as the others do:
+// A data source's market goes into a section of its own, as the others do:
 // watching one puts a row under its venue's heading.
 func TestWatchlistVenueSections(t *testing.T) {
 	a := testApp()
-	a.set.Watch = []string{"Oanda:XAUUSD"}
+	a.set.Watch = []string{"Oanda:XAUUSD", "Biquote:XAUUSD"}
 	rows := a.watchRows()
 	secs, syms := []string{}, []string{}
 	for _, r := range rows {
@@ -536,10 +536,10 @@ func TestWatchlistVenueSections(t *testing.T) {
 		}
 		syms = append(syms, r.sym)
 	}
-	if !slices.Equal(secs, []string{"oanda=Oanda"}) {
+	if !slices.Equal(secs, []string{"oanda=Oanda", "bq=Biquote"}) {
 		t.Fatalf("the headings are %v", secs)
 	}
-	if !slices.Equal(syms, []string{"Oanda:XAUUSD"}) {
+	if !slices.Equal(syms, []string{"Oanda:XAUUSD", "Biquote:XAUUSD"}) {
 		t.Fatalf("the rows are %v", syms)
 	}
 }

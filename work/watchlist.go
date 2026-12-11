@@ -29,7 +29,7 @@ var sections = []watchSection{{"crypto", "加密货币"}, {"perp", "永续合约
 // venueSections are the data sources that are no asset class of their own: a
 // market of theirs goes into a section of the source, which shows while one of
 // its markets is watched.
-var venueSections = []watchSection{{"oanda", "Oanda"}}
+var venueSections = []watchSection{{"oanda", "Oanda"}, {"bq", "Biquote"}}
 
 // sectionOf is the section a market goes in.
 func sectionOf(sym string) string {
@@ -50,6 +50,8 @@ func sectionOf(sym string) string {
 		return "jp"
 	case market.IsOanda(sym):
 		return "oanda"
+	case market.IsBiquote(sym):
+		return "bq"
 	case market.IsPerp(sym):
 		return "perp"
 	}
