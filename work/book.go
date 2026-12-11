@@ -323,12 +323,30 @@ func (f *bookFeed) add(pts []obiPoint) {
 		f.obi = append(f.obi, p.v)
 	}
 	if over := len(f.obi) - obiKeep; over > 0 {
-		f.obi = f.obi[over:]
-		f.obiBase += int64(over)
-		for len(f.clock) > 1 && f.clock[1].index <= f.obiBase {
-			f.clock = f.clock[1:]
-		}
+		f.trimOBI(over)
 	}
+}
+
+func (f *bookFeed) trimOBI(over int) {
+	if over <= 0 {
+		return
+	}
+	f.obi = f.obi[over:]
+	f.obiBase += int64(over)
+	for len(f.clock) > 1 && f.clock[1].index <= f.obiBase {
+		f.clock = f.clock[1:]
+	}
+}
+
+func (f *bookFeed) obiRange() obiRange {
+	if len(f.obi) == 0 || len(f.clock) == 0 {
+		return obiRange{}
+	}
+	first := f.clock[0].t + (f.obiBase-f.clock[0].index)*1000
+	lastRun := f.clock[len(f.clock)-1]
+	lastIdx := f.obiBase + int64(len(f.obi)) - 1
+	last := lastRun.t + (lastIdx-lastRun.index)*1000
+	return obiRange{feed: f, base: f.obiBase, first: first, last: last}
 }
 
 // bookKind is an order book kind: calc works its values out from the

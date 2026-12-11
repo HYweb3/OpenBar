@@ -519,10 +519,11 @@ type series struct {
 	from       int // where the last update began, for the tests
 }
 
-// Book samples append or replace their last second. A changed oldest
+// Book samples append or replace their last second. A changed feed or oldest
 // sample signals retention trimming, which also invalidates historical bars.
 type obiRange struct {
-	head        *obiPoint
+	feed        *bookFeed
+	base        int64
 	first, last int64
 }
 
@@ -537,8 +538,8 @@ func (s *series) update(k *indKind, params []float64, src string, bars []market.
 	}
 	var obi obiRange
 	if k.key == "obi" && a != nil {
-		if f := a.books[a.symbol]; f != nil && len(f.obi) > 0 {
-			obi = obiRange{&f.obi[0], f.obi[0].t, f.obi[len(f.obi)-1].t}
+		if f := a.books[a.symbol]; f != nil {
+			obi = f.obiRange()
 		}
 	}
 	if s.kind == k.key && s.src == src && slices.Equal(s.params, params) && s.gen == gen && s.n > 0 && n >= s.n &&
@@ -550,7 +551,7 @@ func (s *series) update(k *indKind, params []float64, src string, bars []market.
 		switch {
 		case k.live == nil:
 			from = s.n - 1
-		case obi.head != nil && obi.head == s.obi.head && obi.first == s.obi.first && len(a.bars) == n && &bars[0] == &a.bars[0]:
+		case obi.feed != nil && obi.feed == s.obi.feed && obi.base == s.obi.base && obi.first == s.obi.first && len(a.bars) == n && &bars[0] == &a.bars[0]:
 			iv := a.intervalMs()
 			from = min(s.n-1, sort.Search(n, func(i int) bool { return bars[i].T+iv > s.obi.last }))
 		}

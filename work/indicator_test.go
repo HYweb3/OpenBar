@@ -109,7 +109,7 @@ func TestOBIUpdatesDirtySeconds(t *testing.T) {
 	a := testApp()
 	bars := a.bars
 	n := len(bars)
-	f := &bookFeed{obi: make([]obiPoint, 0, 4)}
+	f := &bookFeed{}
 	a.books[a.symbol] = f
 	k, _ := kindOf("obi")
 	var s series
@@ -122,8 +122,11 @@ func TestOBIUpdatesDirtySeconds(t *testing.T) {
 		t.Fatalf("tail update started at %d", s.from)
 	}
 	same(t, "tail", s.out[0][n-3:], []float64{1, 3, 4}, 0)
-	f.obi = slices.Delete(f.obi, 0, 1)
+	f.trimOBI(1)
 	update()
+	if s.from != 0 {
+		t.Fatalf("trimmed update started at %d, want 0", s.from)
+	}
 	same(t, "trimmed book", s.out[0][n-3:], []float64{nan, 3, 4}, 0)
 }
 
