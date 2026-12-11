@@ -314,7 +314,7 @@ func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 	case "vline":
 		return math.Abs(float64(x-x0)) <= hitTolerance
 	case "avwap":
-		return hitAVWAP(m, d, x, y)
+		return a.hitAVWAP(m, d, x, y)
 	case "text", "arrow_up", "arrow_down":
 		r, ok := a.textBox[d.ID]
 		return ok && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
@@ -548,10 +548,8 @@ func (a *application) visible(d *drawing) bool { return !d.Hidden && !hiddenOn(d
 // by the column's padlock, which leaves each one's own lock as it was.
 func (a *application) drawingLocked(d *drawing) bool { return a.set.LockDrawings || d.Locked }
 
-// drawDrawings paints the market's drawings, and the one being drawn, on
-// the plot, and the grips of the selected one and of the one under the
-// pointer at hx, hy; the caller clips to it.
-func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k palette, hx, hy float32, over bool) {
+// drawDrawings paints completed foreground drawings and records their hit boxes.
+func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k palette) {
 	clear(a.textBox)
 	if a.set.HideDrawings {
 		return
@@ -562,14 +560,20 @@ func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k pale
 			a.drawOne(p, plot, m, k, &ds[i])
 		}
 	}
-	if a.creating != nil {
-		a.drawOne(p, plot, m, k, a.creating)
+}
+
+// drawDrawingInteraction paints a drawing in progress and the selected or hovered
+// grips. Its result tells the retained overlay when to paint the grip cursor.
+func (a *application) drawDrawingInteraction(p *ui.Painter, plot ui.Rect, m mapper, k palette, hx, hy float32, over bool) bool {
+	if a.set.HideDrawings {
+		return false
 	}
-	if d := a.creating; d != nil { // its points so far; a stroke shows none
+	if d := a.creating; d != nil {
+		a.drawOne(p, plot, m, k, d)
 		if d.Kind != "brush" {
 			a.drawGrips(p, plot, m, k, d, pointGrips(len(d.Pts)), -1)
 		}
-		return
+		return false
 	}
 	var hov *drawing
 	lit := -1 // the grip under the pointer, or being dragged
@@ -586,6 +590,7 @@ func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k pale
 	if hov != nil && !a.drawingLocked(hov) { // a locked drawing shows no grips
 		a.drawGrips(p, plot, m, k, hov, grips(hov), lit)
 	}
+	return lit >= 0 && over && hx <= plot.W && hy < plot.H
 }
 
 // drawBehind draws the drawings sent under the candles, before them; their
@@ -1049,7 +1054,7 @@ func (a *application) drawDrawingLabels(p *ui.Painter, plot ui.Rect, m mapper, k
 		}
 		col := drawColor(d, k)
 		if d.Kind == "avwap" {
-			if _, pts := computeAnchoredVWAP(m.bars, d.Pts[0].T); len(pts) > 0 {
+			if _, pts := a.anchored(m.bars, d); len(pts) > 0 {
 				pr := pts[len(pts)-1].VWAP
 				if y := m.y(pr); y >= 0 && y <= plot.H {
 					y += plot.Y

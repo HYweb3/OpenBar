@@ -5,13 +5,62 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"weak"
 
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/market"
 	"candle/pine"
 )
+
+// The series updater replaces params when it runs and records the chart
+// environment and tail even for scripts without inputs. A snapshot is shared
+// by pane scaling, forced overlays and the drawing pass.
+type pineDrawStamp struct {
+	vm                   weak.Pointer[pine.Machine]
+	params               *float64
+	env, barsTag, source string
+	gen, n               int
+	first                int64
+	last, prev           market.Bar
+}
+
+type pineDrawObjects struct {
+	stamp     pineDrawStamp
+	lines     []pine.Segment
+	boxes     []pine.Box
+	labels    []pine.Label
+	fills     []pine.LineFill
+	polylines []pine.Polyline
+	tables    []pine.Table
+}
+
+var pineDrawCache = make(map[weak.Pointer[series]]*pineDrawObjects)
+
+func (s *series) drawingObjects() *pineDrawObjects {
+	var params *float64
+	if len(s.params) > 0 {
+		params = &s.params[0]
+	}
+	key := pineDrawStamp{weak.Make(s.vm), params, s.env, s.barsTag, s.src, s.gen, s.n, s.first, s.last, s.prev}
+	id := weak.Make(s)
+	if objects := pineDrawCache[id]; objects != nil && objects.stamp == key {
+		return objects
+	}
+	if pineDrawCache[id] == nil && len(pineDrawCache)%64 == 63 {
+		for old := range pineDrawCache {
+			if old.Value() == nil {
+				delete(pineDrawCache, old)
+			}
+		}
+	}
+	vm := s.vm
+	objects := &pineDrawObjects{key, vm.Lines(), vm.Boxes(), vm.Labels(), vm.LineFills(), vm.Polylines(), vm.Tables()}
+	pineDrawCache[id] = objects
+	return objects
+}
 
 // Drawing what a Pine script works out: its backgrounds, fills, levels,
 // plots in their styles and colors, which may change from bar to bar, and
@@ -172,7 +221,7 @@ func scriptRangeFor(ind *indicator, k *indKind, s *series, from, to int, lo, hi 
 	}
 	if k.pane && !main {
 		if !ind.itemHidden("polylines") {
-			for _, pl := range s.vm.Polylines() {
+			for _, pl := range s.drawingObjects().polylines {
 				if pl.Overlay {
 					continue
 				}
@@ -188,7 +237,7 @@ func scriptRangeFor(ind *indicator, k *indKind, s *series, from, to int, lo, hi 
 			}
 		}
 		if !ind.itemHidden("linefills") {
-			for _, f := range s.vm.LineFills() {
+			for _, f := range s.drawingObjects().fills {
 				if _, ok := toColor(f.Color); !ok || f.First.Overlay || !f.First.HasEndpoints() || !f.Second.HasEndpoints() {
 					continue
 				}
@@ -249,7 +298,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 		drawFill(cv, vm, j, f)
 	}
 	if !ind.itemHidden("linefills") {
-		drawLineFills(cv, vm.LineFills())
+		drawLineFills(cv, s.drawingObjects().fills)
 	}
 	for j, h := range sc.Hlines {
 		if key := fmt.Sprintf("hline:%d", j); ind.itemHidden(key) || s.off(key) || !cv.holds(false) {
@@ -288,7 +337,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 	}
 	// The objects, boxes under lines under labels, as TradingView stacks them.
 	if !ind.itemHidden("polylines") {
-		drawPolylines(cv, vm.Polylines())
+		drawPolylines(cv, s.drawingObjects().polylines)
 	}
 	if !ind.itemHidden("boxes") {
 		drawBoxes(cv, s)
@@ -300,7 +349,7 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 		drawLabels(cv, s)
 	}
 	if !ind.itemHidden("tables") {
-		drawTables(cv, vm.Tables())
+		drawTables(cv, s.drawingObjects().tables)
 	}
 	if vm.Strategy != nil && cv.main {
 		a.drawStrategyTrades(cv, s, vm.Strategy)
@@ -531,7 +580,7 @@ func drawPolylines(cv canvas, polylines []pine.Polyline) {
 
 func drawLines(cv canvas, s *series) {
 	p, r := cv.p, cv.r
-	for _, l := range s.vm.Lines() {
+	for _, l := range s.drawingObjects().lines {
 		if !cv.holds(l.Overlay) {
 			continue
 		}
@@ -593,7 +642,7 @@ func arrowHead(p *ui.Painter, x0, y0, x1, y1, w float32, c mygostyle.Color) {
 // and the text where its alignment puts it.
 func drawBoxes(cv canvas, s *series) {
 	p, r := cv.p, cv.r
-	for _, b := range s.vm.Boxes() {
+	for _, b := range s.drawingObjects().boxes {
 		if !cv.holds(b.Overlay) {
 			continue
 		}
@@ -834,7 +883,7 @@ var labelFont = []float32{11, 9, 10, 12, 15, 20}
 // the text above, style_none the text alone.
 func drawLabels(cv canvas, s *series) {
 	p := cv.p
-	for _, lb := range s.vm.Labels() {
+	for _, lb := range s.drawingObjects().labels {
 		if !cv.holds(lb.Overlay) {
 			continue
 		}
@@ -957,8 +1006,7 @@ func (a *application) drawPlot(cv canvas, ind *indicator, k *indKind, s *series,
 			}
 			xc, yy := cv.x(i+off), cv.y(v)
 			if pl.Style == pine.StyleCircles {
-				var path ui.Path
-				p.FillPath(path.Circle(xc, yy, r), c)
+				p.Fill(ui.Rect{X: xc - r, Y: yy - r, W: 2 * r, H: 2 * r}, c, r)
 			} else {
 				p.Line(xc-r-1, yy, xc+r+1, yy, cv.px*max(w/2, 1), c)
 				p.Line(xc, yy-r-1, xc, yy+r+1, cv.px*max(w/2, 1), c)
@@ -1026,8 +1074,7 @@ func strokePlot(cv canvas, ind *indicator, k *indKind, s *series, j, style, i0, 
 	flush()
 	if i1 >= 0 && i0 == i1 && !math.IsNaN(vals[i0]) { // a lone value: a dot
 		if c, ok := plotColor(ind, k, s, j, i0); ok {
-			var dot ui.Path
-			cv.p.FillPath(dot.Circle(cv.x(i0+off), cv.y(vals[i0]), w), c)
+			cv.p.Fill(ui.Rect{X: cv.x(i0+off) - w, Y: cv.y(vals[i0]) - w, W: 2 * w, H: 2 * w}, c, w)
 		}
 	}
 }
@@ -1415,7 +1462,7 @@ func drawShape(p *ui.Painter, style int, char string, x, y, sz float32, c, textC
 		p.FillPath(path.MoveTo(x, y+h).LineTo(x+h*0.8, y).LineTo(x-h*0.8, y).Close(), c)
 		p.Line(x, y-h, x, y, max(h*0.45, 1.5), c)
 	case pine.ShapeCircle:
-		p.FillPath(path.Circle(x, y, h), c)
+		p.Fill(ui.Rect{X: x - h, Y: y - h, W: 2 * h, H: 2 * h}, c, h)
 	case pine.ShapeSquare:
 		p.Fill(ui.Rect{X: x - h, Y: y - h, W: sz, H: sz}, c, 1)
 	case pine.ShapeDiamond:

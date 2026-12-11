@@ -490,7 +490,6 @@ func drawDepthCurve(p *ui.Painter, r ui.Rect, ob market.OrderBook, m bookMetrics
 	midX := r.X + r.W/2
 	bidRight := midX - halfGap
 	askLeft := midX + halfGap
-	halfW := max(bidRight-leftX, 4)
 	plotH := max(bottomY-topY, 8)
 
 	scaleY := m.MaxCumQty * 1.08
@@ -526,71 +525,37 @@ func drawDepthCurve(p *ui.Painter, r ui.Rect, ob market.OrderBook, m bookMetrics
 	priceSpan := max(bidSpan, askSpan)
 
 	p.Clip(ui.Rect{X: leftX, Y: r.Y, W: rightX - leftX, H: r.H}, 0, func() {
-		// Left half: Bid cumulative staircase (right-to-left from best bid to deepest bid).
-		if n := len(ob.Bids); n > 0 {
+		drawSide := func(levels []market.DepthLevel, start, edge float32, color mygostyle.Color) {
+			if len(levels) == 0 {
+				return
+			}
 			ref := midPrice
 			if ref <= 0 {
-				ref = ob.Bids[0].Price
+				ref = levels[0].Price
 			}
-			bidX := func(i int) float32 {
-				if priceSpan > 0 && ob.Bids[i].Price <= ref {
-					t := float32((ref - ob.Bids[i].Price) / priceSpan)
-					return max(leftX, bidRight-min(t, 1)*halfW)
+			stroke := liner{p: p, w: 1.7, c: color}
+			prevX, prevY := start, bottomY
+			fill := color.Alpha(0.22)
+			for i, level := range levels {
+				fraction := float32(i) / float32(len(levels))
+				if distance := (level.Price - ref) * float64(edge-start); priceSpan > 0 && distance >= 0 {
+					fraction = min(float32(math.Abs(level.Price-ref)/priceSpan), 1)
 				}
-				return bidRight - float32(i)/float32(max(n, 1))*halfW
+				x := start + (edge-start)*fraction
+				y := yOf(level.Total)
+				if i > 0 {
+					p.Fill(ui.Rect{X: min(x, prevX), Y: prevY, W: abs32(x - prevX), H: bottomY - prevY}, fill, 0)
+				}
+				stroke.lineTo(x, prevY)
+				stroke.lineTo(x, y)
+				prevX, prevY = x, y
 			}
-			var fill ui.Path
-			stroke := liner{p: p, w: 1.7, c: k.up}
-			x0, y0 := bidX(0), yOf(ob.Bids[0].Total)
-			fill.MoveTo(x0, bottomY).LineTo(x0, y0)
-			stroke.lineTo(x0, bottomY)
-			stroke.lineTo(x0, y0)
-			prevY := y0
-			for i := 1; i < n; i++ {
-				xi, yi := bidX(i), yOf(ob.Bids[i].Total)
-				fill.LineTo(xi, prevY).LineTo(xi, yi)
-				stroke.lineTo(xi, prevY)
-				stroke.lineTo(xi, yi)
-				prevY = yi
-			}
-			fill.LineTo(leftX, prevY).LineTo(leftX, bottomY).Close()
-			stroke.lineTo(leftX, prevY)
-			p.FillPath(&fill, k.up.Alpha(0.22))
+			p.Fill(ui.Rect{X: min(edge, prevX), Y: prevY, W: abs32(edge - prevX), H: bottomY - prevY}, fill, 0)
+			stroke.lineTo(edge, prevY)
 			stroke.flush()
 		}
-
-		// Right half: Ask cumulative staircase (left-to-right from best ask to deepest ask).
-		if n := len(ob.Asks); n > 0 {
-			ref := midPrice
-			if ref <= 0 {
-				ref = ob.Asks[0].Price
-			}
-			askX := func(i int) float32 {
-				if priceSpan > 0 && ob.Asks[i].Price >= ref {
-					t := float32((ob.Asks[i].Price - ref) / priceSpan)
-					return min(rightX, askLeft+min(t, 1)*halfW)
-				}
-				return askLeft + float32(i)/float32(max(n, 1))*halfW
-			}
-			var fill ui.Path
-			stroke := liner{p: p, w: 1.7, c: k.down}
-			x0, y0 := askX(0), yOf(ob.Asks[0].Total)
-			fill.MoveTo(x0, bottomY).LineTo(x0, y0)
-			stroke.lineTo(x0, bottomY)
-			stroke.lineTo(x0, y0)
-			prevY := y0
-			for i := 1; i < n; i++ {
-				xi, yi := askX(i), yOf(ob.Asks[i].Total)
-				fill.LineTo(xi, prevY).LineTo(xi, yi)
-				stroke.lineTo(xi, prevY)
-				stroke.lineTo(xi, yi)
-				prevY = yi
-			}
-			fill.LineTo(rightX, prevY).LineTo(rightX, bottomY).Close()
-			stroke.lineTo(rightX, prevY)
-			p.FillPath(&fill, k.down.Alpha(0.22))
-			stroke.flush()
-		}
+		drawSide(ob.Bids, bidRight, leftX, k.up)
+		drawSide(ob.Asks, askLeft, rightX, k.down)
 	})
 
 	// Subtle max cumulative volume hint in the open center valley above the spread.

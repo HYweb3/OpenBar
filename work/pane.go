@@ -548,9 +548,10 @@ func tagSpans(tags []axisTag) (out [][2]float32) {
 
 // paneScale is how a pane laid its values out, for the crosshair's label.
 type paneScale struct {
-	k  *indKind
-	sc prices
-	ax axis
+	view *paneView
+	k    *indKind
+	sc   prices
+	ax   axis
 }
 
 // drawPane draws ind in pane r: its bars, levels and lines, and on the price
@@ -640,14 +641,14 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 		label(p, r.X+r.W+8, yy, span(text, size, textCol, 0), alignStart)
 	}
 	if s == nil {
-		return paneScale{kind, sc, ax}
+		return paneScale{pv, kind, sc, ax}
 	}
 	if kind.script != nil {
 		p.Clip(r, 0, func() {
 			a.drawScript(canvas{p: p, r: r, x: x, y: y, from: from, to: to, bw: bw, px: px, sp: a.view.spacing, mid: mid, k: k}, ind, kind, s)
 		})
 		drawTags(p, r.X+r.W, tags, size+0.5)
-		return paneScale{kind, sc, ax}
+		return paneScale{pv, kind, sc, ax}
 	}
 	levels := ind.levels(kind)
 	p.Clip(r, 0, func() {
@@ -721,7 +722,7 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 		}
 	})
 	drawTags(p, r.X+r.W, tags, size+0.5)
-	return paneScale{kind, sc, ax}
+	return paneScale{pv, kind, sc, ax}
 }
 
 // hoverBar is the bar under the pointer at x, y in the chart, in any pane;

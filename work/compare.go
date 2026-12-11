@@ -42,6 +42,24 @@ type compareSeries struct {
 	Interval    string
 	ctx         context.Context
 	stop        context.CancelFunc
+	projection  compareProjection
+}
+
+type compareProjection struct {
+	base, comp      barStamp
+	from, to        int
+	percent, valid  bool
+	prices, changes []float64
+}
+
+func (cl *cell) project(cs *compareSeries, base []market.Bar, from, to int, percent bool) ([]float64, []float64, bool) {
+	m := &cs.projection
+	b, c := cl.barStamp(base), stampBars(cs.Bars)
+	if m.base != b || m.comp != c || m.from != from || m.to != to || m.percent != percent {
+		prices, changes, _, ok := projectCompare(base, cs.Bars, from, to, percent)
+		*m = compareProjection{b, c, from, to, percent, ok, prices, changes}
+	}
+	return m.prices, m.changes, m.valid
 }
 
 func (cs *compareSeries) color() s.Color {
@@ -477,17 +495,20 @@ func (a *application) projectCompares(bars []market.Bar, from, to int, pct bool)
 	if len(a.compares) == 0 {
 		return nil
 	}
-	var out []projectedCompare
+	state := a.renderState()
+	clear(state.compares)
+	out := state.compares[:0]
 	for _, cs := range a.compares {
 		if cs.Hidden || len(cs.Bars) == 0 {
 			continue
 		}
-		proj, pctVals, _, ok := projectCompare(bars, cs.Bars, from, to, pct)
+		proj, pctVals, ok := a.project(cs, bars, from, to, pct)
 		if !ok {
 			continue
 		}
 		out = append(out, projectedCompare{cs: cs, proj: proj, pct: pctVals})
 	}
+	state.compares = out
 	return out
 }
 
@@ -591,7 +612,7 @@ func (a *application) compareLegendRow(t *ui.Theme, k palette, cs *compareSeries
 				bars, _ := a.displayBars()
 				if from, to, ok := a.visibleSpan(); ok && len(bars) > 0 && len(cs.Bars) > 0 {
 					pct := a.set.Chart.Scale == "percent" && from >= 0 && from < len(bars) && bars[from].C > 0
-					if _, pctVals, _, ok := projectCompare(bars, cs.Bars, from, to, pct); ok {
+					if _, pctVals, ok := a.project(cs, bars, from, to, pct); ok {
 						idx := min(max(i, 0), len(pctVals)-1)
 						v := pctVals[idx]
 						if math.IsNaN(v) {

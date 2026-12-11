@@ -80,6 +80,38 @@ func computeAnchoredVWAP(bars []market.Bar, anchorT int64) (anchorIdx int, pts [
 	return anchorIdx, pts
 }
 
+type avwapMemo struct {
+	bars       barStamp
+	anchor     int64
+	gen, index int
+	points     []avwapPoint
+}
+
+func (a *application) anchored(bars []market.Bar, d *drawing) (int, []avwapPoint) {
+	state := a.renderState()
+	stamp, anchor := a.barStamp(bars), d.Pts[0].T
+	if m, ok := state.anchors[d.ID]; ok && m.bars == stamp && m.anchor == anchor && m.gen == a.gen {
+		return m.index, m.points
+	}
+	i, points := computeAnchoredVWAP(bars, anchor)
+	if state.anchors == nil || len(state.anchors) > len(a.set.Drawings[a.symbol])+1 {
+		state.anchors = make(map[int64]avwapMemo)
+	}
+	state.anchors[d.ID] = avwapMemo{stamp, anchor, a.gen, i, points}
+	return i, points
+}
+
+// The first VWAP is always the anchor bar's typical price, including on
+// zero-volume bars. Placing its grip needs only the binary search.
+func avwapStart(bars []market.Bar, t int64) (int, float64) {
+	i := sort.Search(len(bars), func(i int) bool { return bars[i].T >= t })
+	if i == len(bars) {
+		return -1, 0
+	}
+	b := bars[i]
+	return i, (b.H + b.L + b.C) / 3
+}
+
 // clampAVWAPAnchor keeps an anchored VWAP's anchor within bars and aligns its
 // stored price to the anchor bar's VWAP.
 func clampAVWAPAnchor(d *drawing, bars []market.Bar) {
@@ -91,25 +123,24 @@ func clampAVWAPAnchor(d *drawing, bars []market.Bar) {
 	} else if d.Pts[0].T > bars[len(bars)-1].T {
 		d.Pts[0].T = bars[len(bars)-1].T
 	}
-	if anchorIdx, pts := computeAnchoredVWAP(bars, d.Pts[0].T); anchorIdx >= 0 && len(pts) > 0 {
-		d.Pts[0].T = bars[anchorIdx].T
-		d.Pts[0].P = pts[0].VWAP
+	if i, price := avwapStart(bars, d.Pts[0].T); i >= 0 {
+		d.Pts[0] = point{T: bars[i].T, P: price}
 	}
 }
 
 // avwapAnchorXY is the plot-relative coordinate of d's anchor marker.
 func avwapAnchorXY(m mapper, d *drawing) (x, y float32, ok bool) {
-	anchorIdx, pts := computeAnchoredVWAP(m.bars, d.Pts[0].T)
-	if anchorIdx < 0 || len(pts) == 0 {
+	i, price := avwapStart(m.bars, d.Pts[0].T)
+	if i < 0 {
 		return 0, 0, false
 	}
-	return m.v.x(anchorIdx, m.w, len(m.bars)), m.y(pts[0].VWAP), true
+	return m.v.x(i, m.w, len(m.bars)), m.y(price), true
 }
 
 // drawAVWAP renders the anchored VWAP curve, optional ±BandMult*σ bands and
 // fill, and the anchor marker ring/dot.
 func (a *application) drawAVWAP(p *ui.Painter, plot ui.Rect, m mapper, k palette, d *drawing) {
-	anchorIdx, pts := computeAnchoredVWAP(m.bars, d.Pts[0].T)
+	anchorIdx, pts := a.anchored(m.bars, d)
 	if anchorIdx < 0 || len(pts) == 0 {
 		return
 	}
@@ -154,8 +185,8 @@ func (a *application) drawAVWAP(p *ui.Painter, plot ui.Rect, m mapper, k palette
 
 // hitAVWAP reports whether plot-relative x, y lies on d's anchor, main curve,
 // or visible ±BandMult*σ band lines.
-func hitAVWAP(m mapper, d *drawing, x, y float32) bool {
-	anchorIdx, pts := computeAnchoredVWAP(m.bars, d.Pts[0].T)
+func (a *application) hitAVWAP(m mapper, d *drawing, x, y float32) bool {
+	anchorIdx, pts := a.anchored(m.bars, d)
 	if anchorIdx < 0 || len(pts) == 0 {
 		return false
 	}
@@ -165,8 +196,10 @@ func hitAVWAP(m mapper, d *drawing, x, y float32) bool {
 		return true
 	}
 	from, to := m.v.span(m.w, n)
-	visStart := max(from-1, anchorIdx)
-	visEnd := min(to+1, n-1)
+	left := int(math.Floor(float64(m.v.index(x-hitTolerance, m.w, n)))) - 1
+	right := int(math.Ceil(float64(m.v.index(x+hitTolerance, m.w, n)))) + 1
+	visStart := max(from-1, anchorIdx, left)
+	visEnd := min(to+1, n-1, right)
 	if visEnd <= visStart {
 		return false
 	}
