@@ -172,6 +172,20 @@ func (c *Client) krakenBalances(ctx context.Context) ([]Balance, error) {
 	return out, nil
 }
 
+// krakenMillis converts Kraken's epoch-second timestamps (often fractional,
+// e.g. 1797004421.123456) into the epoch milliseconds the order table uses.
+// Values already in milliseconds pass through unchanged.
+func krakenMillis(raw string) string {
+	f, e := strconv.ParseFloat(raw, 64)
+	if e != nil || f <= 0 {
+		return raw
+	}
+	if f < 1e12 {
+		f *= 1000
+	}
+	return strconv.FormatInt(int64(f), 10)
+}
+
 func krakenOrder(r map[string]any) Order {
 	status := str(r, "status")
 	if status == "" {
@@ -202,7 +216,7 @@ func krakenOrder(r map[string]any) Order {
 		Amount:   firstText(r, "vol", "amount"),
 		Filled:   str(r, "vol_exec"),
 		Status:   status,
-		Time:     str(r, "opentm"),
+		Time:     krakenMillis(firstText(r, "opentm", "opentime")),
 	}
 	if o.Amount == "" {
 		o.Amount = str(obj(r["amount"]), "value")

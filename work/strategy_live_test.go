@@ -448,8 +448,8 @@ func TestAutoTradeArmingGuards(t *testing.T) {
 	a.open("BTCUSDT", "1h")
 	bind(trading.Config{Exchange: trading.Binance, Market: trading.Spot}, "BTCUSDT")
 	a.armAutoTrade()
-	if a.autoState().On {
-		t.Fatal("armed on a spot account, which cannot follow exits")
+	if !a.autoState().On {
+		t.Fatalf("spot account did not arm: %q", a.autoState().Error)
 	}
 }
 

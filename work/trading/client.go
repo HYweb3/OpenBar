@@ -35,6 +35,11 @@ type Client struct {
 	// wallet that signs. Resolved once from userRole and cached here.
 	hlAccount string
 
+	// Hyperliquid spot pairs are named BASE/USDC and use asset ids starting
+	// at 10000. Cached like the perpetual metadata to avoid an /info call
+	// for every order and cancel.
+	hlSpotPairs map[string]hlSpotPair
+
 	// Bybit rejects a signed request when the local clock drifts outside
 	// recvWindow. The offset (server - local, ms) is refreshed from the public
 	// /v5/market/time endpoint and reused until it goes stale.

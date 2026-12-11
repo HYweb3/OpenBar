@@ -285,6 +285,9 @@ func (a *application) selectTradingProfile(cfg trading.Config) {
 		s.Symbol = "BTC_USDC-PERPETUAL"
 	} else if cfg.Exchange == trading.KrakenFutures {
 		s.Symbol = "PF_XBTUSD"
+	} else if cfg.Exchange == trading.Hyperliquid && cfg.Market == trading.Spot {
+		// Hyperliquid's tradable spot book is USDC-quoted (PURR/USDC).
+		s.Symbol = "PURRUSDC"
 	} else {
 		s.Symbol = "BTCUSDT"
 	}

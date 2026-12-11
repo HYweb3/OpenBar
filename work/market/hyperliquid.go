@@ -26,11 +26,14 @@ const (
 	hyperliquidWS     = "wss://api.hyperliquid.xyz/ws"
 )
 
-// Hyperliquid is a perpetual feed. REST and WS are the hosts; empty means
-// the public venues, and the tests point them at a local server.
+// Hyperliquid is a perpetual or spot feed. REST and WS are the hosts; empty
+// means the public venues, and the tests point them at a local server. The
+// spot feed names pairs USDC-quoted, e.g. HYPERLIQUID:PURRUSDC, and sends
+// "PURR/USDC" to the venue.
 type Hyperliquid struct {
 	HTTP     *http.Client
 	REST, WS string
+	Spot     bool
 }
 
 func (h Hyperliquid) rest() string {
@@ -47,14 +50,30 @@ func (h Hyperliquid) ws() string {
 	return hyperliquidWS
 }
 
-// id is OpenBar's name for a Hyperliquid coin.
-func (h Hyperliquid) id(coin string) string { return hyperliquidPrefix + coin + "USDT.P" }
+// id is OpenBar's name for a Hyperliquid coin. Spot pairs are USDC-quoted
+// and have no .P suffix; perpetuals keep the existing TradingView-style name.
+func (h Hyperliquid) id(coin string) string {
+	if h.Spot {
+		return hyperliquidPrefix + strings.ReplaceAll(strings.ToUpper(coin), "/", "")
+	}
+	return hyperliquidPrefix + coin + "USDT.P"
+}
 
 // code is Hyperliquid's coin for an OpenBar market id. It accepts the bare
 // coin too, so a name read from an older settings file still works.
 func (h Hyperliquid) code(id string) string {
 	c := strings.TrimSuffix(strings.TrimPrefix(id, hyperliquidPrefix), ".P")
-	return strings.TrimSuffix(strings.ToUpper(c), "USDT")
+	c = strings.ToUpper(c)
+	if h.Spot {
+		if strings.Contains(c, "/") {
+			return c
+		}
+		if strings.HasSuffix(c, "USDC") && len(c) > len("USDC") {
+			return strings.TrimSuffix(c, "USDC") + "/USDC"
+		}
+		return c
+	}
+	return strings.TrimSuffix(c, "USDT")
 }
 
 // call posts an /info request and reads its JSON answer into result.
@@ -206,6 +225,65 @@ func (h Hyperliquid) metaAndAssetCtxs(ctx context.Context) ([]hyperliquidInstrum
 	return m.Universe, ctxs, nil
 }
 
+// Hyperliquid spot metadata. Pairs are named "BASE/USDC"; the pair's tokens
+// array names the base and quote token by their index in tokens. Spot asset
+// ids for the exchange endpoint are 10000 + pair.index.
+type hyperliquidSpotToken struct {
+	Name       string `json:"name"`
+	SzDecimals int    `json:"szDecimals"`
+	Index      int    `json:"index"`
+}
+
+type hyperliquidSpotPair struct {
+	Name        string `json:"name"`
+	Index       int    `json:"index"`
+	Tokens      []int  `json:"tokens"`
+	IsCanonical bool   `json:"isCanonical"`
+}
+
+func (h Hyperliquid) spotMetaAndCtxs(ctx context.Context) ([]hyperliquidSpotPair, []hyperliquidAssetCtx, []hyperliquidSpotToken, error) {
+	var meta struct {
+		Tokens []hyperliquidSpotToken `json:"tokens"`
+	}
+	if err := h.call(ctx, map[string]any{"type": "spotMeta"}, &meta); err != nil {
+		return nil, nil, nil, err
+	}
+	var pair []json.RawMessage
+	if err := h.call(ctx, map[string]any{"type": "spotMetaAndAssetCtxs"}, &pair); err != nil {
+		return nil, nil, nil, err
+	}
+	if len(pair) != 2 {
+		return nil, nil, nil, fmt.Errorf("hyperliquid spot meta: %d parts", len(pair))
+	}
+	var universe struct {
+		Universe []hyperliquidSpotPair `json:"universe"`
+	}
+	if err := json.Unmarshal(pair[0], &universe); err != nil {
+		return nil, nil, nil, err
+	}
+	var ctxs []hyperliquidAssetCtx
+	if err := json.Unmarshal(pair[1], &ctxs); err != nil {
+		return nil, nil, nil, err
+	}
+	return universe.Universe, ctxs, meta.Tokens, nil
+}
+
+// hyperliquidSpotQuote returns the quote token of a spot pair, USDC for the
+// canonical pairs OpenBar offers.
+func hyperliquidSpotQuote(p hyperliquidSpotPair, tokens []hyperliquidSpotToken) string {
+	if len(p.Tokens) > 1 {
+		for _, t := range tokens {
+			if t.Index == p.Tokens[1] && t.Name != "" {
+				return t.Name
+			}
+		}
+	}
+	if i := strings.LastIndex(p.Name, "/"); i >= 0 {
+		return p.Name[i+1:]
+	}
+	return "USDC"
+}
+
 // hyperliquidTick is the price step Hyperliquid uses: one unit in the
 // fourth decimal place below the price's own magnitude (BTC 1, ETH 0.1,
 // SOL 0.001, DOGE 0.000001). SzDecimals is the quantity step, not this.
@@ -219,6 +297,9 @@ func hyperliquidTick(px float64) float64 {
 // Symbols lists the live perpetuals. With names, it looks each one up and
 // fails the whole batch if a name is unknown, as the other feeds do.
 func (h Hyperliquid) Symbols(ctx context.Context, names ...string) ([]Symbol, error) {
+	if h.Spot {
+		return h.spotSymbols(ctx, names...)
+	}
 	universe, ctxs, err := h.metaAndAssetCtxs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("hyperliquid symbols: %w", err)
@@ -254,6 +335,40 @@ func (h Hyperliquid) Symbols(ctx context.Context, names ...string) ([]Symbol, er
 	return out, nil
 }
 
+// spotSymbols lists Hyperliquid's tradable spot pairs. HIP-1 tokens whose
+// name is just "@n" have no quote pair; only "BASE/USDC" rows are chartable.
+func (h Hyperliquid) spotSymbols(ctx context.Context, names ...string) ([]Symbol, error) {
+	universe, ctxs, tokens, err := h.spotMetaAndCtxs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("hyperliquid spot symbols: %w", err)
+	}
+	syms := make([]Symbol, 0, len(universe))
+	for i, a := range universe {
+		if !strings.Contains(a.Name, "/") || strings.HasPrefix(a.Name, "@") {
+			continue
+		}
+		base, quote := strings.SplitN(a.Name, "/", 2)[0], hyperliquidSpotQuote(a, tokens)
+		px := 0.0
+		if i < len(ctxs) {
+			px, _ = strconv.ParseFloat(firstOf(ctxs[i].MidPx, ctxs[i].MarkPx, ctxs[i].PrevDayPx), 64)
+		}
+		syms = append(syms, Symbol{Name: h.id(a.Name), Base: base, Quote: quote, Tick: hyperliquidTick(px)})
+	}
+	if len(names) == 0 {
+		return syms, nil
+	}
+	var out []Symbol
+	for _, n := range names {
+		coin := h.code(n)
+		i := slices.IndexFunc(syms, func(s Symbol) bool { return s.Name == h.id(coin) || s.Name == n })
+		if i < 0 {
+			return nil, fmt.Errorf("hyperliquid spot: no %s", n)
+		}
+		out = append(out, syms[i])
+	}
+	return out, nil
+}
+
 func firstOf(values ...string) string {
 	for _, v := range values {
 		if v != "" {
@@ -266,6 +381,9 @@ func firstOf(values ...string) string {
 // Tickers returns the perpetuals traded in the last day, with their day's
 // open, last price and USDT quote volume from the asset contexts.
 func (h Hyperliquid) Tickers(ctx context.Context) ([]Ticker, error) {
+	if h.Spot {
+		return h.spotTickers(ctx)
+	}
 	universe, ctxs, err := h.metaAndAssetCtxs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("hyperliquid tickers: %w", err)
@@ -291,10 +409,40 @@ func (h Hyperliquid) Tickers(ctx context.Context) ([]Ticker, error) {
 	return out, nil
 }
 
+// spotTickers reports the spot pairs traded in the last day.
+func (h Hyperliquid) spotTickers(ctx context.Context) ([]Ticker, error) {
+	universe, ctxs, _, err := h.spotMetaAndCtxs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("hyperliquid spot tickers: %w", err)
+	}
+	out := make([]Ticker, 0, len(universe))
+	for i, a := range universe {
+		if !strings.Contains(a.Name, "/") || strings.HasPrefix(a.Name, "@") || i >= len(ctxs) {
+			continue
+		}
+		c := ctxs[i]
+		last := firstOf(c.MidPx, c.MarkPx, c.PrevDayPx)
+		if last == "" || c.PrevDayPx == "" || c.QuoteVol == "" {
+			continue
+		}
+		t, err := ticker(h.id(a.Name), c.PrevDayPx, last, c.QuoteVol)
+		if err != nil {
+			return nil, err
+		}
+		if t.QuoteVolume > 0 {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
 // Funding reads the current rate and mark price from the asset contexts and
 // the time of the last settlement from fundingHistory, one hour before the
-// next one.
+// next one. Spot pairs have no funding.
 func (h Hyperliquid) Funding(ctx context.Context, symbol string) (Funding, error) {
+	if h.Spot {
+		return Funding{}, fmt.Errorf("hyperliquid spot %s has no funding", symbol)
+	}
 	universe, ctxs, err := h.metaAndAssetCtxs(ctx)
 	if err != nil {
 		return Funding{}, fmt.Errorf("hyperliquid funding: %w", err)
@@ -370,21 +518,38 @@ func (h Hyperliquid) Stream(ctx context.Context, symbol, interval string, fn fun
 // covers every coin in one subscription; the day's open and volume are read
 // once from /info, since the stream carries only the mid.
 func (h Hyperliquid) Watch(ctx context.Context, symbols []string, fn func(Ticker)) error {
-	universe, ctxs, err := h.metaAndAssetCtxs(ctx)
-	if err != nil {
-		return fmt.Errorf("hyperliquid watch: %w", err)
+	seed := make(map[string]hyperliquidAssetCtx)
+	if h.Spot {
+		universe, ctxs, _, err := h.spotMetaAndCtxs(ctx)
+		if err != nil {
+			return fmt.Errorf("hyperliquid spot watch: %w", err)
+		}
+		for i, a := range universe {
+			if i < len(ctxs) {
+				seed[a.Name] = ctxs[i]
+			}
+		}
+	} else {
+		universe, ctxs, err := h.metaAndAssetCtxs(ctx)
+		if err != nil {
+			return fmt.Errorf("hyperliquid watch: %w", err)
+		}
+		for i, a := range universe {
+			if i < len(ctxs) {
+				seed[a.Name] = ctxs[i]
+			}
+		}
 	}
 	want := make(map[string]bool, len(symbols))
 	for _, s := range symbols {
 		want[h.code(s)] = true
 	}
-	seed := make(map[string]hyperliquidAssetCtx, len(want))
-	for i, a := range universe {
-		if want[a.Name] && i < len(ctxs) {
-			seed[a.Name] = ctxs[i]
+	for coin := range seed {
+		if !want[coin] {
+			delete(seed, coin)
 		}
 	}
-	err = subscribe(ctx, h.HTTP, h.ws(), []any{hyperliquidSubscribe(map[string]string{"type": "allMids"})}, nil, func(data []byte) error {
+	err := subscribe(ctx, h.HTTP, h.ws(), []any{hyperliquidSubscribe(map[string]string{"type": "allMids"})}, nil, func(data []byte) error {
 		var m hyperliquidFrame
 		if err := json.Unmarshal(data, &m); err != nil {
 			return err

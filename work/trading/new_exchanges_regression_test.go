@@ -41,6 +41,47 @@ func TestBybitUnifiedBalanceRealShape(t *testing.T) {
 	}
 }
 
+func TestBybitUnifiedBalanceSubtractsReservedMargin(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /v5/account/wallet-balance": func(r *http.Request) (int, string) {
+			return 200, `{"retCode":0,"result":{"list":[{"accountType":"UNIFIED","totalAvailableBalance":"20.84909321","coin":[{"coin":"USDT","availableToWithdraw":"","walletBalance":"102.00731486","equity":"102.13625486","totalOrderIM":"76.5678592","totalPositionIM":"4.70365389","locked":"0"}]}]}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Bybit, Market: Spot, APIKey: "k", Secret: "s"}, routes)
+	bs, e := c.Balances(context.Background())
+	if e != nil || len(bs) != 1 {
+		t.Fatalf("unified balances: %v %+v", e, bs)
+	}
+	if got := bs[0].Free; got != "20.73580177" {
+		t.Fatalf("free = %q, want walletBalance minus reserved margin", got)
+	}
+}
+
+func TestBybitSpotFallsBackToUnifiedWallet(t *testing.T) {
+	calls := 0
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /v5/account/wallet-balance": func(r *http.Request) (int, string) {
+			calls++
+			account := r.URL.Query().Get("accountType")
+			if calls == 1 && account != "SPOT" {
+				t.Errorf("first accountType = %q, want SPOT", account)
+			}
+			if calls == 2 && account != "UNIFIED" {
+				t.Errorf("fallback accountType = %q, want UNIFIED", account)
+			}
+			if calls == 1 {
+				return 200, `{"retCode":10001,"retMsg":"accountType only support UNIFIED."}`
+			}
+			return 200, `{"retCode":0,"result":{"list":[{"accountType":"UNIFIED","coin":[{"coin":"USDT","availableToWithdraw":"42","walletBalance":"42","locked":"0"}]}]}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Bybit, Market: Spot, APIKey: "k", Secret: "s"}, routes)
+	bs, e := c.Balances(context.Background())
+	if e != nil || calls != 2 || len(bs) != 1 || bs[0].Asset != "USDT" || bs[0].Free != "42" {
+		t.Fatalf("unified spot fallback: calls=%d err=%v balances=%+v", calls, e, bs)
+	}
+}
+
 func TestBybitSpotFlow(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"GET /v5/account/wallet-balance": func(r *http.Request) (int, string) {
@@ -106,20 +147,29 @@ func TestGateSpotFlow(t *testing.T) {
 			return 200, `[{"currency":"USDT","available":"100","locked":"20"}]`
 		},
 		"GET /api/v4/spot/orders": func(r *http.Request) (int, string) {
-			if got := r.URL.Query().Get("symbol"); got != "BTC_USDT" {
-				t.Errorf("symbol = %q, want BTC_USDT", got)
+			if got := r.URL.Query().Get("currency_pair"); got != "BTC_USDT" {
+				t.Errorf("currency_pair = %q, want BTC_USDT", got)
 			}
-			return 200, `[{"id":"1","text":"t-ob1","symbol":"BTC_USDT","side":"buy","size":"0.01","price":"60000","status":"open","create_time":"1700000000000"}]`
+			return 200, `[{"id":"1","text":"t-ob1","currency_pair":"BTC_USDT","side":"buy","size":"0.01","price":"60000","status":"open","create_time":"1700000000000"}]`
 		},
 		"POST /api/v4/spot/orders": func(r *http.Request) (int, string) {
+			if got := r.URL.Query().Get("currency_pair"); got != "BTC_USDT" {
+				t.Errorf("currency_pair = %q, want BTC_USDT", got)
+			}
 			m := inspectBody(t, r)
-			if got := str(m, "symbol"); got != "BTC_USDT" {
-				t.Errorf("symbol = %q, want BTC_USDT", got)
+			if got := str(m, "currency_pair"); got != "BTC_USDT" {
+				t.Errorf("body currency_pair = %q, want BTC_USDT", got)
+			}
+			if got := str(m, "symbol"); got != "" {
+				t.Errorf("body symbol = %q, want empty", got)
 			}
 			id := str(m, "text")
 			return 200, `{"id":"2","text":"` + id + `"}`
 		},
 		"DELETE /api/v4/spot/orders/2": func(r *http.Request) (int, string) {
+			if got := r.URL.Query().Get("currency_pair"); got != "BTC_USDT" {
+				t.Errorf("currency_pair = %q, want BTC_USDT", got)
+			}
 			return 200, `{"id":"2","text":"t-ob2"}`
 		},
 	}
@@ -251,6 +301,12 @@ func TestKrakenHistoryOrdersNestedDescr(t *testing.T) {
 	if o.ID != "OIDX" || o.Symbol != "XBTUSD" || o.Side != "buy" || o.Type != "market" || o.Filled != "0.0002" || o.AvgPrice != "46602.7" {
 		t.Fatalf("kraken nested order: %+v", o)
 	}
+	if o.Time != "1796974552405" {
+		t.Fatalf("kraken time = %q, want epoch milliseconds", o.Time)
+	}
+	if got := OrderTimeCompact(o.Time); got == o.Time {
+		t.Fatalf("kraken time still renders as a raw number: %q", got)
+	}
 	// Kraken's trade history calls the same market XXBTZUSD; it must still
 	// match the adapter's XBTUSD symbol.
 	if !krakenSamePair("XXBTZUSD", "XBTUSD") {
@@ -303,7 +359,7 @@ func TestMarketSupportMatrix(t *testing.T) {
 		{"gate spot", Config{Exchange: Gate, Market: Spot, APIKey: "k", Secret: "s"}, false},
 		{"gate perpetual", Config{Exchange: Gate, Market: Perpetual, APIKey: "k", Secret: "s"}, false},
 		{"hyperliquid perpetual", Config{Exchange: Hyperliquid, Market: Perpetual, APIKey: "0x0000000000000000000000000000000000000001", Secret: strings.Repeat("a", 64)}, false},
-		{"hyperliquid spot", Config{Exchange: Hyperliquid, Market: Spot, APIKey: "0x0000000000000000000000000000000000000001", Secret: strings.Repeat("a", 64)}, true},
+		{"hyperliquid spot", Config{Exchange: Hyperliquid, Market: Spot, APIKey: "0x0000000000000000000000000000000000000001", Secret: strings.Repeat("a", 64)}, false},
 		{"coinbase spot", Config{Exchange: Coinbase, Market: Spot, APIKey: "key", Secret: testPEMKey}, false},
 		{"coinbase perpetual", Config{Exchange: Coinbase, Market: Perpetual, APIKey: "key", Secret: testPEMKey}, true},
 		{"kraken spot", Config{Exchange: Kraken, Market: Spot, APIKey: "key", Secret: testBase64Secret("secret")}, false},
@@ -318,7 +374,10 @@ func TestMarketSupportMatrix(t *testing.T) {
 }
 
 func TestSupportedMarketsAndDefaults(t *testing.T) {
-	if got := DefaultMarket(Hyperliquid, Spot); got != Perpetual {
+	if got := DefaultMarket(Hyperliquid, Spot); got != Spot {
+		t.Fatalf("Hyperliquid default market = %q, want spot", got)
+	}
+	if got := DefaultMarket(Hyperliquid, Perpetual); got != Perpetual {
 		t.Fatalf("Hyperliquid default market = %q, want perpetual", got)
 	}
 	if got := DefaultMarket(Coinbase, Perpetual); got != Spot {

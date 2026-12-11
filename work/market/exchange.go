@@ -54,9 +54,9 @@ var Exchanges = []Exchange{
 	{bybitPrefix, "Bybit", func(c *http.Client) Crypto { return Bybit{HTTP: c, Category: "spot"} }, func(c *http.Client) Crypto { return Bybit{HTTP: c, Category: "linear"} }},
 	{mexcPrefix, "MEXC", func(c *http.Client) Crypto { return Mexc{HTTP: c} }, func(c *http.Client) Crypto { return MexcPerp{HTTP: c} }},
 	{bitgetPrefix, "Bitget", func(c *http.Client) Crypto { return Bitget{HTTP: c, Market: "spot"} }, func(c *http.Client) Crypto { return Bitget{HTTP: c, Market: "USDT-FUTURES"} }},
-	// Hyperliquid's public feed is perpetuals only; both names use it so a
-	// chart opened from an older settings file still finds its data.
-	{hyperliquidPrefix, "Hyperliquid", func(c *http.Client) Crypto { return Hyperliquid{HTTP: c} }, func(c *http.Client) Crypto { return Hyperliquid{HTTP: c} }},
+	// Hyperliquid spot pairs are USDC-quoted (HYPERLIQUID:PURRUSDC); the
+	// perpetual feed keeps the older BTCUSDT.P names working.
+	{hyperliquidPrefix, "Hyperliquid", func(c *http.Client) Crypto { return Hyperliquid{HTTP: c, Spot: true} }, func(c *http.Client) Crypto { return Hyperliquid{HTTP: c} }},
 }
 
 // ExchangeOf is the exchange a crypto market is on; false for a future's,

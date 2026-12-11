@@ -65,12 +65,39 @@ func bybitPositionIdx(p Position, side string) string {
 	return "2"
 }
 
+// bybitFreeBalance derives spendable balance for unified accounts. Their coin
+// rows leave availableToWithdraw empty and may omit availableBalance entirely;
+// walletBalance/equity alone would overstate the amount usable for spot orders
+// because open orders and positions reserve margin.
+func bybitFreeBalance(row map[string]any) string {
+	if v := firstText(row, "availableToWithdraw", "availableBalance", "free"); v != "" && number(v) {
+		return v
+	}
+	free := firstText(row, "walletBalance", "equity")
+	if free == "" || !number(free) {
+		return ""
+	}
+	for _, key := range []string{"totalOrderIM", "totalPositionIM"} {
+		if reserved := str(row, key); number(reserved) {
+			if rest, ok := subtractDecimal(free, reserved); ok {
+				free = rest
+			}
+		}
+	}
+	return free
+}
+
 func (c *Client) bybitBalances(ctx context.Context) ([]Balance, error) {
 	account := "UNIFIED"
 	if c.cfg.Market == Spot {
 		account = "SPOT"
 	}
 	v, e := c.request(ctx, "GET", "/v5/account/wallet-balance", values("accountType", account), nil, "")
+	if c.cfg.Market == Spot && e != nil && strings.Contains(strings.ToLower(e.Error()), "unified") {
+		// Unified trading accounts hold spot coins too but reject accountType=SPOT
+		// with 10001. Retry once with UNIFIED instead of failing every spot query.
+		v, e = c.request(ctx, "GET", "/v5/account/wallet-balance", values("accountType", "UNIFIED"), nil, "")
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -100,9 +127,9 @@ func (c *Client) bybitBalances(ctx context.Context) ([]Balance, error) {
 			b := Balance{
 				Asset: str(c, "coin"),
 				// UNIFIED accounts may leave availableToWithdraw blank while
-				// reporting walletBalance / equity. Fall back so a real account
-				// is not rejected as an invalid row.
-				Free:   firstText(c, "availableToWithdraw", "availableBalance", "free", "walletBalance", "equity"),
+				// reporting walletBalance / equity. bybitFreeBalance subtracts
+				// reserved margin so the free amount is not overstated.
+				Free:   bybitFreeBalance(c),
 				Locked: str(c, "locked"),
 				Total:  firstText(c, "equity", "walletBalance"),
 			}

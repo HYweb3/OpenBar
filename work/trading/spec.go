@@ -46,6 +46,10 @@ func BaseSymbol(symbol string) string {
 	s = strings.TrimSuffix(s, "-USDT")
 	s = strings.TrimSuffix(s, "USDT")
 	s = strings.TrimSuffix(s, "-SWAP")
+	// Hyperliquid spot pairs are USDC-quoted: PURRUSDC -> PURR.
+	if strings.HasSuffix(s, "USDC") && len(s) > len("USDC") {
+		return strings.TrimSuffix(s, "USDC")
+	}
 	return s
 }
 
@@ -105,9 +109,10 @@ var lotSpecs = map[Exchange]map[string]LotSpec{
 	},
 	// Hyperliquid: qty is base coins; szDecimals from /info meta.
 	Hyperliquid: {
-		"BTC": {Step: 0.00001, MinQty: 0.00001, MinNotional: 10},
-		"ETH": {Step: 0.0001, MinQty: 0.0001, MinNotional: 10},
-		"SOL": {Step: 0.01, MinQty: 0.01, MinNotional: 10},
+		"PURR": {Step: 1, MinQty: 1, MinNotional: 1},
+		"BTC":  {Step: 0.00001, MinQty: 0.00001, MinNotional: 10},
+		"ETH":  {Step: 0.0001, MinQty: 0.0001, MinNotional: 10},
+		"SOL":  {Step: 0.01, MinQty: 0.01, MinNotional: 10},
 	},
 	// Coinbase International (Deribit gateway): inverse contracts quote in
 	// USD while USDC linear contracts take base coins. The size rules below

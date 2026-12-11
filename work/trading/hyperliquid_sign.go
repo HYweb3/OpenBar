@@ -184,6 +184,42 @@ func hlWirePrice(s string) (string, error) {
 	return strings.TrimRight(strings.TrimRight(out, "0"), "."), nil
 }
 
+// hlSpotWirePrice applies Hyperliquid's spot rules: at most five
+// significant figures and no more than 8 - szDecimals decimal places.
+func hlSpotWirePrice(s string, szDecimals int) (string, error) {
+	f, e := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if e != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+		return "", errors.New("Invalid Hyperliquid spot price")
+	}
+	tick := math.Pow10(int(math.Floor(math.Log10(f))) - 4)
+	maxDecimals := 8 - szDecimals
+	if maxDecimals < 0 {
+		maxDecimals = 0
+	}
+	if min := math.Pow10(-maxDecimals); tick < min {
+		tick = min
+	}
+	rounded := math.Round(f/tick) * tick
+	out := strconv.FormatFloat(rounded, 'f', 8, 64)
+	return strings.TrimRight(strings.TrimRight(out, "0"), "."), nil
+}
+
+// hlSpotWireSize rounds a base-coin amount onto the spot token's size step.
+func hlSpotWireSize(s string, szDecimals int) (string, error) {
+	f, e := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if e != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+		return "", errors.New("Invalid Hyperliquid spot amount")
+	}
+	scale := math.Pow10(max(szDecimals, 0))
+	rounded := math.Round(f*scale) / scale
+	out := strconv.FormatFloat(rounded, 'f', 8, 64)
+	out = strings.TrimRight(strings.TrimRight(out, "0"), ".")
+	if out == "" || out == "0" {
+		return "", errors.New("Hyperliquid spot amount is below the size step")
+	}
+	return out, nil
+}
+
 func hlWireFloat(s string) (string, error) {
 	if !number(s) {
 		return "", errors.New("Invalid Hyperliquid amount")

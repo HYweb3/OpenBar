@@ -77,6 +77,131 @@ func (c *Client) hlMeta(ctx context.Context) ([]hlUniverse, error) {
 
 func hlCoin(symbol string) string { return strings.TrimSuffix(strings.ToUpper(symbol), "USDT") }
 
+// hlSpotPair is one tradable Hyperliquid spot pair. The exchange endpoint
+// takes 10000 + the pair's index in spotMeta.universe as its asset id; sizes
+// are rounded to the base token's szDecimals.
+type hlSpotPair struct {
+	Name       string // wire coin, e.g. PURR/USDC
+	Base       string
+	Quote      string
+	Asset      int
+	SzDecimals int
+}
+
+type hlSpotTokenMeta struct {
+	Name       string `json:"name"`
+	Index      int    `json:"index"`
+	SzDecimals int    `json:"szDecimals"`
+}
+
+type hlSpotPairMeta struct {
+	Name   string `json:"name"`
+	Index  int    `json:"index"`
+	Tokens []int  `json:"tokens"`
+}
+
+// hlSpotMeta caches every tradable spot pair on the client.
+func (c *Client) hlSpotMeta(ctx context.Context) (map[string]hlSpotPair, error) {
+	if c.hlSpotPairs != nil {
+		return c.hlSpotPairs, nil
+	}
+	v, e := c.hlInfo(ctx, map[string]any{"type": "spotMeta"})
+	if e != nil {
+		return nil, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("Invalid Hyperliquid spot metadata")
+	}
+	tokens := map[int]hlSpotTokenMeta{}
+	if raw, ok := m["tokens"].([]any); ok {
+		for _, row := range raw {
+			t := hlSpotTokenMeta{}
+			if b, err := json.Marshal(row); err == nil {
+				_ = json.Unmarshal(b, &t)
+			}
+			tokens[t.Index] = t
+		}
+	}
+	pairs := map[string]hlSpotPair{}
+	if raw, ok := m["universe"].([]any); ok {
+		for _, row := range raw {
+			p := hlSpotPairMeta{}
+			if b, err := json.Marshal(row); err == nil {
+				_ = json.Unmarshal(b, &p)
+			}
+			if !strings.Contains(p.Name, "/") || strings.HasPrefix(p.Name, "@") {
+				continue
+			}
+			base, quote := strings.SplitN(p.Name, "/", 2)[0], ""
+			sz := 0
+			if len(p.Tokens) > 1 {
+				if t, ok := tokens[p.Tokens[0]]; ok {
+					sz = t.SzDecimals
+				}
+				if t, ok := tokens[p.Tokens[1]]; ok && t.Name != "" {
+					quote = t.Name
+				}
+			}
+			if quote == "" {
+				quote = strings.SplitN(p.Name, "/", 2)[1]
+			}
+			pair := hlSpotPair{Name: p.Name, Base: base, Quote: quote, Asset: 10000 + p.Index, SzDecimals: sz}
+			pairs[pair.Name] = pair
+			pairs[strings.ReplaceAll(pair.Name, "/", "")] = pair
+			pairs[pair.Base+pair.Quote] = pair
+		}
+	}
+	if len(pairs) == 0 {
+		return nil, errors.New("Hyperliquid spot metadata listed no pairs")
+	}
+	c.hlSpotPairs = pairs
+	return pairs, nil
+}
+
+// hlWireCoin returns the venue's coin spelling for an OpenBar symbol.
+func (c *Client) hlWireCoin(ctx context.Context, symbol string) string {
+	if c.cfg.Market != Spot {
+		return hlCoin(symbol)
+	}
+	pairs, e := c.hlSpotMeta(ctx)
+	if e == nil {
+		s := strings.ToUpper(strings.TrimPrefix(symbol, "HYPERLIQUID:"))
+		if p, ok := pairs[s]; ok {
+			return p.Name
+		}
+		if strings.Contains(s, "/") {
+			return s
+		}
+		if strings.HasSuffix(s, "USDC") && len(s) > len("USDC") {
+			return strings.TrimSuffix(s, "USDC") + "/USDC"
+		}
+	}
+	return strings.ToUpper(strings.TrimPrefix(symbol, "HYPERLIQUID:"))
+}
+
+// hlSpotAsset resolves the exchange asset id and base-coin decimals.
+func (c *Client) hlSpotAsset(ctx context.Context, symbol string) (hlSpotPair, error) {
+	pairs, e := c.hlSpotMeta(ctx)
+	if e != nil {
+		return hlSpotPair{}, e
+	}
+	s := strings.ToUpper(strings.TrimPrefix(symbol, "HYPERLIQUID:"))
+	if p, ok := pairs[s]; ok {
+		return p, nil
+	}
+	return hlSpotPair{}, fmt.Errorf("Hyperliquid does not list spot pair %s", symbol)
+}
+
+// hlNativeSymbol maps a venue coin back to the exchange-native symbol the
+// trading layer validates: PURR/USDC -> PURRUSDC, BTC -> BTCUSDT.
+func hlNativeSymbol(coin string) string {
+	if strings.Contains(coin, "/") {
+		return strings.ReplaceAll(strings.ToUpper(coin), "/", "")
+	}
+	return strings.ToUpper(coin) + "USDT"
+}
+
 // hlAccount is the address whose balances, orders and fills the venue keeps.
 // An API wallet only signs; the exchange attributes its actions to the master
 // account. Querying the wallet's own address answers empty, which made a
@@ -126,7 +251,7 @@ const (
 // hlBookPrice reads the first level of Hyperliquid's l2Book snapshot. levels[0]
 // is bids and levels[1] is asks; both are sorted best-first by the venue.
 func (c *Client) hlBookPrice(ctx context.Context, symbol string, buy bool) (string, error) {
-	v, e := c.hlInfo(ctx, map[string]any{"type": "l2Book", "coin": hlCoin(symbol)})
+	v, e := c.hlInfo(ctx, map[string]any{"type": "l2Book", "coin": c.hlWireCoin(ctx, symbol)})
 	if e != nil {
 		return "", e
 	}
@@ -168,9 +293,10 @@ func (c *Client) hlMid(ctx context.Context, symbol string) (string, error) {
 	if !ok {
 		return "", errors.New("Invalid Hyperliquid mid-price response")
 	}
-	px := str(m, hlCoin(symbol))
+	coin := c.hlWireCoin(ctx, symbol)
+	px := str(m, coin)
 	if !positive(px) {
-		return "", errors.New("Hyperliquid mid price is unavailable for " + hlCoin(symbol))
+		return "", errors.New("Hyperliquid mid price is unavailable for " + coin)
 	}
 	return px, nil
 }
@@ -292,51 +418,8 @@ func (c *Client) hlBalances(ctx context.Context) ([]Balance, error) {
 	if e != nil {
 		return nil, e
 	}
-	if c.hlUnified(ctx, user) {
-		// The spot state holds every currency, with the amount locked as
-		// margin in "hold". tokenToAvailableAfterMaintenance is the venue's
-		// own spendable figure; fall back to total - hold.
-		v, e := c.hlInfo(ctx, map[string]any{"type": "spotClearinghouseState", "user": user})
-		if e != nil {
-			return nil, e
-		}
-		m, ok := v.(map[string]any)
-		if !ok {
-			return nil, errors.New("Invalid Hyperliquid spot account response")
-		}
-		rows, e := queryRows(m["balances"])
-		if e != nil {
-			return nil, e
-		}
-		var out []Balance
-		for _, r := range rows {
-			coin := strings.ToUpper(str(r, "coin"))
-			total := str(r, "total")
-			hold := str(r, "hold")
-			if coin == "" || !number(total) {
-				continue
-			}
-			free := ""
-			if avails, ok := m["tokenToAvailableAfterMaintenance"].([]any); ok {
-				for _, row := range avails {
-					if pair, ok := row.([]any); ok && len(pair) == 2 {
-						token, available := str(map[string]any{"v": pair[0]}, "v"), str(map[string]any{"v": pair[1]}, "v")
-						if token == str(r, "token") && number(available) {
-							free = available
-							break
-						}
-					}
-				}
-			}
-			if free == "" {
-				free = total
-				if d, ok := subtractDecimal(total, hold); ok && positive(d) {
-					free = d
-				}
-			}
-			out = append(out, Balance{Asset: coin, Free: free, Locked: hold, Total: total})
-		}
-		return out, nil
+	if c.cfg.Market == Spot || c.hlUnified(ctx, user) {
+		return c.hlSpotBalances(ctx, user)
 	}
 	v, e := c.hlInfo(ctx, map[string]any{"type": "clearinghouseState", "user": user})
 	if e != nil {
@@ -354,11 +437,68 @@ func (c *Client) hlBalances(ctx context.Context) ([]Balance, error) {
 	return []Balance{{Asset: "USDC", Free: free, Total: total, Locked: add(total, "-"+free)}}, nil
 }
 
+// hlSpotBalances reads spotClearinghouseState. Unified accounts keep their
+// perp collateral here too; spot accounts read it unconditionally.
+func (c *Client) hlSpotBalances(ctx context.Context, user string) ([]Balance, error) {
+	v, e := c.hlInfo(ctx, map[string]any{"type": "spotClearinghouseState", "user": user})
+	if e != nil {
+		return nil, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("Invalid Hyperliquid spot account response")
+	}
+	rows, e := queryRows(m["balances"])
+	if e != nil {
+		return nil, e
+	}
+	var out []Balance
+	for _, r := range rows {
+		coin := strings.ToUpper(str(r, "coin"))
+		total := str(r, "total")
+		hold := str(r, "hold")
+		if coin == "" || !number(total) {
+			continue
+		}
+		free := ""
+		if c.cfg.Market != Spot {
+			// Perp collateral can include spot coins held by the clearinghouse;
+			// the risk engine's post-maintenance amount is the usable margin.
+			if avails, ok := m["tokenToAvailableAfterMaintenance"].([]any); ok {
+				for _, row := range avails {
+					if pair, ok := row.([]any); ok && len(pair) == 2 {
+						token, available := str(map[string]any{"v": pair[0]}, "v"), str(map[string]any{"v": pair[1]}, "v")
+						if token == str(r, "token") && number(available) {
+							free = available
+							break
+						}
+					}
+				}
+			}
+		}
+		if free == "" {
+			// A spot BUY may only spend coins that are not held as collateral.
+			// tokenToAvailableAfterMaintenance is larger for unified accounts
+			// but the exchange still rejects spot orders against held coins.
+			free = total
+			if d, ok := subtractDecimal(total, hold); ok {
+				if positive(d) {
+					free = d
+				} else {
+					free = "0"
+				}
+			}
+		}
+		out = append(out, Balance{Asset: coin, Free: free, Locked: hold, Total: total})
+	}
+	return out, nil
+}
+
 func hlOrderFromInfo(r map[string]any, history bool) Order {
 	o := Order{
 		ID:           str(r, "oid"),
 		ClientID:     str(r, "cloid"),
-		Symbol:       str(r, "coin") + "USDT",
+		Symbol:       hlNativeSymbol(str(r, "coin")),
 		Side:         strings.ToLower(str(r, "side")),
 		Type:         strings.ToLower(str(r, "orderType")),
 		Amount:       str(r, "sz"),
@@ -431,7 +571,8 @@ func (c *Client) hlOrders(ctx context.Context, symbol string, history bool) ([]O
 	var out []Order
 	for _, r := range rs {
 		coin := str(r, "coin")
-		if symbol != "" && hlCoin(symbol) != coin {
+		native := strings.TrimPrefix(strings.ToUpper(symbol), "HYPERLIQUID:")
+		if symbol != "" && native != hlNativeSymbol(coin) && !strings.EqualFold(hlCoin(symbol), coin) {
 			continue
 		}
 		out = append(out, hlOrderFromInfo(r, history))
@@ -494,14 +635,36 @@ func (c *Client) hlPositions(ctx context.Context, symbol string) ([]Position, er
 	return out, nil
 }
 
-func (c *Client) hlPlace(ctx context.Context, r OrderRequest) (Order, error) {
+// hlAssetFor resolves the wire asset id and base-coin size decimals for
+// either market. Spot asset ids are 10000 + spotMeta index.
+func (c *Client) hlAssetFor(ctx context.Context, symbol string) (int, int, error) {
+	if c.cfg.Market == Spot {
+		p, e := c.hlSpotAsset(ctx, symbol)
+		if e != nil {
+			return 0, 0, e
+		}
+		return p.Asset, p.SzDecimals, nil
+	}
 	coins, e := c.hlMeta(ctx)
 	if e != nil {
-		return Order{}, e
+		return 0, 0, e
 	}
-	asset, ok := hlAsset(coins, r.Symbol)
+	asset, ok := hlAsset(coins, symbol)
 	if !ok {
-		return Order{}, fmt.Errorf("Hyperliquid does not list %s", hlCoin(r.Symbol))
+		return 0, 0, fmt.Errorf("Hyperliquid does not list %s", hlCoin(symbol))
+	}
+	for _, coin := range coins {
+		if coin.Asset == asset {
+			return asset, coin.Decimals, nil
+		}
+	}
+	return asset, 0, nil
+}
+
+func (c *Client) hlPlace(ctx context.Context, r OrderRequest) (Order, error) {
+	asset, szDecimals, e := c.hlAssetFor(ctx, r.Symbol)
+	if e != nil {
+		return Order{}, e
 	}
 	price := r.Price
 	tif := "Gtc"
@@ -529,12 +692,28 @@ func (c *Client) hlPlace(ctx context.Context, r OrderRequest) (Order, error) {
 		price = p
 		tif = "Ioc"
 	}
-	wirePrice, e := hlWirePrice(price)
+	if c.cfg.Market == Spot {
+		price, e = hlSpotWirePrice(price, szDecimals)
+	} else {
+		price, e = hlWirePrice(price)
+	}
 	if e != nil {
 		return Order{}, e
 	}
-	price = wirePrice
-	size, e := hlWireFloat(r.Amount)
+	amount := r.Amount
+	if c.cfg.Market == Spot && r.Side == "buy" && r.QuantityUnit == "quote" {
+		if converted, ok := divideDecimal(amount, price, 12); ok && positive(converted) {
+			amount = converted
+		} else {
+			return Order{}, errors.New("Invalid Hyperliquid spot quote amount")
+		}
+	}
+	var size string
+	if c.cfg.Market == Spot {
+		size, e = hlSpotWireSize(amount, szDecimals)
+	} else {
+		size, e = hlWireFloat(amount)
+	}
 	if e != nil {
 		return Order{}, e
 	}
@@ -555,13 +734,9 @@ func (c *Client) hlPlace(ctx context.Context, r OrderRequest) (Order, error) {
 }
 
 func (c *Client) hlCancel(ctx context.Context, o Order) error {
-	coins, e := c.hlMeta(ctx)
+	asset, _, e := c.hlAssetFor(ctx, o.Symbol)
 	if e != nil {
 		return e
-	}
-	asset, ok := hlAsset(coins, o.Symbol)
-	if !ok {
-		return errors.New("Hyperliquid symbol not listed")
 	}
 	var action any
 	if o.ClientID != "" && hlCloid(o.ClientID) != nil {
@@ -581,13 +756,12 @@ func (c *Client) hlCancel(ctx context.Context, o Order) error {
 }
 
 func (c *Client) hlProtect(ctx context.Context, p Position, trigger, kind, id string) (Order, error) {
-	coins, e := c.hlMeta(ctx)
+	if c.cfg.Market == Spot {
+		return Order{}, errors.New("Hyperliquid spot has no position protection")
+	}
+	asset, _, e := c.hlAssetFor(ctx, p.Symbol)
 	if e != nil {
 		return Order{}, e
-	}
-	asset, ok := hlAsset(coins, p.Symbol)
-	if !ok {
-		return Order{}, errors.New("Hyperliquid symbol not listed")
 	}
 	px, e := hlWirePrice(trigger)
 	if e != nil {

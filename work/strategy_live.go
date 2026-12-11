@@ -166,12 +166,6 @@ func (a *application) armAutoTrade() {
 		return
 	}
 	account := runCfg.Account
-	// A spot account has no position to close on an exit signal, so the
-	// bridge would only ever buy.
-	if account.Market != trading.Perpetual {
-		at.Error = lang.T("策略自动交易仅支持永续合约账户：现货无法按平仓信号卖出")
-		return
-	}
 	// The auto account must be able to trade the armed chart. Its exchange
 	// symbol is spelled differently (BTCUSDT.P on the chart, BTC-USDT-SWAP
 	// at OKX). The toolbar may be bound to a different market: it no longer
@@ -1149,9 +1143,23 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 		return
 	}
 	// A close uses the position's own size, not the account balance, so a
-	// balance outage must never stop an exit.
+	// balance outage must never stop an exit. On a spot account the held base
+	// asset is the exposure; exit by selling that amount instead of closing
+	// a perpetual position.
 	st := a.autoAccountStateFor(id.Config)
 	pos := autoPositionForExit(st.Positions, id, sig.Side)
+	kind := "close"
+	var request trading.OrderRequest
+	if id.Config.Market == trading.Spot {
+		holding, ok := autoSpotHolding(st, id.Symbol)
+		if !ok {
+			a.autoSignalFailure(at, sig, lang.T("平仓"), id.Symbol, lang.F("策略出现平仓信号，但实盘 %s 没有持仓", id.Symbol))
+			return
+		}
+		pos = &trading.Position{Symbol: id.Symbol, Side: "long", Amount: holding.Free}
+		kind = "entry"
+		request = trading.OrderRequest{Symbol: id.Symbol, Side: "sell", Type: "market", Amount: holding.Free}
+	}
 	if pos == nil {
 		a.autoSignalFailure(at, sig, lang.T("平仓"), id.Symbol, lang.F("策略出现平仓信号，但实盘 %s 没有持仓", id.Symbol))
 		return
@@ -1159,14 +1167,16 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	closeSide := positionSideInt(*pos, sig.Side)
 	// Old protection orders belong to the run's market and to this account.
 	old := []trading.Order{}
-	for _, o := range st.Orders {
-		if realProtectiveOrder(o, *pos) {
-			old = append(old, o)
+	if kind == "close" {
+		for _, o := range st.Orders {
+			if realProtectiveOrder(o, *pos) {
+				old = append(old, o)
+			}
 		}
 	}
 	// reviewRealPosition fills Pending from the toolbar identity; build the
 	// close action directly for the run's identity instead.
-	s.AutoPending = &realAction{Kind: "close", Identity: id, Position: *pos, Old: old,
+	s.AutoPending = &realAction{Kind: kind, Identity: id, Position: *pos, Request: request, Old: old,
 		Auto: true, RunID: at.RunID, RunKey: at.Key, Strategy: at.Strategy, Interval: at.Interval,
 		Notify: notifySettings{On: at.Cfg.NotifyOn, Webhook: at.Cfg.NotifyWebhook}, NotifyCustom: at.Cfg.NotifyCustom}
 	logAmt, logPrice := qtyOf(s.AutoPending.Position.Amount), priceOf(s.AutoPending.Position.MarkPrice)
@@ -1583,9 +1593,6 @@ func (a *application) signalLiveAmountFor(key string, sig pine.StrategySignal, e
 		cfg = a.snapshotAutoRunCfg()
 		cfg.Account = account
 	}
-	if cfg.Account.Market != trading.Perpetual {
-		return 0, false, false
-	}
 	id, err := realChartSymbol(cfg.Account, symbol)
 	if err != nil {
 		return 0, false, true
@@ -1597,6 +1604,14 @@ func (a *application) signalLiveAmountFor(key string, sig pine.StrategySignal, e
 	if sig.Kind != "entry" {
 		if st == nil {
 			return 0, false, true
+		}
+		if cfg.Account.Market == trading.Spot {
+			holding, ok := autoSpotHolding(st, id)
+			if !ok {
+				return 0, false, true
+			}
+			amount := realValue(holding.Free)
+			return amount, amount > 0, true
 		}
 		identity := realIdentity{Config: cfg.Account, Symbol: id, Chart: symbol}
 		pos := autoPositionForExit(st.Positions, identity, sig.Side)

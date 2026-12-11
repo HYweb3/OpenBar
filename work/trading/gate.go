@@ -3,6 +3,7 @@ package trading
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -84,7 +85,7 @@ func gateOrder(r map[string]any, contract bool) Order {
 	o := Order{
 		ID:           firstText(r, "id", "id_string"),
 		ClientID:     strings.TrimPrefix(firstText(r, "client_order_id", "text"), "t-"),
-		Symbol:       firstText(r, "contract", "symbol"),
+		Symbol:       firstText(r, "contract", "symbol", "currency_pair"),
 		Side:         side,
 		Amount:       size,
 		Price:        price,
@@ -163,7 +164,7 @@ func (c *Client) gateBalances(ctx context.Context) ([]Balance, error) {
 func (c *Client) gateOrders(ctx context.Context, symbol string, history bool) ([]Order, error) {
 	native := gateSymbol(symbol)
 	base := "/api/v4/spot/orders"
-	name := "symbol"
+	name := "currency_pair"
 	if c.cfg.Market == Perpetual {
 		base = "/api/v4/futures/usdt/orders"
 		name = "contract"
@@ -287,9 +288,15 @@ func (c *Client) gateSpotLast(ctx context.Context, symbol string) (string, error
 func (c *Client) gatePlace(ctx context.Context, r OrderRequest) (Order, error) {
 	wireID := gateText(r.ClientID)
 	body := map[string]any{"text": wireID}
+	var q url.Values
 	if c.cfg.Market == Spot {
 		native := gateSymbol(r.Symbol)
-		body["symbol"] = native
+		// Gate V4 spot order creation reads currency_pair from the JSON body,
+		// while the order pages and cancel endpoint read it from the query.
+		// Sending `symbol` in the body is ignored and the venue rejects the
+		// request with "Missing required parameter: currency_pair".
+		q = values("currency_pair", native)
+		body["currency_pair"] = native
 		body["side"] = r.Side
 		body["type"] = map[string]string{"market": "market", "limit": "limit"}[r.Type]
 		body["amount"] = r.Amount
@@ -338,7 +345,7 @@ func (c *Client) gatePlace(ctx context.Context, r OrderRequest) (Order, error) {
 	if c.cfg.Market == Perpetual {
 		path = "/api/v4/futures/usdt/orders"
 	}
-	v, e := c.request(ctx, "POST", path, nil, body, wireID)
+	v, e := c.request(ctx, "POST", path, q, body, wireID)
 	if e != nil {
 		return Order{}, e
 	}
@@ -353,7 +360,7 @@ func (c *Client) gatePlace(ctx context.Context, r OrderRequest) (Order, error) {
 func (c *Client) gateCancel(ctx context.Context, o Order) error {
 	native := gateSymbol(o.Symbol)
 	path := "/api/v4/spot/orders/" + o.ID
-	q := values("symbol", native)
+	q := values("currency_pair", native)
 	if c.cfg.Market == Perpetual {
 		if o.Algo {
 			// Triggered TP/SL exits live in the price_orders stream and must be

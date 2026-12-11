@@ -226,16 +226,16 @@ func TestExchangeTradingMarketRestrictions(t *testing.T) {
 	if a.trading.Config.Market != trading.Perpetual {
 		t.Fatalf("Bybit market = %q, want perpetual", a.trading.Config.Market)
 	}
-	// The two new derivatives venues are perpetual-only and must normalize a
-	// carried-over spot choice, just like Hyperliquid.
+	// The two Coinbase/Kraken derivatives venues are separate from their spot
+	// counterparts and must normalize a carried-over spot choice.
 	for _, ex := range []trading.Exchange{trading.CoinbaseInt, trading.KrakenFutures} {
 		a.chooseTradingProfile(ex, trading.Spot, false)
 		if a.trading.Config.Market != trading.Perpetual {
 			t.Fatalf("%s market = %q, want perpetual", ex, a.trading.Config.Market)
 		}
 	}
-	if got := trading.DefaultMarket(trading.Hyperliquid, trading.Spot); got != trading.Perpetual {
-		t.Fatalf("Hyperliquid default market = %q, want perpetual", got)
+	if got := trading.DefaultMarket(trading.Hyperliquid, trading.Spot); got != trading.Spot {
+		t.Fatalf("Hyperliquid default market = %q, want spot", got)
 	}
 	// Switching to a spot-only venue must not carry over the perpetual choice.
 	a.chooseTradingProfile(trading.Coinbase, trading.Perpetual, false)

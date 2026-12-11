@@ -148,6 +148,23 @@ func multiplyDecimal(a, b string) (string, bool) {
 	return x.Mul(x, y).FloatString(scale), true
 }
 
+// divideDecimal returns a ÷ b as a plain decimal with the requested scale,
+// used to convert a spot quote spend into base coins before lot rounding.
+func divideDecimal(a, b string, scale int) (string, bool) {
+	x, ok := new(big.Rat).SetString(a)
+	if !ok {
+		return "", false
+	}
+	y, ok := new(big.Rat).SetString(b)
+	if !ok || y.Sign() == 0 {
+		return "", false
+	}
+	if scale < 0 {
+		scale = 0
+	}
+	return x.Quo(x, y).FloatString(scale), true
+}
+
 func abs(s string) string { return strings.TrimPrefix(s, "-") }
 func add(a, b string) string {
 	x, ok := new(big.Rat).SetString(a)
@@ -203,8 +220,10 @@ func SupportedMarkets(ex Exchange) []Market {
 	switch ex {
 	case Coinbase, Kraken:
 		return []Market{Spot}
-	case Hyperliquid, CoinbaseInt, KrakenFutures:
+	case CoinbaseInt, KrakenFutures:
 		return []Market{Perpetual}
+	case Hyperliquid:
+		return []Market{Spot, Perpetual}
 	case Binance, OKX, Bitget, Bybit, Gate:
 		return []Market{Spot, Perpetual}
 	default:
@@ -342,6 +361,14 @@ func (c *Client) validateSymbol(symbol string) error {
 		if !strings.HasSuffix(native, "USDT") || strings.Count(native, "USDT") != 1 {
 			return errors.New("Use a Gate symbol such as BTC_USDT; perpetuals must settle in USDT")
 		}
+	case Hyperliquid:
+		if c.cfg.Market == Spot {
+			if !strings.HasSuffix(symbol, "USDC") || len(symbol) <= len("USDC") {
+				return errors.New("Use a Hyperliquid spot symbol such as PURRUSDC")
+			}
+		} else if !strings.HasSuffix(symbol, "USDT") || len(symbol) <= len("USDT") {
+			return errors.New("Use a Hyperliquid perpetual symbol such as BTCUSDT")
+		}
 	default:
 		if strings.Contains(symbol, "-") || (c.cfg.Market == Perpetual && !strings.HasSuffix(symbol, "USDT")) {
 			return errors.New("Use a native symbol such as BTCUSDT; perpetuals must settle in USDT")
@@ -375,8 +402,9 @@ func (c *Client) validateOrder(r OrderRequest) error {
 	if r.QuantityUnit != "" && r.QuantityUnit != "base" && r.QuantityUnit != "quote" {
 		return errors.New("Quantity unit must be base or quote")
 	}
-	if r.QuantityUnit == "quote" && c.cfg.Exchange != CoinbaseInt && (c.cfg.Market != Spot || r.Type != "market" || r.Side != "buy") {
-		return errors.New("Quote quantity is only supported for spot market buys")
+	quoteSpotBuy := c.cfg.Market == Spot && r.Side == "buy" && (r.Type == "market" || c.cfg.Exchange == Hyperliquid)
+	if r.QuantityUnit == "quote" && c.cfg.Exchange != CoinbaseInt && !quoteSpotBuy {
+		return errors.New("Quote quantity is only supported for spot buys")
 	}
 	if c.cfg.Exchange == Bitget && c.cfg.Market == Spot && r.Type == "market" && r.Side == "buy" && r.QuantityUnit != "quote" {
 		return errors.New("Bitget spot market buys require an explicit quote amount")

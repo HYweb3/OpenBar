@@ -60,9 +60,6 @@ func (a *application) autoIdentityFor(run *autoTradeRuntime) (realIdentity, erro
 	if cfg.ID == "" {
 		cfg = a.realTrade.Config
 	}
-	if cfg.Market != trading.Perpetual {
-		return realIdentity{}, errors.New(lang.T("策略自动交易仅支持永续合约账户：现货无法按平仓信号卖出"))
-	}
 	native, err := realChartSymbol(cfg, run.Symbol)
 	if err != nil {
 		return realIdentity{}, err
@@ -657,14 +654,43 @@ func balanceModeLabel(balances []trading.Balance, asset, mode string) string {
 // amount usable to OPEN a symbol's positions: on venues that report it
 // separately we use the figure matching that symbol's margin mode, not the
 // wallet-style "available", so percent sizing matches the account page.
+// autoSpotQuote is the quote asset of a spot symbol, used to size entries
+// from the right balance. Perpetuals settle in USDT.
+func autoSpotQuote(symbol string) string {
+	s := strings.ToUpper(symbol)
+	for _, q := range []string{"USDT", "USDC", "FDUSD", "BTC", "ETH", "USD"} {
+		if strings.HasSuffix(s, q) && len(s) > len(q) {
+			return q
+		}
+	}
+	return ""
+}
+
+// autoSpotHolding reads the base asset a spot account actually holds. It is
+// the equivalent of a long position for an exit signal.
+func autoSpotHolding(st *autoAccountState, symbol string) (trading.Balance, bool) {
+	base := trading.BaseSymbol(symbol)
+	for _, b := range st.Balances {
+		if strings.EqualFold(b.Asset, base) && realValue(b.Free) > 0 {
+			return b, true
+		}
+	}
+	return trading.Balance{}, false
+}
+
 func (a *application) autoBalance(st *autoAccountState, symbol string) (float64, float64, float64) {
 	var total, free, pnl float64
 	mode := ""
-	if st.Config.Market == trading.Perpetual {
+	quote := "USDT"
+	if st.Config.Market == trading.Spot {
+		if q := autoSpotQuote(symbol); q != "" {
+			quote = q
+		}
+	} else {
 		mode = autoMarginMode(st, symbol)
 	}
 	for _, b := range st.Balances {
-		if strings.EqualFold(b.Asset, "USDT") {
+		if strings.EqualFold(b.Asset, quote) {
 			total += realValue(b.Total)
 			usable, _ := balanceForMode(b, mode)
 			free += realValue(usable)
