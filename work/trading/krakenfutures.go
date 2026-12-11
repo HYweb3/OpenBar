@@ -313,11 +313,10 @@ func (c *Client) krakenFuturesOrders(ctx context.Context, symbol string, history
 		endpoint = "v3/orders/status"
 		key = "orders"
 	}
-	q := url.Values{}
-	if symbol != "" {
-		q.Set("symbol", symbol)
-	}
-	v, e := c.krakenFuturesRequest(ctx, "GET", endpoint, q, nil, "")
+	// Kraken Futures order endpoints are account-wide and do NOT accept a
+	// symbol query parameter (sending one yields authenticationError). Filter
+	// the returned rows client-side instead, as ccxt does.
+	v, e := c.krakenFuturesRequest(ctx, "GET", endpoint, nil, nil, "")
 	if e != nil {
 		return nil, e
 	}
@@ -332,6 +331,9 @@ func (c *Client) krakenFuturesOrders(ctx context.Context, symbol string, history
 		}
 		o := krakenFuturesOrder(flattenKrakenFuturesOrder(r))
 		if o.ID == "" {
+			continue
+		}
+		if symbol != "" && o.Symbol != "" && o.Symbol != symbol {
 			continue
 		}
 		out = append(out, o)

@@ -200,7 +200,9 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 		}
 		if c.cfg.Exchange == Gate {
 			// Gate V4 signs method + path + query + hex(SHA512(body)) + timestamp with HMAC-SHA512.
-			ts := strconv.FormatInt(stamp.UnixMilli(), 10)
+			// Gate's Timestamp header is in SECONDS; a millisecond value is rejected
+			// as a >60s clock skew (found on a real account smoke test).
+			ts := strconv.FormatInt(stamp.Unix(), 10)
 			bodyHash := sha512.Sum512(raw)
 			payload := method + "\n" + path + "\n" + q.Encode() + "\n" + hex.EncodeToString(bodyHash[:]) + "\n" + ts
 			h := hmac.New(sha512.New, []byte(c.cfg.Secret))

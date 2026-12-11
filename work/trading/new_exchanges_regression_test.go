@@ -25,13 +25,29 @@ func inspectBody(t *testing.T, r *http.Request) map[string]any {
 
 func testBase64Secret(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
+// Real Bybit UNIFIED accounts leave availableToWithdraw blank and nest coins
+// under list[].coin[]. The adapter must parse that shape without rejecting the
+// row (found during a live account smoke test).
+func TestBybitUnifiedBalanceRealShape(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /v5/account/wallet-balance": func(r *http.Request) (int, string) {
+			return 200, `{"retCode":0,"result":{"list":[{"accountType":"UNIFIED","coin":[{"coin":"USDT","availableToWithdraw":"","equity":"102.0566","walletBalance":"102.0566","locked":"0"}]}]}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Bybit, Market: Perpetual, APIKey: "k", Secret: "s"}, routes)
+	bs, e := c.Balances(context.Background())
+	if e != nil || len(bs) != 1 || bs[0].Asset != "USDT" || bs[0].Free != "102.0566" {
+		t.Fatalf("unified balances: %v %+v", e, bs)
+	}
+}
+
 func TestBybitSpotFlow(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"GET /v5/account/wallet-balance": func(r *http.Request) (int, string) {
 			if got := r.URL.Query().Get("accountType"); got != "SPOT" {
 				t.Errorf("accountType = %q, want SPOT", got)
 			}
-			return 200, `{"retCode":0,"result":{"list":[{"coin":"BTC","availableToWithdraw":"0.5","equity":"0.6","locked":"0.1"}]}}`
+			return 200, `{"retCode":0,"result":{"list":[{"accountType":"UNIFIED","coin":[{"coin":"BTC","availableToWithdraw":"0.5","walletBalance":"0.6","locked":"0.1"}]}]}}`
 		},
 		"GET /v5/order/realtime": func(r *http.Request) (int, string) {
 			if got := r.URL.Query().Get("category"); got != "spot" {
@@ -93,7 +109,7 @@ func TestGateSpotFlow(t *testing.T) {
 			if got := r.URL.Query().Get("symbol"); got != "BTC_USDT" {
 				t.Errorf("symbol = %q, want BTC_USDT", got)
 			}
-			return 200, `[{"id":"1","text":"ob1","symbol":"BTC_USDT","side":"buy","size":"0.01","price":"60000","status":"open","create_time":"1700000000000"}]`
+			return 200, `[{"id":"1","text":"t-ob1","symbol":"BTC_USDT","side":"buy","size":"0.01","price":"60000","status":"open","create_time":"1700000000000"}]`
 		},
 		"POST /api/v4/spot/orders": func(r *http.Request) (int, string) {
 			m := inspectBody(t, r)
@@ -104,7 +120,7 @@ func TestGateSpotFlow(t *testing.T) {
 			return 200, `{"id":"2","text":"` + id + `"}`
 		},
 		"DELETE /api/v4/spot/orders/2": func(r *http.Request) (int, string) {
-			return 200, `{"id":"2","text":"ob2"}`
+			return 200, `{"id":"2","text":"t-ob2"}`
 		},
 	}
 	c := newRoutedClient(t, Config{Exchange: Gate, Market: Spot, APIKey: "k", Secret: "s"}, routes)
@@ -164,10 +180,10 @@ func TestGateHistoryOrders(t *testing.T) {
 			if got := r.URL.Query().Get("status"); got != "finished" {
 				t.Errorf("status = %q, want finished", got)
 			}
-			return 200, `[{"id":"h1","text":"ob1","contract":"BTC_USDT","size":"1","price":"59000","fill_price":"59500","status":"finished","create_time":"1700000000000"}]`
+			return 200, `[{"id":"h1","text":"t-ob1","contract":"BTC_USDT","size":"1","price":"59000","fill_price":"59500","status":"finished","create_time":"1700000000000"}]`
 		},
 		"GET /api/v4/futures/usdt/price-orders": func(r *http.Request) (int, string) {
-			return 200, `[{"id":"h2","text":"ob2","contract":"BTC_USDT","size":"-1","trigger_price":"55000","status":"finished"}]`
+			return 200, `[{"id":"h2","text":"t-ob2","contract":"BTC_USDT","size":"-1","trigger_price":"55000","status":"finished"}]`
 		},
 	}
 	c := newRoutedClient(t, Config{Exchange: Gate, Market: Perpetual, APIKey: "k", Secret: "s"}, routes)

@@ -66,7 +66,7 @@ func TestBybitFullFlow(t *testing.T) {
 			if r.Header.Get("X-BAPI-SIGN") == "" {
 				t.Error("missing Bybit signature")
 			}
-			return 200, `{"retCode":0,"result":{"list":[{"coin":"USDT","availableToWithdraw":"100","equity":"120","locked":"20"}]}}`
+			return 200, `{"retCode":0,"result":{"list":[{"accountType":"UNIFIED","coin":[{"coin":"USDT","availableToWithdraw":"100","walletBalance":"120","locked":"20"}]}]}}`
 		},
 		"GET /v5/order/realtime": func(r *http.Request) (int, string) {
 			return 200, `{"retCode":0,"result":{"list":[{"orderId":"1","orderLinkId":"ob1","symbol":"BTCUSDT","side":"Buy","orderType":"Limit","qty":"0.01","price":"60000","orderStatus":"New","createTime":"1700000000000"}]}}`
@@ -117,10 +117,15 @@ func TestGateFullFlow(t *testing.T) {
 			if r.Header.Get("SIGN") == "" {
 				t.Error("missing Gate signature")
 			}
+			// Gate expects a seconds timestamp; milliseconds are rejected as a
+			// >60s clock skew on the real venue.
+			if ts := r.Header.Get("Timestamp"); len(ts) != 10 {
+				t.Errorf("Gate Timestamp = %q, want 10-digit seconds", ts)
+			}
 			return 200, `{"total":"120","available":"100","locked":"20"}`
 		},
 		"GET /api/v4/futures/usdt/orders": func(r *http.Request) (int, string) {
-			return 200, `[{"id":"1","text":"ob1","contract":"BTC_USDT","side":"buy","size":"1","price":"0","status":"open","create_time":"1700000000000"}]`
+			return 200, `[{"id":"1","text":"t-ob1","contract":"BTC_USDT","side":"buy","size":"1","price":"0","status":"open","create_time":"1700000000000"}]`
 		},
 		"GET /api/v4/futures/usdt/positions": func(r *http.Request) (int, string) {
 			return 200, `[{"contract":"BTC_USDT","size":"1","entry_price":"59000","mark_price":"60000","unrealised_pnl":"1","leverage":"5","margin_mode":"cross"}]`
@@ -129,7 +134,7 @@ func TestGateFullFlow(t *testing.T) {
 			return 200, `{"id":"2","text":"` + bodyField(t, r, "text") + `"}`
 		},
 		"DELETE /api/v4/futures/usdt/orders/2": func(r *http.Request) (int, string) {
-			return 200, `{"id":"2","text":"ob2"}`
+			return 200, `{"id":"2","text":"t-ob2"}`
 		},
 		"GET /api/v4/futures/usdt/price-orders": func(r *http.Request) (int, string) {
 			return 200, `[]`
@@ -225,9 +230,12 @@ func TestHyperliquidFullFlow(t *testing.T) {
 					V int `json:"v"`
 				} `json:"signature"`
 				Action struct {
+					Type   string `json:"type"`
 					Orders []struct {
 						Price string `json:"p"`
 					} `json:"orders"`
+					Cancels []map[string]any `json:"cancels"`
+					ByCloid any              `json:"byCloid"`
 				} `json:"action"`
 			}
 			b, _ := io.ReadAll(r.Body)
@@ -237,6 +245,16 @@ func TestHyperliquidFullFlow(t *testing.T) {
 			}
 			if len(env.Action.Orders) == 1 {
 				marketPrices = append(marketPrices, env.Action.Orders[0].Price)
+			}
+			// Real Hyperliquid rejects a separate `byCloid` key; by-cloid
+			// cancels must be carried in the `cancels` array.
+			if env.Action.Type == "cancelByCloid" {
+				if env.Action.ByCloid != nil {
+					t.Error("cancelByCloid must not send a byCloid field")
+				}
+				if len(env.Action.Cancels) == 0 {
+					t.Error("cancelByCloid must send the cancels array")
+				}
 			}
 			return 200, `{"status":"ok","response":{"type":"default","data":{"statuses":[{"resting":{"oid":9,"status":"new"}}]}}}`
 		},

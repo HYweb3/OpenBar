@@ -13,6 +13,15 @@ import (
 
 // gateSymbol converts OpenBar's BTCUSDT into Gate's BTC_USDT without
 // doubling an already-native underscore form.
+// gateText returns the wire client id. Gate V4 requires user-supplied `text`
+// values to begin with the "t-" prefix.
+func gateText(id string) string {
+	if id == "" || strings.HasPrefix(id, "t-") {
+		return id
+	}
+	return "t-" + id
+}
+
 func gateSymbol(symbol string) string {
 	if strings.Contains(symbol, "_") {
 		return strings.ToUpper(symbol)
@@ -23,7 +32,7 @@ func gateSymbol(symbol string) string {
 func gateOrder(r map[string]any, contract bool) Order {
 	o := Order{
 		ID:           firstText(r, "id"),
-		ClientID:     firstText(r, "client_order_id", "text"),
+		ClientID:     strings.TrimPrefix(firstText(r, "client_order_id", "text"), "t-"),
 		Symbol:       firstText(r, "contract", "symbol"),
 		Side:         strings.ToLower(str(r, "side")),
 		Amount:       str(r, "size"),
@@ -116,13 +125,15 @@ func (c *Client) gateOrders(ctx context.Context, symbol string, history bool) ([
 	}
 	if c.cfg.Market == Perpetual {
 		// Gate stores triggered TP/SL exits in a separate price-order stream.
+		// This optional endpoint is best-effort: some accounts/regions return
+		// 404 for it, which must not hide the regular open orders.
 		v, e = c.request(ctx, "GET", "/api/v4/futures/usdt/price-orders", values("contract", native, "limit", historyLimit(history)), nil, "")
 		if e != nil {
-			return out, e
+			return out, nil
 		}
 		rs, err = queryRows(v)
 		if err != nil {
-			return out, err
+			return out, nil
 		}
 		for _, r := range rs {
 			if str(r, "id") == "" {
@@ -176,7 +187,8 @@ func (c *Client) gatePositions(ctx context.Context, symbol string) ([]Position, 
 }
 
 func (c *Client) gatePlace(ctx context.Context, r OrderRequest) (Order, error) {
-	body := map[string]any{"text": r.ClientID}
+	wireID := gateText(r.ClientID)
+	body := map[string]any{"text": wireID}
 	if c.cfg.Market == Spot {
 		native := gateSymbol(r.Symbol)
 		body["symbol"] = native
@@ -216,11 +228,11 @@ func (c *Client) gatePlace(ctx context.Context, r OrderRequest) (Order, error) {
 	if c.cfg.Market == Perpetual {
 		path = "/api/v4/futures/usdt/orders"
 	}
-	v, e := c.request(ctx, "POST", path, nil, body, r.ClientID)
+	v, e := c.request(ctx, "POST", path, nil, body, wireID)
 	if e != nil {
 		return Order{}, e
 	}
-	ack, e := c.acknowledged(v, "id", "text", r.ClientID, true)
+	ack, e := c.acknowledged(v, "id", "text", wireID, true)
 	if e != nil {
 		return Order{}, e
 	}
@@ -240,11 +252,12 @@ func (c *Client) gateCancel(ctx context.Context, o Order) error {
 	if e != nil {
 		return e
 	}
-	_, e = c.acknowledged(v, "id", "text", o.ClientID, o.ID == "")
+	_, e = c.acknowledged(v, "id", "text", gateText(o.ClientID), o.ID == "")
 	return e
 }
 
 func (c *Client) gateProtect(ctx context.Context, p Position, price, kind, id string) (Order, error) {
+	wireID := gateText(id)
 	contract := gateSymbol(p.Symbol)
 	size, e := strconv.ParseInt(p.Amount, 10, 64)
 	if e != nil || size <= 0 {
@@ -260,7 +273,7 @@ func (c *Client) gateProtect(ctx context.Context, p Position, price, kind, id st
 		"trigger_price": price,
 		"trigger_type":  "2",
 		"order_type":    "market",
-		"text":          id,
+		"text":          wireID,
 	}
 	if p.Side == "long" {
 		body["trigger_type"] = "2" // falls below
@@ -274,11 +287,11 @@ func (c *Client) gateProtect(ctx context.Context, p Position, price, kind, id st
 			body["trigger_type"] = "2"
 		}
 	}
-	v, e := c.request(ctx, "POST", "/api/v4/futures/usdt/price-orders", nil, body, id)
+	v, e := c.request(ctx, "POST", "/api/v4/futures/usdt/price-orders", nil, body, wireID)
 	if e != nil {
 		return Order{}, e
 	}
-	ack, e := c.acknowledged(v, "id", "text", id, true)
+	ack, e := c.acknowledged(v, "id", "text", wireID, true)
 	if e != nil {
 		return Order{}, e
 	}

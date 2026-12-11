@@ -187,6 +187,47 @@ func (a *application) closeTrading() {
 	a.trading.Pending = nil
 }
 
+// Kraken spot and Kraken Futures perpetual are two separate venues in the
+// trading layer (different hosts, credentials and signatures), but they share
+// one tab in the UI to save header space. The market choice decides which
+// concrete exchange enum is active; each keeps its own saved credentials.
+func isKrakenGroup(ex trading.Exchange) bool {
+	return ex == trading.Kraken || ex == trading.KrakenFutures
+}
+
+func krakenGroupExchange(market trading.Market) trading.Exchange {
+	if market == trading.Perpetual {
+		return trading.KrakenFutures
+	}
+	return trading.Kraken
+}
+
+// apiApplyLink returns the official API-key management page for an exchange.
+// Kraken spot and Futures use the same Kraken key page.
+func apiApplyLink(ex trading.Exchange) (string, string) {
+	switch ex {
+	case trading.Binance:
+		return "Binance API 管理", "https://www.binance.com/en/my/settings/api-management"
+	case trading.OKX:
+		return "OKX API 管理", "https://www.okx.com/account/my-api"
+	case trading.Bitget:
+		return "Bitget API 管理", "https://www.bitget.com/en/account/api"
+	case trading.Bybit:
+		return "Bybit API 管理", "https://bybit.com/my/account/api"
+	case trading.Gate:
+		return "Gate API 管理", "https://www.gate.io/myaccount/apiv3"
+	case trading.Hyperliquid:
+		return "Hyperliquid API Wallet", "https://app.hyperliquid.xyz/"
+	case trading.Coinbase:
+		return "Coinbase API 管理", "https://www.coinbase.com/settings/api"
+	case trading.Kraken, trading.KrakenFutures:
+		return "Kraken API 管理", "https://www.kraken.com/u/settings/api"
+	case trading.CoinbaseInt:
+		return "Coinbase International", "https://international.coinbase.com/"
+	}
+	return "", ""
+}
+
 func (a *application) chooseTradingProfile(exchange trading.Exchange, market trading.Market, demo bool) {
 	s := &a.trading
 	cfg := trading.Config{Exchange: exchange, Market: trading.DefaultMarket(exchange, market), Demo: demo}
@@ -648,8 +689,13 @@ func (a *application) tradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 			// The exchange, the account it is on, and the pages.
 			ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 0, 24).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					exchanges := []tradeOption{{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)}, {string(trading.Bybit), brokerName(trading.Bybit)}, {string(trading.Gate), brokerName(trading.Gate)}, {string(trading.Hyperliquid), brokerName(trading.Hyperliquid)}, {string(trading.Coinbase), brokerName(trading.Coinbase)}, {string(trading.Kraken), brokerName(trading.Kraken)}, {string(trading.CoinbaseInt), brokerName(trading.CoinbaseInt)}, {string(trading.KrakenFutures), brokerName(trading.KrakenFutures)}}
-					if ex, ok := tradeSegments(c, t, k, "trade-exchange", exchanges, string(s.Config.Exchange), s.Busy); ok {
+					exchanges := []tradeOption{{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)}, {string(trading.Bybit), brokerName(trading.Bybit)}, {string(trading.Gate), brokerName(trading.Gate)}, {string(trading.Hyperliquid), brokerName(trading.Hyperliquid)}, {string(trading.Coinbase), brokerName(trading.Coinbase)}, {string(trading.Kraken), brokerName(trading.Kraken)}, {string(trading.CoinbaseInt), brokerName(trading.CoinbaseInt)}}
+					// Kraken spot and Futures share one tab; highlight either as Kraken.
+					activeExchange := string(s.Config.Exchange)
+					if isKrakenGroup(s.Config.Exchange) {
+						activeExchange = string(trading.Kraken)
+					}
+					if ex, ok := tradeSegments(c, t, k, "trade-exchange", exchanges, activeExchange, s.Busy); ok {
 						a.chooseTradingProfile(trading.Exchange(ex), s.Config.Market, s.Config.Demo)
 					}
 					ui.Box(c).Grow(1)
@@ -847,12 +893,21 @@ func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
 				for _, m := range trading.SupportedMarkets(s.Config.Exchange) {
 					markets = append(markets, tradeOption{string(m), marketName(m)})
 				}
+				// Kraken shares one tab: offer both markets here and map the
+				// choice onto the Kraken spot / KrakenFutures venues.
+				if isKrakenGroup(s.Config.Exchange) {
+					markets = []tradeOption{{string(trading.Spot), marketName(trading.Spot)}, {string(trading.Perpetual), marketName(trading.Perpetual)}}
+				}
 				if len(markets) == 1 {
 					ui.Text(c, lang.T(markets[0].label)).FontSize(13).TextColor(t.Text).Grow(1)
 					return
 				}
 				if m, ok := tradeSegments(c, t, k, "trade-market", markets, string(s.Config.Market), s.Busy); ok {
-					a.chooseTradingProfile(s.Config.Exchange, trading.Market(m), s.Config.Demo)
+					if isKrakenGroup(s.Config.Exchange) {
+						a.chooseTradingProfile(krakenGroupExchange(trading.Market(m)), trading.Market(m), s.Config.Demo)
+					} else {
+						a.chooseTradingProfile(s.Config.Exchange, trading.Market(m), s.Config.Demo)
+					}
 				}
 			})
 			tradeField(c, t, "环境", func() {
@@ -892,6 +947,12 @@ func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
 			} else if s.Config.Exchange != trading.Binance && s.Config.Exchange != trading.Bybit && s.Config.Exchange != trading.Gate {
 				tradeField(c, t, "API Passphrase", func() {
 					tradeTextInput(c, k, "trade-passphrase", "API Passphrase", &s.Config.Passphrase, true, s.Busy).Grow(1).MinWidth(0)
+				})
+			}
+			if label, url := apiApplyLink(s.Config.Exchange); url != "" {
+				ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Padding(10, 0, 0, 0).Children(func() {
+					ui.Text(c, lang.T("还没有 API Key？")).FontSize(12).TextColor(t.TextMuted)
+					ui.Link(c, lang.T("申请 API")+" · "+lang.T(label), url)
 				})
 			}
 			ui.Row(c).FillWidth().Gap(10).Padding(8, 0, 0, 0).Children(func() {

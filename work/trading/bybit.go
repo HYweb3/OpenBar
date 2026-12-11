@@ -80,19 +80,40 @@ func (c *Client) bybitBalances(ctx context.Context) ([]Balance, error) {
 	}
 	out := make([]Balance, 0, len(rs))
 	for _, r := range rs {
-		b := Balance{
-			Asset:  str(r, "coin"),
-			Free:   firstText(r, "availableToWithdraw", "availableBalance", "free"),
-			Locked: str(r, "locked"),
-			Total:  firstText(r, "equity", "walletBalance"),
+		// The V5 wallet-balance response nests per-coin rows under
+		// result.list[].coin[]. Older/test fixtures used a flat row. Support
+		// both shapes so a real UNIFIED account parses correctly.
+		coins := []map[string]any{}
+		if raw, ok := r["coin"]; ok {
+			if rows, e := queryRows(raw); e == nil && len(rows) > 0 {
+				for _, cr := range rows {
+					if str(cr, "coin") != "" {
+						coins = append(coins, cr)
+					}
+				}
+			}
 		}
-		if b.Asset == "" || !number(b.Free) || !number(b.Total) {
-			return nil, errors.New("Invalid Bybit balance row")
+		if len(coins) == 0 {
+			coins = append(coins, r)
 		}
-		if b.Locked == "" {
-			b.Locked = "0"
+		for _, c := range coins {
+			b := Balance{
+				Asset: str(c, "coin"),
+				// UNIFIED accounts may leave availableToWithdraw blank while
+				// reporting walletBalance / equity. Fall back so a real account
+				// is not rejected as an invalid row.
+				Free:   firstText(c, "availableToWithdraw", "availableBalance", "free", "walletBalance", "equity"),
+				Locked: str(c, "locked"),
+				Total:  firstText(c, "equity", "walletBalance"),
+			}
+			if b.Asset == "" || !number(b.Free) || !number(b.Total) {
+				return nil, errors.New("Invalid Bybit balance row")
+			}
+			if b.Locked == "" {
+				b.Locked = "0"
+			}
+			out = append(out, b)
 		}
-		out = append(out, b)
 	}
 	return out, nil
 }

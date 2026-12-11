@@ -78,6 +78,11 @@ func TestKrakenFuturesFullFlow(t *testing.T) {
 			return 200, `{"result":"success","openPositions":[{"symbol":"PF_XBTUSD","side":"long","size":"1","price":"60000","markPrice":"61000","unrealizedPnl":"1000","leverage":"5"}]}`
 		},
 		"GET /derivatives/api/v3/openorders": func(r *http.Request) (int, string) {
+			// Kraken Futures rejects a symbol query param on this account-wide
+			// endpoint with authenticationError; filtering is client-side.
+			if r.URL.Query().Has("symbol") {
+				t.Error("openorders must not send a symbol query parameter")
+			}
 			return 200, `{"result":"success","openOrders":[{"order_id":"o1","cliOrdId":"ob1","symbol":"PF_XBTUSD","direction":"Buy","quantity":"1","filled":"0","limitPrice":"60000","orderType":"lmt","status":"placed","timestamp":"1700000000000","reduceOnly":false}]}`
 		},
 		"GET /derivatives/api/v3/orders/status": func(r *http.Request) (int, string) {

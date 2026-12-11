@@ -65,9 +65,8 @@ type hlCancelByCloid struct {
 }
 
 type hlCancelAction struct {
-	Type    string            `msgpack:"type" json:"type"`
-	Cancels []hlCancel        `msgpack:"cancels,omitempty" json:"cancels,omitempty"`
-	ByCloid []hlCancelByCloid `msgpack:"byCloid,omitempty" json:"byCloid,omitempty"`
+	Type    string `msgpack:"type" json:"type"`
+	Cancels []any  `msgpack:"cancels" json:"cancels"`
 }
 
 func keccak256(parts ...[]byte) []byte {

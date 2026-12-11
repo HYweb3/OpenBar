@@ -21,6 +21,18 @@ func init() {
 		"Coinbase International 使用 API Key 名称与 PEM EC 私钥：API Secret 填 PEM 私钥全文；无 Passphrase。": "Coinbase International uses an API Key Name and a PEM EC private key: put the full PEM private key in API Secret; no Passphrase.",
 		"Kraken Futures 使用 API Key 与 Base64 密钥：API Secret 填 base64 密钥；无 Passphrase。":          "Kraken Futures uses an API Key and a base64 secret: put the base64 secret in API Secret; no Passphrase.",
 
+		"还没有 API Key？":           "No API key yet?",
+		"申请 API":                 "Apply for API",
+		"Binance API 管理":         "Binance API management",
+		"OKX API 管理":             "OKX API management",
+		"Bitget API 管理":          "Bitget API management",
+		"Bybit API 管理":           "Bybit API management",
+		"Gate API 管理":            "Gate API management",
+		"Hyperliquid API Wallet": "Hyperliquid API wallet",
+		"Coinbase API 管理":        "Coinbase API management",
+		"Kraken API 管理":          "Kraken API management",
+		"Coinbase International": "Coinbase International",
+
 		"已配置多个账户，请选择一个默认账户用于图表真实交易": "Choose a default account for chart trading when multiple accounts are saved",
 		"先保存账户，再设为默认交易账户":           "Save this account before making it the default",
 		"默认交易账户已保存，图表真实交易将使用此账户":    "Default saved. Chart trading will use this account",

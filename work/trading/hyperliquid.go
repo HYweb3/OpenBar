@@ -405,13 +405,16 @@ func (c *Client) hlCancel(ctx context.Context, o Order) error {
 	}
 	var action any
 	if o.ClientID != "" && hlCloid(o.ClientID) != nil {
-		action = hlCancelAction{Type: "cancelByCloid", ByCloid: []hlCancelByCloid{{Asset: asset, Cloid: *hlCloid(o.ClientID)}}}
+		// Hyperliquid expects by-cloid cancels inside the `cancels` array with
+		// {asset, cloid} items (ccxt reference). A separate `byCloid` key is
+		// rejected as an unknown field.
+		action = hlCancelAction{Type: "cancelByCloid", Cancels: []any{hlCancelByCloid{Asset: asset, Cloid: *hlCloid(o.ClientID)}}}
 	} else {
 		oid, e := strconv.ParseInt(o.ID, 10, 64)
 		if e != nil {
 			return errors.New("Hyperliquid order ID is invalid")
 		}
-		action = hlCancelAction{Type: "cancel", Cancels: []hlCancel{{Asset: asset, OrderID: oid}}}
+		action = hlCancelAction{Type: "cancel", Cancels: []any{hlCancel{Asset: asset, OrderID: oid}}}
 	}
 	_, e = c.hlExchange(ctx, action, c.now().UnixMilli(), o.ClientID)
 	return e
