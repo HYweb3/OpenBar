@@ -527,8 +527,8 @@ func (a *application) toolsToggle(c *ui.Context, t *ui.Theme, k palette) ui.Elem
 
 // toolsColumn is the column of drawing tools on the left of the chart.
 func (a *application) toolsColumn(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Column(c.Key("tools-rail")).Width(toolsW).FillHeight().Shrink(0).Children(func() {
-		ui.Scroll(c.Key("tools")).FillWidth().Grow(1).MinHeight(0).BorderWidth(0, 1, 0, 0).BorderColor(k.line).Children(func() {
+	panel(ui.Column(c.Key("tools-rail")), k).Width(toolsW).FillHeight().Shrink(0).Children(func() {
+		ui.Scroll(c.Key("tools")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Padding(6, 0).AlignItems(ui.Center).Children(func() {
 				if toolButton(c, t, k, "tool-cursor", "光标", cursorIcon, a.tool == "" && a.creating == nil).Clicked() {
 					a.pickTool("")

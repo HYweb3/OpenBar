@@ -728,8 +728,18 @@ if barstate.islast
 	m := a.mapper()
 	last := len(m.bars) - 1
 	bx, by := win(a, m.v.x(last-10, m.w, len(m.bars)), m.y(m.bars[last].C))
-	if got := tt.Image().RGBAAt(int(bx), int(by)); got.B < 200 {
-		t.Fatalf("expected blue box before hiding boxes, got %v", got)
+	// The box, beside the candle it may be under: a few pixels either side.
+	blueNear := func() bool {
+		img := tt.Image()
+		for dx := -6; dx <= 6; dx++ {
+			if c := img.RGBAAt(int(bx)+dx, int(by)); c.B >= 200 && c.R < 80 {
+				return true
+			}
+		}
+		return false
+	}
+	if !blueNear() {
+		t.Fatalf("expected blue box before hiding boxes, got %v", tt.Image().RGBAAt(int(bx), int(by)))
 	}
 
 	a.openIndicator(ind.ID)

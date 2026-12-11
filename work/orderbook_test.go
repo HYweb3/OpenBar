@@ -219,7 +219,7 @@ func TestOrderBookUI(t *testing.T) {
 	if !a.set.OrderBook || a.modalOpen() {
 		t.Fatalf("Order Book should open as docked non-modal panel: open=%v modalOpen=%v", a.set.OrderBook, a.modalOpen())
 	}
-	if math.Abs(float64(origAreaW-a.area.W)-orderBookWidth) > 1.5 {
+	if math.Abs(float64(origAreaW-a.area.W)-orderBookWidth-panelGap) > 1.5 { // and the gap before it
 		t.Fatalf("chart area width did not shrink by %d: before=%.1f after=%.1f", orderBookWidth, origAreaW, a.area.W)
 	}
 

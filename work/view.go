@@ -17,7 +17,9 @@ import (
 
 const (
 	titleBarHeight = 44 // the toolbar's, under the tabs
-	topChrome      = tabBarHeight + titleBarHeight
+	topChrome      = tabBarHeight + titleBarHeight + panelGap
+	panelGap       = 4 // the strip's grey between the toolbar and the panels, and between two of them
+	panelRound     = 8
 	watchW         = 380 // the watchlist's column on the right, as it starts
 	watchMinW      = 280 // and as narrow and wide as it drags
 	watchMaxW      = 640
@@ -37,6 +39,12 @@ const (
 // The watchlist's columns of numbers.
 const priceColW, amountColW, pctColW = 92, 70, 64
 const watchRemovePad = 22
+
+// panel is one of the panels under the toolbar: rounded at its top on the
+// strip's grey, what it draws kept inside.
+func panel(e ui.Element, k palette) ui.Element {
+	return e.Background(k.bg).Radius(panelRound, panelRound, 0, 0)
+}
 
 func svg(body string) *ui.SVG {
 	return ui.MustParseSVG([]byte("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'>" + body + "</svg>"))
@@ -81,11 +89,13 @@ func (a *application) render(c *ui.Context) {
 	ui.Column(c).FillWidth().FillHeight().Background(k.bg).Children(func() {
 		a.tabBar(c, t, k)
 		a.toolbar(c, t, k)
-		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+		// The panels under the toolbar, each rounded on the strip's grey with a
+		// gap between: the grey parts them, no line.
+		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Background(k.strip).Gap(panelGap).Padding(panelGap, 0, 0, 0).Children(func() {
 			if a.set.DrawTools {
 				a.toolsColumn(c, t, k)
 			}
-			ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
+			panel(ui.Column(c), k).Grow(1).FillHeight().MinWidth(0).Children(func() {
 				a.chartArea(c, t, k)
 				a.syncLiqs()
 				a.strategySignalHook()
@@ -1061,7 +1071,7 @@ func (a *application) watchlist(c *ui.Context, t *ui.Theme, k palette) {
 		return
 	}
 	w := a.watchWidth()
-	ui.Column(c.Key("watch-column")).Width(w).FillHeight().Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(k.line).Children(func() {
+	panel(ui.Column(c.Key("watch-column")), k).Width(w).FillHeight().Shrink(0).Children(func() {
 		ui.Box(c).FillWidth().Shrink(0).Padding(12, 12, 4, 12).Children(func() { a.columnSearch(c, t, k) })
 		a.watchBar(c, t, k)
 		if a.searchQuery() != "" && !a.symSearch {
@@ -1079,7 +1089,7 @@ func (a *application) watchlist(c *ui.Context, t *ui.Theme, k palette) {
 // watchFoldStrip is the column folded away: a strip on its edge to open it
 // again, the charts taking the room.
 func (a *application) watchFoldStrip(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Column(c.Key("watch-folded")).Width(watchFoldW).FillHeight().Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(k.line).
+	panel(ui.Column(c.Key("watch-folded")), k).Width(watchFoldW).FillHeight().Shrink(0).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() { a.watchFoldButton(c, t, k, true, false) })
 }
 

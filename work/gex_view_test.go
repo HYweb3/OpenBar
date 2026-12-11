@@ -72,7 +72,7 @@ func TestGEXPanel(t *testing.T) {
 		t.Fatalf("GEX open=%v fetches=%d, want open after one fetch", a.set.GEX, calls.Load())
 	}
 	tt.Frame()
-	if math.Abs(float64(areaW-a.area.W)-gexWidth) > 1.5 {
+	if math.Abs(float64(areaW-a.area.W)-gexWidth-panelGap) > 1.5 { // and the gap before it
 		t.Errorf("chart did not make room for the panel: %.1f -> %.1f", areaW, a.area.W)
 	}
 	k0 := math.Round(spot/1000) * 1000

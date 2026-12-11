@@ -205,8 +205,8 @@ func (a *application) gexPanel(c *ui.Context, t *ui.Theme, k palette) {
 	if coin != a.gex.coin {
 		a.syncGEX()
 	}
-	ui.Column(c.Key("gex-panel")).Width(gexWidth).FillHeight().Shrink(0).
-		Background(k.bg).BorderWidth(0, 0, 0, 1).BorderColor(k.line).Label(lang.T("期权 Gamma（GEX）")).Children(func() {
+	panel(ui.Column(c.Key("gex-panel")), k).Width(gexWidth).FillHeight().Shrink(0).
+		Label(lang.T("期权 Gamma（GEX）")).Children(func() {
 		r := a.gex.report
 		a.gexHeader(c, t, k, coin, r)
 		if coin == "" {
