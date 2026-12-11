@@ -34,6 +34,7 @@ var (
 	_ Feed = Yahoo{}
 	_ Feed = Perp{}
 	_ Feed = (*TqSdk)(nil)
+	_ Feed = Biquote{}
 )
 
 func get(ctx context.Context, c *http.Client, u string) ([]byte, error) {

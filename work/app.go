@@ -46,6 +46,7 @@ type application struct {
 	bin   market.Binance
 	yahoo market.Yahoo     // CME futures and US stocks
 	east  market.Eastmoney // the search by Chinese names
+	bq    market.Biquote   // biquote.io: forex, metals and CFDs, and coins
 	tq    *market.TqSdk    // China's futures, with a 快期 account
 	post  func(func())     // runs fn on the main thread
 	spawn func(func())     // starts background work; the tests drop it
@@ -118,6 +119,12 @@ type application struct {
 	usLoading bool
 	usFailed  time.Time // when the list last did not come
 	usFetch   func(context.Context) ([]byte, error)
+	bqList    []market.Instrument // biquote's markets, quoted in the last week
+	bqByID    map[string]int      // where in bqList each ID is
+	bqKinds   map[string]string   // each of them's section in the search: bq_forex…
+	bqLoading bool
+	bqFailed  time.Time // when the list last did not come
+	bqFetch   func(context.Context) ([]byte, error)
 	// The search's instrument lists, cached on disk so it works before they
 	// come. The fetchers are fields so it can be tested without a network.
 	allFetch, perpFetch, othersFetch func(context.Context) ([]market.Ticker, error)
@@ -306,10 +313,12 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	tq.SetLogin(set.TqUser, set.TqPass)
 	a := &application{
 		bin: bin, yahoo: market.NewYahoo(bin.HTTP), east: market.Eastmoney{HTTP: bin.HTTP},
+		bq: market.Biquote{HTTP: bin.HTTP},
 		tq: tq, post: post, file: file, set: set,
 		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
 		usFetch:        func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
+		bqFetch:        func(ctx context.Context) ([]byte, error) { return market.BiquoteList(ctx, bin.HTTP) },
 		spawn:          func(f func()) { go f() },
 		infos:          map[string]market.Symbol{},
 		quotes:         map[string]market.Ticker{},
@@ -410,6 +419,7 @@ func (a *application) start() {
 	a.loadPerps()
 	a.loadExchanges()
 	a.loadUS()
+	a.loadBiquote()
 	a.loadIcons(false)
 	a.spawn(a.syncClock)
 	a.watchUpdates()
@@ -867,16 +877,16 @@ func (a *application) foundFor(query string) *foundCache {
 	if !f.done || f.q != q || f.gen != a.searchGen || !slices.Equal(f.watch, watch) {
 		pairs := slices.Concat(a.all, a.perps, a.others)
 		if q == "" {
-			hits := browseHits(pairs, watch)
-			*f = foundCache{done: true, gen: a.searchGen, watch: slices.Clone(watch), hits: hits, groups: groupHits(hits)}
+			hits := browseHits(pairs, watch, a.bqList)
+			*f = foundCache{done: true, gen: a.searchGen, watch: slices.Clone(watch), hits: hits, groups: groupHits(hits, a.hitSections())}
 			return f
 		}
 		local := localMarkets
 		if in, ok := market.CnContract(q); ok { // a month of China's futures: au2606
 			local = slices.Concat(local, []market.Instrument{in})
 		}
-		hits := searchAll(q, pairs, local, a.stocksFor(q), a.zhFound[q], math.MaxInt)
-		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits)}
+		hits := searchAll(q, pairs, slices.Concat(local, a.bqList), a.stocksFor(q), a.zhFound[q], math.MaxInt)
+		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits, a.hitSections())}
 	}
 	return f
 }
@@ -960,6 +970,62 @@ func (a *application) loadUS() {
 			a.searchGen++
 		})
 	})
+}
+
+// loadBiquote reads the markets biquote quotes from the cache folder or, a
+// day old or missing, from biquote, keeping the old one if it does not answer.
+func (a *application) loadBiquote() {
+	if a.bqList != nil || a.bqLoading || time.Since(a.bqFailed) < iconRetry {
+		return
+	}
+	a.bqLoading = true
+	file, fetch := "", a.bqFetch
+	if a.icons.dir != "" {
+		file = filepath.Join(a.icons.dir, "biquote-symbols.json")
+	}
+	a.spawn(func() {
+		var list []market.Instrument
+		var kinds map[string]string
+		fresh := false
+		if fi, err := os.Stat(file); file != "" && err == nil {
+			if data, err := os.ReadFile(file); err == nil {
+				list, kinds, _ = market.ParseBiquoteList(data)
+				fresh = list != nil && time.Since(fi.ModTime()) < iconListAge
+			}
+		}
+		if !fresh {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			data, err := fetch(ctx)
+			cancel()
+			if err == nil {
+				if got, gotKinds, err := market.ParseBiquoteList(data); err == nil {
+					list, kinds = got, gotKinds
+					if file != "" {
+						writeFile(file, data)
+					}
+				}
+			}
+		}
+		byID := make(map[string]int, len(list))
+		for i, in := range list {
+			byID[in.ID] = i
+		}
+		a.post(func() {
+			a.bqLoading = false
+			if list == nil {
+				a.bqFailed = time.Now()
+				return
+			}
+			a.bqList, a.bqByID, a.bqKinds = list, byID, bqSectionsOf(kinds)
+			a.searchGen++
+		})
+	})
+}
+
+// hitSections is the search's sections of the venues that have their own:
+// biquote's own kinds.
+func (a *application) hitSections() map[string]string {
+	return a.bqKinds
 }
 
 // searchUS asks Yahoo for the US stocks query names, a moment after the
@@ -1078,15 +1144,24 @@ type hitGroup struct {
 
 // groupHits parts hits, best first, by section, the section of the best
 // first: typing btc puts the coins first, nvda the stocks.
-func groupHits(hits []market.Ticker) []hitGroup {
+func groupHits(hits []market.Ticker, kinds ...map[string]string) []hitGroup {
 	var out []hitGroup
 	at := map[string]int{}
 	for _, h := range hits {
 		key := sectionOf(h.Symbol)
+		if len(kinds) > 0 {
+			if kind := kinds[0][h.Symbol]; kind != "" && key == "bq" {
+				key = kind
+			}
+		}
 		i, ok := at[key]
 		if !ok {
 			i, at[key] = len(out), len(out)
-			out = append(out, hitGroup{sec: sections[slices.IndexFunc(sections, func(s watchSection) bool { return s.key == key })]})
+			sec := watchSection{key: key, label: sectionLabel(key)}
+			if j := slices.IndexFunc(sections, func(s watchSection) bool { return s.key == key }); j >= 0 {
+				sec = sections[j]
+			}
+			out = append(out, hitGroup{sec: sec})
 		}
 		out[i].hits = append(out[i].hits, h)
 	}
@@ -1119,6 +1194,8 @@ func (a *application) feedOf(sym string) market.Feed {
 		return a.east
 	case market.IsCnFuture(sym):
 		return a.tq
+	case market.IsBiquote(sym):
+		return a.bq
 	}
 	ex, _ := market.ExchangeOf(sym)
 	return ex.Feed(a.bin.HTTP, sym)
@@ -1164,6 +1241,8 @@ func byFeed(names []string) (groups [][]string) {
 			return "east"
 		case market.IsCnFuture(n):
 			return "cnfuture"
+		case market.IsBiquote(n):
+			return "biquote"
 		}
 		ex, _ := market.ExchangeOf(n)
 		if market.IsPerp(n) {
@@ -1179,7 +1258,7 @@ func byFeed(names []string) (groups [][]string) {
 	for _, ex := range market.Exchanges {
 		order = append(order, ex.Name, ex.Name+".P")
 	}
-	for _, s := range append(order, "yahoo", "east", "cnfuture") {
+	for _, s := range append(order, "yahoo", "east", "cnfuture", "biquote") {
 		if g := by[s]; len(g) > 0 {
 			groups = append(groups, g)
 		}
@@ -1485,6 +1564,9 @@ func (a *application) tick(sym string) float64 {
 	if s, ok := a.infos[sym]; ok && s.Tick > 0 {
 		return s.Tick
 	}
+	if i, ok := a.bqByID[sym]; ok && a.bqList[i].Tick > 0 {
+		return a.bqList[i].Tick // the search knows its markets' steps before they are opened
+	}
 	in, _ := market.InstrumentOf(sym)
 	return in.Tick
 }
@@ -1563,6 +1645,9 @@ func (a *application) perpKind(sym string) string {
 // venue is where sym trades, and how late its prices are, for the legend:
 // 上交所, 港交所, Cboe · 晚 15 分钟.
 func venue(sym string) string {
+	if market.IsBiquote(sym) {
+		return "Biquote"
+	}
 	in, ok := market.InstrumentOf(sym)
 	where := lang.T(cmp.Or(in.Venue, "美股"))
 	ex, _ := market.ExchangeOf(sym)
@@ -1588,6 +1673,9 @@ func venue(sym string) string {
 // row and the top bar, when it is not Binance's, which one without a tag
 // is: "Bybit".
 func exchangeTag(sym string) string {
+	if market.IsBiquote(sym) {
+		return "Biquote"
+	}
 	if ex, ok := market.ExchangeOf(sym); ok && ex.Prefix != "" {
 		return ex.Name
 	}

@@ -25,6 +25,11 @@ type watchSection struct{ key, label string }
 var sections = []watchSection{{"crypto", "加密货币"}, {"perp", "永续合约"}, {"futures", "期货"}, {"fx", "外汇"}, {"us", "美股"},
 	{"cn", "A股"}, {"hk", "港股"}, {"kr", "韩股"}, {"jp", "日股"}}
 
+// venueSections are the data sources that are no asset class of their own: a
+// market of theirs goes into a section of the source, which shows while one of
+// its markets is watched.
+var venueSections = []watchSection{{"bq", "Biquote"}}
+
 // sectionOf is the section a market goes in.
 func sectionOf(sym string) string {
 	switch {
@@ -42,6 +47,8 @@ func sectionOf(sym string) string {
 		return "kr"
 	case strings.HasPrefix(sym, "TSE:"), sym == "TVC:NI225":
 		return "jp"
+	case market.IsBiquote(sym):
+		return "bq"
 	case market.IsPerp(sym):
 		return "perp"
 	}
@@ -52,20 +59,26 @@ func sectionOf(sym string) string {
 // not name (one added since: the perpetuals) goes after the one it follows
 // at first, the perpetuals after the coins.
 func (a *application) sectionOrder() []watchSection {
-	var out []watchSection
-	for _, k := range a.set.Sections {
-		i := slices.IndexFunc(sections, func(s watchSection) bool { return s.key == k })
-		if i >= 0 && !slices.Contains(out, sections[i]) {
-			out = append(out, sections[i])
+	all := slices.Clone(sections)
+	for _, s := range venueSections {
+		if slices.ContainsFunc(a.set.Watch, func(w string) bool { return sectionOf(w) == s.key }) {
+			all = append(all, s)
 		}
 	}
-	for i, s := range sections {
+	var out []watchSection
+	for _, k := range a.set.Sections {
+		i := slices.IndexFunc(all, func(s watchSection) bool { return s.key == k })
+		if i >= 0 && !slices.Contains(out, all[i]) {
+			out = append(out, all[i])
+		}
+	}
+	for i, s := range all {
 		if slices.Contains(out, s) {
 			continue
 		}
 		at := 0
 		if i > 0 {
-			at = slices.Index(out, sections[i-1]) + 1
+			at = slices.Index(out, all[i-1]) + 1
 		}
 		out = slices.Insert(out, at, s)
 	}
