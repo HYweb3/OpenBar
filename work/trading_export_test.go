@@ -211,3 +211,67 @@ func TestPaperReportExportExcelButton(t *testing.T) {
 		t.Fatalf("order row = %v %v %v", orders["B2"], orders["C2"], orders["D2"])
 	}
 }
+
+// The exchange API page's Orders tab exports exactly the rows on screen: the
+// displayed fill price, the same realized PnL and the IDs hidden in the symbol
+// column, all as a real workbook.
+func TestExchangeAPIOrdersExcelButton(t *testing.T) {
+	a, f := tradingTestApp()
+	a.trading.Tab = "orders"
+	f.orders = []trading.Order{
+		{ID: "o1", ClientID: "cli1", Symbol: "BTCUSDT", Side: "buy", Type: "limit", Amount: "0.01", Filled: "0", Price: "46067", Status: "new", Time: "1700000200000"},
+		{ID: "o2", ClientID: "cli2", Symbol: "BTCUSDT", Side: "sell", Type: "market", Amount: "0.01", Filled: "0.01", AvgPrice: "46859", Status: "filled", Time: "1700000100000"},
+	}
+	var savedName string
+	var saved []byte
+	a.saveXLSX = func(name string, data []byte) (string, error) {
+		savedName, saved = name, data
+		return "/tmp/" + name, nil
+	}
+	tt := newTester(a, true)
+	tt.Frame()
+	if !tt.HasText("导出 Excel") {
+		t.Fatalf("order export button missing: %v", tt.Texts())
+	}
+	click(t, tt, "导出 Excel")
+	if !strings.HasPrefix(savedName, "exchange-orders-") || !strings.HasSuffix(savedName, ".xlsx") {
+		t.Fatalf("bad workbook name %q", savedName)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(saved), int64(len(saved)))
+	if err != nil || len(zr.File) != 7 {
+		t.Fatalf("bad workbook: files=%d err=%v", len(zr.File), err)
+	}
+	rows := readXLSXSheet(t, saved, 1)
+	for ref, want := range map[string]xlsxTestCell{
+		"A1": {text: "时间"}, "B1": {text: "品种"}, "C1": {text: "订单 ID"}, "M1": {text: "盈亏"},
+		"C2": {text: "o1"}, "D2": {text: "cli1"}, "E2": {text: "买入"}, "F2": {text: "限价"},
+		"G2": {"0.01", true}, "I2": {"46067", true},
+		"F3": {text: "市价"}, "I3": {"46859", true}, "J3": {"46859", true},
+	} {
+		if rows[ref] != want {
+			t.Errorf("orders %s = %v, want %v", ref, rows[ref], want)
+		}
+	}
+}
+
+// The export mirrors the table's PnL pairing: only closing orders get a
+// figure, and a missing exchange price falls back to the fill average.
+func TestExchangeAPIOrderSheetPnLAndBlanks(t *testing.T) {
+	orders := []trading.Order{
+		{ID: "open", Symbol: "BTCUSDT", Side: "buy", Algo: true, Amount: "0.001", TriggerPrice: "38899"},
+		{ID: "close", Symbol: "BTCUSDT", Side: "sell", Type: "market", Price: "", AvgPrice: "46285.16"},
+	}
+	rows := exchangeAPIOrderSheets(orders, map[string]float64{"close": 0.7863}, "test · 实盘")
+	if len(rows) != 2 || len(rows[0].Rows) != 3 {
+		t.Fatalf("sheets = %d, order rows = %d", len(rows), len(rows[0].Rows))
+	}
+	if rows[0].Rows[1][5] != "条件订单" || rows[0].Rows[1][10] != float64(38899) {
+		t.Fatalf("algo row = %+v", rows[0].Rows[1])
+	}
+	if rows[0].Rows[2][8] != 46285.16 || rows[0].Rows[2][12] != 0.7863 {
+		t.Fatalf("close row = %+v", rows[0].Rows[2])
+	}
+	if rows[0].Rows[1][12] != "" {
+		t.Fatalf("open order got a PnL: %+v", rows[0].Rows[1])
+	}
+}

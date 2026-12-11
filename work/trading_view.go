@@ -1178,6 +1178,9 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Text(c, lang.T("显示全部品种的当前有效挂单")).FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0)
 		}
 		ui.Box(c).Grow(1)
+		if s.Tab == "orders" && ui.Button(c.Key("trade-export-excel"), lang.T("导出 Excel")).Disabled(s.Busy || !s.OrderDone || len(s.Orders) == 0).Label(lang.T("把当前查询到的订单导出为 Excel 文件")).Clicked() {
+			a.later = append(a.later, func() { a.exportExchangeAPIOrdersExcel() })
+		}
 		if ui.Button(c.Key("trade-refresh"), lang.T("刷新查询")).Disabled(s.Busy).Clicked() {
 			kind := s.Tab
 			a.afterBuild(func() { a.refreshTrading(kind) })
