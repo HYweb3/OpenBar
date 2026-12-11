@@ -263,7 +263,7 @@ func TestIntradayFitsTheSession(t *testing.T) {
 	if i0 < 2 || i0 >= n {
 		t.Fatalf("the session begins at %d of %d", i0, n)
 	}
-	slots := float32(intradaySlots(a.symbol))
+	slots := float32(intradaySlots(a.symbol, bars[i0].T))
 	traded := float32(n - i0)
 	if got := a.view.spacing * slots; math.Abs(float64(got-a.plotW)) > 1 {
 		t.Fatalf("a day takes %v of the plot's %v", got, a.plotW)
@@ -388,13 +388,14 @@ func TestIntradayDayLinesAreTheSessions(t *testing.T) {
 // Gives the day a candle is made of, as the dialog reads its minutes: the
 // instrument's own session, or for a market trading round the clock the days
 // its feed counts.
+// A pair and the terminal's: a day's minutes. at is a bar's own time, a
+// day's first telling a day that began at its open from one its night did.
 func TestIntradaySlots(t *testing.T) {
-	// A pair and the terminal's: a day's minutes.
-	if got := intradaySlots("BTCUSDT"); got != 1440 {
+	if got := intradaySlots("BTCUSDT", 0); got != 1440 {
 		t.Fatalf("a pair's day is %d minutes", got)
 	}
 	// A share's session: 09:30 to 11:30, 13:00 to 15:00.
-	if got := intradaySlots("SSE:600519"); got != 240 {
+	if got := intradaySlots("SSE:600519", 0); got != 240 {
 		t.Fatalf("a share's day is %d minutes", got)
 	}
 }

@@ -110,6 +110,12 @@ func (a *application) loadIntraday() {
 			a.post(func() {
 				defer d.refresh()
 				m.in, m.bars, m.iv = true, bars, iv
+				// How many minutes the day trades, as its first bar says: a day
+				// the evening before left no night has its day sessions alone,
+				// and no calendar is needed to know it.
+				if in, ok := market.InstrumentOf(sym); ok && len(bars) > 0 {
+					m.minutes = dayMinutesOf(in, bars[0].T)
+				}
 				if err != nil {
 					m.err = shorten(errText(err), 160)
 				}
