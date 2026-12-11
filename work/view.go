@@ -607,7 +607,12 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		HandleInput(func(ev ui.InputEvent) bool {
 			return a.onCell(cl, func() bool {
 				if ev.Kind == ui.InputPointerDown {
-					a.menuPrice = math.NaN()
+					a.menuPrice, a.menuDrawing = math.NaN(), 0
+					if ev.Button != 0 && a.tool == "" && a.creating == nil {
+						if d, _ := a.hitDrawing(a.mapper(), ev.X, ev.Y); d != nil {
+							a.menuDrawing, a.sel = d.ID, d.ID // selected, as TradingView's
+						}
+					}
 					if ev.X >= 0 && ev.X < a.plotW && ev.Y >= 0 && ev.Y < a.plotH && a.shown.hi > a.shown.lo {
 						a.menuPrice = a.roundPrice(a.symbol, a.shown.at(ev.Y, a.axis))
 					}
@@ -865,6 +870,10 @@ func cornerButton(c *ui.Context, k palette, text, tip string, on bool) ui.Elemen
 // them come and go with the price and the layout.
 func (a *application) chartMenu(m *ui.Menu, price float64) {
 	st := &a.set.Chart
+	if d := a.drawingByID(a.menuDrawing); d != nil {
+		a.stackMenu(m, d.ID)
+		m.Separator()
+	}
 	if !math.IsNaN(price) && m.Item(lang.F("复制价格 %s", a.commaPrice(a.symbol, price))).ID("copy-price").Chosen() {
 		a.copyText(a.priceText(a.symbol, price))
 	}
