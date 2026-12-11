@@ -521,3 +521,25 @@ func TestWatchlistLook(t *testing.T) {
 		shot(t, tt, "watchlist-look-"+map[bool]string{false: "light", true: "dark"}[dark])
 	}
 }
+
+// An OANDA market goes into a section of its own, as the others do:
+// watching one puts a row under its venue's heading.
+func TestWatchlistVenueSections(t *testing.T) {
+	a := testApp()
+	a.set.Watch = []string{"Oanda:XAUUSD"}
+	rows := a.watchRows()
+	secs, syms := []string{}, []string{}
+	for _, r := range rows {
+		if r.sym == "" {
+			secs = append(secs, r.sec.key+"="+r.sec.label)
+			continue
+		}
+		syms = append(syms, r.sym)
+	}
+	if !slices.Equal(secs, []string{"oanda=Oanda"}) {
+		t.Fatalf("the headings are %v", secs)
+	}
+	if !slices.Equal(syms, []string{"Oanda:XAUUSD"}) {
+		t.Fatalf("the rows are %v", syms)
+	}
+}
