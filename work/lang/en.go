@@ -1228,6 +1228,7 @@ var en = map[string]string{
 	"切换品种":        "Change symbol",
 	"切换品种（%sK）":   "Change symbol (%sK)",
 	"搜索品种":        "Symbol search",
+	"搜索结果":        "Results",
 	"打开品种搜索":      "Open symbol search",
 	"关闭搜索":        "Close the search",
 	"加入自选":        "Add to watchlist",
