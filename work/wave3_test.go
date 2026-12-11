@@ -114,7 +114,9 @@ func TestMenuMakesIntervals(t *testing.T) {
 		t.Fatalf("400 days: menu open %v, showing %s, kept %v", a.ivMenu, a.interval, a.set.CustomIntervals)
 	}
 	click(t, tt, "月")
-	a.ivNew.n = ""
+	click(t, tt, "周期数量")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
 	add("3", false)
 	if a.interval != "3M" || !slices.Contains(a.set.CustomIntervals, "3M") {
 		t.Fatalf("3 months: showing %s, kept %v", a.interval, a.set.CustomIntervals)
@@ -130,7 +132,7 @@ func TestMenuMakesIntervals(t *testing.T) {
 		t.Fatalf("picked 5日线: showing %s", a.interval)
 	}
 
-	tt.SetSize(1320, 420)
+	tt.Resize(1320, 420)
 	tt.Frame()
 	click(t, tt, "切换周期")
 	foot, ok := tt.Find("添加周期")
@@ -166,7 +168,7 @@ func TestQuickInterval(t *testing.T) {
 	tt := newTester(a, false)
 	quick := func(key ui.Key, digit, more string) {
 		t.Helper()
-		tt.TypeKey(0, key, digit) // the key and its text, as a keyboard sends them
+		typeKey(tt, 0, key, digit) // the key and its text, as a keyboard sends them
 		tt.Frame()
 		tt.Frame()
 		if !a.ivq.open || a.ivq.text != digit {
@@ -356,6 +358,9 @@ func TestRangePresets(t *testing.T) {
 		t.Fatalf("1年 on hours: %s, waiting to fit %q", a.interval, a.pendingFit)
 	}
 	a.loading, a.bars = false, fakeBars(900, 86_400_000) // the days come
+	a.historyChanged()
+	a.cell.repaintData()
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	newest = time.UnixMilli(a.bars[len(a.bars)-1].T)
@@ -426,8 +431,28 @@ func TestClockAndZone(t *testing.T) {
 		t.Fatalf("picked Tokyo: zone %q, kept %q", a.set.Chart.Zone, loadSettings(a.file).Chart.Zone)
 	}
 	tt.Frame()
-	if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.HasSuffix(s, " UTC+9") && len(s) == len("15:04:05 UTC+9") }) {
-		t.Fatalf("no clock in Tokyo's time: %v", tt.Texts())
+	if got := a.clockLabel(time.Unix(1_000_000, 0)); got != "22:46:40 UTC+9" {
+		t.Fatalf("Tokyo clock at tester epoch: %q", got)
+	}
+	clock := findBounds(t, tt, "时区")
+	chart := a.activeCell().chartEl.Bounds()
+	axis := ui.Rect{X: chart.X + chart.W - axisW, Y: chart.Y, W: axisW, H: chart.H}
+	pixels := func(r ui.Rect) []byte {
+		img := tt.Image()
+		var pixels []byte
+		for y := int(r.Y); y < int(r.Y+r.H); y++ {
+			pixels = append(pixels, img.Pix[img.PixOffset(int(r.X), y):img.PixOffset(int(r.X+r.W), y)]...)
+		}
+		return pixels
+	}
+	clockBefore, axisBefore := pixels(clock), pixels(axis)
+	before := tt.Stats()
+	tt.Advance(time.Second)
+	if bytes.Equal(clockBefore, pixels(clock)) || bytes.Equal(axisBefore, pixels(axis)) {
+		t.Fatal("expected both the clock and the candle countdown to change at the next second")
+	}
+	if after := tt.Stats(); after.Made != before.Made || after.Measured != before.Measured || after.Bindings != before.Bindings {
+		t.Fatalf("clock tick ran view or layout work: before %+v, after %+v", before, after)
 	}
 	winter := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 	for zone, want := range map[string]string{"UTC": "UTC", "Asia/Shanghai": "UTC+8", "America/New_York": "UTC-5", "Asia/Kolkata": "UTC+5:30"} {
@@ -446,7 +471,7 @@ func plotPoint(a *application, x float32, price float64) (float32, float32) {
 // axis, which stays where it was.
 func hoverPlus(t *testing.T, tt *ui.Tester, a *application, y float32) ui.Rect {
 	t.Helper()
-	tt.Move(chartLeft(a)+400, y)
+	tt.MoveTo(testPoint(chartLeft(a)+400, y))
 	tt.Frame()
 	tt.Frame()
 	r, ok := tt.Find("在这个价格添加警报或水平线")
@@ -454,7 +479,7 @@ func hoverPlus(t *testing.T, tt *ui.Tester, a *application, y float32) ui.Rect {
 		t.Fatal("no ⊕ with the pointer on the chart")
 	}
 	price := a.plus.price
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
 	tt.Frame()
 	tt.Frame()
 	if r2, ok := tt.Find("在这个价格添加警报或水平线"); !ok || r2 != r || a.plus.price != price {
@@ -475,7 +500,7 @@ func TestPlusButton(t *testing.T) {
 	if math.Abs(at-price) > price*0.0005 {
 		t.Fatalf("⊕ at %v, the pointer at %v", at, price)
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(testPoint(r.X+r.W/2, r.Y+r.H/2))
 	tt.Frame()
 	tt.Frame()
 	text := a.commaPrice("BTCUSDT", at)
@@ -491,7 +516,7 @@ func TestPlusButton(t *testing.T) {
 		t.Fatalf("kept %+v", got)
 	}
 	// Its line across the chart, amber, and its label on the price axis.
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	tt.Frame()
 	img := tt.Image()
@@ -511,7 +536,7 @@ func TestPlusButton(t *testing.T) {
 	}
 
 	hoverPlus(t, tt, a, y)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(testPoint(r.X+r.W/2, r.Y+r.H/2))
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "在 "+a.commaPrice("BTCUSDT", a.plus.price)+" 画水平线")
@@ -532,9 +557,9 @@ func TestAlertFromChartMenu(t *testing.T) {
 	tt := newTester(a, false)
 	price := a.bars[len(a.bars)-1].C
 	x, y := plotPoint(a, 300, price)
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
-	tt.RightClickAt(x, y)
+	tt.RightClickAt(testPoint(x, y))
 	item := ""
 	for _, s := range tt.Menu() {
 		if strings.HasPrefix(s, "在 ") && strings.HasSuffix(s, " 添加警报…") {
@@ -599,7 +624,7 @@ func TestAlertsDialog(t *testing.T) {
 		t.Fatalf("kept %+v", got)
 	}
 	r, _ := tt.Find("删除警报")
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2) // the newest first
+	tt.ClickAt(testPoint(r.X+r.W/2, r.Y+r.H/2)) // the newest first
 	tt.Frame()
 	tt.Frame()
 	if len(a.set.Alerts) != 1 || a.set.Alerts[0].ID != 1 {
@@ -676,7 +701,7 @@ func TestTopBarFitsNarrowWindows(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, false)
 	for _, width := range []int{1320, 1080, 960} {
-		tt.SetSize(width, 820)
+		tt.Resize(float32(width), 820)
 		tt.Frame()
 		tt.Frame()
 		for _, label := range []string{"图表设置", "自选列表的位置", "图表截图", "警报", "指标", "切换周期", onBarName("1小时"), "时区", "转到日期"} {
@@ -717,7 +742,7 @@ func TestWave3Shots(t *testing.T) {
 		a := wave3App()
 		tt := newTester(a, dark)
 		_, y := plotPoint(a, 520, a.bars[len(a.bars)-1].C*1.0015)
-		tt.Move(chartLeft(a)+520, y)
+		tt.MoveTo(testPoint(chartLeft(a)+520, y))
 		tt.Frame()
 		tt.Frame()
 		shot(t, tt, "main-"+name)
@@ -739,11 +764,11 @@ func TestWave3Shots(t *testing.T) {
 	click(t, tt, "转到日期")
 	shot(t, tt, "goto-date-light")
 	a.gotoOpen = false
-	tt.SetSize(1080, 820)
+	tt.Resize(1080, 820)
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "main-1080-light")
-	tt.SetSize(960, 820)
+	tt.Resize(960, 820)
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "main-960-light")
@@ -784,13 +809,13 @@ func TestWave3English(t *testing.T) {
 	look("time zones")
 	tt.Key(0, ui.KeyEscape)
 	_, y := plotPoint(a, 400, a.bars[len(a.bars)-1].C)
-	tt.Move(chartLeft(a)+400, y)
+	tt.MoveTo(testPoint(chartLeft(a)+400, y))
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "Add an alert or a horizontal line at this price")
 	look("⊕ menu")
 	tt.Key(0, ui.KeyEscape)
-	tt.RightClickAt(chartLeft(a)+400, y)
+	tt.RightClickAt(testPoint(chartLeft(a)+400, y))
 	look("chart menu")
 	tt.CloseMenu()
 	click(t, tt, "Alert")
@@ -800,6 +825,7 @@ func TestWave3English(t *testing.T) {
 	click(t, tt, "All")
 	look("all alerts")
 	a.alertsOpen = false
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "Go to date")
@@ -807,7 +833,9 @@ func TestWave3English(t *testing.T) {
 	a.submitGoto()
 	look("go to date")
 	a.gotoOpen = false
-	tt.TypeKey(0, ui.Key4, "4")
+	a.publishUI()
+	tt.Frame()
+	typeKey(tt, 0, ui.Key4, "4")
 	look("change interval")
 	tt.Type("h")
 	look("change interval 4h")

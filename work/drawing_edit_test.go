@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,10 +21,10 @@ func press(tt *ui.Tester, mods ui.Modifiers, k ui.Key) {
 
 func dragPlot(tt *ui.Tester, a *application, x, y, dx, dy float32) {
 	wx, wy := win(a, x, y)
-	tt.Press(wx, wy)
-	tt.Move(wx+dx/2, wy+dy/2)
-	tt.Move(wx+dx, wy+dy)
-	tt.Release(wx+dx, wy+dy)
+	tt.Press(testPoint(wx, wy), 0)
+	tt.MoveTo(testPoint(wx+dx/2, wy+dy/2))
+	tt.MoveTo(testPoint(wx+dx, wy+dy))
+	tt.Release(testPoint(wx+dx, wy+dy))
 	tt.Frame()
 }
 
@@ -32,7 +33,7 @@ func dragPlot(tt *ui.Tester, a *application, x, y, dx, dy float32) {
 // another market starts with nothing to undo.
 func TestUndoRedo(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	drawn := drawings(a)[0].Pts[0].P
 	dragPlot(tt, a, 600, 201, 0, 60)
@@ -62,7 +63,7 @@ func TestUndoRedo(t *testing.T) {
 			t.Fatalf("step %d: %+v, want %d drawings at %v", i, ds, s.n, s.price)
 		}
 	}
-	tt.ClickAt(1320-watchW/2, topChrome+28)
+	click(t, tt, "切换品种")
 	tt.Type("b")
 	tt.Frame()
 	tt.Frame()
@@ -78,7 +79,7 @@ func TestUndoRedo(t *testing.T) {
 
 func TestCopyAndPaste(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 200)
 	clickPlot(tt, a, 500, 120)
 	orig := drawings(a)[0]
@@ -108,7 +109,7 @@ func TestCopyAndPaste(t *testing.T) {
 // A locked drawing can be selected but not moved: dragging it pans the chart.
 func TestLockedDrawingStaysPut(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	click(t, tt, "锁定画线")
 	d := drawings(a)[0]
@@ -154,14 +155,14 @@ func TestTextSize(t *testing.T) {
 // A horizontal line takes a price typed into the bar, as one step to undo.
 func TestHorizontalLinePrice(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	drawn := drawings(a)[0].Pts[0].P
 	r, ok := tt.Find("价格")
 	if !ok {
 		t.Fatal("no price in the bar")
 	}
-	tt.ClickAt(r.X+30, r.Y+r.H/2)
+	tt.ClickAt(testPoint(r.X+30, r.Y+r.H/2))
 	tt.Frame()
 	press(tt, ui.Cmd, ui.KeyA)
 	for _, ch := range "80000.5" { // a key at a time, as typed
@@ -182,7 +183,7 @@ func TestHorizontalLinePrice(t *testing.T) {
 func TestInkSetting(t *testing.T) {
 	a := testApp()
 	st := &a.set.Chart
-	white := ui.Hex("#ffffff")
+	white := mygostyle.Hex("#ffffff")
 	st.Up, st.Background = hexColor(white), hexColor(white)
 	k := paletteFor(false)
 	k.up = white
@@ -193,8 +194,8 @@ func TestInkSetting(t *testing.T) {
 	if c := k.withInk(st, white).upInk; c != white {
 		t.Fatalf("跟实体颜色: %+v", c)
 	}
-	st.Ink, st.InkUp = "custom", hexColor(ui.Hex("#ff9800"))
-	if c := k.withInk(st, white); c.upInk != ui.Hex("#ff9800") || c.downInk != k.down {
+	st.Ink, st.InkUp = "custom", hexColor(mygostyle.Hex("#ff9800"))
+	if c := k.withInk(st, white); c.upInk != mygostyle.Hex("#ff9800") || c.downInk != k.down {
 		t.Fatalf("自定义: %+v %+v", c.upInk, c.downInk)
 	}
 	st.Ink, st.InkUp = "", hexColor{}
@@ -252,7 +253,7 @@ func TestBarShots(t *testing.T) {
 // past the time a second click would make a double click.
 func drawTrend(t *testing.T) (*application, *ui.Tester) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 300)
 	clickPlot(tt, a, 500, 200)
 	press(tt, 0, ui.KeyEscape)
@@ -265,7 +266,7 @@ func drawTrend(t *testing.T) (*application, *ui.Tester) {
 // opens the settings; a double click later still opens them.
 func TestPressOnJustDrawnDrags(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 300)
 	clickPlot(tt, a, 500, 200)
 	before := slices.Clone(drawings(a)[0].Pts)
@@ -276,7 +277,7 @@ func TestPressOnJustDrawnDrags(t *testing.T) {
 	}
 	tt.Advance(time.Second)
 	clickPlot(tt, a, 300, 300)
-	clickPlot(tt, a, 300, 300)
+	tt.ClickCount(testPoint(win(a, 300, 300)), 2)
 	if !a.drawDialog {
 		t.Fatal("a double click on the line did not open its settings")
 	}
@@ -358,33 +359,33 @@ func TestInsideFollowsBackground(t *testing.T) {
 // chart it is the arrow. On a line it is the pointing hand, as TradingView's.
 func TestPointerOverDrawings(t *testing.T) {
 	a, tt := drawTrend(t)
-	at := func(x, y float32, want ui.Cursor, what string) {
+	at := func(x, y float32, want mygostyle.CursorShape, what string) {
 		t.Helper()
 		wx, wy := win(a, x, y)
-		tt.Move(wx, wy)
+		tt.MoveTo(testPoint(wx, wy))
 		tt.Frame()
 		if got := tt.Cursor(); got != want {
 			t.Fatalf("%s: the cursor is %v, want %v", what, got, want)
 		}
 	}
-	at(400, 250, ui.CursorPointer, "on the line")
-	at(400, 100, ui.CursorCrosshair, "on the chart")
-	at(500, 200, ui.CursorNone, "on the line's end")
+	at(400, 250, mygostyle.CursorPointer, "on the line")
+	at(400, 100, mygostyle.CursorCrosshair, "on the chart")
+	at(500, 200, mygostyle.CursorNone, "on the line's end")
 	wx, wy := win(a, 500, 200)
-	tt.Press(wx, wy)
-	at(500, 240, ui.CursorNone, "dragging the end")
-	tt.Move(chartLeft(a)+a.plotW+axisW+40, wy)
+	tt.Press(testPoint(wx, wy), 0)
+	at(500, 240, mygostyle.CursorNone, "dragging the end")
+	tt.MoveTo(testPoint(chartLeft(a)+a.plotW+axisW+40, wy))
 	tt.Frame()
-	if got := tt.Cursor(); got != ui.CursorDefault {
+	if got := tt.Cursor(); got != mygostyle.CursorDefault {
 		t.Fatalf("dragged off the chart: the cursor is %v", got)
 	}
-	tt.Release(chartLeft(a)+a.plotW+axisW+40, wy)
+	tt.Release(testPoint(chartLeft(a)+a.plotW+axisW+40, wy))
 	tt.Frame()
 	tt.Advance(time.Second)
 	wx, wy = win(a, 400, 100)
-	tt.Press(wx, wy)
-	at(380, 100, ui.CursorNone, "panning")
-	tt.Release(wx-20, wy)
+	tt.Press(testPoint(wx, wy), 0)
+	at(380, 100, mygostyle.CursorNone, "panning")
+	tt.Release(testPoint(wx-20, wy))
 }
 
 // The path, under 画笔: each click a point, a line on from the last to the
@@ -403,7 +404,7 @@ func TestPath(t *testing.T) {
 	clickPlot(tt, a, 200, 300)
 	clickPlot(tt, a, 320, 180)
 	clickPlot(tt, a, 460, 260)
-	tt.Move(win(a, 560, 200))
+	tt.MoveTo(testPoint(win(a, 560, 200)))
 	tt.Frame()
 	if d := a.creating; d == nil || len(d.Pts) != 4 || d.Pts[3] != m.snap(560, 200, false) {
 		t.Fatalf("drawing a path: %+v", a.creating)
@@ -416,7 +417,7 @@ func TestPath(t *testing.T) {
 	if _, ok := tt.Find("路径"); !ok || a.set.BrushTool != "path" {
 		t.Fatalf("画笔's button shows %q", a.set.BrushTool)
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	// The arrowhead's barbs, back from the tip either side of the line.
 	accent := paletteFor(false).accent
@@ -503,13 +504,13 @@ func TestFibChannel(t *testing.T) {
 	m := a.mapper()
 	_, y0 := m.xy(d.Pts[0])
 	off := channelOffset(m, &d)
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	lineAt := func(v float64, c string) {
 		t.Helper()
 		y := y0 + off*float32(v)
 		x, wy := win(a, 330, y)
-		if n := inkIn(tt, ui.Rect{X: x, Y: wy - 1, W: 40, H: 3}, ui.Hex(c)); n < 20 {
+		if n := inkIn(tt, ui.Rect{X: x, Y: wy - 1, W: 40, H: 3}, mygostyle.Hex(c)); n < 20 {
 			t.Errorf("%d pixels of level %v's %s at %v", n, v, c, y)
 		}
 		if hit, _ := a.hitDrawing(m, 330, y+3); hit == nil || hit.ID != d.ID {
@@ -526,7 +527,7 @@ func TestFibChannel(t *testing.T) {
 	a.drawingByID(d.ID).Reverse = true
 	a.closeDrawing(true)
 	tt.Frame()
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	lineAt(1-0.618, "#089981")
 	tt.Advance(time.Second)
@@ -562,15 +563,15 @@ func TestGannBox(t *testing.T) {
 	m := a.mapper()
 	x0, y0 := m.xy(d.Pts[0])
 	x1, y1 := m.xy(d.Pts[1])
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	gx, _ := win(a, x0+(x1-x0)*0.5, 0)
 	_, top := win(a, 0, y0)
-	if n := inkIn(tt, ui.Rect{X: gx - 1, Y: top + 60, W: 3, H: 30}, ui.Hex("#4caf50")); n < 20 {
+	if n := inkIn(tt, ui.Rect{X: gx - 1, Y: top + 60, W: 3, H: 30}, mygostyle.Hex("#4caf50")); n < 20 {
 		t.Errorf("%d pixels of the time level 0.5", n)
 	}
 	lx, ly := win(a, x0+60, y0+(y1-y0)*0.25)
-	if n := inkIn(tt, ui.Rect{X: lx, Y: ly - 1, W: 30, H: 3}, ui.Hex("#ff9800")); n < 20 {
+	if n := inkIn(tt, ui.Rect{X: lx, Y: ly - 1, W: 30, H: 3}, mygostyle.Hex("#ff9800")); n < 20 {
 		t.Errorf("%d pixels of the price level 0.25", n)
 	}
 	inside, onLevel := [2]float32{x0 + 30, y0 + 62}, [2]float32{x0 + 30, y0 + (y1-y0)*0.5 + 3}

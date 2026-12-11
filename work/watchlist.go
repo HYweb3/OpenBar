@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -24,6 +25,11 @@ type watchSection struct{ key, label string }
 // sections are the markets the watchlist parts, in their first order.
 var sections = []watchSection{{"crypto", "加密货币"}, {"perp", "永续合约"}, {"futures", "期货"}, {"fx", "外汇"}, {"us", "美股"},
 	{"cn", "A股"}, {"hk", "港股"}, {"kr", "韩股"}, {"jp", "日股"}}
+
+// venueSections are the data sources that are no asset class of their own: a
+// market of theirs goes into a section of the source, which shows while one of
+// its markets is watched.
+var venueSections = []watchSection{{"oanda", "Oanda"}, {"bq", "Biquote"}}
 
 // sectionOf is the section a market goes in.
 func sectionOf(sym string) string {
@@ -42,6 +48,10 @@ func sectionOf(sym string) string {
 		return "kr"
 	case strings.HasPrefix(sym, "TSE:"), sym == "TVC:NI225":
 		return "jp"
+	case market.IsOanda(sym):
+		return "oanda"
+	case market.IsBiquote(sym):
+		return "bq"
 	case market.IsPerp(sym):
 		return "perp"
 	}
@@ -52,20 +62,26 @@ func sectionOf(sym string) string {
 // not name (one added since: the perpetuals) goes after the one it follows
 // at first, the perpetuals after the coins.
 func (a *application) sectionOrder() []watchSection {
-	var out []watchSection
-	for _, k := range a.set.Sections {
-		i := slices.IndexFunc(sections, func(s watchSection) bool { return s.key == k })
-		if i >= 0 && !slices.Contains(out, sections[i]) {
-			out = append(out, sections[i])
+	all := slices.Clone(sections)
+	for _, s := range venueSections {
+		if slices.ContainsFunc(a.set.Watch, func(w string) bool { return sectionOf(w) == s.key }) {
+			all = append(all, s)
 		}
 	}
-	for i, s := range sections {
+	var out []watchSection
+	for _, k := range a.set.Sections {
+		i := slices.IndexFunc(all, func(s watchSection) bool { return s.key == k })
+		if i >= 0 && !slices.Contains(out, all[i]) {
+			out = append(out, all[i])
+		}
+	}
+	for i, s := range all {
 		if slices.Contains(out, s) {
 			continue
 		}
 		at := 0
 		if i > 0 {
-			at = slices.Index(out, sections[i-1]) + 1
+			at = slices.Index(out, all[i-1]) + 1
 		}
 		out = slices.Insert(out, at, s)
 	}
@@ -124,6 +140,7 @@ func (a *application) watchedSymbols() []string {
 func (a *application) watched(sym string) bool { return slices.Contains(a.watchedSymbols(), sym) }
 
 func (a *application) toggleWatchCurrent() {
+	defer a.publishUI()
 	base, _ := a.names(a.symbol)
 	if a.watched(a.symbol) {
 		a.unwatch(a.symbol)
@@ -146,12 +163,12 @@ func (a *application) foldedList() *[]string {
 // TradingView's: a click on a row's left edge puts the red one on.
 type flagColor struct {
 	key, label string
-	color      ui.Color
+	color      mygostyle.Color
 }
 
 var flagColors = []flagColor{
-	{"red", "红旗", ui.Hex("#f23645")}, {"blue", "蓝旗", ui.Hex("#2962ff")}, {"green", "绿旗", ui.Hex("#089981")},
-	{"orange", "橙旗", ui.Hex("#ff9800")}, {"purple", "紫旗", ui.Hex("#9c27b0")},
+	{"red", "红旗", mygostyle.Hex("#f23645")}, {"blue", "蓝旗", mygostyle.Hex("#2962ff")}, {"green", "绿旗", mygostyle.Hex("#089981")},
+	{"orange", "橙旗", mygostyle.Hex("#ff9800")}, {"purple", "紫旗", mygostyle.Hex("#9c27b0")},
 }
 
 func flagColorOf(key string) (flagColor, bool) {
@@ -486,7 +503,6 @@ func (a *application) deleteGroup(name string) {
 // a key of namings, and the name it replaces.
 type naming struct {
 	what, old, text string
-	focus           bool
 }
 
 // namings are what a name is typed for, with the words asking for it.
@@ -498,7 +514,8 @@ var namings = map[string]string{
 }
 
 func (a *application) startNaming(what, old string) {
-	a.naming = naming{what: what, old: old, text: old, focus: true}
+	a.naming = naming{what: what, old: old, text: old}
+	a.publishUI()
 }
 
 // commitName does what the name was typed for; an empty one does nothing.
@@ -506,6 +523,7 @@ func (a *application) startNaming(what, old string) {
 func (a *application) commitName() {
 	n := a.naming
 	a.naming = naming{}
+	defer a.publishUI()
 	name := strings.TrimSpace(n.text)
 	if name == "" || name == n.old {
 		return
@@ -573,56 +591,28 @@ var chevronIcon = svg("<path d='m6 3.5 4.5 4.5-4.5 4.5'/>")
 // watchlistRows shows the watchlist in its sections, the markets of each
 // in cols columns, a heading across them; in one column a market is
 // dragged to another place in its section.
-func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols int, nums []shownCol) {
-	rows := a.watchRows()
-	if len(rows) == 0 {
-		empty := "在上面搜索币、期货或美股，点一下就会加进来"
-		if a.set.FlagFilter != "" {
-			empty = "没有带这种旗标的品种：右键一行，或点它左边，给它加上旗标"
-		}
-		ui.Text(c, lang.T(empty)).FontSize(12).TextColor(t.TextMuted).Padding(12)
-		return
+func (a *application) watchlistRows(t *ui.Theme, k palette, cols int, nums []shownCol) {
+	if a.watchRevision == nil {
+		a.watchRevision = ui.NewSignal(0)
 	}
-	l := &a.watchList
-	l.Header = func(i int) bool { return i < len(rows) && rows[i].sym == "" }
-	l.Key = func(i int) any {
-		if i < len(rows) {
-			return rows[i].sec.key + "|" + rows[i].sym
-		}
-		return i
-	}
-	l.Reorder = func(from []int, to int) {
-		if len(from) == 1 && from[0] < len(rows) && rows[from[0]].sym != "" {
-			a.moveWatch(rows, from[0], to)
-		}
-	}
-	if a.set.WatchSort.Col != "" || a.set.FlagFilter != "" { // sorted, a drag would move a row it puts back; filtered, among rows hidden
-		l.Reorder = nil
-	}
-	var open, remove, folding string
-	var moved [2]string
-	row := func(i int) {
-		r := rows[i]
+	rows := ui.NewMemoFunc(func() []watchRow {
+		a.watchRevision.Get()
+		return a.watchRows()
+	}, slices.Equal[[]watchRow])
+	key := func(r watchRow) string { return r.sec.key + "|" + r.sym }
+	row := func(r watchRow) {
 		if r.sym == "" {
-			if f, m := a.sectionHeading(c, t, k, r); f {
-				folding = r.sec.key
-			} else if m != "" {
-				moved = [2]string{m, r.sec.key}
-			}
-			return
-		}
-		q, ok := a.quotes[r.sym]
-		switch opened, removed := a.quoteRow(c, t, k, r.sym, q, ok, rowWatched, nums); {
-		case removed:
-			remove = r.sym
-		case opened && r.sym != a.symbol:
-			open = r.sym
+			a.sectionHeading(t, k, r)
+		} else {
+			name := modelValue(a, func() [2]string {
+				base, _ := a.names(r.sym)
+				return [2]string{base, a.after(r.sym)}
+			})
+			ui.DynamicOn(name.Get, func([2]string) { a.quoteRow(t, k, r.sym, nums) })
 		}
 	}
-	// Delete or Backspace, the list having the focus, takes the chart's
-	// market off it: the row a click or the arrows chose.
 	unwatch := func(e ui.Element) {
-		e.TabStop(false) // a click on a row gives it the focus, Tab passing over it
+		e.TabStop(false)
 		for _, key := range []ui.Key{ui.KeyDelete, ui.KeyBackspace} {
 			e.OnShortcut(0, key, func() {
 				if a.watched(a.symbol) {
@@ -631,76 +621,121 @@ func (a *application) watchlistRows(c *ui.Context, t *ui.Theme, k palette, cols 
 			})
 		}
 	}
-	if cols > 1 {
-		grid := ui.Scroll(c.Key("watch-grid")).Grow(1).FillWidth().MinHeight(0)
-		unwatch(grid)
-		grid.Children(func() {
-			ui.Grid(c).Columns(cols).GapX(16).FillWidth().Padding(0, 8, 8, 0).Children(func() {
-				for i, r := range rows {
-					if r.sym == "" {
-						ui.Box(c.Key("watch-heading-" + r.sec.key)).ColumnSpan(-1).Children(func() { row(i) })
-					} else {
-						row(i)
-					}
+	ui.Show(func() bool { return len(rows.Get()) > 0 }, func() {
+		if cols > 1 {
+			grid := ui.ScrollView().Key("watch-grid").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0))
+			unwatch(grid)
+			grid.Children(func() {
+				ui.Box().Style(mygostyle.Columns(mygostyle.Repeat(cols, mygostyle.Fr(1))), mygostyle.GapX(16), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 8, 8, 0)).Children(func() {
+					ui.For(rows.Get, key, func(r watchRow) {
+						if r.sym == "" {
+							ui.Box().Key("watch-heading-" + r.sec.key).Style(mygostyle.ColumnSpan(-1)).Children(func() { row(r) })
+						} else {
+							row(r)
+						}
+					})
+				})
+			})
+			return
+		}
+		ui.DynamicOn(func() bool { a.watchRevision.Get(); return a.set.WatchSort.Col == "" && a.set.FlagFilter == "" }, func(canMove bool) {
+			list := ui.List(rows.Get, key, func(r watchRow, _ ui.ListRow) { row(r) }).Header(func(r watchRow) bool { return r.sym == "" })
+			ui.Watch(func() string { a.watchRevision.Get(); return a.reveal }, func(sym, _ string) {
+				if sym == "" {
+					return
+				}
+				i := slices.IndexFunc(rows.Peek(), func(r watchRow) bool { return r.sym == sym })
+				if i >= 0 {
+					list.ScrollTo(i, 0)
 				}
 			})
+			if canMove {
+				list.Reorder(func(from []int, to int) {
+					current := rows.Peek()
+					if len(from) == 1 && from[0] >= 0 && from[0] < len(current) && current[from[0]].sym != "" {
+						a.moveWatch(current, from[0], to)
+					}
+				})
+			}
+			unwatch(list.Key("watch").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0)))
 		})
-	} else {
-		unwatch(ui.List(c.Key("watch"), l, len(rows), row).Grow(1).FillWidth().MinHeight(0))
-	}
-	switch {
-	case remove != "":
-		a.unwatch(remove)
-	case open != "":
-		a.open(open, a.interval)
-	case folding != "":
-		a.fold(folding)
-	case moved[0] != "":
-		a.moveSection(moved[0], moved[1])
+	}, func() {
+		ui.Text(func() string {
+			a.watchRevision.Get()
+			if a.set.FlagFilter != "" {
+				return lang.T("没有带这种旗标的品种：右键一行，或点它左边，给它加上旗标")
+			}
+			return lang.T("在上面搜索币、期货或美股，点一下就会加进来")
+		}).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(12))
+	})
+}
+
+func (a *application) refreshWatch() {
+	if a.watchRevision != nil {
+		a.watchRevision.Update(func(v int) int { return v + 1 })
 	}
 }
 
 // sectionHeading is a section's heading: its name and number of markets,
 // folding it at a click and taking another heading dropped on it. It
 // reports a click, and the section dropped on it.
-func (a *application) sectionHeading(c *ui.Context, t *ui.Theme, k palette, r watchRow) (clicked bool, dropped string) {
-	folded := slices.Contains(*a.foldedList(), r.sec.key)
-	h := ui.Row(c.Key("sec-"+r.sec.key)).FillWidth().Height(30).Shrink(0).Padding(0, 12, 0, 12).Gap(6).AlignItems(ui.Center).
-		Background(k.bg).Cursor(ui.CursorPointer).Label(lang.T(r.sec.label)).Drag(sectionDrag{r.sec.key})
-	if over, ok := ui.DragOver[sectionDrag](h); ok && over.key != r.sec.key {
-		h.Background(k.chosen)
-	} else if h.Hovered() {
-		h.Background(k.hover)
-	}
-	if got, ok := ui.Drop[sectionDrag](h); ok && got.key != r.sec.key {
-		dropped = got.key
-	}
+func (a *application) sectionHeading(t *ui.Theme, k palette, r watchRow) {
+	folded := func() bool { a.watchRevision.Get(); return slices.Contains(*a.foldedList(), r.sec.key) }
+
+	h := ui.Row().Key("sec-"+r.sec.key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.NoShrink(true), mygostyle.Padding(0, 12, 0, 12), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Background(k.bg), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T(r.sec.label)).Drag(sectionDrag{r.sec.key})
+	over := ui.NewSignal(false)
+	h.Style(mygostyle.Background(func() mygostyle.Color {
+		if over.Get() {
+			return k.chosen
+		}
+		return k.bg
+	}), mygostyle.Dynamic(func() mygostyle.Attr {
+		if over.Get() {
+			return mygostyle.Hover(mygostyle.Background(k.chosen))
+		}
+		return mygostyle.Hover(mygostyle.Background(k.hover))
+	}))
+	h.OnDragOver(func(src sectionDrag, inside bool) { over.Set(inside && src.key != r.sec.key) })
+	h.OnDrop(func(src sectionDrag, _ ui.Point) {
+		if src.key != r.sec.key {
+			a.moveSection(src.key, r.sec.key)
+		}
+	})
+	h.OnClick(func() { a.fold(r.sec.key) })
 	if d := a.deck(); d != nil { // the user's own section: renamed and deleted here
-		name, last := r.sec.key, len(d.Groups) < 2
+		name := r.sec.key
 		h.ContextMenu(func(m *ui.Menu) {
-			if m.Item(lang.T("重命名分区…")).Chosen() {
-				a.later = append(a.later, func() { a.startNaming("group-rename", name) })
+			deck := a.deck()
+			if deck == nil {
+				return
 			}
-			if m.Item(lang.T("删除分区")).Tooltip(lang.T("它的品种归到上一个分区")).Disabled(last).Chosen() {
-				a.later = append(a.later, func() { a.deleteGroup(name) })
-			}
+			m.Item(lang.T("重命名分区…")).OnClick(func() {
+				a.startNaming("group-rename", name)
+			})
+			m.Item(lang.T("删除分区")).Tooltip(lang.T("它的品种归到上一个分区")).Disabled(len(deck.Groups) < 2).OnClick(func() {
+				a.deleteGroup(name)
+			})
 		})
 	}
-	tip := lang.T("点一下收起，拖动标题可以调换分区的顺序")
-	if folded {
-		tip = lang.T("点一下展开，拖动标题可以调换分区的顺序")
-	}
-	h.Tooltip(tip).Children(func() {
-		angle := float32(90)
-		if folded {
-			angle = 0
+	h.Tooltip(func() string {
+		if folded() {
+			return lang.T("点一下展开，拖动标题可以调换分区的顺序")
 		}
-		ui.Icon(c, chevronIcon).Size(12, 12).Shrink(0).TextColor(t.TextMuted).Rotate(angle)
-		ui.Text(c, lang.T(r.sec.label)).FontSize(12).FontWeight(600).TextColor(t.TextMuted).SingleLine()
-		ui.Text(c, strconv.Itoa(r.n)).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(k.muted).SingleLine().
-			Padding(0, 6).Radius(9).Background(k.chip)
+		return lang.T("点一下收起，拖动标题可以调换分区的顺序")
+	}).Children(func() {
+		angle := func() float32 {
+			if folded() {
+				return 0
+			}
+			return 90
+		}
+		ui.Icon(chevronIcon).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.NoShrink(true), mygostyle.TextColor(t.TextMuted), mygostyle.Rotate(angle))
+
+		ui.Text(lang.T(r.sec.label)).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+
+		ui.Text(strconv.Itoa(r.n)).Style(mygostyle.FontSize(11), mygostyle.FontWeight(500), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.muted), mygostyle.SingleLine(true), mygostyle.Padding(0, 6), mygostyle.Radius(9), mygostyle.Background(k.chip))
 	})
-	return h.Clicked(), dropped
+
 }
 
 var (
@@ -716,120 +751,130 @@ const watchBarH = 36
 // in its menu, where lists of the user's own are made, copied, renamed and
 // deleted; the flag filter; and in a list of the user's own, a button that
 // adds a section. Under it, a name being typed for one of those.
-func (a *application) watchBar(c *ui.Context, t *ui.Theme, k palette) {
-	d := a.deck()
-	ui.Row(c.Key("watch-bar")).FillWidth().Height(watchBarH).Shrink(0).Padding(0, 8).Gap(2).AlignItems(ui.Center).Children(func() {
-		name := lang.T("默认自选")
-		if d != nil {
-			name = d.Name
+func (a *application) watchBar(t *ui.Theme, k palette) {
+	deck := modelValue(a, func() string { return a.set.ActiveDeck })
+	ui.Row().Key("watch-bar").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(watchBarH), mygostyle.NoShrink(true), mygostyle.Padding(0, 8), mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
+		name := func() string {
+			if d := deck.Get(); d != "" {
+				return d
+			}
+			return lang.T("默认自选")
 		}
-		b := ui.ButtonBase(c.Key("deck-menu")).Height(28).MinWidth(0).Shrink(1).PaddingX(8).Radius(4).Cursor(ui.CursorPointer).
+		b := ui.ButtonBase().Key("deck-menu").Style(mygostyle.Height(28), mygostyle.MinWidth(0), mygostyle.Shrink(1), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).
 			Label(lang.T("切换自选列表")).Tooltip(lang.T("切换自选列表，或新建自己分区的列表"))
-		if b.Hovered() {
-			b.Background(k.hover)
-		}
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		b.Children(func() {
-			ui.Row(c).FillHeight().Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).FontSize(15).FontWeight(600).TextColor(k.text).SingleLine().Shrink(1).MinWidth(0)
-				ui.Icon(c, moreChevron).Size(12, 12).Shrink(0).TextColor(t.TextMuted)
+			ui.Row().Style(mygostyle.Height(mygostyle.Fill), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center)).Children(func() {
+				ui.Text(name).Style(mygostyle.FontSize(15), mygostyle.FontWeight(600), mygostyle.TextColor(k.text), mygostyle.SingleLine(true), mygostyle.Shrink(1), mygostyle.MinWidth(0))
+				ui.Icon(moreChevron).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.NoShrink(true), mygostyle.TextColor(t.TextMuted))
 			})
 		})
 		b.PopoverMenuButton(a.deckMenu)
-		a.flagFilterButton(c, t, k)
-		ui.Box(c).Grow(1)
-		if d != nil && legendButton(c, t, k, "add-group", "添加分区", plusIcon).Clicked() {
-			a.startNaming("group", "")
+		a.flagFilterButton(t, k)
+		ui.Box().Style(mygostyle.Grow(1))
+		ui.Show(func() bool { return deck.Get() != "" }, func() {
+			legendButton(t, k, "add-group", "添加分区", plusIcon).OnClick(func() {
+				a.startNaming("group", "")
+			})
+		})
+		barButton := func(key, label, tip string, icon *ui.SVG) ui.Element {
+			b := ui.ButtonBase().Key(key).Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(tip)
+			b.Group().Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+			return b.Children(func() {
+				ui.Icon(icon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(t.TextMuted), mygostyle.GroupHover(mygostyle.TextColor(t.Text)))
+			})
 		}
-		cols := ui.ButtonBase(c.Key("watch-columns")).Size(28, 28).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
-			Label(lang.T("自选列表的列")).Tooltip(lang.T("选择显示的列"))
-		ink := t.TextMuted
-		if cols.Hovered() {
-			cols.Background(k.hover)
-			ink = t.Text
-		}
-		cols.Children(func() { ui.Icon(c, columnsIcon).Size(15, 15).TextColor(ink) }).Menu(a.watchColsMenu)
+		barButton("watch-search", lang.T("打开品种搜索"), lang.T("搜索品种")+"  "+cmdKey+"K", searchIcon).OnClick(func() {
+			a.openSymSearch("")
+		})
+		barButton("watch-columns", lang.T("自选列表的列"), lang.T("选择显示的列"), columnsIcon).Menu(a.watchColsMenu)
 	})
-	if a.naming.what == "" {
-		return
-	}
-	ui.Row(c.Key("naming")).FillWidth().Shrink(0).Padding(4, 12, 2, 12).Gap(6).AlignItems(ui.Center).Children(func() {
-		ask := lang.T(namings[a.naming.what])
-		in := ui.TextInput(c.Key("naming-"+a.naming.what), &a.naming.text).Grow(1).MinWidth(0).Height(30).FontSize(13).
-			Background(k.field).Placeholder(ask).Label(ask)
-		if a.naming.focus {
-			in.Focus()
-			a.naming.focus = false
+	edit := modelValue(a, func() [2]string { return [2]string{a.naming.what, a.naming.old} })
+	ui.DynamicOn(edit.Get, func(target [2]string) {
+		if target[0] == "" {
+			return
 		}
-		ok := ui.Button(c, lang.T("确定")).Clicked()
-		if in.Submitted() || ok {
-			a.later = append(a.later, a.commitName)
-		}
-		if ui.Button(c, lang.T("取消")).Clicked() {
-			a.naming = naming{}
-		}
+		cancel := func() { a.naming = naming{}; a.publishUI() }
+		ui.Row().Key("naming").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(4, 12, 2, 12), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ask := lang.T(namings[a.naming.what])
+
+			textValue := ui.NewSignal(a.naming.text)
+			in := ui.TextInput(textValue).OnChange(func() { a.naming.text = textValue.Peek() }).Placeholder(ask)
+			in.Key("naming-"+a.naming.what).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(30), mygostyle.FontSize(13), mygostyle.Background(k.field)).Label(ask)
+			in.AutoFocus()
+			ui.Button(lang.T("确定")).OnClick(a.commitName)
+			in.OnSubmit(a.commitName)
+			ui.Button(lang.T("取消")).OnClick(cancel)
+		})
+
+		ui.Shortcut(0, ui.KeyEscape, cancel)
 	})
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { a.naming = naming{} })
 }
 
 // deckMenu switches the list shown and makes, copies, renames and deletes
 // lists of the user's own.
 func (a *application) deckMenu(m *ui.Menu) {
-	do := func(f func()) { a.later = append(a.later, f) }
-	if m.Item(lang.T("默认自选")).Subtitle(lang.T("按市场自动分区")).Radio(a.deck() == nil).Chosen() {
-		do(func() { a.showDeck("") })
-	}
+	m.Item(lang.T("默认自选")).Subtitle(lang.T("按市场自动分区")).Radio(a.deck() == nil).OnClick(func() {
+		a.showDeck("")
+	})
 	for _, d := range a.set.WatchDecks {
 		name := d.Name
-		if m.Item(name).Radio(a.set.ActiveDeck == name).Chosen() {
-			do(func() { a.showDeck(name) })
-		}
+		m.Item(name).Radio(a.set.ActiveDeck == name).OnClick(func() {
+			a.showDeck(name)
+		})
 	}
 	m.Separator()
-	if m.Item(lang.T("新建自定义列表…")).Chosen() {
-		do(func() { a.startNaming("deck", "") })
-	}
-	if m.Item(lang.T("复制当前为自定义列表")).Tooltip(lang.T("分区可以改名、增删，品种可以拖到任意分区")).Chosen() {
-		do(a.copyDeck)
-	}
+	m.Item(lang.T("新建自定义列表…")).OnClick(func() {
+		a.startNaming("deck", "")
+	})
+	m.Item(lang.T("复制当前为自定义列表")).Tooltip(lang.T("分区可以改名、增删，品种可以拖到任意分区")).OnClick(func() {
+		a.copyDeck()
+	})
 	if d := a.deck(); d != nil {
 		name := d.Name
 		m.Separator()
-		if m.Item(lang.T("添加分区…")).Chosen() {
-			do(func() { a.startNaming("group", "") })
-		}
-		if m.Item(lang.T("重命名列表…")).Chosen() {
-			do(func() { a.startNaming("deck-rename", name) })
-		}
-		if m.Item(lang.F("删除列表「%s」", name)).Danger().Chosen() {
-			do(func() { a.deleteDeck(name) })
-		}
+		m.Item(lang.T("添加分区…")).OnClick(func() {
+			a.startNaming("group", "")
+		})
+		m.Item(lang.T("重命名列表…")).OnClick(func() {
+			a.startNaming("deck-rename", name)
+		})
+		m.Item(lang.F("删除列表「%s」", name)).Danger().OnClick(func() {
+			a.deleteDeck(name)
+		})
 	}
 }
 
 // flagFilterButton shows the watchlist's markets with a flag only, or with
 // one color of flag, as chosen in its menu.
-func (a *application) flagFilterButton(c *ui.Context, t *ui.Theme, k palette) {
-	col := t.TextMuted
-	switch f, ok := flagColorOf(a.set.FlagFilter); {
-	case ok:
-		col = f.color
-	case a.set.FlagFilter == "any":
-		col = k.text
+func (a *application) flagFilterButton(t *ui.Theme, k palette) {
+	filter := modelValue(a, func() string { return a.set.FlagFilter })
+	col := func() mygostyle.Color {
+		if f, ok := flagColorOf(filter.Get()); ok {
+			return f.color
+		}
+		if filter.Get() == "any" {
+			return k.text
+		}
+		return t.TextMuted
 	}
 	label := lang.T("按旗标筛选")
-	b := ui.ButtonBase(c.Key("flag-filter")).Size(28, 28).Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).Label(label).Tooltip(label)
-	switch {
-	case a.set.FlagFilter != "":
-		b.Background(k.chosen)
-	case b.Hovered():
-		b.Background(k.hover)
-	}
-	b.Children(func() { ui.Icon(c, flagLine).Size(16, 16).TextColor(col) })
+	b := ui.ButtonBase().Key("flag-filter").Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(label)
+	b.Style(mygostyle.Dynamic(func() mygostyle.Attr {
+		if filter.Get() != "" {
+			return mygostyle.Background(k.chosen)
+		}
+		return mygostyle.Hover(mygostyle.Background(k.hover))
+	}))
+	b.Children(func() {
+		ui.Icon(flagLine).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(col))
+	})
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		pick := func(label, key string) {
-			if m.Item(lang.T(label)).Radio(a.set.FlagFilter == key).Chosen() {
-				a.later = append(a.later, func() { a.set.FlagFilter = key; a.save() })
-			}
+			m.Item(lang.T(label)).Radio(a.set.FlagFilter == key).OnClick(func() {
+				a.set.FlagFilter = key
+				a.save()
+			})
 		}
 		pick("显示全部", "")
 		pick("所有带旗标的", "any")
@@ -843,127 +888,182 @@ func (a *application) flagFilterButton(c *ui.Context, t *ui.Theme, k palette) {
 // rowMenu is a watchlist row's right-click menu: its flag, the section it
 // is in, in a list of the user's own, and taking it off.
 func (a *application) rowMenu(m *ui.Menu, sym string) {
-	do := func(f func()) { a.later = append(a.later, f) }
 	now := a.set.Flags[sym]
 	for _, f := range flagColors {
 		key := f.key
 		if now == key {
 			key = ""
 		}
-		if m.Item(lang.T(f.label)).Checked(now == f.key).Chosen() {
-			do(func() { a.setFlag(sym, key) })
-		}
+		m.Item(lang.T(f.label)).Checked(now == f.key).OnClick(func() {
+			a.setFlag(sym, key)
+		})
 	}
-	if m.Item(lang.T("清除旗标")).Disabled(now == "").Chosen() {
-		do(func() { a.setFlag(sym, "") })
-	}
+	m.Item(lang.T("清除旗标")).Disabled(now == "").OnClick(func() {
+		a.setFlag(sym, "")
+	})
 	if d := a.deck(); d != nil && len(d.Groups) > 1 {
 		m.Separator()
 		m.Submenu(lang.T("移到分区"), func(m *ui.Menu) {
 			for _, g := range d.Groups {
 				name, in := g.Name, slices.Contains(g.Symbols, sym)
-				if m.Item(lang.T(name)).Checked(in).Disabled(in).Chosen() {
-					do(func() { a.moveTo(sym, name, nil) })
-				}
+				m.Item(lang.T(name)).Checked(in).Disabled(in).OnClick(func() {
+					a.moveTo(sym, name, nil)
+				})
 			}
 		})
 	}
 	m.Separator()
-	if m.Item(lang.T("移出自选")).Chosen() {
-		do(func() { a.unwatch(sym) })
-	}
+	m.Item(lang.T("移出自选")).OnClick(func() {
+		a.unwatch(sym)
+	})
 }
 
 // watchDetail, under the watchlist, is the chart's market, as TradingView's:
 // its name and where it trades, its last price and move, whether its prices
 // come live, and what else came in about it. Its top edge drags it higher or
 // lower; its button folds it to its first line, and opens it again.
-func (a *application) watchDetail(c *ui.Context, t *ui.Theme, k palette) {
-	st := &a.set.Chart
-	_, wh := c.Size()
-	room := wh - topChrome - 48 - watchBarH - 26 - 120 // the search, the lists' bar, the columns' names and a few rows above it
-	h, least := min(float32(st.WatchDetailH), room), float32(detailMinH)
-	if !st.WatchDetail {
-		h, least = 44, 44
+func (a *application) watchDetail(t *ui.Theme, k palette) {
+	type detailMarket struct {
+		symbol, base, quote string
+		expanded            bool
 	}
-	if h < least || room < least {
-		return
-	}
-	base, quote := a.names(a.symbol)
-	ui.Column(c.Key("watch-detail")).FillWidth().Height(h).Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(k.line).ClipY().Children(func() {
-		ui.Row(c).FillWidth().Height(44).Shrink(0).Padding(0, 8, 0, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-			a.symIcon(c, a.symbol, 26)
-			ui.RichText(c, ui.Span{Text: base, Size: 16, Weight: 700, Color: k.text}, ui.Span{Text: suffix(quote), Size: 13, Color: t.TextMuted}).
-				SingleLine().Shrink(1).MinWidth(0)
-			ui.Box(c).Grow(1)
-			label, angle := "收起商品详情", float32(90)
-			if !st.WatchDetail {
-				label, angle = "展开商品详情", -90
+	marketState := modelValue(a, func() detailMarket {
+		base, quote := a.names(a.symbol)
+		return detailMarket{a.symbol, base, quote, a.set.Chart.WatchDetail}
+	})
+	ui.DynamicOn(marketState.Get, func(m detailMarket) {
+		c := ui.Current()
+		st := &a.set.Chart
+		room := func() float32 { return c.Size().Get().Height - topChrome - 48 - watchBarH - 26 - 120 }
+		height := modelValue(a, func() float32 { return float32(st.WatchDetailH) })
+		detailHeight := func() float32 {
+			if !m.expanded {
+				return 44
 			}
-			b := ui.ButtonBase(c.Key("detail-fold")).Size(26, 26).Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).
-				Label(lang.T(label)).Tooltip(lang.T(label))
-			if b.Hovered() {
-				b.Background(k.hover)
-			}
-			if b.Children(func() { ui.Icon(c, chevronIcon).Size(12, 12).TextColor(t.TextMuted).Rotate(angle) }).Clicked() {
-				st.WatchDetail = !st.WatchDetail
-				a.save()
-			}
-		})
-		if !st.WatchDetail {
-			return
+			return min(height.Get(), room())
 		}
-		// Below the name, what does not fit the height dragged scrolls.
-		ui.Scroll(c.Key("watch-detail-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Children(func() {
-				ui.Text(c, a.describe(a.symbol)).FontSize(12).TextColor(t.TextMuted).SingleLine().FillWidth().Padding(0, 14)
-				last, from, _, ok, moved := a.lastPrice()
-				ui.Row(c).FillWidth().Padding(6, 14, 0, 14).Gap(6).AlignItems(ui.End).Children(func() {
-					if !ok {
-						ui.Text(c, "—").FontSize(26).FontWeight(700).TextColor(t.TextMuted)
-						return
-					}
-					ui.Text(c, a.commaPrice(a.symbol, last)).FontSize(26).FontWeight(700).FontFeatures("tnum").TextColor(k.text).SingleLine().Shrink(0)
-					if quote != "" {
-						ui.Text(c, quote).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0).Margin(0, 0, 5, 0)
-					}
-					if moved && from > 0 { // counted from the price shown, the bar's or the quote's
-						chg := last/from - 1
-						ui.Text(c, a.signedPrice(a.symbol, last-from)+"  "+fmt.Sprintf("%+.2f%%", chg*100)).FontSize(13.5).FontWeight(600).
-							FontFeatures("tnum").TextColor(k.move(chg)).SingleLine().Shrink(0).Margin(0, 0, 4, 4)
-					}
+		base, quote := m.base, m.quote
+		ui.Column().Key("watch-detail").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(detailHeight), mygostyle.Collapse(func() bool {
+			least := float32(detailMinH)
+			if !m.expanded {
+				least = 44
+			}
+			return detailHeight() < least || room() < least
+		}), mygostyle.NoShrink(true), mygostyle.BorderColor(k.line), mygostyle.Overflow(mygostyle.ClipY), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(44), mygostyle.NoShrink(true), mygostyle.Padding(0, 8, 0, 14), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
+				a.symIcon(a.symbol, 26)
+				ui.RichText(func() {
+					ui.Text(base).Style(mygostyle.FontSize(16), mygostyle.FontWeight(700), mygostyle.TextColor(k.text))
+					ui.Text(suffix(quote)).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.TextMuted))
+				}).
+					Style(mygostyle.SingleLine(true), mygostyle.Shrink(1), mygostyle.MinWidth(0))
+				ui.Box().Style(mygostyle.Grow(1))
+				label, angle := "收起商品详情", float32(90)
+				if !m.expanded {
+					label, angle = "展开商品详情", -90
+				}
+				b := ui.ButtonBase().Key("detail-fold").Style(mygostyle.Width(26), mygostyle.Height(26), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).
+					Label(lang.T(label)).Tooltip(lang.T(label))
+				b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+				b.Children(func() {
+					ui.Icon(chevronIcon).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.TextColor(t.TextMuted), mygostyle.Rotate(angle))
+				}).OnClick(func() {
+					st.WatchDetail = !st.WatchDetail
+					a.save()
 				})
-				a.extDetail(c, t, k)
-				text, col := a.streamState(t, k)
-				ui.Row(c).Padding(4, 14, 0, 14).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(7, 7).Radius(3.5).Background(col)
-					ui.Text(c, text).FontSize(12).TextColor(col).SingleLine()
-				})
-				if stats := a.detailStats(from, moved); len(stats) > 0 {
-					ui.Grid(c).Columns(2).GapX(16).GapY(8).FillWidth().Padding(12, 14, 12, 14).Children(func() {
-						for _, s := range stats {
-							ui.Column(c).MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, s[0]).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-								ui.Text(c, s[1]).FontSize(13).FontWeight(500).FontFeatures("tnum").TextColor(k.text).SingleLine()
+			})
+			if !m.expanded {
+				return
+			}
+			// Below the name, what does not fit the height dragged scrolls.
+			ui.ScrollView().Key("watch-detail-body").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0)).Children(func() {
+				type detail struct {
+					desc, status string
+					ink          mygostyle.Color
+					last, from   float64
+					ok, moved    bool
+					stats        [4][2]string
+					ext          market.ExtQuote
+					extended     bool
+				}
+				read := func() detail {
+					var d detail
+					d.desc = a.describe(a.symbol)
+					d.status, d.ink = a.streamState(t, k)
+					d.last, d.from, _, d.ok, d.moved = a.lastPrice()
+					copy(d.stats[:], a.detailStats(d.from, d.moved))
+					d.ext, d.extended = a.extQuote(a.symbol)
+					return d
+				}
+				data := modelValue(a, read)
+				cell := modelValue(a, a.activeCell)
+				ui.Watch(func() [2]uint64 {
+					var revision uint64
+					if rev := cell.Get().dataRevision; rev != nil {
+						revision = rev.Get()
+					}
+					return [2]uint64{uint64(a.watchRevision.Get()), revision}
+				}, func(_, _ [2]uint64) { data.Set(read()) })
+				ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Children(func() {
+					ui.Text(func() string { return data.Get().desc }).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 14))
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(6, 14, 0, 14), mygostyle.Gap(6), mygostyle.Align(mygostyle.End)).Children(func() {
+						ui.Show(func() bool { return data.Get().ok }, func() {
+							ui.Text(func() string { return a.commaPrice(m.symbol, data.Get().last) }).Style(mygostyle.FontSize(26), mygostyle.FontWeight(700), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.text), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
+							if quote != "" {
+								ui.Text(quote).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.Margin(0, 0, 5, 0))
+							}
+							ui.Show(func() bool { d := data.Get(); return d.moved && d.from > 0 }, func() {
+								change := func() float64 { d := data.Get(); return d.last/d.from - 1 }
+								ui.Text(func() string {
+									d := data.Get()
+									return a.signedPrice(m.symbol, d.last-d.from) + fmt.Sprintf("  %+.2f%%", change()*100)
+								}).Style(mygostyle.FontSize(13.5), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(func() mygostyle.Color { return k.move(change()) }), mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.Margin(0, 0, 4, 4))
 							})
-						}
+						}, func() {
+							ui.Text("—").Style(mygostyle.FontSize(26), mygostyle.FontWeight(700), mygostyle.TextColor(t.TextMuted))
+						})
 					})
+					ui.DynamicOn(func() market.ExtQuote {
+						d := data.Get()
+						if d.extended {
+							return d.ext
+						}
+						return market.ExtQuote{}
+					}, func(market.ExtQuote) { a.extDetail(t, k) })
+					ink := func() mygostyle.Color { return data.Get().ink }
+					ui.Row().Style(mygostyle.Padding(4, 14, 0, 14), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+						ui.Box().Style(mygostyle.Width(7), mygostyle.Height(7), mygostyle.Radius(3.5), mygostyle.Background(ink))
+						ui.Text(func() string { return data.Get().status }).Style(mygostyle.FontSize(12), mygostyle.TextColor(ink), mygostyle.SingleLine(true))
+					})
+					ui.Show(func() bool { return data.Get().stats[0][0] != "" }, func() {
+						ui.Box().Style(mygostyle.Columns(mygostyle.Repeat(2, mygostyle.Fr(1))), mygostyle.GapX(16), mygostyle.GapY(8), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(12, 14, 12, 14)).Children(func() {
+							for i := range data.Peek().stats {
+								ui.Show(func() bool { return data.Get().stats[i][0] != "" }, func() {
+									ui.Column().Style(mygostyle.MinWidth(0), mygostyle.Gap(2)).Children(func() {
+										ui.Text(func() string { return data.Get().stats[i][0] }).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+										ui.Text(func() string { return data.Get().stats[i][1] }).Style(mygostyle.FontSize(13), mygostyle.FontWeight(500), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.text), mygostyle.SingleLine(true))
+									})
+								})
+							}
+						})
+					})
+				})
+			})
+			// Last, over what it covers: the top edge, dragged.
+			grip := ui.Box().Key("detail-grip").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Top(0), mygostyle.Height(5), mygostyle.Cursor(mygostyle.CursorResizeRow)).
+				Label(lang.T("拖动调整商品详情的高度"))
+			grip.Draw(func(p *ui.Painter, r ui.Rect) {
+				if p.Hovered() || p.Pressed() {
+					r.H = 3
+					p.Fill(r, k.accent.Alpha(.6), 0)
 				}
 			})
+			onHandleDrag(grip, func(_, dy float32) {
+				next := min(max(height.Peek()-dy, detailMinH), min(detailMaxH, room()))
+				st.WatchDetailH = float64(next)
+				height.Set(next)
+			}, a.save, nil)
 		})
-		// Last, over what it covers: the top edge, dragged.
-		grip := ui.Box(c.Key("detail-grip")).Absolute().Left(0).Right(0).Top(0).Height(5).Cursor(ui.CursorResizeRow).
-			Label(lang.T("拖动调整商品详情的高度"))
-		if grip.Hovered() || grip.Dragging() {
-			grip.Children(func() { ui.Box(c).FillWidth().Height(3).Background(k.accent.Alpha(0.6)) })
-		}
-		if _, dy, ok := grip.Dragged(); ok && dy != 0 {
-			st.WatchDetailH = float64(min(max(h-dy, detailMinH), min(detailMaxH, room)))
-			c.Invalidate()
-		}
-		if _, _, ended := grip.DragEnded(); ended {
-			a.save()
-		}
 	})
 }
 

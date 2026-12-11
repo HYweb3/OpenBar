@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -67,7 +68,7 @@ func TestLocalAPIEndToEnd(t *testing.T) {
 	a := testApp()
 	a.file = filepath.Join(t.TempDir(), "settings.json")
 	a.addIndicator(&indKinds[0])
-	a.compares = []*compareSeries{{Symbol: "ETHUSDT", Color: hexColor(ui.Hex("#ff9800"))}}
+	a.compares = []*compareSeries{{Symbol: "ETHUSDT", Color: hexColor(mygostyle.Hex("#ff9800"))}}
 
 	// Render frames first so bounds and palette are populated for snapshot.png.
 	tt := newTester(a, true)
@@ -497,7 +498,7 @@ func TestNotesCSVAndSettingsUI(t *testing.T) {
 	}
 
 	// Capture dark Chinese screenshot of Chart Notes modal.
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "notes-dark")
@@ -532,7 +533,7 @@ func TestNotesCSVAndSettingsUI(t *testing.T) {
 	click(t, tt, "关闭笔记")
 
 	// 5. Verify chart context menu has "导出 CSV 数据…".
-	tt.RightClickAt(a.bounds.X+200, 300)
+	tt.RightClickAt(testPoint(a.bounds.X+200, 300))
 	if menu := tt.Menu(); !slices.Contains(menu, "导出 CSV 数据…") {
 		t.Errorf("chart context menu missing 导出 CSV 数据…: %v", menu)
 	}
@@ -665,13 +666,20 @@ func TestNotesCSVAndSettingsUI(t *testing.T) {
 			t.Errorf("English Settings › Local API missing %q in %v", want, ttEn.Texts())
 		}
 	}
-	ttEn.Move(1319, 819)
+	ttEn.MoveTo(testPoint(1319, 819))
 	ttEn.Frame()
 	ttEn.Frame()
 	shot(t, ttEn, "settings-data-light-en")
 
 	// Invalid API port shows inline validation error in English and preserves previous port on OK.
-	aEn.apiPortInput = "80"
+	field, found := ttEn.AccessByRole(ui.RoleTextField, "API port")
+	if !found {
+		t.Fatal("missing API port text field")
+	}
+	ttEn.ClickAt(field.Bounds.Center())
+	ttEn.Key(ui.Cmd, ui.KeyA)
+	ttEn.Type("80")
+	ttEn.Frame()
 	noChinese("Settings › Local API (invalid port)")
 	if !ttEn.HasText("Port must be 1024–65535 (blank uses 19836)") {
 		t.Fatalf("missing inline port validation error in %v", ttEn.Texts())

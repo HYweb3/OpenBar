@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -1643,30 +1644,30 @@ func nonEmpty(parts ...string) string {
 // Save promotes the draft to run.Edit, which is read at the next arm. The run
 // is already stopped when the editor opens, so no live order can pick up the
 // new numbers halfway through a signal.
-func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *autoTradeRuntime) {
+func (a *application) autoRunEditor(t *ui.Theme, k palette, run *autoTradeRuntime) {
 	field := func(label string, controls func()) {
-		ui.Row(c).FillWidth().MinHeight(34).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, lang.T(label)).FontSize(12.5).TextColor(t.TextMuted).Width(76).Shrink(0).SingleLine()
-			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(controls)
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.MinHeight(34)).Style(mygostyle.Gap(10)).Style(mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Text(lang.T(label)).Style(mygostyle.FontSize(12.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Width(76)).Style(mygostyle.Shrink(0)).Style(mygostyle.SingleLine(true))
+			ui.Row().Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Gap(8)).Style(mygostyle.Align(mygostyle.Center)).Children(controls)
 		})
 	}
 	label := a.autoAccountLabelForID(run.EditDraft.AccountID)
-	ui.Column(c).FillWidth().Padding(10, 12, 12, 12).Gap(6).Margin(10, 0, 4, 0).Background(k.field).Radius(8).Children(func() {
-		ui.Text(c, lang.T("修改后需重新启动该策略才会生效；编辑时已停止运行。")).FontSize(11.5).TextColor(t.TextMuted)
-		ui.Text(c, lang.T("不同账户可运行相同品种；同一账户同一品种只能有一个运行。")).FontSize(11).TextColor(t.TextMuted)
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(10, 12, 12, 12)).Style(mygostyle.Gap(6)).Style(mygostyle.Margin(10, 0, 4, 0)).Style(mygostyle.Background(k.field)).Style(mygostyle.Radius(8)).Children(func() {
+		ui.Text(lang.T("修改后需重新启动该策略才会生效；编辑时已停止运行。")).Style(mygostyle.FontSize(11.5)).Style(mygostyle.TextColor(t.TextMuted))
+		ui.Text(lang.T("不同账户可运行相同品种；同一账户同一品种只能有一个运行。")).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(t.TextMuted))
 		field("API 账户", func() {
-			a.paperMenuButton(c, t, k, "run-account-"+run.Key, label, lang.T("选择自动交易 API 账户"), &run.AccountMenu, nil, func() {
-				ui.Column(c).Width(320).Padding(6).Gap(2).Children(func() {
+			a.paperMenuButton(t, k, "run-account-"+run.Key, label, lang.T("选择自动交易 API 账户"), &run.AccountMenu, nil, func() {
+				ui.Column().Style(mygostyle.Width(320)).Style(mygostyle.Padding(6)).Style(mygostyle.Gap(2)).Children(func() {
 					if id := a.apiDefaultAccountID(); id != "" {
-						if paperChoice(c, t, k, "run-account-default-"+run.Key, lang.F("API 默认账户（%s）", a.autoAccountLabelForID(id)), strings.TrimSpace(run.EditDraft.AccountID) == id, false) {
+						paperChoice(t, k, "run-account-default-"+run.Key, lang.F("API 默认账户（%s）", a.autoAccountLabelForID(id)), strings.TrimSpace(run.EditDraft.AccountID) == id, false).OnClick(func() {
 							run.EditDraft.AccountID, run.AccountMenu = id, false
-						}
+						})
 					}
 					for _, p := range a.realAccountProfiles() {
 						id := trading.ProfileID(p)
-						if paperChoice(c, t, k, "run-account-"+run.Key+"-"+id, tradingProfileLabel(p), run.EditDraft.AccountID == id, false) {
+						paperChoice(t, k, "run-account-"+run.Key+"-"+id, tradingProfileLabel(p), run.EditDraft.AccountID == id, false).OnClick(func() {
 							run.EditDraft.AccountID, run.AccountMenu = id, false
-						}
+						})
 					}
 				})
 			})
@@ -1677,13 +1678,14 @@ func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *
 			if run.EditDraft.SizeMode == "fixed" {
 				cur = "fixed"
 			}
-			if m, ok := tradeSegments(c, t, k, "run-size-"+run.Key, modes, cur, false); ok {
+			tradeSegments(t, k, "run-size-"+run.Key, modes, cur, false, func(m string) {
 				run.EditDraft.SizeMode = m
-			}
+			})
 		})
 		if run.EditDraft.SizeMode == "fixed" {
 			field("数量", func() {
-				ui.TextInput(c.Key("run-amount-"+run.Key), &run.EditDraft.Amount).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Label(lang.T("数量"))
+				sig_run_EditDraft_Amount := ui.NewSignal(run.EditDraft.Amount)
+				ui.TextInput(sig_run_EditDraft_Amount).OnChange(func() { run.EditDraft.Amount = sig_run_EditDraft_Amount.Peek() }).Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Height(32)).Style(mygostyle.FontSize(13)).Style(mygostyle.Background(k.field)).Key("run-amount-" + run.Key).Label(lang.T("数量"))
 			})
 		} else {
 			field("仓位", func() {
@@ -1696,42 +1698,53 @@ func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *
 						cur = id
 					}
 				}
-				if picked, ok := tradeSegments(c, t, k, "run-pct-"+run.Key, opts, cur, false); ok {
+				tradeSegments(t, k, "run-pct-"+run.Key, opts, cur, false, func(picked string) {
 					for _, p := range realSizes {
 						if sizeText(p) == picked {
 							run.EditDraft.SizePct = p
 						}
 					}
-				}
+				})
 			})
 		}
 		field("止损", func() {
-			ui.TextInput(c.Key("run-sl-"+run.Key), &run.EditDraft.SL).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Label(lang.T("止损"))
+			sig_run_EditDraft_SL := ui.NewSignal(run.EditDraft.SL)
+			ui.TextInput(sig_run_EditDraft_SL).OnChange(func() { run.EditDraft.SL = sig_run_EditDraft_SL.Peek() }).Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Height(32)).Style(mygostyle.FontSize(13)).Style(mygostyle.Background(k.field)).Key("run-sl-" + run.Key).Label(lang.T("止损"))
 		})
 		field("止盈", func() {
-			ui.TextInput(c.Key("run-tp-"+run.Key), &run.EditDraft.TP).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Label(lang.T("止盈"))
+			sig_run_EditDraft_TP := ui.NewSignal(run.EditDraft.TP)
+			ui.TextInput(sig_run_EditDraft_TP).OnChange(func() { run.EditDraft.TP = sig_run_EditDraft_TP.Peek() }).Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Height(32)).Style(mygostyle.FontSize(13)).Style(mygostyle.Background(k.field)).Key("run-tp-" + run.Key).Label(lang.T("止盈"))
 		})
 		field("开仓上限", func() {
-			ui.TextInput(c.Key("run-max-"+run.Key), &run.EditMax).Width(96).Height(32).FontSize(13).FontFeatures("tnum").Background(k.field).Label(lang.T("开仓上限（平仓不计）"))
+			sig_run_EditMax := ui.NewSignal(run.EditMax)
+			ui.TextInput(sig_run_EditMax).OnChange(func() { run.EditMax = sig_run_EditMax.Peek() }).Style(mygostyle.Width(96)).Style(mygostyle.Height(32)).Style(mygostyle.FontSize(13)).Style(mygostyle.FontFeatures("tnum")).Style(mygostyle.Background(k.field)).Key("run-max-" + run.Key).Label(lang.T("开仓上限（平仓不计）"))
 		})
-		rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
+		rule := func() {
+			ui.Box().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Height(1)).Style(mygostyle.Margin(4, 0)).Style(mygostyle.Background(k.line))
+		}
 		rule()
-		ui.Text(c, lang.T("通知与信号警报（重新启动后生效）")).FontSize(12).FontWeight(600).TextColor(t.Text)
-		ui.Text(c, lang.T("独立设置本策略的成交通知与信号警报；信号警报开启时始终推送，不受策略运行状态影响。")).FontSize(10.5).TextColor(t.TextMuted)
+		ui.Text(lang.T("通知与信号警报（重新启动后生效）")).Style(mygostyle.FontSize(12)).Style(mygostyle.FontWeight(600)).Style(mygostyle.TextColor(t.Text))
+		ui.Text(lang.T("独立设置本策略的成交通知与信号警报；信号警报开启时始终推送，不受策略运行状态影响。")).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(t.TextMuted))
 		field("成交通知", func() {
-			ui.Checkbox(c.Key("run-notify-"+run.Key), &run.EditDraft.NotifyOn, lang.T("桌面通知")).Shrink(0)
-			ui.TextInput(c.Key("run-notify-webhook-"+run.Key), &run.EditDraft.NotifyWebhook).Grow(1).MinWidth(0).Height(32).FontSize(12).Background(k.field).Placeholder("https://").Label(lang.T("通知 Webhook"))
+			sig_run_EditDraft_NotifyOn := ui.NewSignal(run.EditDraft.NotifyOn)
+			ui.Checkbox(sig_run_EditDraft_NotifyOn, lang.T("桌面通知")).OnChange(func() { run.EditDraft.NotifyOn = sig_run_EditDraft_NotifyOn.Peek() }).Key("run-notify-" + run.Key).Style(mygostyle.Shrink(0))
+			sig_run_EditDraft_NotifyWebhook := ui.NewSignal(run.EditDraft.NotifyWebhook)
+			ui.TextInput(sig_run_EditDraft_NotifyWebhook).Placeholder("https://").OnChange(func() { run.EditDraft.NotifyWebhook = sig_run_EditDraft_NotifyWebhook.Peek() }).Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Height(32)).Style(mygostyle.FontSize(12)).Style(mygostyle.Background(k.field)).Key("run-notify-webhook-" + run.Key).Label(lang.T("通知 Webhook"))
 		})
 		field("信号警报", func() {
-			ui.Checkbox(c.Key("run-signal-hook-"+run.Key), &run.EditDraft.SignalHook, lang.T("启用")).Shrink(0)
-			ui.TextInput(c.Key("run-signal-webhook-"+run.Key), &run.EditDraft.SignalWebhook).Grow(1).MinWidth(0).Height(32).FontSize(12).Background(k.field).Placeholder("https://").Label(lang.T("警报地址"))
+			sig_run_EditDraft_SignalHook := ui.NewSignal(run.EditDraft.SignalHook)
+			ui.Checkbox(sig_run_EditDraft_SignalHook, lang.T("启用")).OnChange(func() { run.EditDraft.SignalHook = sig_run_EditDraft_SignalHook.Peek() }).Key("run-signal-hook-" + run.Key).Style(mygostyle.Shrink(0))
+			sig_run_EditDraft_SignalWebhook := ui.NewSignal(run.EditDraft.SignalWebhook)
+			ui.TextInput(sig_run_EditDraft_SignalWebhook).Placeholder("https://").OnChange(func() { run.EditDraft.SignalWebhook = sig_run_EditDraft_SignalWebhook.Peek() }).Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Height(32)).Style(mygostyle.FontSize(12)).Style(mygostyle.Background(k.field)).Key("run-signal-webhook-" + run.Key).Label(lang.T("警报地址"))
 		})
 		field("警报内容", func() {
-			ui.TextArea(c.Key("run-signal-message-"+run.Key), &run.EditDraft.SignalMessage).Grow(1).MinWidth(0).Height(72).FontSize(11).Background(k.field).Placeholder(defaultSignalMessage).Label(lang.T("信号消息模板"))
+			sig_run_EditDraft_SignalMessage := ui.NewSignal(run.EditDraft.SignalMessage)
+			ui.TextArea(sig_run_EditDraft_SignalMessage).Placeholder(defaultSignalMessage).OnChange(func() { run.EditDraft.SignalMessage = sig_run_EditDraft_SignalMessage.Peek() }).Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Height(72)).Style(mygostyle.FontSize(11)).Style(mygostyle.Background(k.field)).Key("run-signal-message-" + run.Key).Label(lang.T("信号消息模板"))
 		})
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Checkbox(c.Key("run-short-"+run.Key), &run.EditDraft.AllowShort, lang.T("允许做空")).Shrink(0)
-			if ui.PrimaryButton(c.Key("run-save-"+run.Key), lang.T("保存")).Clicked() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Gap(8)).Style(mygostyle.Align(mygostyle.Center)).Children(func() {
+			sig_run_EditDraft_AllowShort := ui.NewSignal(run.EditDraft.AllowShort)
+			ui.Checkbox(sig_run_EditDraft_AllowShort, lang.T("允许做空")).OnChange(func() { run.EditDraft.AllowShort = sig_run_EditDraft_AllowShort.Peek() }).Key("run-short-" + run.Key).Style(mygostyle.Shrink(0))
+			ui.PrimaryButton(lang.T("保存")).Key("run-save-" + run.Key).OnClick(func() {
 				if n, err := strconv.Atoi(strings.TrimSpace(run.EditMax)); err == nil && n >= 0 {
 					run.EditDraft.MaxOrders = n
 				} else {
@@ -1756,16 +1769,16 @@ func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *
 						run.AccountID = saved.AccountID
 						run.Key = autoRunKeyForAccount(run.IndID, run.Symbol, run.Interval, saved.AccountID)
 						run.Edit, run.EditOpen, run.AccountMenu = &saved, false, false
-						a.afterBuild(func() {
+						a.post(func() {
 							a.save()
 							a.notify(lang.T("策略设置已保存，重新启动后生效"), "")
 						})
 					}
 				}
-			}
-			if ui.Button(c.Key("run-cancel-"+run.Key), lang.T("取消")).Clicked() {
+			})
+			ui.Button(lang.T("取消")).Key("run-cancel-" + run.Key).OnClick(func() {
 				run.EditOpen, run.AccountMenu = false, false
-			}
+			})
 		})
 	})
 }
@@ -1773,49 +1786,48 @@ func (a *application) autoRunEditor(c *ui.Context, t *ui.Theme, k palette, run *
 // autoJournalWarning surfaces an order-journal write failure in the manager
 // and records tab. Rows stay in memory and are written on the next append,
 // but the user must be told that persistence is currently broken.
-func (a *application) autoJournalWarning(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) autoJournalWarning(t *ui.Theme, k palette) {
 	a.loadAutoOrders()
 	if a.autoArchiveErr != "" {
-		ui.Row(c.Key("auto-archive-warning")).FillWidth().Padding(7, 9).Margin(0, 0, 6, 0).
-			Background(k.down.Alpha(0.12)).Radius(6).Children(func() {
-			ui.Text(c, a.autoArchiveErr).FontSize(11).TextColor(k.downInk)
+		ui.Row().Key("auto-archive-warning").Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(7, 9)).Style(mygostyle.Margin(0, 0, 6, 0)).
+			Style(mygostyle.Background(k.down.Alpha(0.12))).Style(mygostyle.Radius(6)).Children(func() {
+			ui.Text(a.autoArchiveErr).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(k.downInk))
 		})
 	}
 	if a.autoOrdersErr == "" {
 		return
 	}
-	ui.Row(c.Key("auto-journal-warning")).FillWidth().Padding(7, 9).Margin(0, 0, 6, 0).
-		Background(k.down.Alpha(0.12)).Radius(6).Children(func() {
-		ui.Text(c, lang.F("交易记录写入失败：%s；本次信号已暂存内存，写入恢复后会自动补齐。", a.autoOrdersErr)).
-			FontSize(11).TextColor(k.downInk)
+	ui.Row().Key("auto-journal-warning").Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(7, 9)).Style(mygostyle.Margin(0, 0, 6, 0)).Style(mygostyle.Background(k.down.Alpha(0.12))).Style(mygostyle.Radius(6)).Children(func() {
+		ui.Text(lang.F("交易记录写入失败：%s；本次信号已暂存内存，写入恢复后会自动补齐。", a.autoOrdersErr)).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(k.downInk))
 	})
 }
 
-func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) autoManagerView(t *ui.Theme, k palette) {
 	a.loadAutoOrders()
 	// Same page rhythm as the Settings tab: a thin rule above each heading,
 	// a section title, then a note under it.
-	rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
+	rule := func() {
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Height(1)).Style(mygostyle.Margin(4, 0)).Style(mygostyle.Background(k.line))
+	}
 	heading := func(title, count string, extra func()) {
 		rule()
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(0, 0, 6, 0).Children(func() {
-			ui.Text(c, lang.T(title)).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1)
-			ui.Text(c, count).FontSize(11.5).TextColor(t.TextMuted)
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Align(mygostyle.Center)).Style(mygostyle.Gap(8)).Style(mygostyle.Padding(0, 0, 6, 0)).Children(func() {
+			ui.Text(lang.T(title)).Style(mygostyle.FontSize(13)).Style(mygostyle.FontWeight(600)).Style(mygostyle.TextColor(t.Text)).Style(mygostyle.Grow(1))
+			ui.Text(count).Style(mygostyle.FontSize(11.5)).Style(mygostyle.TextColor(t.TextMuted))
 			if extra != nil {
 				extra()
 			}
 		})
 	}
-	ui.Column(c).FillWidth().Padding(0, 28, 24, 16).Children(func() {
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(0, 28, 24, 16)).Children(func() {
 		// --- Running strategies ---
 		heading("运行中的策略", lang.F("%d 个", len(a.runningAutoRuns())), nil)
-		sectionNote(c, t, "每个策略独立启停，使用各自启动时的仓位、止盈止损与账户；不同账户可运行相同品种，同一账户同一品种只能有一个运行。")
-		a.autoJournalWarning(c, t, k)
+		sectionNote(t, "每个策略独立启停，使用各自启动时的仓位、止盈止损与账户；不同账户可运行相同品种，同一账户同一品种只能有一个运行。")
+		a.autoJournalWarning(t, k)
 
 		rows := a.allAutoRuns()
 		if len(rows) == 0 {
-			ui.Text(c, lang.T("暂无运行记录。在「设置」页选择策略并启动后，会显示在这里。")).
-				FontSize(12).TextColor(t.TextMuted).Padding(8, 0, 4, 0)
+			ui.Text(lang.T("暂无运行记录。在「设置」页选择策略并启动后，会显示在这里。")).Style(mygostyle.FontSize(12)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Padding(8, 0, 4, 0))
 		}
 		for _, run := range rows {
 			run := run
@@ -1823,11 +1835,10 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 			// same source as the records tab. Session counters on the run are
 			// reset on arm/restart and would otherwise show stale 0 笔 here.
 			logOrders, logAt, logMsg := a.autoRunActivity(run)
-			ui.Column(c).FillWidth().Gap(0).Children(func() {
-				ui.Row(c.Key("auto-run-"+run.Key)).FillWidth().MinHeight(44).Padding(6, 8).Gap(8).
-					AlignItems(ui.Center).Background(k.field).Radius(6).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, nonEmpty(run.Strategy, run.Symbol, run.Interval)).FontSize(12.5).SingleLine()
+			ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Gap(0)).Children(func() {
+				ui.Row().Key("auto-run-" + run.Key).Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.MinHeight(44)).Style(mygostyle.Padding(6, 8)).Style(mygostyle.Gap(8)).Style(mygostyle.Align(mygostyle.Center)).Style(mygostyle.Background(k.field)).Style(mygostyle.Radius(6)).Children(func() {
+					ui.Column().Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Gap(2)).Children(func() {
+						ui.Text(nonEmpty(run.Strategy, run.Symbol, run.Interval)).Style(mygostyle.FontSize(12.5)).Style(mygostyle.SingleLine(true))
 						ink := t.TextMuted
 						if run.On {
 							ink = k.up
@@ -1844,10 +1855,10 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 							lang.F("%d 笔", shownOrders), runTimeText(shownAt))
 						fullStatus := lang.F("%s · %s · %s · %s", status, a.autoAccountLabelForID(run.AccountID),
 							lang.F("%d 笔", shownOrders), runTimeText(shownAt))
-						ui.Text(c, shortStatus).FontSize(10.5).TextColor(ink).SingleLine().Tooltip(fullStatus)
+						ui.Text(shortStatus).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(ink)).Style(mygostyle.SingleLine(true)).Tooltip(fullStatus)
 					})
-					if ui.Button(c.Key("auto-run-edit-"+run.Key), lang.T("编辑")).Clicked() {
-						a.afterBuild(func() {
+					ui.Button(lang.T("编辑")).Key("auto-run-edit-" + run.Key).OnClick(func() {
+						a.post(func() {
 							if run.On {
 								a.stopRun(run)
 							}
@@ -1855,22 +1866,23 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 							run.EditMax = strconv.Itoa(run.EditDraft.MaxOrders)
 							run.EditOpen, run.AccountMenu = true, false
 						})
-					}
-					if run.On {
-						if ui.Button(c.Key("auto-run-stop-"+run.Key), lang.T("停止")).Clicked() {
-							a.afterBuild(func() { a.stopRun(run) })
-						}
-					} else {
-						if ui.PrimaryButton(c.Key("auto-run-start-"+run.Key), lang.T("启动")).Clicked() {
-							a.afterBuild(func() { a.startRun(run) })
-						}
-						if ui.Button(c.Key("auto-run-delete-"+run.Key), lang.T("删除")).Clicked() {
-							a.afterBuild(func() { a.deleteAutoRun(run) })
-						}
-					}
+					})
+					ui.Show(modelValue(a, func() bool { return run.On }), func() {
+						ui.Button(lang.T("停止")).Key("auto-run-stop-" + run.Key).OnClick(func() {
+							a.post(func() { a.stopRun(run) })
+						})
+					})
+					ui.Show(modelValue(a, func() bool { return !run.On }), func() {
+						ui.PrimaryButton(lang.T("启动")).Key("auto-run-start-" + run.Key).OnClick(func() {
+							a.post(func() { a.startRun(run) })
+						})
+						ui.Button(lang.T("删除")).Key("auto-run-delete-" + run.Key).OnClick(func() {
+							a.post(func() { a.deleteAutoRun(run) })
+						})
+					})
 				})
 				if run.EditOpen {
-					a.autoRunEditor(c, t, k, run)
+					a.autoRunEditor(t, k, run)
 				}
 			})
 		}
@@ -1878,7 +1890,7 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 		// --- Add a strategy from any chart: accounts on the left, their
 		// strategies on the right, mirroring the exchange API account layout.
 		heading("添加策略", "", nil)
-		sectionNote(c, t, "左侧选择 API 账户，右侧为该账户可添加的策略；不同账户可添加相同品种，同一账户同一品种只会有一个运行。")
+		sectionNote(t, "左侧选择 API 账户，右侧为该账户可添加的策略；不同账户可添加相同品种，同一账户同一品种只会有一个运行。")
 		candidates := a.autoCandidates()
 		accounts := a.autoCandidateAccounts()
 		selected := strings.TrimSpace(a.autoAddAccountID)
@@ -1935,109 +1947,112 @@ func (a *application) autoManagerView(c *ui.Context, t *ui.Theme, k palette) {
 				matchCount++
 			}
 		}
-		ui.Row(c.Key("auto-add-layout")).FillWidth().Gap(20).AlignItems(ui.Start).Padding(4, 0, 0, 0).Children(func() {
-			ui.Column(c).Width(220).Shrink(0).Gap(6).Children(func() {
-				ui.Text(c, lang.T("选择 API 账户")).FontSize(12).FontWeight(600).TextColor(t.Text)
+		ui.Row().Key("auto-add-layout").Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Gap(20)).Style(mygostyle.Align(mygostyle.Start)).Style(mygostyle.Padding(4, 0, 0, 0)).Children(func() {
+			ui.Column().Style(mygostyle.Width(220)).Style(mygostyle.Shrink(0)).Style(mygostyle.Gap(6)).Children(func() {
+				ui.Text(lang.T("选择 API 账户")).Style(mygostyle.FontSize(12)).Style(mygostyle.FontWeight(600)).Style(mygostyle.TextColor(t.Text))
 				if len(accounts) == 0 {
-					ui.Text(c, lang.T("还没有 API 账户。先在交易所 API 页面添加。")).FontSize(11.5).TextColor(t.TextMuted).Padding(8)
+					ui.Text(lang.T("还没有 API 账户。先在交易所 API 页面添加。")).Style(mygostyle.FontSize(11.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Padding(8))
 				}
 				for _, id := range accounts {
 					id := id
 					label := a.autoAccountShortLabelForID(id)
 					full := a.autoAccountLabelForID(id)
-					row := ui.Column(c.Key("auto-add-account-"+id)).FillWidth().Padding(8, 10).Gap(2).Radius(6).Label(full)
-					switch {
-					case id == selected:
-						row.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
-					case row.Hovered():
-						row.Background(k.hover).Border(1, k.line)
-					default:
-						row.Border(1, k.line)
-					}
-					row.Cursor(ui.CursorPointer)
+					row := ui.ButtonBase().Key("auto-add-account-"+id).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(8, 10), mygostyle.Gap(2), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(full)
+					row.Style(mygostyle.Dynamic(func() mygostyle.Attr {
+						if id == selected {
+							return mygostyle.Background(k.chosen)
+						}
+						return mygostyle.Hover(mygostyle.Background(k.hover))
+					}))
+					row.OnClick(func() { a.autoAddAccountID = id })
 					row.Children(func() {
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Gap(6)).Style(mygostyle.Align(mygostyle.Center)).Children(func() {
 							ink := t.Text
 							if id == selected {
 								ink = k.accent
 							}
-							ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(ink).SingleLine().Grow(1).MinWidth(0).Tooltip(full)
+							ui.Text(label).Style(mygostyle.FontSize(12.5)).Style(mygostyle.FontWeight(600)).Style(mygostyle.TextColor(ink)).Style(mygostyle.SingleLine(true)).Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Tooltip(full)
 							if id == a.apiDefaultAccountID() {
-								ui.Text(c, lang.T("默认")).FontSize(10).TextColor(t.TextMuted).Shrink(0)
+								ui.Text(lang.T("默认")).Style(mygostyle.FontSize(10)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Shrink(0))
 							}
 						})
-						ui.Text(c, full).FontSize(10).TextColor(t.TextMuted).SingleLine().Tooltip(full)
+						ui.Text(full).Style(mygostyle.FontSize(10)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true)).Tooltip(full)
 					})
-					if row.Clicked() {
-						a.autoAddAccountID = id
-					}
 				}
 			})
-			ui.Box(c).Width(1).AlignSelf(ui.Stretch).Background(k.line).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-				ui.Text(c, lang.F("%s · 可添加策略（%d）", a.autoAccountLabelForID(selected), matchCount)).FontSize(12).
-					FontWeight(600).TextColor(t.Text).SingleLine().MinWidth(0)
-				ui.Row(c.Key("auto-add-interval-filter")).FillWidth().Gap(4).AlignItems(ui.Center).Padding(0, 0, 2, 0).Children(func() {
-					ui.Text(c, lang.T("周期筛选")).FontSize(11).TextColor(t.TextMuted).Shrink(0)
-					keys := append([]string{""}, accountIntervals...)
-					for _, key := range keys {
-						key := key
-						label := lang.T("全部")
-						if key != "" {
-							label = key
-							if iv, ok := intervalOf(key); ok {
-								label = iv.name()
+			ui.Box().Style(mygostyle.Width(1)).Style(mygostyle.AlignSelf(mygostyle.Stretch)).Style(mygostyle.Background(k.line)).Style(mygostyle.Shrink(0))
+			ivValue := modelValue(a, func() string { return a.autoAddInterval })
+			ui.Dynamic(func() {
+				ivValue.Get()
+				if a.autoAddInterval != "" && !seenInterval[a.autoAddInterval] {
+					a.autoAddInterval = ""
+				}
+				count := 0
+				for _, cand := range candidates {
+					if cand.AccountID == selected && (a.autoAddInterval == "" || cand.Interval == a.autoAddInterval) {
+						count++
+					}
+				}
+				ui.Column().Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Gap(6)).Children(func() {
+					ui.Text(lang.F("%s · 可添加策略（%d）", a.autoAccountLabelForID(selected), count)).Style(mygostyle.FontSize(12)).Style(mygostyle.FontWeight(600)).Style(mygostyle.TextColor(t.Text)).Style(mygostyle.SingleLine(true)).Style(mygostyle.MinWidth(0))
+					ui.Row().Key("auto-add-interval-filter").Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Gap(4)).Style(mygostyle.Align(mygostyle.Center)).Style(mygostyle.Padding(0, 0, 2, 0)).Children(func() {
+						ui.Text(lang.T("周期筛选")).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Shrink(0))
+						keys := append([]string{""}, accountIntervals...)
+						for _, key := range keys {
+							key := key
+							label := lang.T("全部")
+							if key != "" {
+								label = key
+								if iv, ok := intervalOf(key); ok {
+									label = iv.name()
+								}
 							}
+							chosen := strings.TrimSpace(a.autoAddInterval) == key
+							chip := ui.ButtonBase().Key("auto-add-iv-"+key).Style(mygostyle.Height(24), mygostyle.PaddingX(7), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("周期筛选 %s", label))
+							ink := t.Text
+							switch {
+							case chosen:
+								chip.Style(mygostyle.Background(k.chosen))
+								ink = k.accent
+							default:
+								chip.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+							}
+							chip.Children(func() {
+								ui.Text(label).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(ink)).Style(mygostyle.SingleLine(true))
+							})
+							chip.OnClick(func() { a.autoAddInterval = key; a.publishUI() })
 						}
-						chosen := strings.TrimSpace(a.autoAddInterval) == key
-						chip := ui.ButtonBase(c.Key("auto-add-iv-" + key)).Height(24).PaddingX(7).Center().Radius(4).
-							Cursor(ui.CursorPointer).Label(lang.F("周期筛选 %s", label)).Tooltip(label)
-						ink := t.Text
-						switch {
-						case chosen:
-							chip.Background(k.chosen)
-							ink = k.accent
-						case chip.Hovered():
-							chip.Background(k.hover)
+					})
+					shown := 0
+					for _, cand := range candidates {
+						if cand.AccountID != selected || (a.autoAddInterval != "" && cand.Interval != a.autoAddInterval) {
+							continue
 						}
-						chip.Children(func() {
-							ui.Text(c, label).FontSize(11).TextColor(ink).SingleLine()
+						shown++
+						cand := cand
+						ui.Row().Key("auto-cand-" + cand.Key).Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.MinHeight(44)).Style(mygostyle.Padding(6, 8)).Style(mygostyle.Gap(8)).Style(mygostyle.Align(mygostyle.Center)).Style(mygostyle.Background(k.field)).Style(mygostyle.Radius(6)).Children(func() {
+							ui.Column().Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Gap(1)).Children(func() {
+								ui.Text(nonEmpty(cand.Strategy, cand.Symbol, cand.Interval)).Style(mygostyle.FontSize(12)).Style(mygostyle.SingleLine(true))
+								native := ""
+								if id, err := a.autoIdentityFor(&cand); err == nil {
+									native = id.Symbol
+								}
+								line := lang.F("%s · %s · %s", native, cand.Symbol, cand.Interval)
+								ui.Text(line).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true)).Tooltip(line)
+							})
+							ui.PrimaryButton(lang.T("添加")).Key("auto-cand-add-" + cand.Key).OnClick(func() {
+								a.post(func() { a.addCandidate(cand) })
+							})
 						})
-						if chip.Clicked() {
-							a.autoAddInterval = key
+					}
+					if shown == 0 {
+						if a.autoAddInterval != "" {
+							ui.Text(lang.T("该周期暂无可添加策略，点「全部」查看其他周期。")).Style(mygostyle.FontSize(11.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Padding(8))
+						} else {
+							ui.Text(lang.T("该账户在当前图表中没有可添加的策略。")).Style(mygostyle.FontSize(11.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Padding(8))
 						}
 					}
 				})
-				shown := 0
-				for _, cand := range candidates {
-					if cand.AccountID != selected || (a.autoAddInterval != "" && cand.Interval != a.autoAddInterval) {
-						continue
-					}
-					shown++
-					cand := cand
-					ui.Row(c.Key("auto-cand-"+cand.Key)).FillWidth().MinHeight(44).Padding(6, 8).Gap(8).
-						AlignItems(ui.Center).Background(k.field).Radius(6).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-							ui.Text(c, nonEmpty(cand.Strategy, cand.Symbol, cand.Interval)).FontSize(12).SingleLine()
-							native := ""
-							if id, err := a.autoIdentityFor(&cand); err == nil {
-								native = id.Symbol
-							}
-							line := lang.F("%s · %s · %s", native, cand.Symbol, cand.Interval)
-							ui.Text(c, line).FontSize(10.5).TextColor(t.TextMuted).SingleLine().Tooltip(line)
-						})
-						if ui.PrimaryButton(c.Key("auto-cand-add-"+cand.Key), lang.T("添加")).Clicked() {
-							a.afterBuild(func() { a.addCandidate(cand) })
-						}
-					})
-				}
-				if shown == 0 {
-					if a.autoAddInterval != "" {
-						ui.Text(c, lang.T("该周期暂无可添加策略，点「全部」查看其他周期。")).FontSize(11.5).TextColor(t.TextMuted).Padding(8)
-					} else {
-						ui.Text(c, lang.T("该账户在当前图表中没有可添加的策略。")).FontSize(11.5).TextColor(t.TextMuted).Padding(8)
-					}
-				}
 			})
 		})
 	})
@@ -2051,7 +2066,7 @@ const autoOrderSymbolMinWidth = 120
 
 // autoOrdersView is the "自动交易记录" tab: every mirrored strategy order in a
 // table with a CSV export, independent of the run manager.
-func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) autoOrdersView(t *ui.Theme, k palette) {
 	a.loadAutoOrders()
 	rows := a.autoOrders
 	if a.autoArchiveDate != "" {
@@ -2066,34 +2081,36 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 		rows = a.autoArchiveOrders
 	}
 	cumulative := autoOrderCumulativePnL(rows)
-	rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
+	rule := func() {
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Height(1)).Style(mygostyle.Margin(4, 0)).Style(mygostyle.Background(k.line))
+	}
 	heading := func(title, count string, extra func()) {
 		rule()
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(0, 0, 6, 0).Children(func() {
-			ui.Text(c, lang.T(title)).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1)
-			ui.Text(c, count).FontSize(11.5).TextColor(t.TextMuted)
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Align(mygostyle.Center)).Style(mygostyle.Gap(8)).Style(mygostyle.Padding(0, 0, 6, 0)).Children(func() {
+			ui.Text(lang.T(title)).Style(mygostyle.FontSize(13)).Style(mygostyle.FontWeight(600)).Style(mygostyle.TextColor(t.Text)).Style(mygostyle.Grow(1))
+			ui.Text(count).Style(mygostyle.FontSize(11.5)).Style(mygostyle.TextColor(t.TextMuted))
 			if extra != nil {
 				extra()
 			}
 		})
 	}
-	ui.Column(c).FillWidth().Padding(0, 28, 24, 16).Children(func() {
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(0, 28, 24, 16)).Children(func() {
 		// --- Order records ---
 		title := "策略自动交易订单记录"
 		if a.autoArchiveDate != "" {
 			title = lang.F("%s 存档", a.autoArchiveDate)
 		}
 		heading(title, lang.F("%d 条", len(rows)), func() {
-			if ui.Button(c.Key("auto-order-export"), lang.T("导出 CSV")).FontSize(11).Label(lang.T("把当前显示的订单记录导出为 CSV 文件")).Clicked() {
-				a.later = append(a.later, func() { a.exportAutoOrdersCSV(rows) })
-			}
+			ui.Button(lang.T("导出 CSV")).Key("auto-order-export").Style(mygostyle.FontSize(11)).Label(lang.T("把当前显示的订单记录导出为 CSV 文件")).OnClick(func() {
+				a.post(func() { a.exportAutoOrdersCSV(rows) })
+			})
 		})
 		if dates := a.autoArchiveDates(); len(dates) > 0 {
-			ui.Row(c.Key("auto-archive-picker")).FillWidth().Gap(6).AlignItems(ui.Center).Padding(0, 0, 6, 0).Children(func() {
-				ui.Text(c, lang.T("历史存档")).FontSize(11).TextColor(t.TextMuted).Shrink(0)
-				if ui.Button(c.Key("auto-archive-current"), lang.T("最近记录")).FontSize(11).Clicked() {
+			ui.Row().Key("auto-archive-picker").Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Gap(6)).Style(mygostyle.Align(mygostyle.Center)).Style(mygostyle.Padding(0, 0, 6, 0)).Children(func() {
+				ui.Text(lang.T("历史存档")).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Shrink(0))
+				ui.Button(lang.T("最近记录")).Key("auto-archive-current").Style(mygostyle.FontSize(11)).OnClick(func() {
 					a.autoArchiveDate, a.autoArchiveOrders = "", nil
-				}
+				})
 				for i, d := range dates {
 					if i >= 8 {
 						break
@@ -2103,28 +2120,28 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 					if len(label) >= 5 {
 						label = label[5:]
 					}
-					if ui.Button(c.Key("auto-archive-"+d), label).FontSize(11).Label(d).Clicked() {
+					ui.Button(label).Key("auto-archive-" + d).Style(mygostyle.FontSize(11)).Label(d).OnClick(func() {
 						a.autoArchiveDate, a.autoArchiveOrders = d, nil
-					}
+					})
 				}
 			})
 		}
-		sectionNote(c, t, lang.F("仅记录策略自动镜像的订单，按时间倒序；重启程序后仍保留。超过 %d 条时，较早的整日记录自动存入历史存档。", autoOrdersArchiveLimit))
-		a.autoJournalWarning(c, t, k)
+		sectionNote(t, lang.F("仅记录策略自动镜像的订单，按时间倒序；重启程序后仍保留。超过 %d 条时，较早的整日记录自动存入历史存档。", autoOrdersArchiveLimit))
+		a.autoJournalWarning(t, k)
 		if len(rows) == 0 {
-			ui.Text(c, lang.T("暂无自动交易订单。")).FontSize(12).TextColor(t.TextMuted).Padding(6, 0, 4, 0)
+			ui.Text(lang.T("暂无自动交易订单。")).Style(mygostyle.FontSize(12)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Padding(6, 0, 4, 0))
 		} else {
 			// Table header, aligned with the data rows below.
-			ui.Row(c).FillWidth().Height(26).Gap(6).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-				ui.Text(c, lang.T("时间")).FontSize(11).TextColor(t.TextMuted).Width(92).Shrink(0).SingleLine()
-				ui.Text(c, lang.T("标的 / 策略")).FontSize(11).TextColor(t.TextMuted).Grow(1).MinWidth(autoOrderSymbolMinWidth).SingleLine()
-				ui.Text(c, lang.T("方向")).FontSize(11).TextColor(t.TextMuted).Width(46).Shrink(0).SingleLine()
-				ui.Text(c, lang.T("数量")).FontSize(11).TextColor(t.TextMuted).Width(62).Shrink(0).TextAlign(ui.End).SingleLine()
-				ui.Text(c, lang.T("价格")).FontSize(11).TextColor(t.TextMuted).Width(66).Shrink(0).TextAlign(ui.End).SingleLine()
-				ui.Text(c, lang.T("估算盈亏")).FontSize(11).TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
-				ui.Text(c, lang.T("累计盈亏")).FontSize(11).TextColor(t.TextMuted).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Height(26)).Style(mygostyle.Gap(6)).Style(mygostyle.Align(mygostyle.Center)).Style(mygostyle.BorderWidth(0, 0, 1, 0)).Style(mygostyle.BorderColor(k.line)).Children(func() {
+				ui.Text(lang.T("时间")).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Width(92)).Style(mygostyle.Shrink(0)).Style(mygostyle.SingleLine(true))
+				ui.Text(lang.T("标的 / 策略")).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(autoOrderSymbolMinWidth)).Style(mygostyle.SingleLine(true))
+				ui.Text(lang.T("方向")).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Width(46)).Style(mygostyle.Shrink(0)).Style(mygostyle.SingleLine(true))
+				ui.Text(lang.T("数量")).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Width(62)).Style(mygostyle.Shrink(0)).Style(mygostyle.TextAlign(mygostyle.End)).Style(mygostyle.SingleLine(true))
+				ui.Text(lang.T("价格")).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Width(66)).Style(mygostyle.Shrink(0)).Style(mygostyle.TextAlign(mygostyle.End)).Style(mygostyle.SingleLine(true))
+				ui.Text(lang.T("估算盈亏")).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Width(72)).Style(mygostyle.Shrink(0)).Style(mygostyle.TextAlign(mygostyle.End)).Style(mygostyle.SingleLine(true))
+				ui.Text(lang.T("累计盈亏")).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Width(78)).Style(mygostyle.Shrink(0)).Style(mygostyle.TextAlign(mygostyle.End)).Style(mygostyle.SingleLine(true))
 			})
-			ui.Column(c).FillWidth().Padding(2, 0, 6, 0).Children(func() {
+			ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(2, 0, 6, 0)).Children(func() {
 				for i, o := range rows {
 					if i >= 100 {
 						break
@@ -2136,9 +2153,8 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 					} else if strings.Contains(o.Action, lang.T("平仓")) || strings.Contains(o.Action, lang.T("卖出")) {
 						sideTint, sideInk = k.down.Alpha(0.16), k.downInk
 					}
-					ui.Row(c.Key("auto-order-"+strconv.Itoa(i))).FillWidth().MinHeight(64).Gap(6).AlignItems(ui.Center).
-						BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).Children(func() {
-						ui.Text(c, autoOrderTime(o.Time)).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted).Width(92).Shrink(0).SingleLine()
+					ui.Row().Key("auto-order-" + strconv.Itoa(i)).Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.MinHeight(64)).Style(mygostyle.Gap(6)).Style(mygostyle.Align(mygostyle.Center)).Style(mygostyle.BorderWidth(0, 0, 1, 0)).Style(mygostyle.BorderColor(k.line.Alpha(0.5))).Children(func() {
+						ui.Text(autoOrderTime(o.Time)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.FontFeatures("tnum")).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Width(92)).Style(mygostyle.Shrink(0)).Style(mygostyle.SingleLine(true))
 						// Every line in this column is single-line and can be clipped,
 						// so build their full text once and hover to show it all.
 						tipLines := []string{o.Symbol + " · " + o.Interval}
@@ -2151,7 +2167,7 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 						}
 						tipLines = append(tipLines, sub)
 						var statusText, statusLabel string
-						var statusInk ui.Color
+						var statusInk mygostyle.Color
 						if o.Status != "" {
 							statusLabel, statusInk = lang.T("失败原因：%s"), k.down
 							if isAutoPendingStatus(o.Status) {
@@ -2170,7 +2186,7 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 							tipLines = append(tipLines, basisText)
 						}
 						var hookText, hookPayload string
-						var hookInk ui.Color
+						var hookInk mygostyle.Color
 						h := a.findAutoHook(o.HookID)
 						if !o.HookOn {
 							hookText = o.HookState
@@ -2193,39 +2209,39 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 							hookPayload = lang.F("推送内容：%s", shortText(h.Payload, 200))
 							tipLines = append(tipLines, hookPayload)
 						}
-						ui.Column(c).Grow(1).MinWidth(autoOrderSymbolMinWidth).Gap(1).Tooltip(strings.Join(tipLines, "\n")).Children(func() {
-							ui.Text(c, o.Symbol+" · "+o.Interval).FontSize(11).FontFeatures("tnum").SingleLine()
-							ui.Text(c, sub).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+						ui.Column().Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(autoOrderSymbolMinWidth)).Style(mygostyle.Gap(1)).Tooltip(strings.Join(tipLines, "\n")).Children(func() {
+							ui.Text(o.Symbol + " · " + o.Interval).Style(mygostyle.FontSize(11)).Style(mygostyle.FontFeatures("tnum")).Style(mygostyle.SingleLine(true))
+							ui.Text(sub).Style(mygostyle.FontSize(9.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
 							if statusText != "" {
-								ui.Text(c, statusText).FontSize(9.5).TextColor(statusInk).MinWidth(0)
+								ui.Text(statusText).Style(mygostyle.FontSize(9.5)).Style(mygostyle.TextColor(statusInk)).Style(mygostyle.MinWidth(0))
 							}
 							if paramsText != "" {
-								ui.Text(c, paramsText).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+								ui.Text(paramsText).Style(mygostyle.FontSize(9.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
 							}
 							if basisText != "" {
-								ui.Text(c, basisText).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+								ui.Text(basisText).Style(mygostyle.FontSize(9.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
 							}
 							if hookText != "" {
-								ui.Text(c, hookText).FontSize(9.5).TextColor(hookInk).SingleLine()
+								ui.Text(hookText).Style(mygostyle.FontSize(9.5)).Style(mygostyle.TextColor(hookInk)).Style(mygostyle.SingleLine(true))
 							}
 							if hookPayload != "" {
-								ui.Text(c, hookPayload).FontSize(9.5).TextColor(t.TextMuted).SingleLine()
+								ui.Text(hookPayload).Style(mygostyle.FontSize(9.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
 							}
 						})
-						ui.Row(c).Width(46).Shrink(0).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Padding(2, 4).Radius(4).Background(sideTint).Children(func() {
-								ui.Text(c, sideText).FontSize(10).FontWeight(600).TextColor(sideInk).SingleLine()
+						ui.Row().Style(mygostyle.Width(46)).Style(mygostyle.Shrink(0)).Style(mygostyle.Align(mygostyle.Center)).Children(func() {
+							ui.Box().Style(mygostyle.Padding(2, 4)).Style(mygostyle.Radius(4)).Style(mygostyle.Background(sideTint)).Children(func() {
+								ui.Text(sideText).Style(mygostyle.FontSize(10)).Style(mygostyle.FontWeight(600)).Style(mygostyle.TextColor(sideInk)).Style(mygostyle.SingleLine(true))
 							})
 						})
-						ui.Text(c, fmtFloat(o.Amount)).FontSize(10.5).FontFeatures("tnum").Width(62).Shrink(0).TextAlign(ui.End).SingleLine()
-						ui.Text(c, fmtFloat(o.Price)).FontSize(10.5).FontFeatures("tnum").Width(66).Shrink(0).TextAlign(ui.End).SingleLine()
+						ui.Text(fmtFloat(o.Amount)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.FontFeatures("tnum")).Style(mygostyle.Width(62)).Style(mygostyle.Shrink(0)).Style(mygostyle.TextAlign(mygostyle.End)).Style(mygostyle.SingleLine(true))
+						ui.Text(fmtFloat(o.Price)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.FontFeatures("tnum")).Style(mygostyle.Width(66)).Style(mygostyle.Shrink(0)).Style(mygostyle.TextAlign(mygostyle.End)).Style(mygostyle.SingleLine(true))
 						if o.HasPnL {
-							ui.Text(c, signedAmountNoUnit(o.PnL)).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(k.move(o.PnL)).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
+							ui.Text(signedAmountNoUnit(o.PnL)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.FontFeatures("tnum")).Style(mygostyle.FontWeight(600)).Style(mygostyle.TextColor(k.move(o.PnL))).Style(mygostyle.Width(72)).Style(mygostyle.Shrink(0)).Style(mygostyle.TextAlign(mygostyle.End)).Style(mygostyle.SingleLine(true))
 						} else {
-							ui.Text(c, "").Width(72).Shrink(0)
+							ui.Text("").Style(mygostyle.Width(72)).Style(mygostyle.Shrink(0))
 						}
 						cum := cumulative[i]
-						ui.Text(c, signedAmountNoUnit(cum)).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(k.move(cum)).Width(78).Shrink(0).TextAlign(ui.End).SingleLine()
+						ui.Text(signedAmountNoUnit(cum)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.FontFeatures("tnum")).Style(mygostyle.FontWeight(600)).Style(mygostyle.TextColor(k.move(cum))).Style(mygostyle.Width(78)).Style(mygostyle.Shrink(0)).Style(mygostyle.TextAlign(mygostyle.End)).Style(mygostyle.SingleLine(true))
 					})
 				}
 			})
@@ -2236,17 +2252,16 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 		a.loadAutoHooks()
 		runs := a.allAutoRuns()
 		heading("运行参数与推送状态", lang.F("%d 个运行", len(runs)), nil)
-		sectionNote(c, t, "参数为各运行启动时的快照，互不影响；推送记录显示各策略最近一次信号警报或成交通知的实际内容与结果。")
+		sectionNote(t, "参数为各运行启动时的快照，互不影响；推送记录显示各策略最近一次信号警报或成交通知的实际内容与结果。")
 		if len(runs) == 0 {
-			ui.Text(c, lang.T("暂无运行中的策略。")).FontSize(12).TextColor(t.TextMuted).Padding(6, 0, 4, 0)
+			ui.Text(lang.T("暂无运行中的策略。")).Style(mygostyle.FontSize(12)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Padding(6, 0, 4, 0))
 		}
 		for _, run := range runs {
 			run := run
-			ui.Column(c.Key("auto-info-"+run.Key)).FillWidth().Padding(8, 10).Gap(3).Background(k.field).Radius(6).Children(func() {
-				ui.Text(c, nonEmpty(run.Strategy, run.Symbol, run.Interval)).FontSize(12).FontWeight(600)
-				ui.Text(c, lang.F("状态：%s · 运行标识：%s", a.autoRunStatus(run), run.Key)).FontSize(10.5).
-					TextColor(t.TextMuted).SingleLine()
-				ui.Text(c, lang.F("设置参数：%s", a.autoParamsText(&run.Cfg))).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+			ui.Column().Key("auto-info-" + run.Key).Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(8, 10)).Style(mygostyle.Gap(3)).Style(mygostyle.Background(k.field)).Style(mygostyle.Radius(6)).Children(func() {
+				ui.Text(nonEmpty(run.Strategy, run.Symbol, run.Interval)).Style(mygostyle.FontSize(12)).Style(mygostyle.FontWeight(600))
+				ui.Text(lang.F("状态：%s · 运行标识：%s", a.autoRunStatus(run), run.Key)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
+				ui.Text(lang.F("设置参数：%s", a.autoParamsText(&run.Cfg))).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
 				hookOn, hookURL, messageTpl := a.signalAlertSettings(run.Key, a.autoRunEntry(run), run.Symbol, run.Interval)
 				hook := lang.T("未启用")
 				if hookOn {
@@ -2256,12 +2271,12 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 						hook = lang.T("Webhook 地址未配置")
 					}
 				}
-				ui.Text(c, lang.F("信号 Webhook：%s", hook)).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+				ui.Text(lang.F("信号 Webhook：%s", hook)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
 				message := strings.TrimSpace(messageTpl)
 				if message == "" {
 					message = defaultSignalMessage
 				}
-				ui.Text(c, lang.F("信号内容：%s", shortText(message, 400))).FontSize(10).TextColor(t.TextMuted).MinWidth(0)
+				ui.Text(lang.F("信号内容：%s", shortText(message, 400))).Style(mygostyle.FontSize(10)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.MinWidth(0))
 				desktop := lang.T("关")
 				if notify.On {
 					desktop = lang.T("开")
@@ -2270,8 +2285,7 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 				if webhook == "" {
 					webhook = lang.T("未填写")
 				}
-				ui.Text(c, lang.F("成交通知：桌面 %s · Webhook %s", desktop, webhook)).FontSize(10.5).
-					TextColor(t.TextMuted).SingleLine()
+				ui.Text(lang.F("成交通知：桌面 %s · Webhook %s", desktop, webhook)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
 				if h := a.lastAutoHook(run.Key); h != nil {
 					result, ink := lang.T("已推送"), k.up
 					if !h.Done {
@@ -2279,12 +2293,10 @@ func (a *application) autoOrdersView(c *ui.Context, t *ui.Theme, k palette) {
 					} else if h.Status != "" {
 						result, ink = lang.F("推送失败：%s", h.Status), k.down
 					}
-					ui.Text(c, lang.F("最近推送（%s · %s）：%s", hookKindText(h.Kind), autoOrderTime(h.Time), result)).
-						FontSize(10.5).TextColor(ink).SingleLine()
-					ui.Text(c, lang.F("推送内容：%s", shortText(h.Payload, 400))).FontSize(10).TextColor(t.TextMuted).MinWidth(0)
+					ui.Text(lang.F("最近推送（%s · %s）：%s", hookKindText(h.Kind), autoOrderTime(h.Time), result)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(ink)).Style(mygostyle.SingleLine(true))
+					ui.Text(lang.F("推送内容：%s", shortText(h.Payload, 400))).Style(mygostyle.FontSize(10)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.MinWidth(0))
 				} else {
-					ui.Text(c, lang.T("最近推送：暂无记录（未启用或还没有信号/成交）")).FontSize(10.5).
-						TextColor(t.TextMuted).SingleLine()
+					ui.Text(lang.T("最近推送：暂无记录（未启用或还没有信号/成交）")).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
 				}
 			})
 		}

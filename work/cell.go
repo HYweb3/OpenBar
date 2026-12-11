@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -18,10 +19,14 @@ import (
 // it is; between frames that is the active one, which the toolbar, the
 // watchlist and the keys act on.
 type cell struct {
+	chartEl                      ui.Element
+	hoveredBar                   *ui.Signal[int]
+	dataRevision, legendRevision *ui.Signal[uint64]
 	// The chart. gen counts the symbol and interval switches: an answer for
 	// an earlier one arrives with an older gen and is dropped.
 	symbol, interval string
 	bars             []market.Bar
+	feedPage         *feedPage // shared live history; replay cuts and older pages are private
 	view             view
 	glide            glide   // the mouse wheel's zoom or pan easing in
 	plotW, plotH     float32 // the candles' pane
@@ -116,7 +121,7 @@ func newCell(cs chartSettings, st style) *cell {
 	for i, sp := range cs.Compares {
 		col := sp.Color
 		if !col.set() {
-			col = hexColor(ui.Hex(compareColors[i%len(compareColors)]))
+			col = hexColor(s.Hex(compareColors[i%len(compareColors)]))
 		}
 		compares = append(compares, &compareSeries{
 			Symbol: sp.Symbol,
@@ -198,21 +203,82 @@ func (a *application) onCell(c *cell, fn func() bool) (ok bool) {
 	return ok
 }
 
-// afterBuild runs fn on the cell being built once the frame is built.
-func (a *application) afterBuild(fn func()) {
-	c := a.cell
-	a.later = append(a.later, func() { a.on(c, fn) })
+// Sync chart subscriptions after a range, type, or indicator edit.
+func (a *application) historyChanged() {
+	if a.chartEl.Valid() {
+		a.seekPending()
+		a.syncChart()
+	}
+}
+
+func (a *application) syncChart() {
+	a.loadOlder()
+	a.syncFootprint()
+	a.syncDerivs()
+	a.syncLiqMap()
+	a.syncSpotPerp()
+}
+
+func (cl *cell) repaintData() {
+	if cl.chartEl.Valid() {
+		cl.chartEl.Repaint()
+		cl.dataRevision.Set(cl.dataRevision.Peek() + 1)
+	}
+}
+
+// postStream records every sample, including those received by hidden tabs.
+// The visible chart elements alone request paint after the main-thread write.
+func (a *application) postStream(sym string, owner *cell, record func()) {
+	dispatch := a.postModel
+	if dispatch == nil {
+		dispatch = a.post
+	}
+	dispatch(func() {
+		record()
+		visible := false
+		for _, cl := range a.cells {
+			if (owner == cl || owner == nil && cl.symbol == sym) && cl.chartEl.Valid() {
+				cl.repaintData()
+				visible = true
+			}
+		}
+		if visible {
+			a.publishUI()
+		}
+	})
 }
 
 // activeCell is the chart the toolbar, the watchlist and the keys act on.
 func (a *application) activeCell() *cell { return a.cells[a.active] }
 
-// A sharedFeed loads a market's bars in an interval and follows them, for
-// every cell showing them: two cells on BTC's hours ask Binance once.
+// A feedPage owns a mutable bar array. Each delivery merges into it once,
+// even when multiple charts or replay histories reference the page.
+type feedPage struct {
+	bars     []market.Bar
+	revision uint64
+	added    int
+	reset    bool
+}
+
+func (p *feedPage) update(revision uint64, got []market.Bar, refetch bool) {
+	if p.revision == revision {
+		return
+	}
+	p.revision = revision
+	p.reset = refetch && (len(p.bars) == 0 || got[0].T > p.bars[len(p.bars)-1].T)
+	if p.reset {
+		p.bars = slices.Clone(got)
+		return
+	}
+	p.bars, p.added = merge(p.bars, got)
+}
+
+// A sharedFeed loads and follows one market and interval for every subscriber.
 type sharedFeed struct {
-	key   string
-	stop  context.CancelFunc
-	cells []*cell
+	revision uint64
+	key      string
+	stop     context.CancelFunc
+	cells    []*cell
 }
 
 // feedKey tells feeds apart: the market, the interval and, for a CME
@@ -245,7 +311,7 @@ func (a *application) leaveFeed() {
 	if f == nil {
 		return
 	}
-	a.share = nil
+	a.share, a.feedPage = nil, nil
 	f.cells = slices.DeleteFunc(f.cells, func(c *cell) bool { return c == a.cell })
 	if len(f.cells) == 0 {
 		f.stop()
@@ -269,7 +335,13 @@ func (a *application) joinFeed(key string) bool {
 		if peer == a.cell || peer.loading {
 			continue
 		}
-		a.bars, a.atStart, a.err, a.stream = slices.Clone(peer.live()), peer.atStart, peer.err, peer.stream
+		a.feedPage = peer.feedPage
+		if a.feedPage != nil {
+			a.bars = a.feedPage.bars
+		} else {
+			a.bars = slices.Clone(peer.live())
+		}
+		a.atStart, a.err, a.stream = peer.atStart, peer.err, peer.stream
 		a.funding, a.fundingOf = peer.funding, peer.fundingOf
 		a.loading = false
 		break

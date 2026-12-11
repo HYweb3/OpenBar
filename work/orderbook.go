@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -94,7 +95,7 @@ func (a *application) stopOrderBook() {
 }
 
 func (a *application) toggleOrderBook() {
-	a.toolsMenu = false
+	a.setPopup(&a.toolsMenu, false)
 	a.set.OrderBook = !a.set.OrderBook
 	a.save()
 	if !a.set.OrderBook {
@@ -185,6 +186,7 @@ func (a *application) pollOrderBook(
 			if a.ob.Gen != gen || !a.set.OrderBook || a.ob.Symbol != sym {
 				return
 			}
+			defer a.publishUI()
 			a.ob.Loading = false
 			if err != nil {
 				a.ob.Err = shorten(errText(err), 120)
@@ -221,168 +223,163 @@ func (a *application) orderBookSymbolName(sym string) string {
 }
 
 // orderBookPanel renders the docked L2 Order Book & Depth Curve side panel.
-func (a *application) orderBookPanel(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) orderBookPanel(t *ui.Theme, k palette) {
 	if !a.set.OrderBook {
 		return
 	}
 	if a.ob.Symbol != a.symbol {
 		a.syncOrderBook()
 	}
-	panel(ui.Column(c.Key("orderbook-panel")), k).Width(orderBookWidth).FillHeight().Shrink(0).
-		Label(lang.T("盘口深度")).Children(func() {
-		a.orderBookHeader(c, t, k)
+	type panelState struct {
+		sym, err string
+		at       int64
+		loading  bool
+	}
+	state := modelValue(a, func() panelState { return panelState{a.symbol, a.ob.Err, a.ob.Book.UpdatedAt, a.ob.Loading} })
+	ui.DynamicOn(state.Get, func(panelState) {
+		panel(ui.Column().Key("orderbook-panel"), k).Style(mygostyle.Width(orderBookWidth), mygostyle.Height(mygostyle.Fill), mygostyle.NoShrink(true)).
+			Label(lang.T("盘口深度")).Children(func() {
+			a.orderBookHeader(t, k)
 
-		if !market.SupportsDepth(a.symbol) {
-			ui.Column(c.Key("ob-unsupported")).Grow(1).FillWidth().Padding(24, 18).Gap(10).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Icon(c, orderBookIcon).Size(28, 28).TextColor(t.TextMuted.Alpha(0.55))
-				ui.Text(c, lang.T("当前品种不支持实时 L2 盘口（支持 Binance、Bybit 加密货币与永续合约）")).
-					FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+			if !market.SupportsDepth(a.symbol) {
+				ui.Column().Key("ob-unsupported").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(24, 18), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
+					ui.Icon(orderBookIcon).Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.TextColor(t.TextMuted.Alpha(0.55)))
+					ui.Text(lang.T("当前品种不支持实时 L2 盘口（支持 Binance、Bybit 加密货币与永续合约）")).
+						Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.TextAlign(mygostyle.Center))
+				})
+				return
+			}
+
+			hasBook := len(a.ob.Book.Bids) > 0 || len(a.ob.Book.Asks) > 0
+			if !hasBook && a.ob.Err != "" {
+				ui.Column().Key("ob-error").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(24, 18), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
+					ui.Text(lang.T("盘口深度加载失败")).Style(mygostyle.FontSize(13.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
+					ui.Text(a.ob.Err).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(220), mygostyle.TextAlign(mygostyle.Center))
+					ui.Button(lang.T("重试")).Key("ob-retry").OnClick(func() {
+						a.refreshOrderBook()
+					})
+				})
+				return
+			}
+			if !hasBook && a.ob.Loading {
+				ui.Column().Key("ob-loading").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(24, 18), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
+					ui.Text(lang.T("正在加载盘口深度…")).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+				})
+				return
+			}
+			if !hasBook {
+				ui.Column().Key("ob-empty").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(24, 18), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
+					ui.Text(lang.T("暂无盘口数据")).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+				})
+				return
+			}
+
+			book := a.ob.Book
+			metrics := computeBookMetrics(book)
+
+			// Market Depth Mountain Curve.
+			ui.Box().Key("ob-depth-chart").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(92), mygostyle.NoShrink(true), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					drawDepthCurve(p, r, book, metrics, k)
+				})
+
+			// Bid/Ask Imbalance Meter.
+			a.orderBookImbalance(t, k, metrics)
+			feed := a.books[a.ob.Symbol]
+			wall := 0.0
+			if feed != nil {
+				wall = feed.wall
+				a.orderBookWalls(t, k, feed)
+			}
+
+			// Column Headers.
+			ui.Row().Key("ob-col-header").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(24), mygostyle.NoShrink(true), mygostyle.Padding(0, 10), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Text(lang.T("价格")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+				ui.Text(lang.T("数量")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.Width(68), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
+				ui.Text(lang.T("累计")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.Width(72), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
 			})
-			return
-		}
 
-		hasBook := len(a.ob.Book.Bids) > 0 || len(a.ob.Book.Asks) > 0
-		if !hasBook && a.ob.Err != "" {
-			ui.Column(c.Key("ob-error")).Grow(1).FillWidth().Padding(24, 18).Gap(10).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, lang.T("盘口深度加载失败")).FontSize(13.5).FontWeight(600).TextColor(t.Text).SingleLine()
-				ui.Text(c, a.ob.Err).FontSize(11.5).TextColor(t.TextMuted).MaxWidth(220).TextAlign(ui.Center)
-				if ui.Button(c.Key("ob-retry"), lang.T("重试")).Clicked() {
-					a.refreshOrderBook()
-				}
-			})
-			return
-		}
-		if !hasBook && a.ob.Loading {
-			ui.Column(c.Key("ob-loading")).Grow(1).FillWidth().Padding(24, 18).Gap(8).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, lang.T("正在加载盘口深度…")).FontSize(12.5).TextColor(t.TextMuted).SingleLine()
-			})
-			return
-		}
-		if !hasBook {
-			ui.Column(c.Key("ob-empty")).Grow(1).FillWidth().Padding(24, 18).Gap(8).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, lang.T("暂无盘口数据")).FontSize(12.5).TextColor(t.TextMuted).SingleLine()
-			})
-			return
-		}
+			asks := book.Asks[:min(len(book.Asks), orderBookLevels)]
+			bids := book.Bids[:min(len(book.Bids), orderBookLevels)]
+			ladderMaxCum := 0.0
+			if len(asks) > 0 {
+				ladderMaxCum = max(ladderMaxCum, asks[len(asks)-1].Total)
+			}
+			if len(bids) > 0 {
+				ladderMaxCum = max(ladderMaxCum, bids[len(bids)-1].Total)
+			}
 
-		book := a.ob.Book
-		metrics := computeBookMetrics(book)
+			// Scrollable Asks Ladder -> Spread Strip -> Bids Ladder (fits without scrolling at 820px height).
+			ui.ScrollView().Key("ob-ladder").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0)).Children(func() {
+				ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Children(func() {
+					// Asks: highest-to-lowest so best ask sits closest to the spread.
+					for i := len(asks) - 1; i >= 0; i-- {
+						a.orderBookRow(t, k, fmt.Sprintf("ob-ask-%d", i), asks[i], ladderMaxCum, false, wall > 0 && asks[i].Qty >= wall)
+					}
 
-		// Market Depth Mountain Curve.
-		ui.Box(c.Key("ob-depth-chart")).FillWidth().Height(92).Shrink(0).
-			BorderWidth(0, 0, 1, 0).BorderColor(k.line).
-			Draw(func(p *ui.Painter, r ui.Rect) {
-				drawDepthCurve(p, r, book, metrics, k)
+					// Spread Strip.
+					a.orderBookSpread(t, k, metrics)
+
+					// Bids: highest-to-lowest so best bid sits closest to the spread.
+					for i := range bids {
+						a.orderBookRow(t, k, fmt.Sprintf("ob-bid-%d", i), bids[i], ladderMaxCum, true, wall > 0 && bids[i].Qty >= wall)
+					}
+				})
 			})
 
-		// Bid/Ask Imbalance Meter.
-		a.orderBookImbalance(c, t, k, metrics)
-		feed := a.books[a.ob.Symbol]
-		wall := 0.0
-		if feed != nil {
-			wall = feed.wall
-			a.orderBookWalls(c, t, k, feed)
-		}
+			// Transient poll failure bar while displaying the last good snapshot.
+			if a.ob.Err != "" {
+				ui.Row().Key("ob-stale-err").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Padding(0, 10), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Background(k.field), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() {
+					ui.Text(a.ob.Err).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.downInk), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+					b := ui.ButtonBase().Key("ob-stale-retry").Style(mygostyle.Height(20), mygostyle.Padding(0, 6, 0, 6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("重试"))
+					b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+					b.Children(func() {
+						ui.Text(lang.T("重试")).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.accent), mygostyle.SingleLine(true))
+					})
+					b.OnClick(func() {
+						a.refreshOrderBook()
+					})
+				})
+			}
 
-		// Column Headers.
-		ui.Row(c.Key("ob-col-header")).FillWidth().Height(24).Shrink(0).Padding(0, 10).Gap(4).
-			AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-			ui.Text(c, lang.T("价格")).FontSize(11).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-			ui.Text(c, lang.T("数量")).FontSize(11).TextColor(t.TextMuted).Width(68).Shrink(0).TextAlign(ui.End).SingleLine()
-			ui.Text(c, lang.T("累计")).FontSize(11).TextColor(t.TextMuted).Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
-		})
-
-		asks := book.Asks[:min(len(book.Asks), orderBookLevels)]
-		bids := book.Bids[:min(len(book.Bids), orderBookLevels)]
-		ladderMaxCum := 0.0
-		if len(asks) > 0 {
-			ladderMaxCum = max(ladderMaxCum, asks[len(asks)-1].Total)
-		}
-		if len(bids) > 0 {
-			ladderMaxCum = max(ladderMaxCum, bids[len(bids)-1].Total)
-		}
-
-		// Scrollable Asks Ladder -> Spread Strip -> Bids Ladder (fits without scrolling at 820px height).
-		ui.Scroll(c.Key("ob-ladder")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Children(func() {
-				// Asks: highest-to-lowest so best ask sits closest to the spread.
-				for i := len(asks) - 1; i >= 0; i-- {
-					a.orderBookRow(c, t, k, fmt.Sprintf("ob-ask-%d", i), asks[i], ladderMaxCum, false, wall > 0 && asks[i].Qty >= wall)
-				}
-
-				// Spread Strip.
-				a.orderBookSpread(c, t, k, metrics)
-
-				// Bids: highest-to-lowest so best bid sits closest to the spread.
-				for i := range bids {
-					a.orderBookRow(c, t, k, fmt.Sprintf("ob-bid-%d", i), bids[i], ladderMaxCum, true, wall > 0 && bids[i].Qty >= wall)
-				}
+			// Footer aligned with the chart bottom bar: venue badge + click-to-alert hint.
+			ui.Row().Key("ob-footer").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(bottomBarH), mygostyle.NoShrink(true), mygostyle.Padding(0, 10), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Text(venue(a.symbol)).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
+				ui.Box().Style(mygostyle.Grow(1))
+				ui.Text(lang.T("点击价格设警报")).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 			})
-		})
-
-		// Transient poll failure bar while displaying the last good snapshot.
-		if a.ob.Err != "" {
-			ui.Row(c.Key("ob-stale-err")).FillWidth().Height(28).Shrink(0).Padding(0, 10).Gap(6).
-				AlignItems(ui.Center).Background(k.field).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
-				ui.Text(c, a.ob.Err).FontSize(10.5).TextColor(k.downInk).Grow(1).MinWidth(0).SingleLine()
-				b := ui.ButtonBase(c.Key("ob-stale-retry")).Height(20).PaddingX(6).Center().Radius(4).
-					Cursor(ui.CursorPointer).Label(lang.T("重试"))
-				if b.Hovered() {
-					b.Background(k.hover)
-				}
-				b.Children(func() { ui.Text(c, lang.T("重试")).FontSize(10.5).TextColor(k.accent).SingleLine() })
-				if b.Clicked() {
-					a.refreshOrderBook()
-				}
-			})
-		}
-
-		// Footer aligned with the chart bottom bar: venue badge + click-to-alert hint.
-		ui.Row(c.Key("ob-footer")).FillWidth().Height(bottomBarH).Shrink(0).Padding(0, 10).Gap(6).
-			AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
-			ui.Text(c, venue(a.symbol)).FontSize(10.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
-			ui.Box(c).Grow(1)
-			ui.Text(c, lang.T("点击价格设警报")).FontSize(10.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
 		})
 	})
 }
 
-func (a *application) orderBookHeader(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Row(c.Key("ob-header")).FillWidth().Height(36).Shrink(0).Padding(0, 8, 0, 12).Gap(6).
-		AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-		ui.Text(c, lang.T("盘口深度")).FontSize(13).FontWeight(600).TextColor(t.Text).Shrink(0).SingleLine()
-		ui.Text(c, a.orderBookSymbolName(a.symbol)).FontSize(11.5).TextColor(t.TextMuted).
-			Grow(1).MinWidth(0).SingleLine()
+func (a *application) orderBookHeader(t *ui.Theme, k palette) {
+	ui.Row().Key("ob-header").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(36), mygostyle.NoShrink(true), mygostyle.Padding(0, 8, 0, 12), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Text(lang.T("盘口深度")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
+		ui.Text(a.orderBookSymbolName(a.symbol)).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 
 		if market.SupportsDepth(a.symbol) {
-			ref := ui.ButtonBase(c.Key("ob-refresh")).Size(24, 24).Shrink(0).Center().Radius(4).
-				Cursor(ui.CursorPointer).Label(lang.T("刷新盘口")).Tooltip(lang.T("刷新盘口"))
-			if ref.Hovered() {
-				ref.Background(k.hover)
-			}
-			ref.Children(func() { ui.Icon(c, refreshIcon).Size(13, 13).TextColor(t.TextMuted) })
-			if ref.Clicked() {
+			ref := ui.ButtonBase().Key("ob-refresh").Style(mygostyle.Width(24), mygostyle.Height(24), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("刷新盘口")).Tooltip(lang.T("刷新盘口"))
+			ref.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+			ref.Children(func() {
+				ui.Icon(refreshIcon).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.TextColor(t.TextMuted))
+			})
+			ref.OnClick(func() {
 				a.refreshOrderBook()
-			}
+			})
 		}
 
-		cls := ui.ButtonBase(c.Key("ob-close")).Size(24, 24).Shrink(0).Center().Radius(4).
-			Cursor(ui.CursorPointer).Label(lang.T("关闭盘口深度")).Tooltip(lang.T("关闭盘口深度"))
-		if cls.Hovered() {
-			cls.Background(k.hover)
-		}
-		cls.Children(func() { ui.Icon(c, clearIcon).Size(12, 12).TextColor(t.TextMuted) })
-		if cls.Clicked() {
+		cls := ui.ButtonBase().Key("ob-close").Style(mygostyle.Width(24), mygostyle.Height(24), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("关闭盘口深度")).Tooltip(lang.T("关闭盘口深度"))
+		cls.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+		cls.Children(func() {
+			ui.Icon(clearIcon).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.TextColor(t.TextMuted))
+		})
+		cls.OnClick(func() {
 			a.toggleOrderBook()
-		}
+		})
 	})
 }
 
-func (a *application) orderBookImbalance(c *ui.Context, t *ui.Theme, k palette, m bookMetrics) {
+func (a *application) orderBookImbalance(t *ui.Theme, k palette, m bookMetrics) {
 	bidPct := int(math.Round(m.BidRatio * 100))
 	if m.TotalBidQty+m.TotalAskQty == 0 {
 		bidPct = 50
@@ -392,16 +389,13 @@ func (a *application) orderBookImbalance(c *ui.Context, t *ui.Theme, k palette, 
 	if m.TotalBidQty+m.TotalAskQty == 0 {
 		ratio = 0.5
 	}
-	ui.Column(c.Key("ob-imbalance")).FillWidth().Shrink(0).Padding(6, 12, 7, 12).Gap(5).
-		BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, lang.F("买盘 %d%%", bidPct)).FontSize(11).FontWeight(600).FontFeatures("tnum").
-				TextColor(k.upInk).SingleLine()
-			ui.Box(c).Grow(1)
-			ui.Text(c, lang.F("卖盘 %d%%", askPct)).FontSize(11).FontWeight(600).FontFeatures("tnum").
-				TextColor(k.downInk).SingleLine()
+	ui.Column().Key("ob-imbalance").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(6, 12, 7, 12), mygostyle.Gap(5), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Text(lang.F("买盘 %d%%", bidPct)).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.upInk), mygostyle.SingleLine(true))
+			ui.Box().Style(mygostyle.Grow(1))
+			ui.Text(lang.F("卖盘 %d%%", askPct)).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.downInk), mygostyle.SingleLine(true))
 		})
-		ui.Box(c.Key("ob-imbalance-bar")).FillWidth().Height(6).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Key("ob-imbalance-bar").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(6)).Draw(func(p *ui.Painter, r ui.Rect) {
 			if r.W <= 0 || r.H <= 0 {
 				return
 			}
@@ -430,24 +424,21 @@ func (a *application) orderBookImbalance(c *ui.Context, t *ui.Theme, k palette, 
 	})
 }
 
-func (a *application) orderBookSpread(c *ui.Context, t *ui.Theme, k palette, m bookMetrics) {
-	ui.Column(c.Key("ob-spread")).FillWidth().Height(42).Shrink(0).Padding(0, 10).Gap(1).
-		AlignItems(ui.Center).Justify(ui.Center).Background(k.field).
-		BorderWidth(1, 0, 1, 0).BorderColor(k.line).Children(func() {
+func (a *application) orderBookSpread(t *ui.Theme, k palette, m bookMetrics) {
+	ui.Column().Key("ob-spread").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(42), mygostyle.NoShrink(true), mygostyle.Padding(0, 10), mygostyle.Gap(1), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Background(k.field), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 1, 0)).Children(func() {
 		if !m.Valid {
-			ui.Text(c, "—").FontSize(12.5).FontWeight(600).TextColor(t.TextMuted).SingleLine()
+			ui.Text("—").Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 			return
 		}
-		ui.Text(c, a.commaPrice(a.symbol, m.MidPrice)).FontSize(13).FontWeight(700).
-			FontFeatures("tnum").TextColor(t.Text).SingleLine()
-		ui.Text(c, lang.F("价差 %s · %s bps", a.commaPrice(a.symbol, m.Spread), formatSpreadBps(m.SpreadBps))).
-			FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+		ui.Text(a.commaPrice(a.symbol, m.MidPrice)).Style(mygostyle.FontSize(13), mygostyle.FontWeight(700), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
+		ui.Text(lang.F("价差 %s · %s bps", a.commaPrice(a.symbol, m.Spread), formatSpreadBps(m.SpreadBps))).
+			Style(mygostyle.FontSize(10.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 	})
 }
 
 // A wall's row has its quantity bold in its side's color, and a bar at its
 // left.
-func (a *application) orderBookRow(c *ui.Context, t *ui.Theme, k palette, key string, lvl market.DepthLevel, maxCum float64, isBid, wall bool) {
+func (a *application) orderBookRow(t *ui.Theme, k palette, key string, lvl market.DepthLevel, maxCum float64, isBid, wall bool) {
 	priceStr := a.commaPrice(a.symbol, lvl.Price)
 	qtyStr := formatOrderQty(lvl.Qty)
 	totStr := formatOrderQty(lvl.Total)
@@ -461,35 +452,28 @@ func (a *application) orderBookRow(c *ui.Context, t *ui.Theme, k palette, key st
 		frac = min(max(lvl.Total/maxCum, 0), 1)
 	}
 
-	row := ui.Row(c.Key(key)).FillWidth().Height(24).Shrink(0).Padding(0, 10).Gap(4).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).
+	row := ui.Row().Key(key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(24), mygostyle.NoShrink(true), mygostyle.Padding(0, 10), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).
 		Label(rowLabel).Tooltip(lang.T("点击在此价格创建警报"))
-	if row.Hovered() {
-		row.Background(k.hover)
-	}
+	row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	rowW := row.Bounds().W
 	if rowW <= 0 {
 		rowW = orderBookWidth - 1
 	}
 	row.Children(func() {
 		if frac > 0 {
-			ui.Box(c).Absolute().Top(1).Bottom(1).Right(0).Width(rowW * float32(frac)).
-				Background(barCol).PassThrough()
+			ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(1), mygostyle.Bottom(1), mygostyle.Right(0), mygostyle.Width(rowW*float32(frac)), mygostyle.Background(barCol)).PassThrough(true)
 		}
-		ui.Text(c, priceStr).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(priceCol).
-			Grow(1).MinWidth(0).SingleLine()
-		qty := ui.Text(c, qtyStr).FontSize(11.5).FontFeatures("tnum").TextColor(t.Text).
-			Width(68).Shrink(0).TextAlign(ui.End).SingleLine()
+		ui.Text(priceStr).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(500), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(priceCol), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+		qty := ui.Text(qtyStr).Style(mygostyle.FontSize(11.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.Text), mygostyle.Width(68), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
 		if wall {
-			qty.FontWeight(700).TextColor(priceCol)
-			ui.Box(c).Absolute().Top(2).Bottom(2).Left(0).Width(3).Background(priceCol).PassThrough()
+			qty.Style(mygostyle.FontWeight(700), mygostyle.TextColor(priceCol))
+			ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(2), mygostyle.Bottom(2), mygostyle.Left(0), mygostyle.Width(3), mygostyle.Background(priceCol)).PassThrough(true)
 		}
-		ui.Text(c, totStr).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).
-			Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
+		ui.Text(totStr).Style(mygostyle.FontSize(11.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(72), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		a.openAlerts(lvl.Price)
-	}
+	})
 }
 
 // drawDepthCurve paints a native staircase cumulative depth mountain curve:
@@ -506,7 +490,6 @@ func drawDepthCurve(p *ui.Painter, r ui.Rect, ob market.OrderBook, m bookMetrics
 	midX := r.X + r.W/2
 	bidRight := midX - halfGap
 	askLeft := midX + halfGap
-	halfW := max(bidRight-leftX, 4)
 	plotH := max(bottomY-topY, 8)
 
 	scaleY := m.MaxCumQty * 1.08
@@ -542,71 +525,37 @@ func drawDepthCurve(p *ui.Painter, r ui.Rect, ob market.OrderBook, m bookMetrics
 	priceSpan := max(bidSpan, askSpan)
 
 	p.Clip(ui.Rect{X: leftX, Y: r.Y, W: rightX - leftX, H: r.H}, 0, func() {
-		// Left half: Bid cumulative staircase (right-to-left from best bid to deepest bid).
-		if n := len(ob.Bids); n > 0 {
+		drawSide := func(levels []market.DepthLevel, start, edge float32, color mygostyle.Color) {
+			if len(levels) == 0 {
+				return
+			}
 			ref := midPrice
 			if ref <= 0 {
-				ref = ob.Bids[0].Price
+				ref = levels[0].Price
 			}
-			bidX := func(i int) float32 {
-				if priceSpan > 0 && ob.Bids[i].Price <= ref {
-					t := float32((ref - ob.Bids[i].Price) / priceSpan)
-					return max(leftX, bidRight-min(t, 1)*halfW)
+			stroke := liner{p: p, w: 1.7, c: color}
+			prevX, prevY := start, bottomY
+			fill := color.Alpha(0.22)
+			for i, level := range levels {
+				fraction := float32(i) / float32(len(levels))
+				if distance := (level.Price - ref) * float64(edge-start); priceSpan > 0 && distance >= 0 {
+					fraction = min(float32(math.Abs(level.Price-ref)/priceSpan), 1)
 				}
-				return bidRight - float32(i)/float32(max(n, 1))*halfW
+				x := start + (edge-start)*fraction
+				y := yOf(level.Total)
+				if i > 0 {
+					p.Fill(ui.Rect{X: min(x, prevX), Y: prevY, W: abs32(x - prevX), H: bottomY - prevY}, fill, 0)
+				}
+				stroke.lineTo(x, prevY)
+				stroke.lineTo(x, y)
+				prevX, prevY = x, y
 			}
-			var fill ui.Path
-			stroke := liner{p: p, w: 1.7, c: k.up}
-			x0, y0 := bidX(0), yOf(ob.Bids[0].Total)
-			fill.MoveTo(x0, bottomY).LineTo(x0, y0)
-			stroke.lineTo(x0, bottomY)
-			stroke.lineTo(x0, y0)
-			prevY := y0
-			for i := 1; i < n; i++ {
-				xi, yi := bidX(i), yOf(ob.Bids[i].Total)
-				fill.LineTo(xi, prevY).LineTo(xi, yi)
-				stroke.lineTo(xi, prevY)
-				stroke.lineTo(xi, yi)
-				prevY = yi
-			}
-			fill.LineTo(leftX, prevY).LineTo(leftX, bottomY).Close()
-			stroke.lineTo(leftX, prevY)
-			p.FillPath(&fill, k.up.Alpha(0.22))
+			p.Fill(ui.Rect{X: min(edge, prevX), Y: prevY, W: abs32(edge - prevX), H: bottomY - prevY}, fill, 0)
+			stroke.lineTo(edge, prevY)
 			stroke.flush()
 		}
-
-		// Right half: Ask cumulative staircase (left-to-right from best ask to deepest ask).
-		if n := len(ob.Asks); n > 0 {
-			ref := midPrice
-			if ref <= 0 {
-				ref = ob.Asks[0].Price
-			}
-			askX := func(i int) float32 {
-				if priceSpan > 0 && ob.Asks[i].Price >= ref {
-					t := float32((ob.Asks[i].Price - ref) / priceSpan)
-					return min(rightX, askLeft+min(t, 1)*halfW)
-				}
-				return askLeft + float32(i)/float32(max(n, 1))*halfW
-			}
-			var fill ui.Path
-			stroke := liner{p: p, w: 1.7, c: k.down}
-			x0, y0 := askX(0), yOf(ob.Asks[0].Total)
-			fill.MoveTo(x0, bottomY).LineTo(x0, y0)
-			stroke.lineTo(x0, bottomY)
-			stroke.lineTo(x0, y0)
-			prevY := y0
-			for i := 1; i < n; i++ {
-				xi, yi := askX(i), yOf(ob.Asks[i].Total)
-				fill.LineTo(xi, prevY).LineTo(xi, yi)
-				stroke.lineTo(xi, prevY)
-				stroke.lineTo(xi, yi)
-				prevY = yi
-			}
-			fill.LineTo(rightX, prevY).LineTo(rightX, bottomY).Close()
-			stroke.lineTo(rightX, prevY)
-			p.FillPath(&fill, k.down.Alpha(0.22))
-			stroke.flush()
-		}
+		drawSide(ob.Bids, bidRight, leftX, k.up)
+		drawSide(ob.Asks, askLeft, rightX, k.down)
 	})
 
 	// Subtle max cumulative volume hint in the open center valley above the spread.

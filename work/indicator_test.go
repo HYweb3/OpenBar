@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -75,6 +76,58 @@ func TestEMAMatchesStockCharts(t *testing.T) {
 	want := nans(9, 22.22, 22.21, 22.24, 22.27, 22.33, 22.52, 22.80, 22.97, 23.13, 23.28, 23.34, 23.43, 23.51, 23.53,
 		23.47, 23.40, 23.39, 23.26, 23.23, 23.08, 22.92)
 	same(t, "EMA10", values(t, "ema", b, 10)[0], want, 0.005)
+}
+
+func TestRollingWindowsRecoverFromNaN(t *testing.T) {
+	const n = 17
+	bars := fakeBars(400, 60_000)
+	for i := range bars {
+		bars[i].C = 1e9 + float64(i%13)/1024
+	}
+	bars[51].C, bars[117].H, bars[201].L = nan, nan, nan
+	src := source(bars, "close")
+	ma, bands, kdj := values(t, "ma", bars, n)[0], values(t, "boll", bars, n, 2), values(t, "kdj", bars, n, 1, 1)[0]
+	for i := n - 1; i < len(bars); i++ {
+		mid := sma(src, i, n)
+		var ss float64
+		hh, ll := bars[i].H, bars[i].L
+		for j := i - n + 1; j <= i; j++ {
+			d := bars[j].C - mid
+			ss += d * d
+			hh, ll = max(hh, bars[j].H), min(ll, bars[j].L)
+		}
+		rsv := 50.0
+		if hh > ll {
+			rsv = 100 * (bars[i].C - ll) / (hh - ll)
+		}
+		dev := math.Sqrt(ss / n)
+		same(t, "rolling window", []float64{ma[i], bands[1][i], bands[2][i], kdj[i]}, []float64{mid, mid + 2*dev, mid - 2*dev, rsv}, 1e-7)
+	}
+}
+
+func TestOBIUpdatesDirtySeconds(t *testing.T) {
+	a := testApp()
+	bars := a.bars
+	n := len(bars)
+	f := &bookFeed{}
+	a.books[a.symbol] = f
+	k, _ := kindOf("obi")
+	var s series
+	update := func() { f.rev++; s.update(k, nil, "", bars, 1, pine.Env{}, "", a) }
+	f.add([]obiPoint{{t: bars[n-3].T, v: 1}, {t: bars[n-2].T, v: 2}})
+	update()
+	f.add([]obiPoint{{t: bars[n-2].T, v: 3}, {t: bars[n-1].T, v: 4}})
+	update()
+	if s.from != n-2 {
+		t.Fatalf("tail update started at %d", s.from)
+	}
+	same(t, "tail", s.out[0][n-3:], []float64{1, 3, 4}, 0)
+	f.trimOBI(1)
+	update()
+	if s.from != 0 {
+		t.Fatalf("trimmed update started at %d, want 0", s.from)
+	}
+	same(t, "trimmed book", s.out[0][n-3:], []float64{nan, 3, 4}, 0)
 }
 
 // Small enough to work out by hand.
@@ -428,7 +481,7 @@ func TestFixSourceAndOffset(t *testing.T) {
 		list[2].Source != "" || list[2].Offset != 0 || list[3].Source != "low" || list[3].Offset != 0 {
 		t.Fatalf("fixed %+v", list)
 	}
-	if len(list[3].Downs) != 3 || list[3].downColor(&indKinds[3], 2) != ui.Hex(barDown) {
+	if len(list[3].Downs) != 3 || list[3].downColor(&indKinds[3], 2) != mygostyle.Hex(barDown) {
 		t.Fatalf("MACD's bars: %+v", list[3].Downs)
 	}
 }
@@ -528,15 +581,15 @@ func TestDragPanesToReorder(t *testing.T) {
 		f, o := row(from), pane(onto)
 		x0, y0 := f.X+10, f.Y+f.H/2
 		x1, y1 := o.X+o.W/2, o.Y+o.H/2
-		tt.Move(x0, y0)
+		tt.MoveTo(testPoint(x0, y0))
 		tt.Frame()
-		tt.Press(x0, y0)
+		tt.Press(testPoint(x0, y0), 0)
 		for s := float32(0); s <= 1; s += 0.25 {
-			tt.Move(x0+(x1-x0)*s, y0+(y1-y0)*s)
+			tt.MoveTo(testPoint(x0+(x1-x0)*s, y0+(y1-y0)*s))
 			tt.Frame()
 		}
 		shot(t, tt, "pane-drag-over")
-		tt.Release(x1, y1)
+		tt.Release(testPoint(x1, y1))
 		tt.Frame()
 		tt.Frame()
 	}

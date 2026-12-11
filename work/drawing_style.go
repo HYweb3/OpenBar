@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -97,7 +98,7 @@ func defaultFibLevels() []fibLevel {
 	}
 }
 
-func hx(s string) hexColor { return hexColor(ui.Hex(s)) }
+func hx(s string) hexColor { return hexColor(mygostyle.Hex(s)) }
 
 // legacyFib are the levels of a retracement drawn before they could be
 // set: up to 1, in its one color.
@@ -141,9 +142,9 @@ func extends(d *drawing) (left, right bool) { return d.ExtL, d.ExtR || d.Kind ==
 func backOn(d *drawing) bool { return d.Back.on(d.Kind != "text") }
 
 // backColor is d's background as set, else its line's color, faint.
-func backColor(d *drawing, line ui.Color) ui.Color {
+func backColor(d *drawing, line mygostyle.Color) mygostyle.Color {
 	if d.Fill.set() {
-		return ui.Color(d.Fill)
+		return mygostyle.Color(d.Fill)
 	}
 	a := map[string]float32{"rect": 0.15, "channel": 0.1, "text": 0.15}[d.Kind]
 	return line.Alpha(max(a, 0.1))
@@ -176,7 +177,7 @@ func statsOn(d *drawing) bool { return d.Stats.on(d.Kind != "trend" && d.Kind !=
 func fibTrendOn(d *drawing) bool { return d.Trend.on(true) }
 
 // textColor is the color of d's text: as set, else its line's.
-func textColor(d *drawing, line ui.Color) ui.Color { return d.TextColor.or(line) }
+func textColor(d *drawing, line mygostyle.Color) mygostyle.Color { return d.TextColor.or(line) }
 
 func textH(d *drawing) int {
 	if d.TextH > 0 {
@@ -199,7 +200,7 @@ func textV(d *drawing) int {
 }
 
 // textSpan is d's text, as its settings have it, in c.
-func textSpan(d *drawing, text string, c ui.Color) ui.Span {
+func textSpan(d *drawing, text string, c mygostyle.Color) ui.Span {
 	w := 400
 	if d.Kind == "text" || d.Kind == "callout" {
 		w = 500
@@ -208,7 +209,7 @@ func textSpan(d *drawing, text string, c ui.Color) ui.Span {
 		w = 700
 	}
 	sp := span(text, float32(textSize(d)), c, w)
-	sp.Italic = d.Italic
+	sp.Style = mygostyle.Of(sp.Style, mygostyle.Italic(d.Italic))
 	return sp
 }
 
@@ -284,7 +285,7 @@ func builtinDrawing(kind string) drawing {
 }
 
 // strokeLine draws a line from x0, y0 to x1, y1, w wide, in c, in style.
-func strokeLine(p *ui.Painter, x0, y0, x1, y1, w float32, c ui.Color, style int) {
+func strokeLine(p *ui.Painter, x0, y0, x1, y1, w float32, c mygostyle.Color, style int) {
 	l := liner{p: p, w: w, c: c}
 	// Across or down, a filled rectangle: crisp on the pixel grid, as lines
 	// were drawn before they had styles.
@@ -367,9 +368,9 @@ func extended(d *drawing, x0, y0, x1, y1 float32) (float32, float32, float32, fl
 }
 
 // strokeBox draws the edges of r in d's line.
-func strokeBox(p *ui.Painter, r ui.Rect, w float32, c ui.Color, style int) {
+func strokeBox(p *ui.Painter, r ui.Rect, w float32, c mygostyle.Color, style int) {
 	if style == lineSolid {
-		p.Stroke(r, c, 0, w)
+		p.Border(r, c, w, 0)
 		return
 	}
 	strokeLine(p, r.X, r.Y, r.X+r.W, r.Y, w, c, style)
@@ -381,7 +382,7 @@ func strokeBox(p *ui.Painter, r ui.Rect, w float32, c ui.Color, style int) {
 // lineText writes d's text along the line from x0, y0 to x1, y1: at its
 // start, middle or end, above, on or below it, turned with it so as to read
 // left to right.
-func lineText(p *ui.Painter, d *drawing, x0, y0, x1, y1 float32, c ui.Color) {
+func lineText(p *ui.Painter, d *drawing, x0, y0, x1, y1 float32, c mygostyle.Color) {
 	if d.Text == "" {
 		return
 	}
@@ -389,13 +390,14 @@ func lineText(p *ui.Painter, d *drawing, x0, y0, x1, y1 float32, c ui.Color) {
 		x0, y0, x1, y1 = x1, y1, x0, y0
 	}
 	sp := textSpan(d, d.Text, c)
-	w, h := p.MeasureText(0, sp)
+
+	w, h := paintTextSize(p, 0, sp)
 	f := map[int]float32{textLeft: 0, textCenter: 0.5, textRight: 1}[textH(d)]
 	ox, oy := x0+(x1-x0)*f, y0+(y1-y0)*f
 	angle := float32(math.Atan2(float64(y1-y0), float64(x1-x0)) * 180 / math.Pi)
 	tx := map[int]float32{textLeft: 4, textCenter: -w / 2, textRight: -w - 4}[textH(d)]
 	ty := map[int]float32{textAbove: -h - 3, textMiddle: -h / 2, textBelow: 3}[textV(d)]
-	p.Transform(ui.Rotation(angle), ox, oy, func() {
+	p.Transform(ui.Rotation(angle).Around(ox, oy), func() {
 		if textV(d) == textMiddle { // over the line: the chart's background behind it
 			p.Fill(ui.Rect{X: ox + tx - 3, Y: oy + ty, W: w + 6, H: h}, c.Alpha(0.12), 3)
 		}
@@ -404,12 +406,13 @@ func lineText(p *ui.Painter, d *drawing, x0, y0, x1, y1 float32, c ui.Color) {
 }
 
 // boxText writes d's text in the box r, as its alignment has it.
-func boxText(p *ui.Painter, d *drawing, r ui.Rect, c ui.Color) {
+func boxText(p *ui.Painter, d *drawing, r ui.Rect, c mygostyle.Color) {
 	if d.Text == "" {
 		return
 	}
 	sp := textSpan(d, d.Text, c)
-	w, h := p.MeasureText(r.W-8, sp)
+
+	w, h := paintTextSize(p, r.W-8, sp)
 	x := map[int]float32{textLeft: r.X + 4, textCenter: r.X + (r.W-w)/2, textRight: r.X + r.W - w - 4}[textH(d)]
 	y := map[int]float32{textAbove: r.Y + 4, textMiddle: r.Y + (r.H-h)/2, textBelow: r.Y + r.H - h - 4}[textV(d)]
 	p.RichText(x, y, max(r.W-8, 1), sp)

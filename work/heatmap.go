@@ -5,9 +5,12 @@ package main
 import (
 	"cmp"
 	"image"
+	"image/color"
 	"math"
+	"runtime"
 	"slices"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -35,22 +38,52 @@ const (
 // depthCol is a second of the book: the quantity resting in each row from
 // row lo, rows step high (row k at k×step).
 type depthCol struct {
-	t  int64 // the second's start, Unix ms
-	lo int32
-	q  []float32
+	t       int64 // the second's start, Unix ms
+	lo, hi  int32 // sampled band, including empty rows
+	first   int32 // first stored quantity
+	q       []float32
+	offsets []uint16 // nil for a contiguous run, otherwise offsets from first
 }
 
 // depthColumn sums the book within depthBand of mid into rows step high.
 func depthColumn(b *market.Book, mid, step float64, t int64) depthCol {
 	lo := int32(math.Round(mid * (1 - depthBand) / step))
 	hi := int32(math.Round(mid * (1 + depthBand) / step))
-	c := depthCol{t: t, lo: lo, q: make([]float32, hi-lo+1)}
+	c := depthCol{t: t, lo: lo, hi: hi}
+	dense := make([]float32, hi-lo+1)
 	for _, side := range []map[float64]float64{b.Bids, b.Asks} {
 		for p, q := range side {
 			if k := int32(math.Round(p / step)); k >= lo && k <= hi {
-				c.q[k-lo] += float32(q)
+				dense[k-lo] += float32(q)
 			}
 		}
+	}
+	start, end, n := len(dense), 0, 0
+	for i, q := range dense {
+		if q != 0 {
+			start = min(start, i)
+			end = i + 1
+			n++
+		}
+	}
+	if n == 0 {
+		return c
+	}
+	c.first = lo + int32(start)
+	span := dense[start:end]
+	if len(span) <= math.MaxUint16+1 && n*6 < len(span)*4 {
+		c.offsets = make([]uint16, 0, n)
+		c.q = make([]float32, 0, n)
+		for i, q := range span {
+			if q != 0 {
+				c.offsets = append(c.offsets, uint16(i))
+				c.q = append(c.q, q)
+			}
+		}
+	} else if start == 0 && end == len(dense) {
+		c.q = dense
+	} else {
+		c.q = slices.Clone(span)
 	}
 	return c
 }
@@ -62,6 +95,11 @@ func (f *bookFeed) addDepth(cols []depthCol) {
 		if n := len(f.depth); n > 0 && f.depth[n-1].t >= c.t {
 			if f.depth[n-1].t == c.t {
 				f.depth[n-1] = c
+				delete(f.heat.tiles, c.t/(heatTileW*1000))
+				f.heat.active = nil
+				if c.lo < f.heat.lo || c.hi > f.heat.hi {
+					f.heat.tiles = nil
+				}
 			}
 			continue
 		}
@@ -80,22 +118,21 @@ func (f *bookFeed) addDepth(cols []depthCol) {
 // and are redone, all, when it drifts, as when a column falls outside the
 // rows drawn. It belongs to the main thread.
 type heatmap struct {
-	lo, hi  int32 // the rows drawn
-	scale   float32
-	dark    bool
-	built   int64 // the newest column painted
-	checked int   // the columns painted since the scale was checked
-	tiles   map[int64]*heatTile
-	lut     [256]ui.Color
+	lo, hi   int32 // the rows drawn
+	scale    float32
+	dark     bool
+	built    int64 // the newest column painted
+	checked  int   // the columns painted since the scale was checked
+	tiles    map[int64]heatTile
+	aligned  bool
+	palette  color.Palette
+	active   *image.Paletted // indices of the visible tile still taking samples
+	activeAt int64
 }
 
-// heatTile is a tile's pixels, two buffers taking turns: a bitmap is
-// handed one and keeps it till the next update, as ui.Bitmap.Update asks.
 type heatTile struct {
-	buf   [2]*image.RGBA
-	front int
-	bmp   *ui.Bitmap
-	dirty bool
+	bmp         *ui.Bitmap
+	top, height int
 }
 
 // The ramps, by lightness: thin depth a faint haze, typical depth a muted
@@ -107,7 +144,7 @@ var (
 		{0.65, 70, 108, 170, 0.7}, {0.88, 32, 58, 110, 0.88}, {1, 14, 26, 56, 1}}
 )
 
-func heatLUT(stops [][5]float64) (lut [256]ui.Color) {
+func heatLUT(stops [][5]float64) (lut [256]mygostyle.Color) {
 	for i := range lut {
 		t := float64(i) / 255
 		k := 1
@@ -118,7 +155,7 @@ func heatLUT(stops [][5]float64) (lut [256]ui.Color) {
 		f := (t - s0[0]) / (s1[0] - s0[0])
 		at := func(j int) uint8 { return uint8(math.Round(s0[j] + (s1[j]-s0[j])*f)) }
 		a := s0[4] + (s1[4]-s0[4])*f
-		lut[i] = ui.Color{R: at(1), G: at(2), B: at(3), A: uint8(math.Round(a * 255))}
+		lut[i] = mygostyle.RGBA(at(1), at(2), at(3), float32(a))
 	}
 	return lut
 }
@@ -151,7 +188,7 @@ func (h *heatmap) update(cols []depthCol, dark bool) {
 	rebuild := h.tiles == nil || dark != h.dark
 	from, _ := slices.BinarySearchFunc(cols, h.built+1, func(c depthCol, t int64) int { return cmp.Compare(c.t, t) })
 	for _, c := range cols[from:] {
-		if c.lo < h.lo || c.lo+int32(len(c.q))-1 > h.hi {
+		if c.lo < h.lo || c.hi > h.hi {
 			rebuild = true
 			break
 		}
@@ -167,97 +204,117 @@ func (h *heatmap) update(cols []depthCol, dark bool) {
 		return
 	}
 	for _, c := range cols[from:] {
-		h.paint(c)
+		delete(h.tiles, c.t/(heatTileW*1000))
 	}
+	h.checked += len(cols[from:])
 	h.built = cols[len(cols)-1].t
-	for k := range h.tiles { // those older than the oldest column
-		if (k+1)*heatTileW*1000 <= cols[0].t {
-			delete(h.tiles, k)
-		}
-	}
-	h.flush()
 }
 
 func (h *heatmap) rebuild(cols []depthCol, dark bool) {
 	lo, hi := int32(math.MaxInt32), int32(math.MinInt32)
 	for _, c := range cols {
-		lo, hi = min(lo, c.lo), max(hi, c.lo+int32(len(c.q))-1)
+		lo, hi = min(lo, c.lo), max(hi, c.hi)
 	}
 	m := max(heatMinRange, int32(math.Ceil(float64(hi-lo)*heatMargin)))
 	h.lo, h.hi = lo-m, hi+m
 	if h.hi-h.lo+1 > heatMaxRows { // price went far: the newest column's rows
 		c := cols[len(cols)-1]
-		mid := c.lo + int32(len(c.q))/2
+		mid := c.lo + (c.hi-c.lo+1)/2
 		h.lo, h.hi = mid-heatMaxRows/2, mid+heatMaxRows/2-1
 	}
-	h.scale, h.checked = depthPercentile(cols), 0
-	if h.dark = dark; dark {
-		h.lut = heatLUT(heatDark)
-	} else {
-		h.lut = heatLUT(heatLight)
+	h.scale, h.checked = depthPercentile(cols), len(cols)
+	h.active = nil
+	stops := heatLight
+	if dark {
+		stops = heatDark
 	}
-	h.tiles = map[int64]*heatTile{}
-	for _, c := range cols {
-		h.paint(c)
+	h.dark = dark
+	lut := heatLUT(stops)
+	h.palette = make(color.Palette, len(lut))
+	for i, c := range lut {
+		h.palette[i] = color.RGBA{R: mul(c.R, c.A), G: mul(c.G, c.A), B: mul(c.B, c.A), A: c.A}
 	}
+	h.tiles = make(map[int64]heatTile)
 	h.built = cols[len(cols)-1].t
-	h.flush()
 }
 
-// paint colors a column into its tile's back buffer.
-func (h *heatmap) paint(c depthCol) {
-	sec := c.t / 1000
-	k := sec / heatTileW
-	t := h.tiles[k]
+// tile expands only visible seconds. The GPU can restore its texture from the
+// one-byte indices after an upload or context loss.
+func (h *heatmap) tile(k int64, cols []depthCol, accelerated bool) heatTile {
+	if b, ok := h.tiles[k]; ok {
+		return b
+	}
+	start := k * heatTileW * 1000
+	from := start
+	if h.active != nil && h.activeAt/(heatTileW*1000) == k {
+		from = h.activeAt + 1
+	}
+	i, _ := slices.BinarySearchFunc(cols, from, func(c depthCol, t int64) int { return cmp.Compare(c.t, t) })
+	if i == len(cols) || cols[i].t >= start+heatTileW*1000 {
+		return heatTile{}
+	}
+	end := i
+	for end < len(cols) && cols[end].t < start+heatTileW*1000 {
+		end++
+	}
+	part := cols[i:end]
 	rows := int(h.hi - h.lo + 1)
-	if t == nil {
-		t = &heatTile{}
-		for i := range t.buf {
-			t.buf[i] = image.NewRGBA(image.Rect(0, 0, heatTileW, rows))
+	top, bottom := 0, rows
+	// On an integer device-pixel grid, transparent margins can be removed
+	// without changing the sampling phase or selecting a different mip level.
+	if h.aligned && k != h.built/(heatTileW*1000) {
+		top, bottom = rows, 0
+		for _, c := range part {
+			if len(c.q) == 0 {
+				continue
+			}
+			last := len(c.q) - 1
+			if c.offsets != nil {
+				last = int(c.offsets[last])
+			}
+			at := int(h.hi - c.first)
+			top = min(top, at-last-1)
+			bottom = max(bottom, at+2)
 		}
-		h.tiles[k] = t
+		top = max(top, 0)
+		bottom = min(bottom, rows)
+		if top >= bottom {
+			h.tiles[k] = heatTile{}
+			return heatTile{}
+		}
 	}
-	if !t.dirty { // the back buffer takes up what the front has
-		copy(t.buf[1-t.front].Pix, t.buf[t.front].Pix)
-		t.dirty = true
+	img := image.NewPaletted(image.Rect(0, 0, heatTileW, bottom-top), h.palette)
+	if from != start {
+		copy(img.Pix, h.active.Pix)
 	}
-	img := t.buf[1-t.front]
-	x := int(sec - k*heatTileW)
 	inv := 1 / h.scale
-	for y := range rows { // cleared: a second sampled again
-		o := img.PixOffset(x, y)
-		clear(img.Pix[o : o+4])
-	}
-	for i, q := range c.q {
-		y := int(h.hi - (c.lo + int32(i)))
-		if q <= 0 || y < 0 || y >= rows {
-			continue
+	for _, c := range part {
+		x := int((c.t - start) / 1000)
+		for i, q := range c.q {
+			off := i
+			if c.offsets != nil {
+				off = int(c.offsets[i])
+			}
+			y := int(h.hi-c.first) - off - top
+			if q > 0 && y >= 0 && y < img.Rect.Dy() {
+				img.Pix[y*img.Stride+x] = uint8(math.Round(min(1, math.Pow(float64(q*inv), heatGamma)) * 255))
+			}
 		}
-		v := min(1, math.Pow(float64(q*inv), heatGamma))
-		col := h.lut[int(math.Round(v*255))]
-		o := img.PixOffset(x, y)
-		// Premultiplied, as image.RGBA is.
-		img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = mul(col.R, col.A), mul(col.G, col.A), mul(col.B, col.A), col.A
 	}
-	h.checked++
+	b := ui.NewBitmap(img).Pixelated()
+	if accelerated {
+		b.ReleasePixels()
+		runtime.KeepAlive(img) // NewBitmap's source is weak until ReleasePixels takes it.
+	}
+	if h.built/(heatTileW*1000) == k {
+		h.active, h.activeAt = img, h.built
+	}
+	tile := heatTile{b, top, bottom - top}
+	h.tiles[k] = tile
+	return tile
 }
 
 func mul(c, a uint8) uint8 { return uint8((uint16(c)*uint16(a) + 127) / 255) }
-
-// flush hands the bitmaps the tiles painted.
-func (h *heatmap) flush() {
-	for _, t := range h.tiles {
-		if !t.dirty {
-			continue
-		}
-		t.front, t.dirty = 1-t.front, false
-		if t.bmp == nil {
-			t.bmp = ui.NewBitmap(t.buf[t.front]).Pixelated()
-		} else {
-			t.bmp.Update(t.buf[t.front])
-		}
-	}
-}
 
 // paintHeatmap draws the chart's market's book heatmap behind the candles:
 // each tile stretched over the time its columns span, its rows over their
@@ -282,15 +339,45 @@ func paintHeatmap(a *application, cv canvas, _ *indicator, _ *indKind, _ *series
 	top := cv.y((float64(h.hi) + 0.5) * f.step)
 	bottom := cv.y((float64(h.lo) - 0.5) * f.step)
 	rows := float32(h.hi - h.lo + 1)
-	tint := ui.ImageOptions{Tint: ui.RGBA(255, 255, 255, heatAlpha)}
-	for k, t := range h.tiles {
+	sc := cv.p.Scale()
+	snapPx := func(v float32) float32 { return float32(math.Floor(float64(v*sc) + 0.5)) }
+	topPx := snapPx(top)
+	pxPerRow := (snapPx(top+(bottom-top)) - topPx) / rows
+	aligned := pxPerRow >= 1 && pxPerRow == float32(math.Trunc(float64(pxPerRow)))
+	if aligned != h.aligned {
+		clear(h.tiles)
+		h.active = nil
+		h.aligned = aligned
+	}
+	tint := ui.ImageOptions{Tint: mygostyle.RGBA(255, 255, 255, heatAlpha)}
+	first := max(t0, f.depth[0].t) / (heatTileW * 1000)
+	last := min(t1-1, f.depth[len(f.depth)-1].t) / (heatTileW * 1000)
+	for k := range h.tiles {
+		if k < first || k > last {
+			delete(h.tiles, k)
+		}
+	}
+	if k := h.activeAt / (heatTileW * 1000); k < first || k > last || k != h.built/(heatTileW*1000) {
+		h.active = nil
+	}
+	accelerated := cv.p.Accelerated()
+	for k := first; k <= last; k++ {
 		start := k * heatTileW * 1000
 		a0, a1 := max(start, t0), min(start+heatTileW*1000, t1)
-		if a0 >= a1 || t.bmp == nil {
+		if a0 >= a1 {
 			continue
 		}
-		src := ui.Rect{X: float32(a0-start) / 1000, W: float32(a1-a0) / 1000, H: rows}
-		cv.p.ImageRegion(t.bmp, src, ui.Rect{X: x(a0), Y: top, W: x(a1) - x(a0), H: bottom - top}, tint)
+		tile := h.tile(k, f.depth, accelerated)
+		if tile.bmp == nil {
+			continue
+		}
+		dst := ui.Rect{X: x(a0), Y: top, W: x(a1) - x(a0), H: bottom - top}
+		if tile.height != int(rows) {
+			dst.Y = (topPx + float32(tile.top)*pxPerRow) / sc
+			dst.H = float32(tile.height) * pxPerRow / sc
+		}
+		src := ui.Rect{X: float32(a0-start) / 1000, W: float32(a1-a0) / 1000, H: float32(tile.height)}
+		cv.p.ImageRegion(tile.bmp, src, dst, tint)
 	}
 }
 

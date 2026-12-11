@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	mygostyle "github.com/egoist/mygo/style"
 
 	"candle/lang"
 )
@@ -204,7 +204,7 @@ func (st *style) colors(up, down, edge hexColor) {
 // the theme's green and red, which a glance reads faster than a sign.
 func (st *style) mono(dark bool) {
 	k := themePalette(dark)
-	st.colors(hexColor(ui.Hex("#ffffff")), hexColor(ui.Hex("#000000")), hexColor(k.text))
+	st.colors(hexColor(mygostyle.Hex("#ffffff")), hexColor(mygostyle.Hex("#000000")), hexColor(k.text))
 	st.Ink, st.InkUp, st.InkDown = "custom", hexColor(k.up), hexColor(k.down)
 }
 
@@ -217,16 +217,16 @@ func (st style) band() (top, bottom float32) {
 
 // hexColor is a color as settings.json keeps it, "#rrggbb" or "#rrggbbaa";
 // unset, it is "".
-type hexColor ui.Color
+type hexColor mygostyle.Color
 
 func (h hexColor) set() bool { return h.R != 0 || h.G != 0 || h.B != 0 || h.A != 0 }
 
 // or is the color, or def while it is unset.
-func (h hexColor) or(def ui.Color) ui.Color {
+func (h hexColor) or(def mygostyle.Color) mygostyle.Color {
 	if !h.set() {
 		return def
 	}
-	return ui.Color(h)
+	return mygostyle.Color(h)
 }
 
 func (h hexColor) MarshalText() ([]byte, error) {
@@ -252,7 +252,7 @@ func (h *hexColor) UnmarshalText(b []byte) error {
 	if err != nil || len(s) != 8 {
 		return fmt.Errorf("color %q", b)
 	}
-	*h = hexColor(ui.RGBA(uint8(v>>24), uint8(v>>16), uint8(v>>8), float32(uint8(v))/255))
+	*h = hexColor(mygostyle.RGBA(uint8(v>>24), uint8(v>>16), uint8(v>>8), float32(uint8(v))/255))
 	return nil
 }
 

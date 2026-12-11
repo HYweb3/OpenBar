@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -19,7 +20,7 @@ import (
 
 func TestHexColorJSON(t *testing.T) {
 	st := defaultStyle()
-	st.Up, st.Cross = hexColor(ui.Hex("#f23645")), hexColor(ui.RGBA(17, 34, 51, 0.5))
+	st.Up, st.Cross = hexColor(mygostyle.Hex("#f23645")), hexColor(mygostyle.RGBA(17, 34, 51, 0.5))
 	data, err := json.Marshal(st)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +51,7 @@ func TestLoadSettingsKeepsNewDefaults(t *testing.T) {
 	some := filepath.Join(dir, "some.json")
 	os.WriteFile(some, []byte(`{"Chart":{"Type":"line","Up":"#ff0000","TextSize":99,"Volume":false}}`), 0o644)
 	s := loadSettings(some)
-	if s.Chart.Type != "line" || s.Chart.Up.or(ui.Color{}) != ui.Hex("#ff0000") || s.Chart.Volume || !s.Chart.Body || s.Chart.TextSize != defaultStyle().TextSize {
+	if s.Chart.Type != "line" || s.Chart.Up.or(mygostyle.Color{}) != mygostyle.Hex("#ff0000") || s.Chart.Volume || !s.Chart.Body || s.Chart.TextSize != defaultStyle().TextSize {
 		t.Fatalf("partial file: %+v", s.Chart)
 	}
 	if s.AutoTrade.SignalMessage != defaultSignalMessage {
@@ -108,7 +109,7 @@ func TestSettingsCancelAndConfirm(t *testing.T) {
 // 恢复默认 puts every setting back but the theme.
 func TestSettingsReset(t *testing.T) {
 	a := testApp()
-	a.set.Chart.Type, a.set.Chart.Theme, a.set.Chart.Up = "bars", "light", hexColor(ui.Hex("#123456"))
+	a.set.Chart.Type, a.set.Chart.Theme, a.set.Chart.Up = "bars", "light", hexColor(mygostyle.Hex("#123456"))
 	tt := newTester(a, true)
 	openSettings(t, tt, "K线")
 	click(t, tt, "恢复默认")
@@ -126,7 +127,7 @@ func TestScaleButtonsShowNearTheAxis(t *testing.T) {
 	tt := newTester(a, true)
 	corner := ui.Rect{X: 1320 - watchW - axisW + 3, Y: chartBottom(a) - timeH + 4, W: axisW - 6, H: 20}
 	shows := func(x, y float32) bool {
-		tt.Move(x, y)
+		tt.MoveTo(testPoint(x, y))
 		tt.Frame()
 		tt.Frame()
 		return inkBox(tt.Image(), corner)[1] > 4
@@ -145,6 +146,7 @@ func TestScaleButtonsShowNearTheAxis(t *testing.T) {
 		t.Fatalf("对数 left the scale %q", a.set.Chart.Scale)
 	}
 	a.set.Chart.Buttons = "always"
+	a.publishUI()
 	if !shows(400, 300) {
 		t.Fatal("set to show always, the switches hide")
 	}
@@ -156,7 +158,7 @@ func TestChartMenu(t *testing.T) {
 	a.view.offset = -100
 	choose := func(item string) {
 		t.Helper()
-		tt.RightClickAt(400, 300)
+		tt.RightClickAt(testPoint(400, 300))
 		tt.Frame()
 		if err := tt.ChooseMenuItem(item); err != nil {
 			t.Fatal(err)
@@ -176,9 +178,9 @@ func TestChartMenu(t *testing.T) {
 	// choice: the alert row must stay, and the items after it keep theirs.
 	chooseAway := func(item string) {
 		t.Helper()
-		tt.RightClickAt(400, 300)
+		tt.RightClickAt(testPoint(400, 300))
 		tt.Frame()
-		tt.Move(50, 50)
+		tt.MoveTo(testPoint(50, 50))
 		tt.Frame()
 		if err := tt.ChooseMenuItem(item); err != nil {
 			t.Fatal(err)
@@ -195,7 +197,7 @@ func TestChartMenu(t *testing.T) {
 	// The price right-clicked comes first, copied as a number.
 	var copied string
 	a.copyText = func(s string) { copied = s }
-	tt.RightClickAt(400, 300)
+	tt.RightClickAt(testPoint(400, 300))
 	tt.Frame()
 	first := tt.Menu()[0]
 	tt.Key(0, ui.KeyEscape)
@@ -205,7 +207,7 @@ func TestChartMenu(t *testing.T) {
 		t.Fatalf("%q copied %q", first, copied)
 	}
 	var alert string
-	tt.RightClickAt(400, 300)
+	tt.RightClickAt(testPoint(400, 300))
 	tt.Frame()
 	for _, s := range tt.Menu() {
 		if strings.HasSuffix(s, "添加警报…") {
@@ -219,7 +221,7 @@ func TestChartMenu(t *testing.T) {
 		t.Fatalf("%q: alerts open %v at %q", alert, a.alertsOpen, a.af.price)
 	}
 	// Off the candles, on the price axis, there is no price to alert at.
-	tt.RightClickAt(900, 300)
+	tt.RightClickAt(testPoint(900, 300))
 	tt.Frame()
 	if m := tt.Menu(); len(m) > 1 && strings.HasSuffix(m[1], "添加警报…") {
 		t.Fatalf("price axis menu %v", m)
@@ -231,12 +233,14 @@ func TestRightBarsFollowsTheNewestBar(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
 	a.set.Chart.RightBars = 20
+	a.publishUI()
 	tt.Frame()
 	if a.view.offset != 20 {
 		t.Fatalf("offset %v", a.view.offset)
 	}
 	a.view.offset = -50
 	a.set.Chart.RightBars = 2
+	a.publishUI()
 	tt.Frame()
 	if a.view.offset != -50 {
 		t.Fatalf("looking back, the view moved to %v", a.view.offset)
@@ -271,7 +275,7 @@ func TestStyleShots(t *testing.T) {
 		a.set.Chart.Scale, a.set.Chart.HighLow, a.scaleMode = mode, true, mode
 		a.view.spacing = 1.6
 		tt := newTester(a, true)
-		tt.Move(500, 400)
+		tt.MoveTo(testPoint(500, 400))
 		tt.Frame()
 		tt.Frame()
 		shot(t, tt, "scale-"+map[string]string{"": "linear", "log": "log", "percent": "percent"}[mode])
@@ -282,7 +286,7 @@ func TestStyleShots(t *testing.T) {
 	st.Up, st.Down, st.Watermark, st.CrossStyle, st.Clock12 = hexColor(p.down), hexColor(p.up), true, "dotted", true
 	st.Values, st.Zone, st.TextSize = false, "America/New_York", 12
 	tt := newTester(a, false)
-	tt.Move(500, 400)
+	tt.MoveTo(testPoint(500, 400))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "light-custom")
@@ -299,7 +303,7 @@ func TestStyleShots(t *testing.T) {
 func TestInkShowsOnTheBackground(t *testing.T) {
 	a := testApp()
 	st := &a.set.Chart
-	st.Up, st.Down, st.BorderUp, st.Background = hexColor(ui.Hex("#ffffff")), hexColor(ui.Hex("#000000")), hexColor(ui.Hex("#000000")), hexColor(ui.Hex("#ffffff"))
+	st.Up, st.Down, st.BorderUp, st.Background = hexColor(mygostyle.Hex("#ffffff")), hexColor(mygostyle.Hex("#000000")), hexColor(mygostyle.Hex("#000000")), hexColor(mygostyle.Hex("#ffffff"))
 	k := paletteFor(false)
 	k.up, k.down = st.Up.or(k.up), st.Down.or(k.down)
 	up, down := -1, -1
@@ -314,18 +318,18 @@ func TestInkShowsOnTheBackground(t *testing.T) {
 	if c := a.inkColor(up, k); luma(c) > 0.2 {
 		t.Fatalf("a white bar's ink is %+v on white", c)
 	}
-	if c := a.inkColor(down, k); c != ui.Hex("#000000") {
+	if c := a.inkColor(down, k); c != mygostyle.Hex("#000000") {
 		t.Fatalf("a black bar's ink is %+v", c)
 	}
 	st.BorderUp = hexColor{}
 	if c := a.inkColor(up, k); c != k.text {
 		t.Fatalf("without a border, a white bar's ink is %+v, want the text's", c)
 	}
-	st.BorderUp = hexColor(ui.Hex("#000000"))
-	if c := k.withInk(st, ui.Hex("#ffffff")).move(1); luma(c) > 0.2 {
+	st.BorderUp = hexColor(mygostyle.Hex("#000000"))
+	if c := k.withInk(st, mygostyle.Hex("#ffffff")).move(1); luma(c) > 0.2 {
 		t.Fatalf("a move up reads in %+v on white", c)
 	}
-	if onColor(ui.Hex("#ffffff")) == ui.Hex("#ffffff") {
+	if onColor(mygostyle.Hex("#ffffff")) == mygostyle.Hex("#ffffff") {
 		t.Fatal("white text on a white label")
 	}
 	if os.Getenv("CANDLE_SHOTS") != "" {
@@ -346,7 +350,7 @@ func TestMonoColors(t *testing.T) {
 		click(t, tt, "白涨黑跌")
 		st, k := a.set.Chart, themePalette(dark)
 		edge := hexColor(k.text)
-		if st.Up != hexColor(ui.Hex("#ffffff")) || st.Down != hexColor(ui.Hex("#000000")) ||
+		if st.Up != hexColor(mygostyle.Hex("#ffffff")) || st.Down != hexColor(mygostyle.Hex("#000000")) ||
 			st.BorderUp != edge || st.BorderDown != edge || st.WickUp != edge || st.WickDown != edge {
 			t.Fatalf("dark %v: %+v", dark, st)
 		}
@@ -480,6 +484,7 @@ func syncPageOf(t *testing.T, a *application) *ui.Tester {
 // backup of what it had.
 func TestConfigBundleExportImport(t *testing.T) {
 	a := setupApp(t)
+	a.set.Oanda = oandaSettings{Token: "a-oanda-token", Account: "001-001-1234567-001"}
 	var data []byte
 	a.syncer.saveFile = func(name string, d []byte) (string, error) {
 		data = d
@@ -492,10 +497,14 @@ func TestConfigBundleExportImport(t *testing.T) {
 	if strings.Contains(string(data), "a-secret") || strings.Contains(string(data), "a-user") {
 		t.Fatal("the bundle carries the 快期 login")
 	}
+	if strings.Contains(string(data), "a-oanda-token") || strings.Contains(string(data), a.set.Oanda.Account) {
+		t.Fatal("the bundle carries the OANDA token or account")
+	}
 
 	b := testApp()
 	b.indDir, b.file = t.TempDir(), filepath.Join(t.TempDir(), "settings.json")
 	b.set.TqUser, b.set.TqPass = "b-user", "b-secret"
+	b.set.Oanda = oandaSettings{Token: "b-oanda-token", Account: "002-002-7654321-002", Live: true}
 	b.syncer.openFile = func() ([]byte, error) { return data, nil }
 	click(t, syncPageOf(t, b), "导入配置…")
 	if b.dialog {
@@ -508,6 +517,9 @@ func TestConfigBundleExportImport(t *testing.T) {
 	}
 	if b.set.TqUser != "b-user" || b.set.TqPass != "b-secret" || b.set.LocalAPI {
 		t.Fatal("the import took the other machine's login or local API")
+	}
+	if b.set.Oanda.Token != "b-oanda-token" || b.set.Oanda.Account != "002-002-7654321-002" || !b.set.Oanda.Live {
+		t.Fatalf("the import took the other machine's OANDA account: %+v", b.set.Oanda)
 	}
 	if _, err := os.Stat(filepath.Join(b.indDir, "Mine.pine")); err != nil {
 		t.Fatal("the script did not come along:", err)
@@ -670,7 +682,7 @@ func TestSettingsConfirmsFollowTheirSwitch(t *testing.T) {
 	tt := newTester(a, true)
 	openSettings(t, tt, "交易")
 	click(t, tt, "启用下单确认")
-	tt.ClickAt(findBounds(t, tt, "买入确认").X+8, findBounds(t, tt, "买入确认").Y+8)
+	tt.ClickAt(testPoint(findBounds(t, tt, "买入确认").X+8, findBounds(t, tt, "买入确认").Y+8))
 	tt.Frame()
 	if a.confirmAll || !a.confirmBuy {
 		t.Fatalf("with the switch off: all %v, buy %v", a.confirmAll, a.confirmBuy)

@@ -96,6 +96,10 @@ func derivApp(t *testing.T, fake *fakeDerivs) (*application, chan func()) {
 	a := perpApp()
 	a.open("BTCUSDT.P", "1h")
 	a.loading, a.bars, a.stream = false, fakeBars(600, 3_600_000), live
+	end := time.Now().Truncate(time.Hour).UnixMilli()
+	for i := range a.bars {
+		a.bars[i].T = end - int64(len(a.bars)-1-i)*3_600_000
+	}
 	fake.price, fake.oiNow = a.bars[599].C*0.999, 101_500
 	perp := fake.serve(t)
 	a.derivsOf = func(sym string) (derivSource, bool) { return perp, binancePerp(sym) }
@@ -203,6 +207,9 @@ func TestOpenInterestPane(t *testing.T) {
 	// A spot pair: greyed out, and a click adds nothing.
 	a.open("BTCUSDT", "1h")
 	a.loading, a.bars, a.stream = false, fakeBars(600, 3_600_000), live
+	a.cell.repaintData()
+	a.publishUI()
+	tt.Frame()
 	click(t, tt, "指标")
 	click(t, tt, "搜索指标")
 	tt.Type("持仓")
@@ -259,6 +266,7 @@ func TestLiquidationMap(t *testing.T) {
 	shot(t, tt, "liq-map")
 	ind := &a.indicators[len(a.indicators)-1]
 	ind.Params[0] = 3 // 7d
+	a.save()
 	tt.Frame()
 	until(t, tt, posts, func() bool { return a.lmap != nil && a.lmap.win == 3 && a.lmap.rev > 0 })
 	if n := len(a.lmap.m.Times); n != 169 {

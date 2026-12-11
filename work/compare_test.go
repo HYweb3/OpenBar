@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -148,8 +149,8 @@ func TestProjectCompare(t *testing.T) {
 	// 5. compareRange widens range to cover projected highs/lows and skips hidden series.
 	a := testApp()
 	a.compares = []*compareSeries{
-		{Symbol: "ETHUSDT", Color: hexColor(ui.Hex(compareColors[0])), Bars: comp},
-		{Symbol: "SOLUSDT", Color: hexColor(ui.Hex(compareColors[1])), Hidden: true, Bars: []market.Bar{{T: 1000, C: 1}, {T: 3000, C: 100}}},
+		{Symbol: "ETHUSDT", Color: hexColor(mygostyle.Hex(compareColors[0])), Bars: comp},
+		{Symbol: "SOLUSDT", Color: hexColor(mygostyle.Hex(compareColors[1])), Hidden: true, Bars: []market.Bar{{T: 1000, C: 1}, {T: 3000, C: 100}}},
 	}
 	cmps := a.projectCompares(base, 1, 3, false)
 	lo, hi := compareRange(cmps, 1, 3, 90, 110, false)
@@ -164,7 +165,7 @@ func TestProjectCompare(t *testing.T) {
 	// 6. compareTags on percent scale places mid-view compare tag at the exact
 	// Y pixel corresponding to its percentage return on the right Y-axis.
 	a.compares = []*compareSeries{
-		{Symbol: "NEWUSDT", Color: hexColor(ui.Hex(compareColors[0])), Bars: lateComp},
+		{Symbol: "NEWUSDT", Color: hexColor(mygostyle.Hex(compareColors[0])), Bars: lateComp},
 	}
 	pctCmps := a.projectCompares(base, 0, 4, true)
 	loPct, hiPct := compareRange(pctCmps, 0, 4, 90, 120, false)
@@ -230,7 +231,7 @@ func synthCompareBars(base []market.Bar, startPrice, driftPerBar, amp, freq floa
 
 // countPlotColor counts pixels matching want on the chart plot while excluding
 // the top-left legend overlay (whose BTC icon and legend dots are colored too).
-func countPlotColor(img *image.RGBA, a *application, want ui.Color) int {
+func countPlotColor(img *image.RGBA, a *application, want mygostyle.Color) int {
 	x0 := int(chartLeft(a)) + 2
 	x1 := int(chartLeft(a)+a.plotW) - 2
 	y0 := int(chartTop(a)) + 2
@@ -345,7 +346,7 @@ func TestCompareOverlayUI(t *testing.T) {
 	}
 
 	// 3. Verify orange #ff9800 line renders on canvas and legend shows ETH/USDT with exact signed % return.
-	orange := ui.Hex("#ff9800")
+	orange := mygostyle.Hex("#ff9800")
 	orangePx := countPlotColor(tt.Image(), a, orange)
 	if orangePx < 100 {
 		t.Fatalf("expected orange ETH compare line on plot, found only %d pixels", orangePx)
@@ -368,7 +369,7 @@ func TestCompareOverlayUI(t *testing.T) {
 
 	// 4. Add SOLUSDT via chart right-click context menu "对比品种…",
 	// and also verify clicking a search result row (PEPE/USDT) directly.
-	tt.RightClickAt(chartLeft(a)+320, chartTop(a)+260)
+	tt.RightClickAt(testPoint(chartLeft(a)+320, chartTop(a)+260))
 	if !slices.Contains(tt.Menu(), "对比品种…") {
 		t.Fatalf("chart context menu lacks 对比品种…: %v", tt.Menu())
 	}
@@ -395,13 +396,13 @@ func TestCompareOverlayUI(t *testing.T) {
 	if len(a.compares) != 2 || a.compares[1].Symbol != "SOLUSDT" {
 		t.Fatalf("compares after adding SOL: %+v", a.compares)
 	}
-	purple := ui.Hex("#ab47bc")
+	purple := mygostyle.Hex("#ab47bc")
 	if purplePx := countPlotColor(tt.Image(), a, purple); purplePx < 100 {
 		t.Fatalf("expected purple SOL compare line on plot, found only %d pixels", purplePx)
 	}
 
 	// Move pointer off chart and capture clean dark-mode BTC vs ETH + SOL screenshot.
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "compare-btc-eth-sol-dark")
@@ -446,7 +447,7 @@ func TestCompareOverlayUI(t *testing.T) {
 	if !a.compares[0].Hidden {
 		t.Fatal("eye toggle did not hide ETH compare")
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	tt.Frame()
 	if hiddenPx := countPlotColor(tt.Image(), a, orange); hiddenPx != 0 {
@@ -467,6 +468,7 @@ func TestCompareOverlayUI(t *testing.T) {
 
 	// 7. English mode: chart, compare legend, context menu, and compare dialog have zero Chinese.
 	lang.Set("en")
+	a.publishUI()
 	t.Cleanup(func() { lang.Set("") })
 	tt.Frame()
 	tt.Frame()
@@ -479,7 +481,7 @@ func TestCompareOverlayUI(t *testing.T) {
 		}
 	}
 	checkEnglish("compare chart", tt.Texts())
-	tt.RightClickAt(chartLeft(a)+320, chartTop(a)+260)
+	tt.RightClickAt(testPoint(chartLeft(a)+320, chartTop(a)+260))
 	checkEnglish("compare chart menu", tt.Menu())
 	tt.CloseMenu()
 	click(t, tt, "Compare")
@@ -491,6 +493,7 @@ func TestCompareOverlayUI(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	lang.Set("")
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 
@@ -587,7 +590,7 @@ func TestCompareAutoRestoreScale(t *testing.T) {
 		t.Fatalf("after clicking 对数: scale=%q autoPct=%v, want log, false", d.set.Chart.Scale, d.compareAutoPct)
 	}
 	// Switch manually back to percent via right-click menu -> compareAutoPct stays false.
-	tt.RightClickAt(chartLeft(d)+200, chartTop(d)+200)
+	tt.RightClickAt(testPoint(chartLeft(d)+200, chartTop(d)+200))
 	if err := tt.ChooseMenuItem("百分比坐标"); err != nil {
 		t.Fatal(err)
 	}

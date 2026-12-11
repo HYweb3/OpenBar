@@ -4,10 +4,11 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	mygostyle "github.com/egoist/mygo/style"
 
 	"candle/lang"
 	"candle/market"
@@ -493,7 +494,7 @@ func newIndicator(k *indKind, id int64, list []indicator) indicator {
 		}
 	}
 	if len(k.presets) > 0 {
-		ind.Colors[0] = hexColor(ui.Hex(lineColors[same%len(lineColors)]))
+		ind.Colors[0] = hexColor(mygostyle.Hex(lineColors[same%len(lineColors)]))
 	}
 	return ind
 }
@@ -512,10 +513,19 @@ type series struct {
 	gen, n     int
 	barRev     uint64 // raw-bar revision the values were worked out from
 	rev        int64  // a live kind's data's, as it was worked out from
+	obi        obiRange
 	first      int64
 	prev, last market.Bar // the bars before and at the newest one it had
 	out        [][]float64
 	from       int // where the last update began, for the tests
+}
+
+// Book samples append or replace their last second. A changed feed or oldest
+// sample signals retention trimming, which also invalidates historical bars.
+type obiRange struct {
+	feed        *bookFeed
+	base        int64
+	first, last int64
 }
 
 // a is the app whose chart a live kind reads, nil where there is none (an
@@ -535,24 +545,34 @@ func (s *series) updateRev(k *indKind, params []float64, src string, bars []mark
 	if k.live != nil && a != nil {
 		liveRev = k.live.rev(a)
 	}
-	if s.kind == k.key && s.rev == liveRev && (k.live == nil || n == s.n) && s.src == src && slices.Equal(s.params, params) && s.gen == gen && s.n > 0 && n >= s.n &&
+	var obi obiRange
+	if k.key == "obi" && a != nil {
+		if f := a.books[a.symbol]; f != nil {
+			obi = f.obiRange()
+		}
+	}
+	if s.kind == k.key && (k.live == nil || n == s.n) && s.src == src && slices.Equal(s.params, params) && s.gen == gen && s.n > 0 && n >= s.n &&
 		s.script == k.script && (k.script == nil || s.env == envKey) &&
 		bars[0].T == s.first && bars[s.n-1].T == s.last.T && (s.n < 2 || bars[s.n-2] == s.prev) {
-		if s.barRev == barRev {
-			if n == s.n && bars[n-1] == s.last {
-				return
-			}
-			from = s.n - 1
-		} else {
+		if s.barRev == barRev && s.rev == liveRev && s.obi == obi && n == s.n && bars[n-1] == s.last {
+			return
+		}
+		switch {
+		case s.barRev != barRev && (k.script != nil || k.broken != ""):
+			from = 0 // Pine's arrays, objects and strategy state need a fresh run
+		case s.barRev != barRev:
 			from = dirtyFrom
 			if from <= 0 || from >= s.n {
 				from = 0
 			}
-			if k.script != nil || k.broken != "" {
-				from = 0 // Pine's arrays, objects and strategy state need a fresh run
-			}
+		case k.live == nil:
+			from = s.n - 1
+		case obi.feed != nil && obi.feed == s.obi.feed && obi.base == s.obi.base && obi.first == s.obi.first && len(a.bars) == n && &bars[0] == &a.bars[0]:
+			iv := a.intervalMs()
+			from = min(s.n-1, sort.Search(n, func(i int) bool { return bars[i].T+iv > s.obi.last }))
 		}
 	}
+	s.obi = obi
 	if k.script != nil || k.broken != "" {
 		s.out = nil
 		if k.script != nil {
@@ -582,13 +602,15 @@ func (s *series) updateRev(k *indKind, params []float64, src string, bars []mark
 	case n == 0:
 	case k.live == nil:
 		k.calc(bars, source(bars, src), params, s.out, from)
-	default: // all of it, from what has come
+	default:
 		for _, o := range s.out {
-			for i := range o {
+			for i := from; i < len(o); i++ {
 				o[i] = math.NaN()
 			}
 		}
-		if a != nil {
+		if from > 0 { // OBI is independent per bar and has one plot.
+			calcOBI(a, bars[from:], a.books[a.symbol], params, [][]float64{s.out[0][from:]})
+		} else if a != nil {
 			k.live.fill(a, bars, params, s.out)
 		}
 	}
@@ -604,7 +626,7 @@ func (s *series) remember(k *indKind, params []float64, src string, bars []marke
 	if n > 1 {
 		s.prev = bars[n-2]
 	}
-	s.kind, s.src, s.params, s.gen, s.barRev, s.rev, s.n, s.from = k.key, src, slices.Clone(params), gen, barRev, liveRev, n, from
+	s.kind, s.src, s.params, s.gen, s.barRev, s.rev, s.n, s.from = k.key, src, append(s.params[:0], params...), gen, barRev, liveRev, n, from
 }
 
 // at is plot j's value at bar i, NaN for none.
@@ -636,36 +658,115 @@ func sma(src func(int) float64, i, n int) float64 {
 
 // smooth is ta.ema at bar i for alpha 2/(n+1), ta.rma for 1/n: the SMA of
 // the first n values, then each value weighed in by alpha.
-func smooth(out []float64, src func(int) float64, i, n int, alpha float64) float64 {
+func smooth(out []float64, src func(int) float64, i, n int, alpha float64, nextSeed *int) float64 {
+	v := src(i)
+	if math.IsNaN(v) {
+		*nextSeed = i + n
+		return nan
+	}
 	if i > 0 && !math.IsNaN(out[i-1]) {
-		return alpha*src(i) + (1-alpha)*out[i-1]
+		return alpha*v + (1-alpha)*out[i-1]
+	}
+	if i < *nextSeed {
+		return nan
 	}
 	return sma(src, i, n)
 }
 
-// stdev is the population standard deviation of src's n values up to i
-// about their mean, as ta.stdev works it out.
-func stdev(src func(int) float64, i, n int, mean float64) float64 {
-	s := 0.0
-	for j := i - n + 1; j <= i; j++ {
-		d := src(j) - mean
-		s += d * d
+// Each window straddles at most two period-sized blocks. Accumulate the
+// right prefix forwards and the left suffix backwards. No stale NaN or
+// rounding error survives the window it came from. Anchoring the blocks at
+// bar zero also makes a tail refresh use exactly the same arithmetic.
+func rollingWindow[T any](src func(int) float64, length, from, n int, add func(T, float64, int) T, emit func(int, T, T, int)) {
+	var zero T
+	for ; from < length && (n < 1 || from < n-1); from++ {
+		emit(from, zero, zero, 0)
 	}
-	return math.Sqrt(s / float64(n))
+	if from == length {
+		return
+	}
+	var local [256]T
+	prefix := windowBuffer(local[:], min(n, length-from))
+	for from < length {
+		base := from / n * n
+		end := min(length, base+n)
+		right := zero
+		for i := base; i < end; i++ {
+			right = add(right, src(i), i-base+1)
+			if i >= from {
+				prefix[i-from] = right
+			}
+		}
+		left := zero
+		for i := base + n - 1; i >= from; i-- {
+			if i < base+n-1 {
+				left = add(left, src(i-n+1), base+n-1-i)
+			}
+			if i < end {
+				emit(i, left, prefix[i-from], i-base+1)
+			}
+		}
+		from = end
+	}
+}
+
+func windowBuffer[T any](local []T, size int) []T {
+	if size <= len(local) {
+		return local[:size:size]
+	}
+	return make([]T, size)
+}
+
+func movingAverage(src func(int) float64, dst []float64, from, n int) {
+	rollingWindow(src, len(dst), from, n, func(sum, v float64, _ int) float64 { return sum + v }, func(i int, left, right float64, count int) {
+		dst[i] = nan
+		if count > 0 {
+			dst[i] = (left + right) / float64(n)
+		}
+	})
+}
+
+// Center each block at its first value before accumulating the mean and
+// squared deviations, so tightly spaced prices retain their dispersion.
+type windowMoments struct{ origin, mean, m2, sum float64 }
+
+func addMoment(m windowMoments, value float64, count int) windowMoments {
+	if count == 1 {
+		m.origin = value
+	}
+	x := value - m.origin
+	d := x - m.mean
+	m.mean += d / float64(count)
+	m.m2 += d * (x - m.mean)
+	m.sum += value
+	return m
+}
+
+func rollingDeviation(src func(int) float64, length, from, n int, emit func(int, float64, float64)) {
+	rollingWindow(src, length, from, n, addMoment, func(i int, left, right windowMoments, nr int) {
+		if nr == 0 {
+			emit(i, nan, nan)
+			return
+		}
+		m2 := right.m2
+		if nl := n - nr; nl > 0 {
+			d := (left.origin - right.origin) + (left.mean - right.mean)
+			m2 += left.m2 + d*d*(float64(nl)*float64(nr)/float64(n))
+		}
+		emit(i, (left.sum+right.sum)/float64(n), math.Sqrt(m2/float64(n)))
+	})
 }
 
 func calcMA(b []market.Bar, src func(int) float64, p []float64, out [][]float64, from int) {
-	n := iparam(p, 0)
-	for i := from; i < len(b); i++ {
-		out[0][i] = sma(src, i, n)
-	}
+	movingAverage(src, out[0], from, iparam(p, 0))
 }
 
 func calcEMA(b []market.Bar, src func(int) float64, p []float64, out [][]float64, from int) {
 	n := iparam(p, 0)
 	alpha := 2 / float64(n+1)
+	var seed int
 	for i := from; i < len(b); i++ {
-		out[0][i] = smooth(out[0], src, i, n, alpha)
+		out[0][i] = smooth(out[0], src, i, n, alpha, &seed)
 	}
 }
 
@@ -673,14 +774,9 @@ func calcEMA(b []market.Bar, src func(int) float64, p []float64, out [][]float64
 // deviation times the multiplier above and below it.
 func calcBOLL(b []market.Bar, src func(int) float64, p []float64, out [][]float64, from int) {
 	n, mult := iparam(p, 0), p[1]
-	for i := from; i < len(b); i++ {
-		mid := sma(src, i, n)
-		dev := nan
-		if !math.IsNaN(mid) {
-			dev = mult * stdev(src, i, n, mid)
-		}
-		out[0][i], out[1][i], out[2][i] = mid, mid+dev, mid-dev
-	}
+	rollingDeviation(src, len(b), from, n, func(i int, mid, dev float64) {
+		out[0][i], out[1][i], out[2][i] = mid, mid+mult*dev, mid-mult*dev
+	})
 }
 
 // calcMACD: DIF is the fast EMA less the slow one, DEA the EMA of DIF, and
@@ -689,11 +785,12 @@ func calcMACD(b []market.Bar, c func(int) float64, p []float64, out [][]float64,
 	fast, slow, signal := iparam(p, 0), iparam(p, 1), iparam(p, 2)
 	dif, dea, hist, ef, es := out[0], out[1], out[2], out[3], out[4]
 	difAt := func(i int) float64 { return dif[i] }
+	var fastSeed, slowSeed, signalSeed int
 	for i := from; i < len(b); i++ {
-		ef[i] = smooth(ef, c, i, fast, 2/float64(fast+1))
-		es[i] = smooth(es, c, i, slow, 2/float64(slow+1))
+		ef[i] = smooth(ef, c, i, fast, 2/float64(fast+1), &fastSeed)
+		es[i] = smooth(es, c, i, slow, 2/float64(slow+1), &slowSeed)
 		dif[i] = ef[i] - es[i]
-		dea[i] = smooth(dea, difAt, i, signal, 2/float64(signal+1))
+		dea[i] = smooth(dea, difAt, i, signal, 2/float64(signal+1), &signalSeed)
 		hist[i] = dif[i] - dea[i]
 	}
 }
@@ -711,9 +808,10 @@ func calcRSI(b []market.Bar, src func(int) float64, p []float64, out [][]float64
 	}
 	rise := func(i int) float64 { return math.Max(change(i), 0) }
 	fall := func(i int) float64 { return -math.Min(change(i), 0) }
+	var riseSeed, fallSeed int
 	for i := from; i < len(b); i++ {
-		up[i] = smooth(up, rise, i, n, 1/float64(n))
-		down[i] = smooth(down, fall, i, n, 1/float64(n))
+		up[i] = smooth(up, rise, i, n, 1/float64(n), &riseSeed)
+		down[i] = smooth(down, fall, i, n, 1/float64(n), &fallSeed)
 		switch {
 		case math.IsNaN(up[i]) || math.IsNaN(down[i]):
 			rsi[i] = nan
@@ -740,17 +838,45 @@ func calcKDJ(b []market.Bar, _ func(int) float64, p []float64, out [][]float64, 
 		}
 		return v
 	}
-	for i := from; i < len(b); i++ {
-		kk[i], dd[i], jj[i] = nan, nan, nan
-		if i < n-1 {
+	// At twice the period, each deque can advance at least n times between compactions.
+	var hiLocal, loLocal [256]int
+	size := min(2*n, len(b))
+	hiBuf, loBuf := windowBuffer(hiLocal[:], size), windowBuffer(loLocal[:], size)
+	highs, lows := hiBuf[:0], loBuf[:0]
+	lastNaN := -n
+	for i := max(0, from-n+1); i < len(b); i++ {
+		if len(highs) > 0 && highs[0] <= i-n {
+			highs = highs[1:]
+		}
+		if len(lows) > 0 && lows[0] <= i-n {
+			lows = lows[1:]
+		}
+		for len(highs) > 0 && b[highs[len(highs)-1]].H <= b[i].H {
+			highs = highs[:len(highs)-1]
+		}
+		for len(lows) > 0 && b[lows[len(lows)-1]].L >= b[i].L {
+			lows = lows[:len(lows)-1]
+		}
+		if len(highs) == cap(highs) {
+			highs = hiBuf[:copy(hiBuf, highs)]
+		}
+		if len(lows) == cap(lows) {
+			lows = loBuf[:copy(loBuf, lows)]
+		}
+		highs, lows = append(highs, i), append(lows, i)
+		if math.IsNaN(b[i].H) || math.IsNaN(b[i].L) {
+			lastNaN = i
+		}
+		if i < from {
 			continue
 		}
-		hh, ll := b[i].H, b[i].L
-		for j := i - n + 1; j < i; j++ {
-			hh, ll = max(hh, b[j].H), min(ll, b[j].L)
+		if i < n-1 {
+			kk[i], dd[i], jj[i] = nan, nan, nan
+			continue
 		}
+		hh, ll := b[highs[0]].H, b[lows[0]].L
 		rsv := 50.0
-		if hh > ll {
+		if hh > ll && lastNaN <= i-n {
 			rsv = 100 * (b[i].C - ll) / (hh - ll)
 		}
 		pk, pd := 0.0, 0.0
@@ -768,11 +894,9 @@ func calcVOL(b []market.Bar, _ func(int) float64, p []float64, out [][]float64, 
 	n := iparam(p, 0)
 	v := func(i int) float64 { return b[i].V }
 	for i := from; i < len(b); i++ {
-		out[0][i], out[1][i] = b[i].V, nan
-		if n > 0 {
-			out[1][i] = sma(v, i, n)
-		}
+		out[0][i] = b[i].V
 	}
+	movingAverage(v, out[1], from, n)
 }
 
 // calcVPVR leaves per-bar plots as NaN; VPVR computes over the visible bars

@@ -42,7 +42,7 @@ import (
 )
 
 const (
-	mygoCLIVersion   = "v0.11.1"
+	mygoCLIVersion   = "v1.0.0-beta.11"
 	winresVersion    = "v0.3.3"
 	defaultKeyRel    = "Library/Application Support/mygo/update-keys/Candle/mygo-update.key"
 	defaultRepo      = "margbug01/OpenBar"

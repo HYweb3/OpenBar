@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -358,9 +359,9 @@ func paintMicro(a *application, cv canvas, _ *indicator, _ *indKind, _ *series) 
 		}
 		r := float32(4)
 		if ev.iceberg {
-			cv.p.Stroke(ui.Rect{X: px - r, Y: py - r, W: 2 * r, H: 2 * r}, c, 1, 1.5)
+			cv.p.Border(ui.Rect{X: px - r, Y: py - r, W: 2 * r, H: 2 * r}, c, 1.5, 1)
 		} else {
-			cv.p.Transform(ui.Rotation(45), px, py, func() {
+			cv.p.Transform(ui.Rotation(45).Around(px, py), func() {
 				cv.p.Fill(ui.Rect{X: px - r, Y: py - r, W: 2 * r, H: 2 * r}, c.Alpha(0.9), 0)
 			})
 		}
@@ -370,12 +371,12 @@ func paintMicro(a *application, cv canvas, _ *indicator, _ *indKind, _ *series) 
 	}
 	if hovered != nil {
 		text := a.microText(a.symbol, *hovered)
-		w, h := cv.p.MeasureText(0, ui.Span{Text: text, Size: 11.5})
+		w, h := paintTextSize(cv.p, 0, ui.Span{Text: text, Style: s.FontSize(11.5)})
 		bx, by := min(cv.hx+12, cv.r.X+cv.r.W-w-12), cv.hy+12
 		box := ui.Rect{X: bx, Y: by, W: w + 12, H: h + 8}
 		cv.p.Fill(box, cv.k.bg, 4)
-		cv.p.Stroke(box, cv.k.line, 4, 1)
-		cv.p.RichText(bx+6, by+4, w+1, ui.Span{Text: text, Size: 11.5, Color: cv.k.text})
+		cv.p.Border(box, cv.k.line, 1, 4)
+		cv.p.RichText(bx+6, by+4, w+1, ui.Span{Text: text, Style: s.Of(s.FontSize(11.5), s.TextColor(cv.k.text))})
 	}
 }
 

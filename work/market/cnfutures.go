@@ -206,17 +206,29 @@ func (in Instrument) cnSessions() []session {
 	return append([]session{{hm(21, 0), 24 * time.Hour}, {0, in.Night - 24*time.Hour}}, day...)
 }
 
-// cnSessionStart is when the trading day holding t (Unix ms, its bars' day,
-// as a day bar's open) begins: at 21:00 the weekday before for a product
-// trading at night (Monday's on Friday's evening), else at its open.
+// cnSessionStart is when the trading day holding t (Unix ms, a bar's own
+// time, as a day bar's open) begins: at 21:00 the weekday evening before for
+// a product trading at night (Monday's on Friday's evening), else at its
+// open. A night's minutes are the day after the evening's own, so every
+// minute of a day begins at the same 21:00, and 21:00 begins the day it
+// opens.
+//
+// The evening before a holiday is no night — the exchange cancels it — but
+// that is not known here, and does not need to be: the day's minutes begin
+// at 21:00 for a day line's sake whether that evening traded or not, and how
+// many minutes the day has is read off its first bar, the bars being the
+// only place the answer is.
 func (in Instrument) cnSessionStart(t int64) int64 {
 	d := time.UnixMilli(t).In(shanghai)
 	if in.Night == 0 {
 		return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, shanghai).Add(in.Opens).UnixMilli()
 	}
-	d = d.AddDate(0, 0, -1)
-	for d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
-		d = d.AddDate(0, 0, -1)
+	eve := time.Date(d.Year(), d.Month(), d.Day(), 21, 0, 0, 0, shanghai)
+	if d.Before(eve) { // before the evening's open: the day began one evening earlier
+		eve = eve.AddDate(0, 0, -1)
 	}
-	return time.Date(d.Year(), d.Month(), d.Day(), 21, 0, 0, 0, shanghai).UnixMilli()
+	for eve.Weekday() == time.Saturday || eve.Weekday() == time.Sunday {
+		eve = eve.AddDate(0, 0, -1)
+	}
+	return eve.UnixMilli()
 }

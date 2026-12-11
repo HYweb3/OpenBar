@@ -257,11 +257,11 @@ func TestNewChartTypesUI(t *testing.T) {
 		t.Fatalf("renko legend title %q lacks %q", rt.String(), "砖形图 "+wantBrick)
 	}
 	// Hover crosshair in Renko mode works without panic.
-	tt.Move(chartLeft(a)+420, chartTop(a)+260)
+	tt.MoveTo(testPoint(chartLeft(a)+420, chartTop(a)+260))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "charttype-renko-dark")
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 
 	// 3. Switch to Baseline via top-bar Chart Type dropdown.
@@ -322,13 +322,14 @@ func TestNewChartTypesUI(t *testing.T) {
 		{"baseline", 0},
 	} {
 		a.set.Chart.Type, a.set.Chart.RenkoBox = tc.typ, tc.box
-		tt.Move(chartLeft(a)+350, chartTop(a)+220)
+		tt.MoveTo(testPoint(chartLeft(a)+350, chartTop(a)+220))
 		tt.Frame()
 		tt.Frame()
 	}
 
 	// 7. English mode shows zero Chinese in chart type popover, Renko legend, and Settings › Symbol.
 	lang.Set("en")
+	a.publishUI()
 	t.Cleanup(func() { lang.Set("") })
 	a.set.Chart.Type, a.set.Chart.RenkoBox = "renko", 0
 	tt.Frame()

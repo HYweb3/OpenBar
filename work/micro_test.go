@@ -90,7 +90,7 @@ func TestMicroKind(t *testing.T) {
 	a.booksOf = func(sym string) (bookStreamer, bool) {
 		return fakeBooks{&market.Book{Bids: map[float64]float64{100: 5}, Asks: map[float64]float64{101: 5}}}, sym == "BTCUSDT"
 	}
-	ind := addKind(t, tt, a, "micro")
+	ind := addKind(t, tt.Tester, a, "micro")
 	if a.fp == nil || a.books["BTCUSDT"] == nil {
 		t.Fatalf("trades %v, book %v", a.fp != nil, a.books["BTCUSDT"] != nil)
 	}
@@ -119,7 +119,7 @@ func TestMicroKind(t *testing.T) {
 	if len(a.notices) == 0 || !strings.Contains(a.notices[len(a.notices)-1].text, a.microText("BTCUSDT", fp.micro.events[0])) {
 		t.Fatalf("no alert: %+v", a.notices)
 	}
-	shot(t, tt, "micro")
+	shot(t, tt.Tester, "micro")
 
 	// One at the newest bar's middle and close: the pointer over it says
 	// what it was.
@@ -128,10 +128,10 @@ func TestMicroKind(t *testing.T) {
 	fp.micro.events = append(fp.micro.events, microEvent{bid: true, price: bar.C, start: bar.T + iv/2 - 5_000, time: bar.T + iv/2 + 5_000, volume: 12, ratio: 2})
 	m := a.mapper()
 	x, y := win(a, m.x(bar.T), m.y(bar.C))
-	tt.Move(x, y+10) // off it, past 6 DIPs
+	tt.MoveTo(testPoint(x, y+10)) // off it, past 6 DIPs
 	tt.Frame()
 	away := tt.Image()
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
 	over := tt.Image()
 	d := 0 // in the band the tooltip takes below the pointer, clear of the crosshair
@@ -145,11 +145,11 @@ func TestMicroKind(t *testing.T) {
 	if d < 1000 {
 		t.Fatalf("hovering the mark changed %d pixels below it", d)
 	}
-	shot(t, tt, "micro-hover")
+	shot(t, tt.Tester, "micro-hover")
 
 	a.booksOf = func(string) (bookStreamer, bool) { return nil, false }
-	click(t, tt, "指标")
-	click(t, tt, "搜索指标")
+	click(t, tt.Tester, "指标")
+	click(t, tt.Tester, "搜索指标")
 	tt.Type("absorb")
 	tt.Frame()
 	if !tt.HasText(lang.T("吸收与冰山（实验）") + " · " + lang.T("需要逐笔成交和实时盘口：只支持币安现货和永续")) {

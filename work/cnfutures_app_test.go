@@ -45,6 +45,7 @@ func TestCnFutureAccount(t *testing.T) {
 	tt := newTester(a, true)
 	a.open("SHFE:au", "1h")
 	a.loading, a.bars, a.err = false, nil, errText(market.ErrTqLogin)
+	a.publishUI()
 	tt.Frame()
 	if !tt.HasText(market.ErrTqLogin.Error()) {
 		t.Fatal("the chart does not say why")

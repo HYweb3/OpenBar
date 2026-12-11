@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 
 	"candle/market"
 )
@@ -56,7 +56,7 @@ func TestDayBreaks(t *testing.T) {
 
 // lineColumns are the x of the columns of the plot at least half of whose
 // height is c.
-func lineColumns(img *image.RGBA, a *application, c ui.Color) (xs []int) {
+func lineColumns(img *image.RGBA, a *application, c s.Color) (xs []int) {
 	left, top := int(chartLeft(a)), topChrome
 	for x := left; x < left+int(a.plotW); x++ {
 		n := 0
@@ -77,7 +77,7 @@ func lineColumns(img *image.RGBA, a *application, c ui.Color) (xs []int) {
 func TestDayLines(t *testing.T) {
 	a := testApp()
 	st := &a.set.Chart
-	col := ui.Hex("#ff00ff")
+	col := s.Hex("#ff00ff")
 	st.BreakStyle, st.BreakColor, st.Zone = "solid", hexColor(col), "Asia/Shanghai"
 	tt := newTester(a, true)
 	if xs := lineColumns(tt.Image(), a, col); len(xs) != 0 {
@@ -105,6 +105,7 @@ func TestDayLines(t *testing.T) {
 		offset int64
 	}{{"", 8}, {"utc", 0}} {
 		st.BreakZone = c.zone
+		a.publishUI()
 		tt.Frame()
 		got, want := lineColumns(tt.Image(), a, col), where(c.offset)
 		if len(want) < 2 || !slices.Equal(got, want) {
@@ -114,6 +115,8 @@ func TestDayLines(t *testing.T) {
 	shot(t, tt, "day-lines")
 	a.open("BTCUSDT", "1d")
 	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(300, 86_400_000), true, live
+	a.cell.repaintData()
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if xs := lineColumns(tt.Image(), a, col); len(xs) != 0 {

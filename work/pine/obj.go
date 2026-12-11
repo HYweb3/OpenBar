@@ -1,7 +1,6 @@
 package pine
 
 import (
-	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -145,12 +144,58 @@ type point struct{ index, time, price float64 }
 
 // kept are the objects of a kind by id, and the ids by age.
 type kept[T any] struct {
-	byID  map[int]T
-	order []int
+	byID         map[int]T
+	order        []int
+	recording    bool
+	before       map[int]prior[T]
+	oldOrder     []int
+	orderChanged bool
+	cloneValue   func(T) T
 }
 
-func (k kept[T]) clone() kept[T] {
-	return kept[T]{byID: maps.Clone(k.byID), order: slices.Clone(k.order)}
+type prior[T any] struct {
+	value  T
+	exists bool
+}
+
+func (k *kept[T]) checkpoint(restore bool) {
+	if restore {
+		for id, p := range k.before {
+			if p.exists {
+				k.byID[id] = p.value
+			} else {
+				delete(k.byID, id)
+			}
+		}
+		if k.orderChanged {
+			k.order = append(k.order[:0], k.oldOrder...)
+		}
+	}
+	clear(k.before)
+	k.orderChanged = false
+	k.recording = !restore
+}
+func (k *kept[T]) changing(id int) {
+	if !k.recording {
+		return
+	}
+	if _, ok := k.before[id]; ok {
+		return
+	}
+	if k.before == nil {
+		k.before = make(map[int]prior[T])
+	}
+	v, ok := k.byID[id]
+	if ok && k.cloneValue != nil {
+		k.byID[id] = k.cloneValue(v)
+	}
+	k.before[id] = prior[T]{v, ok}
+}
+func (k *kept[T]) changingOrder() {
+	if k.recording && !k.orderChanged {
+		k.oldOrder = append(k.oldOrder[:0], k.order...)
+		k.orderChanged = true
+	}
 }
 
 // add keeps v as id, the oldest going past keep; keep 0 keeps no order,
@@ -159,16 +204,19 @@ func (k *kept[T]) add(id int, v T, keep int) {
 	if k.byID == nil {
 		k.byID = map[int]T{}
 	}
+	k.changing(id)
 	k.byID[id] = v
 	if keep == 0 {
 		return
 	}
+	k.changingOrder()
 	k.order = append(k.order, id)
 	if len(k.order) > keep {
 		for _, old := range k.order[:len(k.order)-keep] {
+			k.changing(old)
 			delete(k.byID, old)
 		}
-		k.order = slices.Clone(k.order[len(k.order)-keep:])
+		k.order = slices.Delete(k.order, 0, len(k.order)-keep)
 	}
 }
 
@@ -182,8 +230,17 @@ func (k kept[T]) get(id float64) (T, bool) {
 	return v, ok
 }
 
+func (k *kept[T]) editable(id float64) (T, bool) {
+	v, ok := k.get(id)
+	if ok && k.recording {
+		k.changing(int(id))
+		v = k.byID[int(id)]
+	}
+	return v, ok
+}
+
 func (k *kept[T]) set(id float64, f func(*T)) {
-	if v, ok := k.get(id); ok {
+	if v, ok := k.editable(id); ok {
 		f(&v)
 		k.byID[int(id)] = v
 	}
@@ -192,8 +249,10 @@ func (k *kept[T]) set(id float64, f func(*T)) {
 func (k *kept[T]) del(id float64) {
 	if _, ok := k.get(id); ok {
 		i := int(id)
+		k.changing(i)
+		k.changingOrder()
 		delete(k.byID, i)
-		k.order = slices.DeleteFunc(slices.Clone(k.order), func(o int) bool { return o == i })
+		k.order = slices.DeleteFunc(k.order, func(o int) bool { return o == i })
 	}
 }
 
@@ -217,14 +276,17 @@ type objects struct {
 	udts      kept[inst]
 }
 
-func (o objects) clone() objects {
-	udts := o.udts.clone()
-	for id, v := range udts.byID { // their fields change in place
-		v.nums, v.strs = slices.Clone(v.nums), slices.Clone(v.strs)
-		udts.byID[id] = v
-	}
-	return objects{next: o.next, labels: o.labels.clone(), lines: o.lines.clone(), boxes: o.boxes.clone(), fills: o.fills.clone(),
-		polylines: o.polylines.clone(), tables: cloneTables(o.tables), points: o.points.clone(), udts: udts}
+func (o *objects) checkpoint(restore bool) {
+	o.labels.checkpoint(restore)
+	o.lines.checkpoint(restore)
+	o.boxes.checkpoint(restore)
+	o.fills.checkpoint(restore)
+	o.polylines.checkpoint(restore)
+	o.points.checkpoint(restore)
+	o.tables.cloneValue = cloneTable
+	o.tables.checkpoint(restore)
+	o.udts.cloneValue = cloneInst
+	o.udts.checkpoint(restore)
 }
 
 func (m *Machine) newID() int {
@@ -321,26 +383,38 @@ func (m *Machine) sweep() {
 	if len(m.arrs.byID) == 0 && len(m.obj.points.byID) == 0 && len(m.obj.udts.byID) == 0 {
 		return
 	}
-	r := reach{m: m, arrs: make(map[int]bool, len(m.arrs.byID)), objs: map[int]bool{}}
+	r := &m.marks
+	if r.m == nil {
+		r.m = m
+		r.arrs = map[int]uint64{}
+		r.objs = map[int]uint64{}
+	}
+	r.epoch++
 	for _, s := range m.s.arrSlots {
-		r.arr(m.buf[s][m.i])
+		r.arr(m.regs[s])
 	}
 	for _, s := range m.s.objSlots {
-		r.obj(m.buf[s][m.i])
+		r.obj(m.regs[s])
 	}
 	for id := range m.arrs.byID {
-		if !r.arrs[id] {
+		if r.arrs[id] != r.epoch {
+			m.arrs.changing(id, -1, false)
+			delete(r.arrs, id)
 			delete(m.arrs.byID, id)
 			delete(m.arrs.refs, id)
 		}
 	}
 	for id := range m.obj.points.byID {
-		if !r.objs[id] {
+		if r.objs[id] != r.epoch {
+			m.obj.points.changing(id)
+			delete(r.objs, id)
 			delete(m.obj.points.byID, id)
 		}
 	}
 	for id := range m.obj.udts.byID {
-		if !r.objs[id] {
+		if r.objs[id] != r.epoch {
+			m.obj.udts.changing(id)
+			delete(r.objs, id)
 			delete(m.obj.udts.byID, id)
 		}
 	}
@@ -349,7 +423,8 @@ func (m *Machine) sweep() {
 // reach marks, by id, the arrays and the objects a sweep has reached.
 type reach struct {
 	m          *Machine
-	arrs, objs map[int]bool
+	epoch      uint64
+	arrs, objs map[int]uint64
 }
 
 // arr marks the array v and what it holds. One reached twice is gone
@@ -360,7 +435,7 @@ func (r *reach) arr(v float64) {
 	}
 	id := int(v)
 	if a, ok := r.m.arrs.byID[id]; ok {
-		r.arrs[id] = true
+		r.arrs[id] = r.epoch
 		if r.m.arrs.refs[id] {
 			for _, e := range a {
 				r.obj(e)
@@ -372,10 +447,13 @@ func (r *reach) arr(v float64) {
 // obj marks the object v and, of one of the script's own types, what its
 // fields hold.
 func (r *reach) obj(v float64) {
-	if math.IsNaN(v) || r.objs[int(v)] {
+	if math.IsNaN(v) || r.objs[int(v)] == r.epoch {
 		return
 	}
-	r.objs[int(v)] = true
+	if !has(r.m.obj.points, int(v)) && !has(r.m.obj.udts, int(v)) {
+		return
+	}
+	r.objs[int(v)] = r.epoch
 	o, ok := r.m.obj.udts.byID[int(v)]
 	if !ok {
 		return
@@ -403,6 +481,9 @@ func (m *Machine) barOfTime(t float64) int {
 		return noBar
 	}
 	if last := m.bars[n-1].T; int64(t) > last && m.env.IntervalMs > 0 {
+		if m.i < n-1 && m.Err == nil {
+			m.root().projectedTime = true
+		}
 		return n - 1 + int((int64(t)-last)/m.env.IntervalMs)
 	}
 	i := sort.Search(n, func(i int) bool { return m.bars[i].T > int64(t) })
@@ -420,6 +501,9 @@ func (m *Machine) timeOfBar(i int) float64 {
 	}
 	if i < n {
 		return float64(m.bars[i].T)
+	}
+	if m.i < n-1 && m.Err == nil {
+		m.root().projectedTime = true
 	}
 	return float64(m.bars[n-1].T + int64(i-n+1)*m.env.IntervalMs)
 }
@@ -976,10 +1060,12 @@ func init() {
 				}
 				first, second := int(a), int(b)
 				k := fills(m)
+				k.changingOrder()
 				k.order = slices.DeleteFunc(k.order, func(id int) bool {
 					f, live := m.obj.liveFill(id)
 					samePair := f.first == first && f.second == second || f.first == second && f.second == first
 					if !live || samePair {
+						k.changing(id)
 						delete(k.byID, id)
 						return true
 					}

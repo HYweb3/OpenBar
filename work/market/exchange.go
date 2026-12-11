@@ -41,6 +41,7 @@ var (
 // the exchange's own symbol, and ".P" for a perpetual: "BYBIT:BTCUSDT",
 // "BYBIT:BTCUSDT.P". Binance's have no prefix, as they had before the
 // others came, so the settings, watchlists and drawings keyed by them stay.
+// Spot is nil for an exchange OpenBar follows the perpetuals of only.
 type Exchange struct {
 	Prefix     string
 	Name       string // as the legend shows it: "Bybit"
@@ -76,7 +77,7 @@ func ExchangeOf(id string) (Exchange, bool) {
 // Feed is the feed of a crypto market: its exchange's spot pairs' or
 // perpetuals'.
 func (ex Exchange) Feed(c *http.Client, id string) Crypto {
-	if IsPerp(id) {
+	if IsPerp(id) || ex.Spot == nil {
 		return ex.Perp(c)
 	}
 	return ex.Spot(c)

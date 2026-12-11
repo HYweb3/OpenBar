@@ -91,7 +91,7 @@ func (a *application) derivsFor() *derivFeed {
 	a.deriv = f
 	c := a.cell
 	deliver := func(fn func()) {
-		a.post(func() {
+		a.postStream(f.sym, c, func() {
 			if c.deriv == f {
 				fn()
 				f.rev++
@@ -239,7 +239,7 @@ func (a *application) wantHist(f *derivFeed, need int64) {
 	}
 	a.spawn(func() {
 		page, err := f.src.OpenInterestHist(ctx, f.sym, f.period, end, 500)
-		a.post(func() {
+		a.postStream(f.sym, c, func() {
 			if c.deriv != f {
 				return
 			}

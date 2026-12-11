@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -79,11 +80,14 @@ func (a *application) checkUpdate(manual bool) {
 	}
 	before, check := u.stage, u.check
 	u.stage, u.err, u.detail = updateChecking, "", ""
+	a.publishUI()
 	a.spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		found, err := check(ctx)
 		a.post(func() {
+			defer a.publishUI()
+
 			u.checked = time.Now()
 			switch {
 			case err != nil:
@@ -115,7 +119,10 @@ func (a *application) installUpdate() {
 		cctx, ccancel := context.WithTimeout(context.Background(), 30*time.Second)
 		if newest, err := check(cctx); err == nil && newest != nil {
 			found = newest
-			a.post(func() { u.found = newest })
+			a.post(func() {
+				defer a.publishUI()
+				u.found = newest
+			})
 		}
 		ccancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -128,6 +135,8 @@ func (a *application) installUpdate() {
 			if pct := int(done * 100 / total); pct != shown { // a frame a percent, not a chunk
 				shown = pct
 				a.post(func() {
+					defer a.publishUI()
+
 					if u.stage == updateDownloading {
 						u.progress = float64(pct) / 100
 					}
@@ -135,6 +144,8 @@ func (a *application) installUpdate() {
 			}
 		})
 		a.post(func() {
+			defer a.publishUI()
+
 			if err != nil {
 				u.stage, u.err, u.detail = updateAvailable, lang.F("更新没装上：%s", updateError(err)), err.Error()
 				return
@@ -165,6 +176,8 @@ func (a *application) watchUpdates() {
 		time.Sleep(10 * time.Second)
 		for {
 			a.post(func() {
+				defer a.publishUI()
+
 				if a.set.AutoUpdate {
 					a.checkUpdate(false)
 				}
@@ -217,6 +230,7 @@ func appVersion() string {
 
 // openAbout shows the settings' 关于 page, where updating is.
 func (a *application) openAbout() {
+	defer a.publishUI()
 	if a.indList || a.indDialog {
 		return
 	}
@@ -231,110 +245,115 @@ func (a *application) openAbout() {
 }
 
 // aboutPage is the version and updating.
-func (a *application) aboutPage(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) aboutPage(t *ui.Theme, k palette) {
 	u := &a.upd
-	section(c, t, "OpenBar")
-	infoRow(c, t, lang.F("版本 %s", appVersion()), lang.T("照着 TradingView 做的 K 线图，行情来自 Binance、Bybit、MEXC、Bitget、Hyperliquid、Yahoo，以及 Yahoo 不可用时的新浪 / Naver / Cboe 备用源。和这些交易所都没有关系，也不构成任何投资建议"), func() {
-		ui.Link(c, "GitHub", "https://github.com/margbug01/OpenBar")
+	section(t, "OpenBar")
+	infoRow(t, lang.F("版本 %s", appVersion()), lang.T("照着 TradingView 做的 K 线图，行情来自 Binance、Bybit、MEXC、Bitget、Hyperliquid、Yahoo，以及 Yahoo 不可用时的新浪 / Naver / Cboe 备用源。和 TradingView、Binance、Bybit、MEXC、Bitget、Hyperliquid、Yahoo 都没有关系，也不构成任何投资建议"), func() {
+		ui.Link("GitHub", "https://github.com/margbug01/OpenBar")
 	})
-	section(c, t, "更新")
-	switch {
-	case !u.enabled:
-		infoRow(c, t, lang.T("这一份不能自己更新"), lang.T("自己编译的，或者放在没有写入权限的地方（比如还在 dmg 里）。新版本到 GitHub 下载"), func() {
-			ui.Link(c, lang.T("打开下载页"), releasesPage)
-		})
-	case u.stage == updateAvailable:
-		infoRow(c, t, lang.F("有新版本 %s", u.found.Version), lang.F("当前 %s，更新时 OpenBar 会重新打开一下", appVersion()), func() {
-			if ui.PrimaryButton(c.Key("install-update"), lang.T("更新并重启")).MinWidth(96).Clicked() {
-				a.installUpdate()
+	section(t, "更新")
+	type updateInfo struct {
+		stage    updateStage
+		progress float64
+		checked  time.Time
+		err      string
+		found    *release
+	}
+	ui.DynamicOn(modelValue(a, func() updateInfo { return updateInfo{u.stage, u.progress, u.checked, u.err, u.found} }).Get, func(updateInfo) {
+		switch {
+		case !u.enabled:
+			infoRow(t, lang.T("这一份不能自己更新"), lang.T("自己编译的，或者放在没有写入权限的地方（比如还在 dmg 里）。新版本到 GitHub 下载"), func() {
+				ui.Link(lang.T("打开下载页"), releasesPage)
+			})
+		case u.stage == updateAvailable:
+			infoRow(t, lang.F("有新版本 %s", u.found.Version), lang.F("当前 %s，更新时 OpenBar 会重新打开一下", appVersion()), func() {
+				ui.PrimaryButton(lang.T("更新并重启")).Key("install-update").Style(s.MinWidth(96)).OnClick(func() {
+					a.installUpdate()
+				})
+			})
+			if lines := noteLines(u.found.Notes, 8); len(lines) > 0 {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(0, 0, 8, 0)).Children(func() {
+					for _, line := range lines {
+						ui.Text(line).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+					}
+				})
 			}
-		})
-		if lines := noteLines(u.found.Notes, 8); len(lines) > 0 {
-			ui.Column(c).FillWidth().Gap(4).Padding(0, 0, 8, 0).Children(func() {
-				for _, line := range lines {
-					ui.Text(c, line).FontSize(12).TextColor(t.TextMuted)
+		case u.stage == updateDownloading:
+			infoRow(t, lang.F("正在下载 %s", u.found.Version), lang.F("%d%%，装好会自己重新打开", int(u.progress*100)), func() {
+				ui.ProgressBar(u.progress).Style(s.Width(160))
+			})
+		case u.stage == updateReady:
+			infoRow(t, lang.F("%s 已经装好", u.found.Version), lang.T("重新打开 OpenBar 后生效"), func() {
+				ui.PrimaryButton(lang.T("立即重启")).Key("restart-update").Style(s.MinWidth(96)).OnClick(func() {
+					a.restartForUpdate()
+				})
+			})
+		default: // not asked, up to date, asking
+			title, desc := lang.T("检查新版本"), lang.T("还没检查过")
+			if u.latest {
+				now := time.Now()
+				at := u.checked.Format("15:04")
+				if y, m, d := u.checked.Date(); y != now.Year() || m != now.Month() || d != now.Day() {
+					at = u.checked.Format("01-02 15:04")
 				}
+				title, desc = lang.T("已是最新版本"), lang.F("%s 检查过", at)
+			}
+			infoRow(t, title, desc, func() {
+				label := "检查更新"
+				if u.stage == updateChecking {
+					label = "检查中…"
+				}
+				ui.Button(lang.T(label)).Key("check-update").Disabled(u.stage == updateChecking).OnClick(func() {
+					a.checkUpdate(true)
+				})
 			})
 		}
-	case u.stage == updateDownloading:
-		infoRow(c, t, lang.F("正在下载 %s", u.found.Version), lang.F("%d%%，装好会自己重新打开", int(u.progress*100)), func() {
-			ui.Progress(c, u.progress).Width(160)
-		})
-	case u.stage == updateReady:
-		infoRow(c, t, lang.F("%s 已经装好", u.found.Version), lang.T("重新打开 OpenBar 后生效"), func() {
-			if ui.PrimaryButton(c.Key("restart-update"), lang.T("立即重启")).MinWidth(96).Clicked() {
-				a.restartForUpdate()
-			}
-		})
-	default: // not asked, up to date, asking
-		title, desc := lang.T("检查新版本"), lang.T("还没检查过")
-		if u.latest {
-			now := time.Now()
-			at := u.checked.Format("15:04")
-			if y, m, d := u.checked.Date(); y != now.Year() || m != now.Month() || d != now.Day() {
-				at = u.checked.Format("01-02 15:04")
-			}
-			title, desc = lang.T("已是最新版本"), lang.F("%s 检查过", at)
+		if u.err != "" {
+			ui.Text(u.err).Style(s.FontSize(12), s.TextColor(k.down), s.Padding(0, 0, 8, 0)).Tooltip(u.detail)
 		}
-		infoRow(c, t, title, desc, func() {
-			label := "检查更新"
-			if u.stage == updateChecking {
-				label = "检查中…"
-			}
-			if ui.Button(c.Key("check-update"), lang.T(label)).Disabled(u.stage == updateChecking).Clicked() {
-				a.checkUpdate(true)
-			}
-		})
-	}
-	if u.err != "" {
-		ui.Text(c, u.err).FontSize(12).TextColor(k.down).Padding(0, 0, 8, 0).Tooltip(u.detail)
-	}
+	})
 	if u.enabled {
 		// Kept at once, whatever 确认 or 取消 do to the chart's settings.
-		p, on, changed := u.autoPick.bind(a.set.AutoUpdate)
-		checkRow(c, p, "自动检查更新", func() {
-			ui.Text(c, lang.T("打开时和之后每 12 小时问一次 GitHub，只提示，不自己装")).FontSize(12).TextColor(t.TextMuted)
-		})
-		if changed {
-			a.set.AutoUpdate = on
+		a.checkRow(&a.set.AutoUpdate, "自动检查更新", func() {
+			ui.Text(lang.T("打开时和之后每 12 小时问一次 GitHub，只提示，不自己装")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		}, func() {
 			a.save()
-			if on {
+			if a.set.AutoUpdate {
 				a.checkUpdate(false)
 			}
-		}
+		})
 	}
 }
 
 // infoRow is a line of what is, with what it says below it and the controls
 // on the right.
-func infoRow(c *ui.Context, t *ui.Theme, title, desc string, controls func()) {
-	ui.Row(c).FillWidth().MinHeight(52).Gap(16).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, title).FontSize(13)
+func infoRow(t *ui.Theme, title, desc string, controls func()) {
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(52), s.Gap(16), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Text(title).Style(s.FontSize(13))
 			if desc != "" {
-				ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(desc).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 			}
 		})
 		if controls != nil {
-			ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(controls)
+			ui.Row().Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(controls)
 		}
 	})
 }
 
 // updateBadge sits beside the gear when there is a new version, and opens
 // the 关于 page.
-func (a *application) updateBadge(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) updateBadge(t *ui.Theme, k palette) {
 	u := &a.upd
 	if u.found == nil || u.stage != updateAvailable && u.stage != updateDownloading && u.stage != updateReady {
 		return
 	}
 	text := lang.F("新版本 %s", u.found.Version)
-	b := ui.ButtonBase(c.Key("update-badge")).Height(26).Padding(0, 10).Shrink(0).Center().Radius(13).Cursor(ui.CursorPointer).
-		Label(text).Tooltip(lang.T("打开设置 › 关于，更新 OpenBar")).Background(k.chosen)
-	if b.Hovered() {
-		b.Background(k.hover)
-	}
-	if b.Children(func() { ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(k.accent).SingleLine() }).Clicked() {
+	b := ui.ButtonBase().Key("update-badge").Style(s.Height(26), s.Padding(0, 10), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(13), s.Cursor(s.CursorPointer), s.Background(k.chosen)).Label(text).Tooltip(lang.T("打开设置 › 关于，更新 OpenBar"))
+	b.Style(s.Hover(s.Background(k.hover)))
+	b.Children(func() {
+		ui.Text(text).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(k.accent), s.SingleLine(true))
+	}).OnClick(func() {
 		a.openAbout()
-	}
+	})
 }

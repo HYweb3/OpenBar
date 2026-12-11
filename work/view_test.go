@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"candle/lang"
 	"candle/market"
 )
 
@@ -23,7 +24,7 @@ import (
 // the same every run.
 func fakeBars(n int, ivMs int64) []market.Bar {
 	r := rand.New(rand.NewPCG(1, 2))
-	end := time.Now().UnixMilli() / ivMs * ivMs
+	end := time.Unix(1_000_000, 0).UnixMilli() / ivMs * ivMs
 	bars := make([]market.Bar, n)
 	price := 80000.0
 	for i := range bars {
@@ -84,10 +85,23 @@ func testAppFrom(set settings) *application {
 // the drawing tools.
 func chartLeft(a *application) float32 { return 1320 - watchW - panelGap - axisW - a.plotW }
 
+func testPoint(x, y float32) ui.Point { return ui.Point{X: x, Y: y} }
+
+func clickAtWith(tt *ui.Tester, mods ui.Modifiers, x, y float32) {
+	tt.HoldModifiers(mods)
+	tt.ClickAt(testPoint(x, y))
+	tt.HoldModifiers(0)
+}
+
+func typeKey(tt *ui.Tester, mods ui.Modifiers, key ui.Key, text string) {
+	tt.KeyPress(mods, key)
+	tt.Type(text)
+	tt.KeyRelease(mods, key)
+}
+
 func newTester(a *application, dark bool) *ui.Tester {
-	tt := ui.NewTester(a.render, 1320, 820)
+	tt := ui.NewTesterWith(a.render, 1320, 820, ui.TesterOptions{Dark: dark})
 	tt.SetTitleBar(ui.TitleBar{Height: tabBarHeight, Right: 138})
-	tt.SetDark(dark)
 	tt.Frame()
 	tt.Frame()
 	return tt
@@ -107,6 +121,25 @@ func click(t *testing.T, tt *ui.Tester, s string) {
 	}
 	tt.Frame()
 	tt.Frame()
+}
+
+// clickTool picks the drawing tool labeled label from the tools' column:
+// its button when the column shows it, else from the menu of its group.
+func clickTool(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if _, ok := tt.Find(label); !ok {
+		for _, tl := range drawTools {
+			if lang.T(tl.label) != label {
+				continue
+			}
+			for _, g := range (&application{}).toolGroups() {
+				if slices.Contains(g.tools, tl.kind) {
+					click(t, tt, lang.T(g.more))
+				}
+			}
+		}
+	}
+	click(t, tt, label)
 }
 
 // shot saves what the tester shows, for a person to look at, when CANDLE_SHOTS
@@ -130,10 +163,10 @@ func TestDragPans(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
 	before := a.view.offset
-	tt.Press(500, 300)
-	tt.Move(560, 300)
-	tt.Move(620, 300)
-	tt.Release(620, 300)
+	tt.Press(testPoint(500, 300), 0)
+	tt.MoveTo(testPoint(560, 300))
+	tt.MoveTo(testPoint(620, 300))
+	tt.Release(testPoint(620, 300))
 	tt.Frame()
 	if want := before - 120/a.view.spacing; !near(a.view.offset, want) {
 		t.Fatalf("offset %v after dragging 120 DIPs, want %v", a.view.offset, want)
@@ -149,7 +182,7 @@ func TestWheelZoomsAroundThePointer(t *testing.T) {
 	n := len(a.bars)
 	left := chartLeft(a)
 	at := a.view.index(400, a.plotW, n)
-	tt.Scroll(left+400, 300, 0, notch)
+	tt.Scroll(testPoint(left+400, 300), 0, notch)
 	tt.Frame()
 	if want := defaultView().spacing / zoomPerNotch; !near(a.view.spacing, want) {
 		t.Fatalf("spacing %v after a notch down, want %v", a.view.spacing, want)
@@ -158,7 +191,7 @@ func TestWheelZoomsAroundThePointer(t *testing.T) {
 		t.Fatalf("the bar under the pointer moved from %v to %v", at, got)
 	}
 	spacing := a.view.spacing
-	tt.Scroll(left+a.plotW+20, 300, 0, notch)
+	tt.Scroll(testPoint(left+a.plotW+20, 300), 0, notch)
 	tt.Frame()
 	if a.view.spacing != spacing {
 		t.Fatal("the wheel over the price axis zoomed")
@@ -172,6 +205,8 @@ func TestLatestButton(t *testing.T) {
 		t.Fatal("the button shows at the newest bar")
 	}
 	a.view.offset = -200
+	a.cell.repaintData()
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "回到最新")
@@ -193,7 +228,7 @@ func TestPriceAxis(t *testing.T) {
 	}
 	shown := a.shown
 	at := shown.at(y-top, a.axis)
-	tt.Scroll(ax, y, 0, notch)
+	tt.Scroll(testPoint(ax, y), 0, notch)
 	tt.Frame()
 	rel := func(got, want float64) bool { return math.Abs(got-want) <= math.Abs(want)*1e-6 }
 	if !a.scale.manual || !rel(a.scale.hi-a.scale.lo, (shown.hi-shown.lo)*zoomPerNotch) {
@@ -203,17 +238,17 @@ func TestPriceAxis(t *testing.T) {
 		t.Fatalf("the price under the pointer moved from %v to %v", at, got)
 	}
 	span := a.scale.hi - a.scale.lo
-	tt.Press(ax, 300)
-	tt.Move(ax, 360)
-	tt.Release(ax, 360)
+	tt.Press(testPoint(ax, 300), 0)
+	tt.MoveTo(testPoint(ax, 360))
+	tt.Release(testPoint(ax, 360))
 	tt.Frame()
 	if got := a.scale.hi - a.scale.lo; !rel(got, span*math.Exp(60.0/axisDrag)) || a.drag != dragNone {
 		t.Fatalf("dragging the axis 60 DIPs down: span %v, want %v", got, span*math.Exp(60.0/axisDrag))
 	}
 	lo := a.scale.lo
-	tt.Press(500, 300)
-	tt.Move(500, 340)
-	tt.Release(500, 340)
+	tt.Press(testPoint(500, 300), 0)
+	tt.MoveTo(testPoint(500, 340))
+	tt.Release(testPoint(500, 340))
 	tt.Frame()
 	if a.scale.lo <= lo {
 		t.Fatal("dragging the chart down with the prices set by hand left them")
@@ -227,11 +262,11 @@ func TestPriceAxis(t *testing.T) {
 		t.Fatal("自动 did not hold the prices")
 	}
 	a.view.offset = -40
-	a.chartInput(ui.InputEvent{Kind: ui.InputPointerDown, X: ax, Y: 100, Clicks: 2})
+	a.chartInput(ui.PointerEvent{Kind: ui.PointerPress, X: ax, Y: 100, Clicks: 2})
 	if a.scale.manual || a.view.offset != -40 {
 		t.Fatalf("a double click on the axis: manual %v, offset %v", a.scale.manual, a.view.offset)
 	}
-	tt.Scroll(ax, y, 0, notch)
+	tt.Scroll(testPoint(ax, y), 0, notch)
 	tt.Frame()
 	pickInterval(t, tt, "4小时")
 	if a.scale.manual {
@@ -258,17 +293,27 @@ func TestIntervalAndWatchlist(t *testing.T) {
 	}
 }
 
-func TestSearchPicks(t *testing.T) {
+// The watchlist has no search box of its own: the 🔍 on its bar opens the
+// symbol search, as ⌘K does, and what is picked there shows on the chart,
+// the watchlist left as it is.
+func TestWatchlistSearchButton(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	tt.ClickAt(1320-watchW/2, topChrome+28)
+	if _, ok := tt.Find(searchLabel); ok {
+		t.Fatal("a search box over the watchlist")
+	}
+	watch := slices.Clone(a.set.Watch)
+	click(t, tt, "打开品种搜索")
+	if !a.symSearch {
+		t.Fatal("the 🔍 did not open the symbol search")
+	}
 	tt.Type("pepe")
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "search")
-	click(t, tt, "PEPE/USDT")
-	if a.symbol != "PEPEUSDT" || a.set.Watch[0] != "PEPEUSDT" || a.query != "" {
-		t.Fatalf("after picking PEPE: showing %s, watch %v, query %q", a.symbol, a.set.Watch, a.query)
+	press(tt, 0, ui.KeyEnter)
+	if a.symSearch || a.symbol != "PEPEUSDT" || !slices.Equal(a.set.Watch, watch) || a.query != "" {
+		t.Fatalf("after picking PEPE: search open %v, showing %s, watch %v, query %q", a.symSearch, a.symbol, a.set.Watch, a.query)
 	}
 }
 
@@ -281,7 +326,7 @@ func TestShots(t *testing.T) {
 		a := testApp()
 		tt := newTester(a, dark)
 		shot(t, tt, name)
-		tt.Move(640, 420)
+		tt.MoveTo(testPoint(640, 420))
 		tt.Frame()
 		tt.Frame()
 		shot(t, tt, name+"-hover")
@@ -297,7 +342,7 @@ func TestShots(t *testing.T) {
 func TestChartMenuLeavesToolsToTheTopBar(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
-	tt.RightClickAt(chartLeft(a)+300, 300)
+	tt.RightClickAt(testPoint(chartLeft(a)+300, 300))
 	menu := tt.Menu()
 	for _, gone := range []string{"盘口深度", "技术扫描器…", "策略回测报告…", "交易笔记…"} {
 		if slices.Contains(menu, gone) {
@@ -357,10 +402,10 @@ func TestDialogHeaderDragsTheDialog(t *testing.T) {
 	drag := func(dx, dy float32) ui.Rect {
 		r := findBounds(t, tt, "交易笔记")
 		x, y := r.X+r.W/2, r.Y+28 // the header, beside its title
-		tt.Press(x, y)
-		tt.Move(x+dx/2, y+dy/2)
-		tt.Move(x+dx, y+dy)
-		tt.Release(x+dx, y+dy)
+		tt.Press(testPoint(x, y), 0)
+		tt.MoveTo(testPoint(x+dx/2, y+dy/2))
+		tt.MoveTo(testPoint(x+dx, y+dy))
+		tt.Release(testPoint(x+dx, y+dy))
 		tt.Frame()
 		tt.Frame()
 		return findBounds(t, tt, "交易笔记")
@@ -401,9 +446,9 @@ func TestWheelGlides(t *testing.T) {
 	x, y := one.bounds.X+one.plotW*0.4, one.bounds.Y+200
 	n := len(one.bars)
 	s0, at := one.view.spacing, one.view.index(x-one.bounds.X, one.plotW, n)
-	tt.Wheel(x, y, 0, -notch)
+	tt.Wheel(testPoint(x, y), 0, -notch, false, 0)
 	tt.Frame()
-	if one.view.spacing != s0 || !one.glide.moving() {
+	if one.view.spacing <= s0 || one.view.spacing >= s0*zoomPerNotch || !one.glide.moving() {
 		t.Fatalf("a notch jumped to %.3f at once", one.view.spacing)
 	}
 	settle := func(grow bool) (steps int) {
@@ -433,13 +478,13 @@ func TestWheelGlides(t *testing.T) {
 		t.Fatalf("the bar under the pointer moved by %.4f bars", d)
 	}
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("frames go on at rest")
 	}
 
 	s1 := one.view.spacing
-	tt.Wheel(x, y, 0, notch)
-	tt.Wheel(x, y, 0, notch)
+	tt.Wheel(testPoint(x, y), 0, notch, false, 0)
+	tt.Wheel(testPoint(x, y), 0, notch, false, 0)
 	tt.Frame()
 	settle(false)
 	if want := s1 / zoomPerNotch / zoomPerNotch; math.Abs(float64(one.view.spacing-want)) > 1e-3*float64(want) {
@@ -447,7 +492,7 @@ func TestWheelGlides(t *testing.T) {
 	}
 
 	s2 := one.view.spacing
-	tt.Scroll(x, y, 0, -notch)
+	tt.Scroll(testPoint(x, y), 0, -notch)
 	tt.Frame()
 	if want := s2 * zoomPerNotch; one.glide.moving() || math.Abs(float64(one.view.spacing-want)) > 1e-3*float64(want) {
 		t.Fatalf("a touchpad zoomed to %.4f, want %.4f at once", one.view.spacing, want)
@@ -462,7 +507,7 @@ func TestWheelGlideStops(t *testing.T) {
 	x, y := chartLeft(a)+a.plotW*0.5, chartTop(a)+200
 	start := func() {
 		t.Helper()
-		tt.Wheel(x, y, 0, -notch)
+		tt.Wheel(testPoint(x, y), 0, -notch, false, 0)
 		tt.Frame()
 		tt.Advance(17 * time.Millisecond)
 		if !a.glide.moving() {
@@ -478,11 +523,11 @@ func TestWheelGlideStops(t *testing.T) {
 		}
 	}
 	start()
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	tt.Frame()
 	held("pressed")
-	tt.Move(x-40, y)
-	tt.Release(x-40, y)
+	tt.MoveTo(testPoint(x-40, y))
+	tt.Release(testPoint(x-40, y))
 	tt.Frame()
 
 	start()
@@ -511,13 +556,13 @@ func TestZoomBar(t *testing.T) {
 	if _, ok := tt.Find("放大图表"); ok {
 		t.Fatal("the chart's buttons show with the pointer off it")
 	}
-	tt.Move(chartLeft(a)+300, 300)
+	tt.MoveTo(testPoint(chartLeft(a)+300, 300))
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find("放大图表"); ok {
 		t.Fatal("the chart's buttons show with the pointer elsewhere on the chart")
 	}
-	tt.Move(zoomBarAt(a, a.bounds))
+	tt.MoveTo(testPoint(zoomBarAt(a, a.bounds)))
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find("放大图表"); !ok {
@@ -526,19 +571,19 @@ func TestZoomBar(t *testing.T) {
 	// A little around them still counts: the pointer comes at them from
 	// above, over the chart.
 	x, y := zoomBarAt(a, a.bounds)
-	tt.Move(x, y-zoomChip/2-8)
+	tt.MoveTo(testPoint(x, y-zoomChip/2-8))
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find("放大图表"); !ok {
 		t.Fatal("the chart's buttons hide with the pointer just above them")
 	}
-	tt.Move(x, y-zoomChip/2-40)
+	tt.MoveTo(testPoint(x, y-zoomChip/2-40))
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find("放大图表"); ok {
 		t.Fatal("the chart's buttons show with the pointer well above them")
 	}
-	tt.Move(zoomBarAt(a, a.bounds))
+	tt.MoveTo(testPoint(zoomBarAt(a, a.bounds)))
 	tt.Frame()
 	tt.Frame()
 	press := func(label string) {
@@ -547,7 +592,7 @@ func TestZoomBar(t *testing.T) {
 		if !ok {
 			t.Fatalf("no %s on the hovered chart", label)
 		}
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(testPoint(r.X+r.W/2, r.Y+r.H/2))
 		tt.Frame()
 		tt.Frame()
 		if a.drag != dragNone {
@@ -585,14 +630,14 @@ func TestZoomBarOnOneOfTwoCharts(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "1h"})
 	tt := newTester(a, true)
 	a.setActive(1)
-	tt.Move(zoomBarAt(a, a.cells[0].bounds))
+	tt.MoveTo(testPoint(zoomBarAt(a, a.cells[0].bounds)))
 	tt.Frame()
 	tt.Frame()
 	b, ok := tt.Find("放大图表")
 	if !ok {
 		t.Fatal("no 放大图表 on the hovered chart")
 	}
-	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	tt.ClickAt(testPoint(b.X+b.W/2, b.Y+b.H/2))
 	tt.Frame()
 	tt.Frame()
 	if a.active != 0 || a.cell != a.cells[0] {
@@ -610,11 +655,11 @@ func TestZoomBarOnOneOfTwoCharts(t *testing.T) {
 func TestLockedEdges(t *testing.T) {
 	drag := func(tt *ui.Tester, a *application, dx float32) {
 		x := chartLeft(a) + 400
-		tt.Press(x, 300)
+		tt.Press(testPoint(x, 300), 0)
 		for i := 1; i <= 10; i++ {
-			tt.Move(x+dx*float32(i)/10, 300)
+			tt.MoveTo(testPoint(x+dx*float32(i)/10, 300))
 		}
-		tt.Release(x+dx, 300)
+		tt.Release(testPoint(x+dx, 300))
 		tt.Frame()
 	}
 	// shown is the view as the chart draws it.
@@ -647,7 +692,7 @@ func TestLockedEdges(t *testing.T) {
 	if g := leftGap(a); g > 0.01 {
 		t.Fatalf("%v DIPs left empty before the first bar", g)
 	}
-	tt.Move(zoomBarAt(a, a.bounds))
+	tt.MoveTo(testPoint(zoomBarAt(a, a.bounds)))
 	tt.Frame()
 	tt.Frame()
 	for range 40 {
@@ -655,7 +700,7 @@ func TestLockedEdges(t *testing.T) {
 		if !ok {
 			t.Fatal("no 缩小图表")
 		}
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(testPoint(r.X+r.W/2, r.Y+r.H/2))
 		tt.Frame()
 	}
 	if want := a.plotW / (float32(len(a.bars)) + a.home()); !near(a.view.spacing, want) || leftGap(a) > 0.01 || shown(a).offset > a.home()+1e-3 {
@@ -671,5 +716,41 @@ func TestLockedEdges(t *testing.T) {
 	drag(tt, a, -2000)
 	if g := leftGap(a); g > 0.01 || g < -0.01 || shown(a).spacing < defaultView().spacing-1e-3 {
 		t.Fatalf("30 bars: gap %v left of the first, spacing %v", g, shown(a).spacing)
+	}
+}
+
+func TestChartPointerRetainedBudget(t *testing.T) {
+	a := testApp()
+	mounts := 0
+	tt := ui.NewTesterWith(func() { mounts++; a.render() }, 1320, 820, ui.TesterOptions{Dark: true})
+	tt.SetTitleBar(ui.TitleBar{Height: tabBarHeight, Right: 138})
+	tt.Frame()
+	tt.Frame()
+	cl := a.activeCell()
+	r := cl.chartEl.Bounds()
+	at := ui.Point{X: r.X + r.W*.3, Y: r.Y + r.H*.45}
+	tt.MoveTo(at)
+	tt.Frame()
+	bar := cl.hoveredBar.Peek()
+	before := tt.Stats()
+	for i := 0; i < 30; i++ {
+		at.X += 3
+		at.Y++
+		tt.MoveTo(at)
+		tt.Frame()
+	}
+	after := tt.Stats()
+	if mounts != 1 {
+		t.Errorf("window view ran %d times, want 1", mounts)
+	}
+	t.Logf("chart pointer before %+v, after %+v", before, after)
+	if bar == cl.hoveredBar.Peek() || after.Painted == before.Painted {
+		t.Errorf("pointer did not cross and paint a bar: %d → %d", bar, cl.hoveredBar.Peek())
+	}
+	if after.Made != before.Made || after.Measured != before.Measured {
+		t.Errorf("pointer made %d nodes, measured %d", after.Made-before.Made, after.Measured-before.Measured)
+	}
+	if u, w, e := tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects(); len(u)+len(w)+len(e) > 0 {
+		t.Errorf("untracked %v; owned writes %v; static effects %v", u, w, e)
 	}
 }

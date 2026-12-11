@@ -18,6 +18,15 @@ import (
 	"candle/market"
 )
 
+func footprintRow(b *fpBar, key int64) fpRow {
+	b.seal()
+	i, found := b.cellAt(key)
+	if !found {
+		return fpRow{}
+	}
+	return b.cells[i].fpRow
+}
+
 func TestFootprintAggregates(t *testing.T) {
 	const iv = 60_000
 	bars := []market.Bar{{T: 0}, {T: iv}, {T: 2 * iv}}
@@ -32,10 +41,10 @@ func TestFootprintAggregates(t *testing.T) {
 		{T: -iv - 1, Price: 90, Qty: 1, Buy: true},    // before them
 	}, bars, iv)
 	b := fp.bars[iv]
-	if b.rows[10] != (fpRow{Bid: 2, Ask: 1.5}) || b.rows[11] != (fpRow{Bid: 3}) || b.Buy != 1.5 || b.Sell != 5 {
+	if footprintRow(b, 10) != (fpRow{Bid: 2, Ask: 1.5}) || footprintRow(b, 11) != (fpRow{Bid: 3}) || b.Buy != 1.5 || b.Sell != 5 {
 		t.Fatalf("bar at %d: %+v", iv, b)
 	}
-	if fp.bars[2*iv].rows[11] != (fpRow{Ask: 4}) || fp.bars[5*iv] == nil || fp.bars[-2*iv] == nil || len(fp.bars) != 4 {
+	if footprintRow(fp.bars[2*iv], 11) != (fpRow{Ask: 4}) || fp.bars[5*iv] == nil || fp.bars[-2*iv] == nil || len(fp.bars) != 4 {
 		t.Fatalf("bars %v", fp.bars)
 	}
 }
@@ -262,7 +271,20 @@ func TestThrottleHoldsPace(t *testing.T) {
 
 // footprintApp is testApp with its trades on a fake tape, handed to the
 // main thread through posts, which drain runs.
-func footprintApp(t *testing.T) (a *application, tt *ui.Tester, tape *fakeTape, drain func(cond func() bool)) {
+type footprintTester struct {
+	*ui.Tester
+	app *application
+}
+
+// A frame commits fixture edits to the same subscription and paint paths as chart input.
+func (t *footprintTester) Frame() {
+	t.app.syncChart()
+	t.app.publishUI()
+	t.app.cell.repaintData()
+	t.Tester.Frame()
+}
+
+func footprintApp(t *testing.T) (a *application, tt *footprintTester, tape *fakeTape, drain func(cond func() bool)) {
 	a = testApp()
 	tape = tapeFor(a.bars, 8)
 	a.tradesOf = func(sym string) (tradeFeed, bool) { return tape, sym == "BTCUSDT" }
@@ -276,7 +298,7 @@ func footprintApp(t *testing.T) (a *application, tt *ui.Tester, tape *fakeTape, 
 			}
 		}
 	})
-	tt = newTester(a, true)
+	tt = &footprintTester{newTester(a, true), a}
 	drain = func(cond func() bool) {
 		t.Helper()
 		deadline := time.After(5 * time.Second)
@@ -314,8 +336,8 @@ func plotDiff(a *application, x, y *image.RGBA) int {
 func TestFootprintChart(t *testing.T) {
 	a, tt, _, drain := footprintApp(t)
 	before := a.view.spacing
-	click(t, tt, "图表类型")
-	click(t, tt, "足迹图")
+	click(t, tt.Tester, "图表类型")
+	click(t, tt.Tester, "足迹图")
 	if a.set.Chart.Type != "footprint" || a.view.spacing != before {
 		t.Fatalf("picked: type %q, spacing %v from %v", a.set.Chart.Type, a.view.spacing, before)
 	}
@@ -326,7 +348,7 @@ func TestFootprintChart(t *testing.T) {
 	if tt.HasText(lang.T("足迹图载入成交中…")) {
 		t.Fatal("still loading with every trade in")
 	}
-	shot(t, tt, "footprint-dark")
+	shot(t, tt.Tester, "footprint-dark")
 	drawn := tt.Image()
 
 	// The same bars, their trades not all in: candles.
@@ -353,8 +375,10 @@ func TestFootprintChart(t *testing.T) {
 // scaleFootprint multiplies every quantity in the footprint by f.
 func scaleFootprint(fp *footprint, f float64) {
 	for _, b := range fp.bars {
-		for k, r := range b.rows {
-			b.rows[k] = fpRow{Bid: r.Bid * f, Ask: r.Ask * f}
+		b.seal()
+		for i := range b.cells {
+			b.cells[i].Bid *= f
+			b.cells[i].Ask *= f
 		}
 		b.Buy, b.Sell = b.Buy*f, b.Sell*f
 	}
@@ -372,7 +396,7 @@ func TestFootprintNarrow(t *testing.T) {
 	if tt.HasText(lang.T("放大后显示足迹")) || tt.HasText(lang.T("足迹图载入成交中…")) {
 		t.Fatalf("hint at 30 DIPs: %v", tt.Texts())
 	}
-	shot(t, tt, "footprint-narrow")
+	shot(t, tt.Tester, "footprint-narrow")
 	narrow := tt.Image()
 	since := a.fp.since
 	a.fp.since = math.MaxInt64
@@ -410,7 +434,7 @@ func TestFootprintLight(t *testing.T) {
 	tt.Frame()
 	drain(func() bool { return a.fp != nil && a.fp.complete(a.fp.need.Load(), a.intervalMs()) })
 	tt.Frame()
-	shot(t, tt, "footprint-light-wide")
+	shot(t, tt.Tester, "footprint-light-wide")
 }
 
 // The backfill reaches back only as far as the bars in sight, and on as
@@ -444,6 +468,7 @@ func TestFootprintBackfillFollowsView(t *testing.T) {
 		t.Fatalf("since %d, need %d: not stopped at the bars in sight", a.fp.since, need)
 	}
 	a.view.offset -= 20 // twenty bars back
+	a.syncChart()
 	tt.Frame()
 	if a.fp.need.Load() >= need {
 		t.Fatal("need did not move back")
@@ -461,7 +486,7 @@ func TestFootprintUnsupported(t *testing.T) {
 	a.tradesOf = func(string) (tradeFeed, bool) { return nil, false }
 	tt := newTester(a, true)
 	click(t, tt, "图表类型")
-	info, ok := tt.Access(lang.T("足迹图"))
+	info, ok := tt.AccessNamed(lang.T("足迹图"))
 	if !ok || !info.Disabled {
 		t.Fatalf("menu item: %+v, %v", info, ok)
 	}
@@ -472,6 +497,7 @@ func TestFootprintUnsupported(t *testing.T) {
 	}
 	a.typeMenu = false
 	a.set.Chart.Type = "footprint"
+	a.save()
 	tt.Frame()
 	if a.fp != nil || !tt.HasText(lang.T("足迹图目前只支持币安现货和永续")) {
 		t.Fatalf("fp %v, hint shown %v", a.fp, tt.HasText(lang.T("足迹图目前只支持币安现货和永续")))
@@ -570,12 +596,17 @@ func sameBars(t *testing.T, fp *footprint, trades []market.Trade, need int64) {
 			continue
 		}
 		g := fp.bars[open]
-		if g == nil || len(g.rows) != len(w.rows) || math.Abs(g.Buy-w.Buy) > 1e-6 || math.Abs(g.Sell-w.Sell) > 1e-6 {
+		w.seal()
+		if g != nil {
+			g.seal()
+		}
+		if g == nil || len(g.cells) != len(w.cells) || math.Abs(g.Buy-w.Buy) > 1e-6 || math.Abs(g.Sell-w.Sell) > 1e-6 {
 			t.Fatalf("bar %d: %+v, want %+v", open, g, w)
 		}
-		for k, r := range w.rows {
-			if math.Abs(g.rows[k].Bid-r.Bid) > 1e-6 || math.Abs(g.rows[k].Ask-r.Ask) > 1e-6 {
-				t.Fatalf("bar %d row %d: %+v, want %+v", open, k, g.rows[k], r)
+		for i, r := range w.cells {
+			got := g.cells[i]
+			if got.key != r.key || math.Abs(got.Bid-r.Bid) > 1e-6 || math.Abs(got.Ask-r.Ask) > 1e-6 {
+				t.Fatalf("bar %d row %d: %+v, want %+v", open, i, got, r)
 			}
 		}
 	}
@@ -671,5 +702,34 @@ func TestFootprintPagesAhead(t *testing.T) {
 	sameBars(t, fp, slow.trades, fillDay-2*dayMs)
 	if m := slow.most.Load(); m < 2 {
 		t.Fatalf("at most %d page asked for at once", m)
+	}
+}
+
+func TestFootprintRetainsRequestedHistory(t *testing.T) {
+	fp := newFootprint(0, 1)
+	for day := int64(1); day <= 20; day++ {
+		at := day * dayMs
+		fp.count(market.Trade{T: at, ID: day, Price: 100, Qty: 1}, at)
+		fp.newest = at
+	}
+	fp.cover(math.MinInt64)
+	fp.trim(5 * dayMs)
+	if len(fp.bars) != 16 || !fp.complete(5*dayMs, dayMs) || fp.complete(4*dayMs, dayMs) {
+		t.Fatal("lost the requested older day or reported an evicted one complete")
+	}
+	fp.trim(20 * dayMs)
+	floor := int64(20-fpCacheDays) * dayMs
+	if len(fp.bars) != fpCacheDays+1 {
+		t.Fatalf("retained %d daily bars", len(fp.bars))
+	}
+	fp.cover(math.MinInt64)
+	if fp.complete(floor-dayMs, dayMs) {
+		t.Fatal("late backfill marked evicted history complete")
+	}
+	var anchor market.Trade
+	fp.resume = func(t market.Trade) { anchor = t }
+	fp.resumeBefore(floor - dayMs)
+	if anchor.T != floor || anchor.ID != floor/dayMs {
+		t.Fatalf("resumed at %+v", anchor)
 	}
 }

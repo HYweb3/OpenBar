@@ -15,9 +15,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	xdraw "golang.org/x/image/draw"
 
@@ -41,7 +44,8 @@ const (
 	// at most, 52 pixels on a Retina screen, more zoomed in. A bitmap keeps its pixels and
 	// halvings for good, and some logos come at 1534×1225 (SanDisk's):
 	// 10 MB kept to draw 44 pixels.
-	iconPixels = 96
+	iconPixels = 64
+	iconLimit  = 128
 )
 
 // icons is where the icons are at. Like the rest of application it belongs
@@ -56,6 +60,8 @@ type icons struct {
 	asked    bool              // Binance gave the list this run
 	listFail time.Time         // when it last did not come
 	bitmaps  map[string]*ui.Bitmap
+	used     map[string]uint64
+	clock    uint64
 	busy     map[string]bool      // coming
 	failed   map[string]time.Time // did not come, and when
 	slots    chan struct{}        // bounds the downloads
@@ -64,7 +70,7 @@ type icons struct {
 func newIcons(dir string, list func(context.Context) (map[string]string, error), fetch func(context.Context, string) ([]byte, error)) icons {
 	return icons{
 		dir: dir, list: list, fetch: fetch,
-		bitmaps: map[string]*ui.Bitmap{}, busy: map[string]bool{}, failed: map[string]time.Time{},
+		bitmaps: map[string]*ui.Bitmap{}, used: map[string]uint64{}, busy: map[string]bool{}, failed: map[string]time.Time{},
 		slots: make(chan struct{}, iconParallel),
 	}
 }
@@ -121,6 +127,8 @@ func (a *application) loadIcons(remote bool) {
 func (a *application) icon(coin string) *ui.Bitmap {
 	ic := &a.icons
 	if b := ic.bitmaps[coin]; b != nil {
+		ic.clock++
+		ic.used[coin] = ic.clock
 		return b
 	}
 	var u string
@@ -144,23 +152,23 @@ func (a *application) icon(coin string) *ui.Bitmap {
 	file := iconFile(ic.dir, coin, u)
 	fetch, slots := ic.fetch, ic.slots
 	a.spawn(func() {
+		slots <- struct{}{}
 		data, err := os.ReadFile(file)
 		var b *ui.Bitmap
 		if err == nil {
 			b, err = decode(data)
 		}
 		if err != nil { // not kept yet, or damaged
-			slots <- struct{}{}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			data, err = fetch(ctx, u)
 			cancel()
-			<-slots
 			if err == nil {
 				if b, err = decode(data); err == nil {
 					writeFile(file, data)
 				}
 			}
 		}
+		<-slots
 		a.post(func() {
 			delete(ic.busy, coin)
 			if err != nil {
@@ -171,7 +179,20 @@ func (a *application) icon(coin string) *ui.Bitmap {
 				return
 			}
 			delete(ic.failed, coin)
+			if len(ic.bitmaps) >= iconLimit {
+				var oldest string
+				for key := range ic.bitmaps {
+					if oldest == "" || ic.used[key] < ic.used[oldest] {
+						oldest = key
+					}
+				}
+				delete(ic.used, oldest)
+				delete(ic.bitmaps, oldest)
+			}
+			b.ReleasePixels()
 			ic.bitmaps[coin] = b
+			ic.clock++
+			ic.used[coin] = ic.clock
 		})
 	})
 	return nil
@@ -179,6 +200,10 @@ func (a *application) icon(coin string) *ui.Bitmap {
 
 // decodeIcon decodes an icon, made iconPixels across at most.
 func decodeIcon(data []byte) (*ui.Bitmap, error) {
+	// A small PNG can restore its original pixels after a GPU upload.
+	if cfg, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && format == "png" && cfg.Width <= iconPixels && cfg.Height <= iconPixels && len(data) < 4*cfg.Width*cfg.Height {
+		return ui.DecodeBitmap(data)
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -186,11 +211,20 @@ func decodeIcon(data []byte) (*ui.Bitmap, error) {
 	if sz := img.Bounds().Size(); sz.X <= iconPixels && sz.Y <= iconPixels {
 		return ui.NewBitmap(img), nil
 	}
-	return ui.NewBitmap(shrink(img, iconPixels)), nil
+	return ui.NewBitmap(shrink(img, iconPixels, nil)), nil
 }
 
+// CatmullRom.NewScaler reuses the filter weights and row scratch for icons
+// from the same feed, which usually have the same source dimensions.
+type iconScaler struct {
+	size   [4]int
+	scaler xdraw.Scaler
+}
+
+var iconKernel atomic.Pointer[iconScaler]
+
 // shrink is img made n across at most, its shape kept.
-func shrink(img image.Image, n int) *image.RGBA {
+func shrink(img image.Image, n int, buf []byte) *image.RGBA {
 	sz := img.Bounds().Size()
 	w, h := sz.X, sz.Y
 	switch {
@@ -200,8 +234,23 @@ func shrink(img image.Image, n int) *image.RGBA {
 	default:
 		w, h = max(1, w*n/h), n
 	}
-	small := image.NewRGBA(image.Rect(0, 0, w, h))
-	xdraw.CatmullRom.Scale(small, small.Bounds(), img, img.Bounds(), xdraw.Src, nil)
+	var small *image.RGBA
+	if len(buf) >= 4*w*h {
+		small = &image.RGBA{Pix: buf[:4*w*h], Stride: 4 * w, Rect: image.Rect(0, 0, w, h)}
+	} else {
+		small = image.NewRGBA(image.Rect(0, 0, w, h))
+	}
+	var scaler xdraw.Scaler = xdraw.CatmullRom
+	if sz.X <= logoSide && sz.Y <= logoSide {
+		size := [4]int{w, h, sz.X, sz.Y}
+		k := iconKernel.Load()
+		if k == nil || k.size != size {
+			k = &iconScaler{size, xdraw.CatmullRom.NewScaler(w, h, sz.X, sz.Y)}
+			iconKernel.Store(k)
+		}
+		scaler = k.scaler
+	}
+	scaler.Scale(small, small.Bounds(), img, img.Bounds(), xdraw.Src, nil)
 	return small
 }
 
@@ -228,7 +277,9 @@ var (
 // else white, or dark for a mark mostly light; the mark, the room around it
 // cut off, fills it, its diagonal logoInk of the disc's width.
 func logoDisc(img image.Image) *image.RGBA {
-	src := shrink(img, 4*iconPixels)
+	scratch := logoScratch.Get().(*[4 * logoSide * logoSide]byte)
+	defer logoScratch.Put(scratch)
+	src := shrink(img, logoSide, scratch[:])
 	bg, tiled := logoTile(src)
 	if tiled { // what of a rounded tile's corners shows past the disc
 		clipToDisc(src, bg)
@@ -256,6 +307,9 @@ func logoDisc(img image.Image) *image.RGBA {
 
 // logoInk is how much of a logo's disc the mark spans corner to corner.
 const logoInk = 0.84
+const logoSide = 4 * iconPixels
+
+var logoScratch = sync.Pool{New: func() any { return new([4 * logoSide * logoSide]byte) }}
 
 // logoTile is the color of the tile a logo is drawn on: what the middles of
 // its four sides agree on, opaque. A mark on nothing has none.
@@ -330,27 +384,19 @@ func clipToDisc(img *image.RGBA, out color.RGBA) {
 // symIcon is sym's icon, size across: a coin's picture, a stock's logo, the
 // same for a perpetual on either, or for a future, and until a picture is
 // in, the first letter of its code.
-func (a *application) symIcon(c *ui.Context, sym string, size float32) ui.Element {
+func (a *application) symIcon(sym string, size float32) ui.Element {
 	base, _ := a.names(sym)
 	if logo := a.logoOf(sym); logo != "" {
-		if b := a.icon(logo); b != nil {
-			// A ring keeps a white disc apart from a white page, a dark one
-			// from a dark page.
-			ring := ui.RGBA(0, 0, 0, 0.08)
-			if c.Theme().Dark {
-				ring = ui.RGBA(255, 255, 255, 0.16)
-			}
-			return ui.Image(c, b).Size(size, size).Radius(size/2).Shrink(0).Border(1, ring)
-		}
-		return letterDisc(c, base, size)
+		return a.marketIcon(logo, base, size, true)
 	}
 	if b, ok := a.badgeOf(sym); ok {
-		return badgeDisc(c, lang.T(b.text), ui.Hex(b.color), size)
+		return badgeDisc(lang.T(b.text), mygostyle.Hex(b.color), size)
 	}
 	if market.IsListed(sym) {
-		return letterDisc(c, base, size)
+		return letterDisc(base, size)
 	}
-	return a.coinIcon(c, iconCoin(base), size)
+	coin := iconCoin(base)
+	return a.marketIcon(coin, coin, size, false)
 }
 
 // logoOf is the stock whose logo sym wears, "US:NVDA": its own, or a
@@ -413,7 +459,7 @@ var perpBadges = map[string]badge{
 }
 
 // badgeDisc is text on a disc of bg, smaller the longer it is.
-func badgeDisc(c *ui.Context, text string, bg ui.Color, size float32) ui.Element {
+func badgeDisc(text string, bg mygostyle.Color, size float32) ui.Element {
 	fs := size * 0.5
 	switch n := len([]rune(text)); {
 	case n >= 3:
@@ -421,8 +467,8 @@ func badgeDisc(c *ui.Context, text string, bg ui.Color, size float32) ui.Element
 	case n == 2:
 		fs = size * 0.4
 	}
-	return ui.Box(c).Size(size, size).Radius(size / 2).Shrink(0).Center().Background(bg).Children(func() {
-		ui.Text(c, text).FontSize(float32(math.Round(float64(fs)*2) / 2)).FontWeight(700).TextColor(onColor(bg)).SingleLine().PassThrough()
+	return ui.Box().Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.Radius(size/2), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Background(bg)).Children(func() {
+		ui.Text(text).Style(mygostyle.FontSize(float32(math.Round(float64(fs)*2)/2)), mygostyle.FontWeight(700), mygostyle.TextColor(onColor(bg)), mygostyle.SingleLine(true)).PassThrough(true)
 	})
 }
 
@@ -439,30 +485,59 @@ func iconCoin(base string) string {
 
 // coinIcon is coin's icon, size across, as a disc: the picture, or its first
 // letter until there is one.
-func (a *application) coinIcon(c *ui.Context, coin string, size float32) ui.Element {
-	if b := a.icon(coin); b != nil {
-		return ui.Image(c, b).Size(size, size).Radius(size / 2).Shrink(0)
-	}
-	return letterDisc(c, coin, size)
+func (a *application) marketIcon(key, fallback string, size float32, ring bool) ui.Element {
+	box := ui.Box().Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.NoShrink(true))
+	c := ui.Current()
+	shown := a.icon(key)
+	// A mounted row owns its displayed icon even after the cache evicts it.
+	bitmap := modelValue(a, func() *ui.Bitmap {
+		if b := a.icons.bitmaps[key]; b != nil {
+			shown = b
+		}
+		return shown
+	})
+	urls := modelValue(a, func() bool { return a.icons.urls[key] != "" })
+	ui.Watch(urls.Get, func(available, _ bool) {
+		if available && a.icons.bitmaps[key] == nil {
+			a.icon(key)
+		}
+	})
+	return box.Children(func() {
+		ui.DynamicOn(bitmap.Get, func(b *ui.Bitmap) {
+			if b == nil {
+				letterDisc(fallback, size)
+				return
+			}
+			pic := ui.Image(b).Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.Radius(size/2))
+			if ring {
+				pic.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(func() mygostyle.Color {
+					if c.Theme().Dark {
+						return mygostyle.RGBA(255, 255, 255, .16)
+					}
+					return mygostyle.RGBA(0, 0, 0, .08)
+				}))
+			}
+		})
+	})
 }
 
 // letterDisc is name's first letter on a disc of its color.
-func letterDisc(c *ui.Context, coin string, size float32) ui.Element {
+func letterDisc(coin string, size float32) ui.Element {
 	bg := discColor(coin)
-	return ui.Box(c).Size(size, size).Radius(size / 2).Shrink(0).Center().Background(bg).Children(func() {
+	return ui.Box().Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.Radius(size/2), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Background(bg)).Children(func() {
 		// The letter lets the pointer through to the disc: in the legend the
 		// disc lets it through to the chart.
-		ui.Text(c, initial(coin)).FontSize(float32(int(size * 0.5))).FontWeight(600).TextColor(onColor(bg)).SingleLine().PassThrough()
+		ui.Text(initial(coin)).Style(mygostyle.FontSize(float32(int(size*0.5))), mygostyle.FontWeight(600), mygostyle.TextColor(onColor(bg)), mygostyle.SingleLine(true)).PassThrough(true)
 	})
 }
 
 // discColors are the stand-ins' colors, one for each coin by its name.
-var discColors = []ui.Color{
-	ui.Hex("#f7931a"), ui.Hex("#627eea"), ui.Hex("#26a17b"), ui.Hex("#e84142"), ui.Hex("#8247e5"),
-	ui.Hex("#2775ca"), ui.Hex("#f0b90b"), ui.Hex("#14b8a6"), ui.Hex("#ec4899"), ui.Hex("#64748b"),
+var discColors = []mygostyle.Color{
+	mygostyle.Hex("#f7931a"), mygostyle.Hex("#627eea"), mygostyle.Hex("#26a17b"), mygostyle.Hex("#e84142"), mygostyle.Hex("#8247e5"),
+	mygostyle.Hex("#2775ca"), mygostyle.Hex("#f0b90b"), mygostyle.Hex("#14b8a6"), mygostyle.Hex("#ec4899"), mygostyle.Hex("#64748b"),
 }
 
-func discColor(coin string) ui.Color {
+func discColor(coin string) mygostyle.Color {
 	h := fnv.New32a()
 	h.Write([]byte(coin))
 	return discColors[h.Sum32()%uint32(len(discColors))]

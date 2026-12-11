@@ -18,7 +18,7 @@ func hover(t *testing.T, tt *ui.Tester, label string) {
 	if !ok {
 		t.Fatalf("no %q", label)
 	}
-	tt.Move(center(r))
+	tt.MoveTo(testPoint(center(r)))
 	for range 5 {
 		tt.Frame()
 	}
@@ -30,24 +30,24 @@ func TestStarATool(t *testing.T) {
 	a := testApp()
 	a.set.FavTools = []string{"trend", "fib"}
 	tt := newTester(a, true)
-	tool, _ := tt.Find("射线")
-	corner := ui.Rect{X: tool.X + tool.W - 8, Y: tool.Y - 2, W: 12, H: 12} // where the star goes
-	if box := inkBox(tt.Image(), corner); box[0] > 3 || box[1] > 3 {       // the button's own edge, at most
+	tool, _ := tt.Find("平行通道")
+	corner := ui.Rect{X: tool.X + tool.W - 6, Y: tool.Y, W: 10, H: 11} // where the star goes: past the icon, below the group above's corner
+	if box := inkBox(tt.Image(), corner); box[0] > 3 || box[1] > 3 {   // the button's own edge, at most
 		t.Fatalf("a star shows before the pointer is on the tool: %v", box)
 	}
-	hover(t, tt, "射线")
+	hover(t, tt, "平行通道")
 	if box := inkBox(tt.Image(), corner); box[0] < 7 || box[1] < 7 {
 		t.Fatalf("no star with the pointer on the tool: %v", box)
 	}
-	click(t, tt, "加入常用工具栏 射线")
-	if want := []string{"trend", "ray", "fib"}; !slices.Equal(a.set.FavTools, want) {
+	click(t, tt, "加入常用工具栏 平行通道")
+	if want := []string{"trend", "channel", "fib"}; !slices.Equal(a.set.FavTools, want) {
 		t.Fatalf("favorites %v, want %v", a.set.FavTools, want)
 	}
-	if _, ok := tt.Find("常用 射线"); !ok {
+	if _, ok := tt.Find("常用 平行通道"); !ok {
 		t.Fatal("not on the bar")
 	}
-	hover(t, tt, "射线")
-	click(t, tt, "从常用工具栏移除 射线")
+	hover(t, tt, "平行通道")
+	click(t, tt, "从常用工具栏移除 平行通道")
 	if want := []string{"trend", "fib"}; !slices.Equal(a.set.FavTools, want) {
 		t.Fatalf("favorites %v, want %v", a.set.FavTools, want)
 	}
@@ -81,15 +81,15 @@ func TestMoveTheBar(t *testing.T) {
 		t.Fatal("no grip")
 	}
 	x0, y0 := center(g)
-	tt.Move(x0, y0)
+	tt.MoveTo(testPoint(x0, y0))
 	tt.Frame()
-	tt.Press(x0, y0)
+	tt.Press(testPoint(x0, y0), 0)
 	tt.Frame()
 	for s := float32(1); s <= 10; s++ {
-		tt.Move(x0-30*s, y0+25*s)
+		tt.MoveTo(testPoint(x0-30*s, y0+25*s))
 		tt.Frame()
 	}
-	tt.Release(x0-300, y0+250)
+	tt.Release(testPoint(x0-300, y0+250))
 	tt.Frame()
 	tt.Frame()
 	g2, _ := tt.Find("拖动常用工具栏")
@@ -104,13 +104,13 @@ func TestMoveTheBar(t *testing.T) {
 	}
 	// Far past the chart's corner: it stops at it.
 	x0, y0 = center(g2)
-	tt.Press(x0, y0)
+	tt.Press(testPoint(x0, y0), 0)
 	tt.Frame()
 	for s := float32(1); s <= 10; s++ {
-		tt.Move(x0+300*s, y0+300*s)
+		tt.MoveTo(testPoint(x0+300*s, y0+300*s))
 		tt.Frame()
 	}
-	tt.Release(x0+3000, y0+3000)
+	tt.Release(testPoint(x0+3000, y0+3000))
 	tt.Frame()
 	if a.set.FavX != 1 || a.set.FavY != 1 {
 		t.Fatalf("past the corner: %v, %v", a.set.FavX, a.set.FavY)
@@ -219,9 +219,10 @@ func TestMoveTheTradingBars(t *testing.T) {
 		tt := newTester(a, true)
 		if tc.bar == "模拟交易" {
 			a.set.Paper.On = true
+			a.publishUI()
 		} else {
 			click(t, tt, "回放")
-			tt.ClickAt(barX(a, len(a.bars)-60), chartTop(a)+200)
+			tt.ClickAt(testPoint(barX(a, len(a.bars)-60), chartTop(a)+200))
 		}
 		tt.Frame()
 		bar, ok := tt.Find(tc.bar)
@@ -237,15 +238,15 @@ func TestMoveTheTradingBars(t *testing.T) {
 				t.Fatalf("no %q", tc.grip)
 			}
 			x0, y0 := center(g)
-			tt.Move(x0, y0)
+			tt.MoveTo(testPoint(x0, y0))
 			tt.Frame()
-			tt.Press(x0, y0)
+			tt.Press(testPoint(x0, y0), 0)
 			tt.Frame()
 			for s := float32(1); s <= 10; s++ {
-				tt.Move(x0+dx*s/10, y0+dy*s/10)
+				tt.MoveTo(testPoint(x0+dx*s/10, y0+dy*s/10))
 				tt.Frame()
 			}
-			tt.Release(x0+dx, y0+dy)
+			tt.Release(testPoint(x0+dx, y0+dy))
 			tt.Frame()
 			tt.Frame()
 		}
@@ -279,7 +280,7 @@ func TestPinTheBarToTheTopBar(t *testing.T) {
 	if !ok {
 		t.Fatal("no grip")
 	}
-	tt.RightClickAt(center(grip))
+	tt.RightClickAt(testPoint(center(grip)))
 	if err := tt.ChooseMenuItem("固定到顶栏"); err != nil {
 		t.Fatalf("%v; menu %v", err, tt.Menu())
 	}
@@ -303,7 +304,7 @@ func TestPinTheBarToTheTopBar(t *testing.T) {
 	}
 
 	tool, _ = tt.Find("常用 矩形")
-	tt.RightClickAt(center(tool))
+	tt.RightClickAt(testPoint(center(tool)))
 	if err := tt.ChooseMenuItem("改为浮在图表上"); err != nil {
 		t.Fatalf("%v; menu %v", err, tt.Menu())
 	}

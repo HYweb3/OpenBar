@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -167,7 +168,7 @@ func oneSession() []market.Bar {
 
 // ink is whether the few pixels around x, y hold a pixel of c, a line's own
 // spread across a pixel or two.
-func ink(img *image.RGBA, x, y float32, c ui.Color) bool {
+func ink(img *image.RGBA, x, y float32, c s.Color) bool {
 	for dy := -2; dy <= 2; dy++ {
 		for dx := -2; dx <= 2; dx++ {
 			got := img.RGBAAt(int(x)+dx, int(y)+dy)
@@ -212,6 +213,8 @@ func TestIntradayDrawsALineAndItsAverage(t *testing.T) {
 	// The same bars on 1分 are candles, the body between the open and the
 	// close filled right of the line.
 	a.interval, a.bars, a.ivFit = "1m", bars, 0
+	a.cell.repaintData()
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	_, yc2 := at(a, n-3, bars[n-3].C)
@@ -229,6 +232,7 @@ func TestIntradayScrolledBack(t *testing.T) {
 	a, tt := intradayApp(t, bars)
 	n := len(bars)
 	a.view.offset = -120 // the day's own bars, the newest gone off the right
+	a.cell.repaintData()
 	for range 3 {
 		tt.Frame()
 	}
@@ -259,7 +263,7 @@ func TestIntradayFitsTheSession(t *testing.T) {
 	if i0 < 2 || i0 >= n {
 		t.Fatalf("the session begins at %d of %d", i0, n)
 	}
-	slots := float32(intradaySlots(a.symbol))
+	slots := float32(intradaySlots(a.symbol, bars[i0].T))
 	traded := float32(n - i0)
 	if got := a.view.spacing * slots; math.Abs(float64(got-a.plotW)) > 1 {
 		t.Fatalf("a day takes %v of the plot's %v", got, a.plotW)
@@ -278,6 +282,7 @@ func TestIntradayFitsTheSession(t *testing.T) {
 	// Both sessions in sight: the bars' own prices, not one close.
 	a.view.spacing = minSpacing
 	a.view.offset = a.home()
+	a.cell.repaintData()
 	tt.Frame()
 	tt.Frame()
 	from, to := a.view.span(a.plotW, n)
@@ -345,7 +350,7 @@ func TestIntradayDayIsTheDaysCandle(t *testing.T) {
 // lineHolders are the plot's columns holding a pixel of c: a day line is a
 // pixel wide and the price line crosses it, so not a whole column of it is
 // left for the eye to count.
-func lineHolders(img *image.RGBA, a *application, c ui.Color) (xs []int) {
+func lineHolders(img *image.RGBA, a *application, c s.Color) (xs []int) {
 	left, top := int(chartLeft(a)), topChrome
 	for x := left; x < left+int(a.plotW); x++ {
 		for y := top; y < top+int(a.plotH); y++ {
@@ -365,7 +370,7 @@ func lineHolders(img *image.RGBA, a *application, c ui.Color) (xs []int) {
 func TestIntradayDayLinesAreTheSessions(t *testing.T) {
 	a := testApp()
 	a.set.Chart.Zone, a.set.Chart.BreakZone = "Asia/Shanghai", ""
-	col := ui.Hex("#ff00ff")
+	col := s.Hex("#ff00ff")
 	a.set.Chart.Breaks, a.set.Chart.BreakStyle, a.set.Chart.BreakColor = true, "solid", hexColor(col)
 	// A session from midnight UTC, 16:20 into it: the chart's midnight —
 	// 16:00 UTC, Beijing's — falls inside it, where a line would read as a
@@ -383,13 +388,14 @@ func TestIntradayDayLinesAreTheSessions(t *testing.T) {
 // Gives the day a candle is made of, as the dialog reads its minutes: the
 // instrument's own session, or for a market trading round the clock the days
 // its feed counts.
+// A pair and the terminal's: a day's minutes. at is a bar's own time, a
+// day's first telling a day that began at its open from one its night did.
 func TestIntradaySlots(t *testing.T) {
-	// A pair and the terminal's: a day's minutes.
-	if got := intradaySlots("BTCUSDT"); got != 1440 {
+	if got := intradaySlots("BTCUSDT", 0); got != 1440 {
 		t.Fatalf("a pair's day is %d minutes", got)
 	}
 	// A share's session: 09:30 to 11:30, 13:00 to 15:00.
-	if got := intradaySlots("SSE:600519"); got != 240 {
+	if got := intradaySlots("SSE:600519", 0); got != 240 {
 		t.Fatalf("a share's day is %d minutes", got)
 	}
 }

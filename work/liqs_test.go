@@ -102,6 +102,7 @@ func TestLiquidationPane(t *testing.T) {
 	}
 	f.list = append(f.list, deriv.Liquidation{ID: "y", T: at, Long: true, Price: price, Qty: 1, Notional: 300_000})
 	f.rev++
+	a.cell.repaintData()
 	tt.Frame()
 	if !tt.HasText("连环") {
 		t.Fatal("no cascade")
@@ -138,6 +139,7 @@ func TestLiquidationPane(t *testing.T) {
 		t.Fatal("followed with nothing reading it")
 	}
 	a.set.Alerts[0].Active = true
+	a.save()
 	tt.Frame()
 	if a.liqs["BTCUSDT.P"] == nil {
 		t.Fatal("an alert watching, not followed")

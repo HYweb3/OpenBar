@@ -260,13 +260,14 @@ if barstate.islast
 	readClipboard = func() string { return clip }
 	t.Cleanup(func() { readClipboard = before })
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	ind := findInd(a, "pine:Channel fill test")
 	if ind == nil {
 		t.Fatal("channel indicator was not imported")
 	}
 	tt.Key(0, ui.KeyEscape)
-	tt.Move(1100, 500)
+	tt.MoveTo(testPoint(1100, 500))
 	tt.Frame()
 	tt.Frame()
 	m := a.mapper()
@@ -305,6 +306,7 @@ func TestEditorMakesAScript(t *testing.T) {
 	a, dir := customApp(t)
 	tt := newTester(a, true)
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "新建指标")
 	if a.ed == nil {
 		t.Fatal("no editor")
@@ -355,6 +357,7 @@ plot(close)
 	tt := newTester(a, true)
 	for _, button := range []string{"取消", "保存并关闭"} {
 		click(t, tt, "指标")
+		click(t, tt, "我的脚本")
 		click(t, tt, "编辑 转换")
 		if a.ed == nil || a.indList {
 			t.Fatalf("the editor did not open from the list: editor %v, list %v", a.ed != nil, a.indList)
@@ -434,6 +437,7 @@ bgcolor(#0000ff, display = d)
 	readClipboard = func() string { return src }
 	t.Cleanup(func() { readClipboard = before })
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -445,7 +449,7 @@ bgcolor(#0000ff, display = d)
 	if got := ind.paramText(); got != "" {
 		t.Fatalf("legend lists %q, display.none inputs included", got)
 	}
-	tt.Move(1319, 819) // no crosshair over the sampled pixel
+	tt.MoveTo(testPoint(1319, 819)) // no crosshair over the sampled pixel
 	check := func(shown bool) {
 		t.Helper()
 		tt.Frame()
@@ -461,6 +465,7 @@ bgcolor(#0000ff, display = d)
 	}
 	check(false)
 	ind.Params[0] = 1
+	a.cell.repaintData()
 	check(true)
 }
 
@@ -483,6 +488,7 @@ plot(ta.sma(close, len))
 	readClipboard = func() string { return src }
 	t.Cleanup(func() { readClipboard = before })
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -532,6 +538,7 @@ if barstate.islast
 	readClipboard = func() string { return src }
 	t.Cleanup(func() { readClipboard = before })
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -577,6 +584,7 @@ plot(close, "Both", color = #ff0000)
 	readClipboard = func() string { return src }
 	t.Cleanup(func() { readClipboard = before })
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -617,9 +625,10 @@ bgcolor(bar_index == last_bar_index - 10 ? #0000ff : na, offset = 3)
 	readClipboard = func() string { return src }
 	t.Cleanup(func() { readClipboard = before })
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
-	tt.Move(1319, 819) // no crosshair over the sampled pixels
+	tt.MoveTo(testPoint(1319, 819)) // no crosshair over the sampled pixels
 	tt.Frame()
 	tt.Frame()
 	if findInd(a, "pine:Show Last Test") == nil {
@@ -659,6 +668,7 @@ barcolor(bar_index > last_bar_index - 5 ? #ff00ff : na)
 	readClipboard = func() string { return src }
 	t.Cleanup(func() { readClipboard = before })
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -712,6 +722,7 @@ if barstate.islast
 	readClipboard = func() string { return src }
 	t.Cleanup(func() { readClipboard = before })
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -776,6 +787,7 @@ plot(close, "SignalLine")
 	readClipboard = func() string { return src }
 	t.Cleanup(func() { readClipboard = before })
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -845,6 +857,7 @@ plot(ta.ema(close, fast) - ta.ema(close, slow))
 	readClipboard = func() string { return src }
 	t.Cleanup(func() { readClipboard = before })
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -897,6 +910,7 @@ plot(showD ? ta.sma(close, len * 2) : na, "D")
 	readClipboard = func() string { return src }
 	t.Cleanup(func() { readClipboard = before })
 	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -908,7 +922,7 @@ plot(showD ? ta.sma(close, len * 2) : na, "D")
 		t.Fatal("the switches show before they are pinned")
 	}
 	row := findBounds(t, tt, "Layers 14")
-	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.MoveTo(testPoint(row.X+row.W/2, row.Y+row.H/2))
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "开关：在图例下展开")
@@ -928,7 +942,7 @@ plot(showD ? ta.sma(close, len * 2) : na, "D")
 	if ind := findInd(a, "pine:Layers"); ind.Params[1] != 0 || plotted() || a.indDialog {
 		t.Fatalf("1W after a click: param %v, still drawn %v, settings open %v", ind.Params[1], plotted(), a.indDialog)
 	}
-	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.MoveTo(testPoint(row.X+row.W/2, row.Y+row.H/2))
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "开关：收起")

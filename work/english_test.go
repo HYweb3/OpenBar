@@ -49,7 +49,7 @@ func TestEnglishShowsNoChinese(t *testing.T) {
 	}
 
 	look("chart")
-	tt.RightClickAt(chartLeft(a)+300, 300)
+	tt.RightClickAt(testPoint(chartLeft(a)+300, 300))
 	chinese("chart menu", tt.Menu())
 	tt.CloseMenu()
 
@@ -64,7 +64,7 @@ func TestEnglishShowsNoChinese(t *testing.T) {
 	click(t, tt, "Indicators")
 	for range 12 {
 		look("indicators")
-		tt.Wheel(660, 500, 0, 300)
+		tt.Wheel(testPoint(660, 500), 0, 300, false, 0)
 	}
 	a.indList = false
 	for _, ind := range a.indicators {
@@ -142,7 +142,7 @@ func TestEnglishTradingQueryTabsShowNoChinese(t *testing.T) {
 	f.positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.01", EntryPrice: "46000", MarkPrice: "46800", UnrealizedPnL: "8", Leverage: "5", MarginMode: "cross", PositionSide: "net", LiquidationPrice: "40000"}}
 	f.positionMode = "oneway"
 	tt := newTester(a, true)
-	tt.SetSize(1320, 900)
+	tt.Resize(1320, 900)
 	for _, tab := range []string{"config", "balances", "orders", "openorders", "positions", "place"} {
 		a.trading.Tab = tab
 		tt.Frame()

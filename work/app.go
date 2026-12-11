@@ -43,14 +43,18 @@ const (
 // application is the window's state. Everything here belongs to the main
 // thread: background work hands its results over with post.
 type application struct {
-	bin   market.Binance
-	yahoo market.Yahoo     // CME futures and US stocks
-	east  market.Eastmoney // the search by Chinese names
-	tq    *market.TqSdk    // China's futures, with a 快期 account
-	post  func(func())     // runs fn on the main thread
-	spawn func(func())     // starts background work; the tests drop it
-	file  string
-	set   settings
+	chartContext *ui.Context
+	bin          market.Binance
+	yahoo        market.Yahoo     // CME futures and US stocks
+	east         market.Eastmoney // the search by Chinese names
+	oanda        market.Oanda     // OANDA's account: forex, metals and CFDs
+	bq           market.Biquote   // biquote.io: forex, metals and CFDs, and coins
+	tq           *market.TqSdk    // China's futures, with a 快期 account
+	postModel    func(func())     // dispatch on the main thread without requesting a window frame
+	post         func(func())     // runs fn on the main thread
+	spawn        func(func())     // starts background work; the tests drop it
+	file         string
+	set          settings
 	// saveErr is why the settings last failed to save, "" once they do;
 	// while it is not, the chart says so and saving is tried again.
 	saveErr   string
@@ -117,16 +121,34 @@ type application struct {
 	usLoading  bool
 	usFailed   time.Time // when the list last did not come
 	usFetch    func(context.Context) ([]byte, error)
+	// oandaList are the markets the OANDA account has, read with its token;
+	// oandaKinds is the section of the search each is filed under.
+	oandaList    []market.Instrument
+	oandaByID    map[string]int
+	oandaKinds   map[string]string
+	oandaLoading bool
+	oandaGen     int // grows when the account changes; a load from before it is dropped
+	oandaFailed  time.Time
+	oandaFetch   func(context.Context) ([]byte, error)
+	bqList       []market.Instrument // biquote's markets, quoted in the last week
+	bqByID       map[string]int      // where in bqList each ID is
+	bqKinds      map[string]string   // each of them's section in the search: bq_forex…
+	bqLoading    bool
+	bqFailed     time.Time // when the list last did not come
+	bqFetch      func(context.Context) ([]byte, error)
 	// The search's instrument lists, cached on disk so it works before they
 	// come. The fetchers are fields so it can be tested without a network.
 	allFetch, perpFetch, othersFetch func(context.Context) ([]market.Ticker, error)
 	searchGen                        int // grows as what the search looks through changes
-	watchList                        ui.ListState
+	watchRevision                    *ui.Signal[int]
+	popupSignals                     map[*bool]*ui.Signal[bool]
+	uiReaders                        map[any]func()
+	foldSignal                       *ui.Signal[int]
+	legendLayout                     *ui.Signal[int]
 	found                            foundCache
-	priced                           map[string]time.Time // when the results' prices were asked for
-	dayOpens                         map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
-	ext                              map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
-	paper                            paperForm            // the live paper trading bar's order being made
+	dayOpens                         map[string]dayOpen  // Binance's markets' prices as the day began, by symbol
+	ext                              map[string]extState // US stocks' pre-market and after-hours prices, by symbol
+	paper                            paperForm           // the live paper trading bar's order being made
 	trading                          tradingState
 	realTrade                        realTradingState
 	autoAccounts                     map[string]*autoAccountState // strategy accounts, keyed by profile ID
@@ -160,19 +182,20 @@ type application struct {
 	clipSym string
 	// The column's text tools under 文字: their menu.
 	textMenu           bool
+	lineMenu, projMenu bool
 	brushMenu, fibMenu bool // and those under 画笔 and 斐波那契回撤
 	// The object tree: open.
 	treeOpen bool
 
 	// The indicators: the list to add them from and the dialog setting one,
-	// with it as it was, for 取消. later is what the frame being built
-	// changes once it is built.
+	// with it as it was, for 取消.
 	indList    bool
 	indQuery   string
 	indSeen    string
 	indIdx     int
 	indReveal  bool
 	indFocus   bool
+	indPage    string // the dialog's page: indPageFav, a category…; "" until it opens
 	indDialog  bool
 	indEditing bool
 	indEdit    int64
@@ -184,7 +207,6 @@ type application struct {
 	scr        screenerState
 	ob         orderBookState
 	gex        gexState
-	later      []func()
 
 	// A template or a workspace being named, to keep.
 	tplNaming, tplFocus bool
@@ -215,6 +237,7 @@ type application struct {
 	// were, for 取消, the 快期 account's and local API's too.
 	dialog, editing bool
 	before          style
+	oandaBefore     oandaSettings // the OANDA account as the settings opened, for 取消
 	beforeTq        [2]string
 	beforeAPI       bool
 	beforeAPIPort   int
@@ -227,8 +250,6 @@ type application struct {
 	langBefore                                                                    string
 	lang                                                                          language
 	page                                                                          int
-	picks                                                                         map[string]*choice[string]
-	colors                                                                        map[string]*choice[ui.Color]
 
 	upd updates
 
@@ -243,10 +264,9 @@ type application struct {
 
 	intra    *intraday // the days' minutes, double-clicked open; nil closed
 	onCharts bool      // the pointer is over the charts, no dialog on top of them
-	// menuPrice is the price pressed on the candles, NaN off them: the chart
-	// menu's alert price, kept from the press because the pointer has left
-	// the candles by the time an item is chosen.
-	menuPrice float64
+	// menuDrawing is the drawing right-clicked, 0 for none: the menu puts it
+	// over or under the others and the candles.
+	menuDrawing int64
 
 	// The price alerts: the dialog and its form, the ⊕ by the price axis,
 	// each market's last price heard, for telling a crossing, and the
@@ -256,17 +276,18 @@ type application struct {
 
 	// 转到日期: open, the date typed, what is wrong with it, and whether
 	// its field takes the focus.
-	gotoOpen       bool
-	gotoText       string
-	gotoErr        string
-	gotoFocus      bool
-	plus           plusState
-	alertPrev      map[string]float64
-	indAlertPrev   map[int64]float64
-	indAlertSeen   map[int64]bool
-	indAlertSeries map[int64]*series
-	alertID        int64
-	webhookHTTP    *http.Client // posts the alerts' webhooks
+	gotoOpen        bool
+	gotoText        string
+	gotoErr         string
+	gotoFocus       bool
+	plus            plusState
+	alertPrev       map[string]float64
+	indAlertPrev    map[int64]float64
+	indAlertSeen    map[int64]bool
+	evaluatedAlerts []priceAlert
+	indAlertSeries  map[int64]*series
+	alertID         int64
+	webhookHTTP     *http.Client // posts the alerts' webhooks
 
 	// Per-symbol chart notes / trade journal: see notes.go.
 	notesOpen  bool
@@ -318,15 +339,16 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	tq.SetLogin(set.TqUser, set.TqPass)
 	a := &application{
 		bin: bin, yahoo: market.NewYahoo(bin.HTTP), east: market.Eastmoney{HTTP: bin.HTTP},
-		tq: tq, post: post, file: file, set: set,
-		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, priced: map[string]time.Time{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
+		oanda: market.Oanda{HTTP: bin.HTTP, Token: set.Oanda.Token, Account: set.Oanda.Account, Live: set.Oanda.Live},
+		bq:    market.Biquote{HTTP: bin.HTTP},
+		tq:    tq, post: post, file: file, set: set,
+		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
 		usFetch:        func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
+		bqFetch:        func(ctx context.Context) ([]byte, error) { return market.BiquoteList(ctx, bin.HTTP) },
 		spawn:          func(f func()) { go f() },
 		infos:          map[string]market.Symbol{},
 		quotes:         map[string]market.Ticker{},
-		picks:          map[string]*choice[string]{},
-		colors:         map[string]*choice[ui.Color]{},
 		ptTimes:        map[string]*string{},
 		feeds:          map[string]*sharedFeed{},
 		nextID:         maxDrawingID(set.Drawings),
@@ -346,11 +368,11 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		saveXLSX:       func(string, []byte) (string, error) { return "", nil },
 		icons:          newIcons("", bin.Icons, bin.Icon),
 		lang:           ownLanguage(),
-		menuPrice:      math.NaN(),
 	}
 	// Read the clients at call time: tests and proxies can replace them after
 	// the application is built.
 	a.allFetch = func(ctx context.Context) ([]market.Ticker, error) { return a.bin.Tickers(ctx) }
+	a.oandaFetch = func(ctx context.Context) ([]byte, error) { return market.OandaList(ctx, bin.HTTP, a.oanda) }
 	a.perpFetch = func(ctx context.Context) ([]market.Ticker, error) {
 		return market.Exchanges[0].Perp(a.bin.HTTP).Tickers(ctx)
 	}
@@ -391,6 +413,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	a.active, a.maxed = min(max(set.Active, 0), len(a.cells)-1), -1
 	a.cell = a.activeCell()
 	a.restoreAutoRuns()
+	a.post = func(fn func()) { post(func() { fn(); a.publishUI() }) }
 	return a
 }
 
@@ -428,6 +451,8 @@ func (a *application) start() {
 	a.loadPerps()
 	a.loadExchanges()
 	a.loadUS()
+	a.loadOanda()
+	a.loadBiquote()
 	a.loadIcons(false)
 	a.spawn(a.syncClock)
 	a.watchUpdates()
@@ -490,7 +515,19 @@ func (a *application) openHiddenTabs() {
 // shutdown cancels background scans, compare streams, order book polling, and the local API server when the window closes.
 func (a *application) shutdown() {
 	for _, cl := range a.allCells() {
-		a.on(cl, a.stopCompares)
+		a.on(cl, a.park)
+	}
+	for sym, f := range a.books {
+		f.stop()
+		delete(a.books, sym)
+	}
+	for sym, f := range a.liqs {
+		f.stop()
+		delete(a.liqs, sym)
+	}
+	if a.stopWatch != nil {
+		a.stopWatch()
+		a.stopWatch = nil
 	}
 	a.closeScreener()
 	a.stopOrderBook()
@@ -500,10 +537,47 @@ func (a *application) shutdown() {
 	a.shutdownRealTrading()
 }
 
+// refreshQuoteContext follows the markets whose session opens or extended prices are shown.
+func (a *application) refreshQuoteContext() {
+	sym := a.activeCell().symbol
+	syms := append(append(a.watchedSymbols(), sym), a.tabSymbols()...)
+	day := a.dayStart(time.Now())
+	maps.DeleteFunc(a.dayOpens, func(_ string, o dayOpen) bool { return o.day != day })
+	a.askDayOpens(syms)
+	a.askExtended(sym)
+	const extLimit = 128
+	if len(a.ext) > extLimit {
+		keep := make(map[string]bool, len(syms))
+		for _, s := range syms {
+			keep[s] = true
+		}
+		for _, c := range a.allCells() {
+			keep[c.symbol] = true
+		}
+		maps.DeleteFunc(a.ext, func(s string, _ extState) bool { return !keep[s] })
+	}
+}
+
 // save writes the settings, the charts' as they are. While the settings
 // dialog is open the chart is saved as it was: what the dialog shows is
 // 确认's to keep.
 func (a *application) save() {
+	a.syncIndicatorAlerts()
+	if a.chartContext != nil {
+		a.refreshQuoteContext()
+		a.on(a.activeCell(), a.strategySignalHook)
+		a.syncBooks()
+		a.syncLiqs()
+		for _, cl := range a.cells {
+			if cl.chartEl.Valid() {
+				a.on(cl, a.syncChart)
+				cl.legendRevision.Set(cl.legendRevision.Peek() + 1)
+				cl.repaintData()
+			}
+		}
+	}
+	defer a.publishUI()
+	a.refreshWatch()
 	if err := saveSettings(a.file, a.current()); err != nil {
 		a.saveErr = err.Error()
 		if !a.saveRetry {
@@ -549,7 +623,6 @@ func (a *application) current() settings {
 // feed another cell has for them, if one does.
 func (a *application) open(sym, iv string) {
 	a.park()
-	a.gen++
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	if sym != a.symbol { // undo stays with the market it was done on
 		a.undo, a.redo, a.lastEdit = nil, nil, ""
@@ -595,11 +668,23 @@ func (a *application) open(sym, iv string) {
 // park stops the cell's requests: what is on its way, and its feed unless
 // another cell takes it. The cell keeps its market, for showing it again.
 func (a *application) park() {
+	a.gen++ // Discard callbacks already posted by the old subscriptions.
 	if a.stop != nil {
 		a.stop()
 		a.stop = nil
 	}
 	a.stopCompares()
+	a.stopLiqMap()
+	a.stopDerivs()
+	if a.fp != nil {
+		a.saveFootprint(a.fp)
+		a.fp.stop()
+		a.fp = nil
+	}
+	if a.sp != nil {
+		a.sp.stop()
+		a.sp = nil
+	}
 	a.leaveFeed()
 }
 
@@ -616,7 +701,7 @@ func (a *application) followFunding(ctx context.Context, f *sharedFeed, perp mar
 		got, err := perp.Funding(ctx, sym)
 		got.Hours = hours
 		if err == nil {
-			a.post(func() {
+			a.postStream(sym, nil, func() {
 				a.each(f, func() { a.funding, a.fundingOf = got, sym })
 			})
 		}
@@ -648,18 +733,22 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 	if ctx.Err() != nil {
 		return
 	}
-	a.post(func() {
+	a.postStream(sym, nil, func() {
 		if err != nil && a.feeds[f.key] == f {
 			delete(a.feeds, f.key)
 		}
+		page := &feedPage{bars: slices.Clone(bars)}
 		a.each(f, func() {
 			a.loading = false
 			if err != nil {
 				a.err = shorten(errText(err), 160)
 				return
 			}
-			a.bars, a.atStart = slices.Clone(bars), len(bars) < firstPageBars
-			a.markBarsChanged(0)
+			a.feedPage, a.bars, a.atStart = page, page.bars, len(bars) < firstPageBars
+			a.historyChanged()
+			if a.cell == a.activeCell() {
+				a.strategySignalHook()
+			}
 		})
 		if err == nil {
 			a.seedIndicatorAlerts(sym, iv, bars)
@@ -673,16 +762,20 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		heard := false
 		feed.Stream(ctx, sym, iv, func(bar market.Bar, closed bool, _ int64) {
 			heard = true
-			a.post(func() {
+			a.postStream(sym, nil, func() {
+				a.receiveBars(f, []market.Bar{bar}, false)
 				var liveBars []market.Bar
 				a.each(f, func() {
 					a.stream = live
-					a.addBars([]market.Bar{bar})
+					if a.cell == a.activeCell() {
+						a.strategySignalHook()
+					}
 					liveBars = a.live()
 					// The watchlist's quote keeps up with the chart's newest bar.
 					if q, ok := a.quotes[sym]; ok && bar.T == liveBars[len(liveBars)-1].T && a.fresherThanQuote(bar) {
 						q.Last = bar.C
 						a.quotes[sym] = q
+						a.refreshWatch()
 					}
 				})
 				a.onPrice(sym, bar.C)
@@ -697,7 +790,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		if heard {
 			pause = time.Second
 		}
-		a.post(func() {
+		a.postStream(sym, nil, func() {
 			a.each(f, func() { a.stream = reconnecting })
 		})
 		select {
@@ -706,21 +799,55 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		case <-time.After(pause):
 		}
 		pause = min(pause*2, 30*time.Second)
-		if got, err := feed.Klines(ctx, sym, iv, 0, fullPageBars); err == nil && len(got) > 0 {
-			a.post(func() {
-				a.each(f, func() {
-					// Away longer than a page: start over rather than leave a
-					// hole, the replay of the bars before it too.
-					if live := a.live(); len(live) == 0 || got[0].T > live[len(live)-1].T {
-						a.replay, a.glide = replayState{}, glide{}
-						a.bars, a.atStart, a.view.offset = slices.Clone(got), len(got) < fullPageBars, a.home()
-						a.markBarsChanged(0)
-						return
-					}
-					a.addBars(got)
-				})
+		if got, err := feed.Klines(ctx, sym, iv, 0, 1000); err == nil && len(got) > 0 {
+			a.postStream(sym, nil, func() {
+				a.receiveBars(f, got, true)
 			})
 		}
+	}
+}
+
+// receiveBars merges each feed-owned page once. A cell that loaded an older
+// page has a different start, and a replay displays its own cut of the page.
+func (a *application) receiveBars(f *sharedFeed, got []market.Bar, refetch bool) {
+	var bricks map[*cell]int
+	if a.set.Chart.Type == "renko" {
+		for _, c := range f.cells {
+			if c.view.offset < 0 && !c.replay.active && (c.feedPage != nil || refetch) {
+				if bricks == nil {
+					bricks = make(map[*cell]int)
+				}
+				a.on(c, func() { before, _ := a.displayBars(); bricks[c] = len(before) })
+			}
+		}
+	}
+	f.revision++
+	for _, c := range f.cells {
+		a.on(c, func() {
+			p := c.feedPage
+			if p == nil && !refetch {
+				a.addBars(got)
+			} else {
+				if p == nil {
+					p = &feedPage{bars: c.live()}
+					c.feedPage = p
+				}
+				p.update(f.revision, got, refetch)
+				switch {
+				case p.reset:
+					c.replay, c.glide = replayState{}, glide{}
+					c.bars, c.atStart, c.view.offset = p.bars, len(got) < 1000, a.home()
+				case c.replay.active:
+					c.replay.full = p.bars
+				default:
+					c.bars = p.bars
+					a.scrollAfterMerge(p.added, bricks[c])
+				}
+			}
+			if a.set.Chart.Type == "renko" && c.view.offset < 0 && !slices.Contains(a.cells, c) {
+				c.dispCache = displayBarCache{}
+			}
+		})
 	}
 }
 
@@ -738,13 +865,14 @@ func (a *application) addBars(got []market.Bar) {
 		beforeBars, _ := a.displayBars()
 		beforeN = len(beforeBars)
 	}
-	var added, changed int
-	a.bars, added, changed = mergeChanged(a.bars, got)
-	if changed >= 0 {
-		a.markBarsChanged(changed)
-	}
+	var added int
+	a.bars, added = merge(a.bars, got)
+	a.scrollAfterMerge(added, beforeN)
+}
+
+func (a *application) scrollAfterMerge(added, beforeN int) {
 	if a.view.offset < 0 {
-		if renkoScrolled {
+		if a.set.Chart.Type == "renko" {
 			if beforeN > 0 {
 				afterBars, _ := a.displayBars()
 				added = len(afterBars) - beforeN
@@ -791,12 +919,15 @@ func (a *application) loadOlder() {
 	a.older = true
 	c, ctx, gen, sym, iv, end, feed := a.cell, a.ctx, a.gen, a.symbol, a.interval, a.bars[0].T-1, a.barFeed(a.symbol)
 	a.spawn(func() {
-		got, err := feed.Klines(ctx, sym, iv, end, fullPageBars)
-		a.post(func() {
+		got, err := feed.Klines(ctx, sym, iv, end, 1000)
+		a.postStream(sym, c, func() {
 			if gen != c.gen {
 				return
 			}
-			a.on(c, func() { a.olderCame(got, err) })
+			a.on(c, func() {
+				a.olderCame(got, err)
+
+			})
 		})
 	})
 }
@@ -804,6 +935,9 @@ func (a *application) loadOlder() {
 // olderCame puts the page before the first bar in front of it.
 func (a *application) olderCame(got []market.Bar, err error) {
 	a.older = false
+	if err == nil {
+		defer a.historyChanged()
+	}
 	if a.replay.active { // asked before the cut: asked again after the replay
 		return
 	}
@@ -832,7 +966,9 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		}
 	}
 	a.bars = append(got, a.bars...)
-	a.markBarsChanged(0) // every index moved
+	if a.share != nil {
+		a.feedPage = &feedPage{bars: a.bars}
+	}
 	if pinRenko {
 		if after, _ := a.displayBars(); len(after) > 0 {
 			a.view.offset = indexAt(after, edgeT, a.intervalMs()) - float32(len(after)-1)
@@ -872,14 +1008,13 @@ func (a *application) watchQuotes() {
 }
 
 // follow passes on the quotes of list at most twice a second, each time
-// all that came in since (each pass rebuilds the window), reconnecting with
+// all that came in since, reconnecting with
 // a growing pause until ctx ends.
 // Timers for quote batching and search debouncing (overridable in tests).
 var (
 	followFlushDelay = 500 * time.Millisecond
 	searchUSDelay    = 200 * time.Millisecond
 	searchZhDelay    = 150 * time.Millisecond
-	priceHitsDelay   = 150 * time.Millisecond
 )
 
 func (a *application) follow(ctx context.Context, feed market.Feed, list []string) {
@@ -894,6 +1029,7 @@ func (a *application) follow(ctx context.Context, feed market.Feed, list []strin
 		if len(batch) > 0 {
 			a.post(func() {
 				maps.Copy(a.quotes, batch)
+				a.refreshWatch()
 				for _, t := range batch {
 					a.onPrice(t.Symbol, t.Last)
 				}
@@ -943,16 +1079,16 @@ func (a *application) foundFor(query string) *foundCache {
 	if !f.done || f.q != q || f.gen != a.searchGen || !slices.Equal(f.watch, watch) {
 		pairs := slices.Concat(a.all, a.perps, a.others)
 		if q == "" {
-			hits := browseHits(pairs, watch)
-			*f = foundCache{done: true, gen: a.searchGen, watch: slices.Clone(watch), hits: hits, groups: groupHits(hits)}
+			hits := browseHits(pairs, watch, a.oandaList, a.bqList)
+			*f = foundCache{done: true, gen: a.searchGen, watch: slices.Clone(watch), hits: hits, groups: groupHits(hits, a.oandaKinds, a.bqKinds)}
 			return f
 		}
 		local := localMarkets
 		if in, ok := market.CnContract(q); ok { // a month of China's futures: au2606
 			local = slices.Concat(local, []market.Instrument{in})
 		}
-		hits := searchAll(q, pairs, local, a.stocksFor(q), a.zhFound[q], math.MaxInt)
-		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits)}
+		hits := searchAll(q, pairs, slices.Concat(local, a.oandaList, a.bqList), a.stocksFor(q), a.zhFound[q], math.MaxInt)
+		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits, a.oandaKinds, a.bqKinds)}
 	}
 	return f
 }
@@ -1027,12 +1163,152 @@ func (a *application) loadUS() {
 			byID[in.ID] = i
 		}
 		a.post(func() {
+			defer a.publishUI()
 			a.usLoading = false
 			if list == nil {
 				a.usFailed = time.Now()
 				return
 			}
 			a.usList, a.usByID = list, byID
+			a.searchGen++
+		})
+	})
+}
+
+// applyOanda takes the settings' token, account and hosts. A list read with
+// the one before is dropped: another account has other markets.
+func (a *application) applyOanda() {
+	a.oanda.Token, a.oanda.Account, a.oanda.Live = a.set.Oanda.Token, strings.TrimSpace(a.set.Oanda.Account), a.set.Oanda.Live
+	a.oandaList, a.oandaByID, a.oandaKinds = nil, nil, nil
+	a.oandaFailed = time.Time{}
+	// A load for the old account may still be out: let the new one run, and
+	// ignore the old answer when it comes back.
+	a.oandaGen++
+	a.oandaLoading = false
+	a.searchGen++
+	a.loadOanda()
+	a.watchQuotes()
+}
+
+// oandaAccountOK tells an account number OANDA hands out from anything else:
+// digits and dashes, as 101-001-1234567-001 reads. The account names a cache
+// file and rides in OANDA's URLs, so nothing else is taken: a ".." in it would
+// write the cache outside the folder it belongs in. Its groups are not fixed,
+// so the shape is not either: accounts run from seven digits to eight between
+// the dashes.
+func oandaAccountOK(s string) bool {
+	if len(s) < 12 || len(s) > 24 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// loadOanda reads the markets the OANDA account has from the cache folder or,
+// a day old or missing, from OANDA, keeping the old one if it does not answer.
+// With no token, or an account that does not read as one, there is nothing to
+// ask.
+func (a *application) loadOanda() {
+	if a.oandaList != nil || a.oandaLoading || a.oanda.Token == "" || !oandaAccountOK(a.oanda.Account) || time.Since(a.oandaFailed) < iconRetry {
+		return
+	}
+	a.oandaLoading = true
+	gen := a.oandaGen
+	file, fetch := "", a.oandaFetch
+	if a.icons.dir != "" {
+		file = filepath.Join(a.icons.dir, "oanda-symbols-"+a.oanda.Account+".json")
+	}
+	a.spawn(func() {
+		var list []market.Instrument
+		var kinds map[string]string
+		fresh := false
+		if fi, err := os.Stat(file); file != "" && err == nil {
+			if data, err := os.ReadFile(file); err == nil {
+				list, kinds, _ = market.ParseOandaList(data)
+				fresh = list != nil && time.Since(fi.ModTime()) < iconListAge
+			}
+		}
+		if !fresh {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			data, err := fetch(ctx)
+			cancel()
+			if err == nil {
+				if got, gotKinds, err := market.ParseOandaList(data); err == nil {
+					list, kinds = got, gotKinds
+					if file != "" {
+						writeFile(file, data)
+					}
+				}
+			}
+		}
+		byID := make(map[string]int, len(list))
+		for i, in := range list {
+			byID[in.ID] = i
+		}
+		a.post(func() {
+			if gen != a.oandaGen { // the account changed while this was loading
+				return
+			}
+			a.oandaLoading = false
+			if list == nil {
+				a.oandaFailed = time.Now()
+				return
+			}
+			a.oandaList, a.oandaByID, a.oandaKinds = list, byID, kinds
+			a.searchGen++
+		})
+	})
+}
+
+// loadBiquote reads the markets biquote quotes from the cache folder or, a
+// day old or missing, from biquote, keeping the old one if it does not answer.
+func (a *application) loadBiquote() {
+	if a.bqList != nil || a.bqLoading || time.Since(a.bqFailed) < iconRetry {
+		return
+	}
+	a.bqLoading = true
+	file, fetch := "", a.bqFetch
+	if a.icons.dir != "" {
+		file = filepath.Join(a.icons.dir, "biquote-symbols.json")
+	}
+	a.spawn(func() {
+		var list []market.Instrument
+		var kinds map[string]string
+		fresh := false
+		if fi, err := os.Stat(file); file != "" && err == nil {
+			if data, err := os.ReadFile(file); err == nil {
+				list, kinds, _ = market.ParseBiquoteList(data)
+				fresh = list != nil && time.Since(fi.ModTime()) < iconListAge
+			}
+		}
+		if !fresh {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			data, err := fetch(ctx)
+			cancel()
+			if err == nil {
+				if got, gotKinds, err := market.ParseBiquoteList(data); err == nil {
+					list, kinds = got, gotKinds
+					if file != "" {
+						writeFile(file, data)
+					}
+				}
+			}
+		}
+		byID := make(map[string]int, len(list))
+		for i, in := range list {
+			byID[in.ID] = i
+		}
+		a.post(func() {
+			a.bqLoading = false
+			if list == nil {
+				a.bqFailed = time.Now()
+				return
+			}
+			a.bqList, a.bqByID, a.bqKinds = list, byID, bqSectionsOf(kinds)
 			a.searchGen++
 		})
 	})
@@ -1049,6 +1325,7 @@ func (a *application) searchUS(query string) {
 	a.spawn(func() {
 		time.Sleep(searchUSDelay)
 		a.post(func() {
+			defer a.publishUI()
 			if a.searchQuery() != q { // typed on: that query asks
 				if a.usAsking == q {
 					a.usAsking = ""
@@ -1060,6 +1337,7 @@ func (a *application) searchUS(query string) {
 				defer cancel()
 				found, err := a.yahoo.Search(ctx, q)
 				a.post(func() {
+					defer a.publishUI()
 					if a.usAsking == q {
 						a.usAsking = ""
 					}
@@ -1095,6 +1373,7 @@ func (a *application) searchZh(query string) {
 	a.spawn(func() {
 		time.Sleep(searchZhDelay)
 		a.post(func() {
+			defer a.publishUI()
 			if a.searchQuery() != q { // typed on: that query asks
 				if a.zhAsking == q {
 					a.zhAsking = ""
@@ -1106,6 +1385,7 @@ func (a *application) searchZh(query string) {
 				defer cancel()
 				got, err := a.east.Suggest(ctx, q, 30)
 				a.post(func() {
+					defer a.publishUI()
 					if a.zhAsking == q {
 						a.zhAsking = ""
 					}
@@ -1135,49 +1415,6 @@ func codeQuery(q string) bool {
 	return len(q) >= 3 && !strings.ContainsFunc(q, func(r rune) bool { return r < '0' || r > '9' })
 }
 
-// priceHits asks Yahoo and Eastmoney for the prices of the futures, stocks
-// and indices among the first results that have none, a moment after the
-// typing stops: the results show at once, the prices a moment after.
-func (a *application) priceHits(q string, hits []market.Ticker) {
-	var ids []string
-	for _, h := range hits[:min(len(hits), 15)] {
-		if _, ok := a.quotes[h.Symbol]; !ok && market.IsListed(h.Symbol) && time.Since(a.priced[h.Symbol]) > 30*time.Second {
-			ids = append(ids, h.Symbol)
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	for _, id := range ids {
-		a.priced[id] = time.Now()
-	}
-	a.spawn(func() {
-		time.Sleep(priceHitsDelay)
-		a.post(func() {
-			if a.searchQuery() != q { // typed on: ask for these again when they show
-				for _, id := range ids {
-					delete(a.priced, id)
-				}
-				return
-			}
-			a.spawn(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				got, _ := a.yahoo.Quotes(ctx, ids) // each takes its own
-				more, _ := a.east.Quotes(ctx, ids)
-				got = append(got, more...)
-				a.post(func() {
-					for _, t := range got {
-						if _, ok := a.quotes[t.Symbol]; !ok { // the watchlist's own are fresher
-							a.quotes[t.Symbol] = t
-						}
-					}
-				})
-			})
-		})
-	})
-}
-
 // foundCache is the search's last results, for the query, the generation of
 // what it looked through and how many it wanted.
 type foundCache struct {
@@ -1196,16 +1433,27 @@ type hitGroup struct {
 }
 
 // groupHits parts hits, best first, by section, the section of the best
-// first: typing btc puts the coins first, nvda the stocks.
-func groupHits(hits []market.Ticker) []hitGroup {
+// first: typing btc puts the coins first, nvda the stocks. kinds file a
+// venue's markets under its own sections: OANDA's pairs, indices and CFDs,
+// Biquote's kinds.
+func groupHits(hits []market.Ticker, kinds ...map[string]string) []hitGroup {
 	var out []hitGroup
 	at := map[string]int{}
 	for _, h := range hits {
 		key := sectionOf(h.Symbol)
+		for _, m := range kinds {
+			if kind := m[h.Symbol]; kind != "" {
+				key = kind
+			}
+		}
 		i, ok := at[key]
 		if !ok {
 			i, at[key] = len(out), len(out)
-			out = append(out, hitGroup{sec: sections[slices.IndexFunc(sections, func(s watchSection) bool { return s.key == key })]})
+			sec := watchSection{key: key, label: sectionLabel(key)}
+			if j := slices.IndexFunc(sections, func(s watchSection) bool { return s.key == key }); j >= 0 {
+				sec = sections[j]
+			}
+			out = append(out, hitGroup{sec: sec})
 		}
 		out[i].hits = append(out[i].hits, h)
 	}
@@ -1238,6 +1486,10 @@ func (a *application) feedOf(sym string) market.Feed {
 		return a.east
 	case market.IsCnFuture(sym):
 		return a.tq
+	case market.IsOanda(sym):
+		return a.oanda
+	case market.IsBiquote(sym):
+		return a.bq
 	}
 	ex, _ := market.ExchangeOf(sym)
 	return ex.Feed(a.bin.HTTP, sym)
@@ -1283,6 +1535,10 @@ func byFeed(names []string) (groups [][]string) {
 			return "east"
 		case market.IsCnFuture(n):
 			return "cnfuture"
+		case market.IsOanda(n):
+			return "oanda"
+		case market.IsBiquote(n):
+			return "biquote"
 		}
 		ex, _ := market.ExchangeOf(n)
 		if market.IsPerp(n) {
@@ -1298,7 +1554,7 @@ func byFeed(names []string) (groups [][]string) {
 	for _, ex := range market.Exchanges {
 		order = append(order, ex.Name, ex.Name+".P")
 	}
-	for _, s := range append(order, "yahoo", "east", "cnfuture") {
+	for _, s := range append(order, "yahoo", "east", "cnfuture", "oanda", "biquote") {
 		if g := by[s]; len(g) > 0 {
 			groups = append(groups, g)
 		}
@@ -1327,10 +1583,12 @@ func (a *application) lookup(ctx context.Context, names []string) {
 		return
 	}
 	a.post(func() {
+		defer a.publishUI()
 		for _, s := range syms {
 			a.infos[s.Name] = s
 		}
 		a.searchGen++
+		a.refreshWatch()
 		a.writeSymbolCache(a.marketCacheFile("symbol-info.json"), a.infos)
 	})
 }
@@ -1353,6 +1611,7 @@ func (a *application) loadPerps() {
 		defer cancel()
 		all, err := a.perpFetch(ctx)
 		a.post(func() {
+			defer a.publishUI()
 			if err != nil {
 				a.perpState = 3
 				return
@@ -1369,7 +1628,10 @@ func (a *application) loadPerps() {
 func fetchOtherTickers(ctx context.Context, h *http.Client) ([]market.Ticker, error) {
 	feeds := make([]market.Crypto, 0, 2*(len(market.Exchanges)-1))
 	for _, ex := range market.Exchanges[1:] {
-		feeds = append(feeds, ex.Spot(h), ex.Perp(h))
+		if ex.Spot != nil {
+			feeds = append(feeds, ex.Spot(h))
+		}
+		feeds = append(feeds, ex.Perp(h))
 	}
 	got, errs := make([][]market.Ticker, len(feeds)), make([]error, len(feeds))
 	var wg sync.WaitGroup
@@ -1417,6 +1679,7 @@ func (a *application) loadExchanges() {
 		defer cancel()
 		all, err := a.othersFetch(ctx)
 		a.post(func() {
+			defer a.publishUI()
 			if err != nil {
 				return // the old list stays, without prices, until the venues answer
 			}
@@ -1444,6 +1707,7 @@ func (a *application) loadAll() {
 		defer cancel()
 		all, err := a.allFetch(ctx)
 		a.post(func() {
+			defer a.publishUI()
 			if err != nil {
 				a.allState = 3
 				return
@@ -1466,15 +1730,6 @@ func (a *application) syncClock() {
 	}
 	off := server - t0.Add(time.Since(t0)/2).UnixMilli()
 	a.post(func() { a.clock = off })
-}
-
-// pick shows sym and keeps it on the watchlist, at the top when it is new.
-func (a *application) pick(sym string) {
-	a.clearSearch()
-	a.watch(sym)
-	if sym != a.symbol {
-		a.openSynced(sym, a.interval)
-	}
 }
 
 // watch keeps sym on the watchlist shown, new at the top of its market's
@@ -1531,17 +1786,20 @@ func (a *application) unwatch(sym string) {
 
 // openSymSearch opens the symbol search over the charts, typed seed in it.
 func (a *application) openSymSearch(seed string) {
+	defer a.publishUI()
 	if a.symSearch {
 		return
 	}
 	a.clearSearch()
-	a.query, a.symSearch, a.symSearchCompare = seed, true, false
+	a.setSearchQuery(seed)
+	a.symSearch, a.symSearchCompare = true, false
 	a.qb.seed, a.qb.seeded = seed, time.Now()
 }
 
 // choose shows sym on the chart from the symbol search, which closes,
 // leaving the watchlist as it is. In compare mode it overlays sym instead.
 func (a *application) choose(sym string) {
+	defer a.publishUI()
 	compare := a.symSearchCompare
 	tab := a.symTab
 	a.symSearch, a.symSearchCompare, a.symTab = false, false, -1
@@ -1619,6 +1877,12 @@ func (a *application) tick(sym string) float64 {
 	if s, ok := a.infos[sym]; ok && s.Tick > 0 {
 		return s.Tick
 	}
+	if i, ok := a.oandaByID[sym]; ok && a.oandaList[i].Tick > 0 {
+		return a.oandaList[i].Tick
+	}
+	if i, ok := a.bqByID[sym]; ok && a.bqList[i].Tick > 0 {
+		return a.bqList[i].Tick // the search knows its markets' steps before they are opened
+	}
 	in, _ := market.InstrumentOf(sym)
 	return in.Tick
 }
@@ -1630,6 +1894,15 @@ func (a *application) after(sym string) string {
 	_, quote := a.names(sym)
 	if market.IsPerp(sym) {
 		return suffix(quote) + " " + a.perpKind(sym)
+	}
+	if market.IsOanda(sym) { // what it is, as OANDA names it: "Gold/USD"
+		if s, ok := a.infos[sym]; ok && s.Desc != "" {
+			return " " + lang.T(s.Desc)
+		}
+		if i, ok := a.oandaByID[sym]; ok && a.oandaList[i].Name != "" {
+			return " " + lang.T(a.oandaList[i].Name)
+		}
+		return ""
 	}
 	if !market.IsListed(sym) {
 		return suffix(quote)
@@ -1697,6 +1970,12 @@ func (a *application) perpKind(sym string) string {
 // venue is where sym trades, and how late its prices are, for the legend:
 // 上交所, 港交所, Cboe · 晚 15 分钟.
 func venue(sym string) string {
+	if market.IsOanda(sym) {
+		return "Oanda"
+	}
+	if market.IsBiquote(sym) {
+		return "Biquote"
+	}
 	in, ok := market.InstrumentOf(sym)
 	where := lang.T(cmp.Or(in.Venue, "美股"))
 	ex, _ := market.ExchangeOf(sym)
@@ -1722,6 +2001,12 @@ func venue(sym string) string {
 // row and the top bar, when it is not Binance's, which one without a tag
 // is: "Bybit".
 func exchangeTag(sym string) string {
+	if market.IsOanda(sym) {
+		return "Oanda"
+	}
+	if market.IsBiquote(sym) {
+		return "Biquote"
+	}
 	if ex, ok := market.ExchangeOf(sym); ok && ex.Prefix != "" {
 		return ex.Name
 	}

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	mygostyle "github.com/egoist/mygo/style"
 
 	"candle/trading"
 )
@@ -33,7 +33,7 @@ func TestRealTradingBarLayout(t *testing.T) {
 	tt := newTester(a, true)
 	fits := func(w int) {
 		t.Helper()
-		tt.SetSize(w, 820)
+		tt.Resize(float32(w), 820)
 		tt.Frame()
 		tt.Frame()
 		bar, ok := tt.Find("真实交易工具栏")
@@ -92,7 +92,7 @@ func TestRealTradingBarHintTooltipShowsFullMessage(t *testing.T) {
 	s.Message = "下单失败：币安 API 返回 400，订单数量小于最小名义价值 5 USDT，请调整数量后重试"
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	r, ok := tt.Find(s.Message)
@@ -113,7 +113,7 @@ func TestRealTradingBarHintTooltipShowsFullMessage(t *testing.T) {
 		t.Fatalf("status hint appears %d times before hover, want 1: %v", before, tt.Texts())
 	}
 
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
 	tt.Frame()
 	tt.Advance(700 * time.Millisecond)
 	tt.Frame()
@@ -145,7 +145,7 @@ func TestRealTradingBarPositionOnOtherSymbolKeepsOrderControls(t *testing.T) {
 		t.Fatal("test setup: expected chart symbol to differ from position symbol")
 	}
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	for _, want := range []string{"账户杠杆 / 切换默认 API 账户", "下单数量：固定数量或可用资金百分比", "买入", "卖出", "设置下单止盈止损或修改持仓保护", "隐藏提示", "平仓", "切过去"} {
@@ -189,7 +189,7 @@ func TestRealOrderAmountIgnoresOtherChartPrice(t *testing.T) {
 		t.Fatalf("cross-symbol amount = %v (%q), want ~0.009 from BTC mark price", got, amt)
 	}
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	for _, want := range []string{"买入", "卖出", "下单数量：固定数量或可用资金百分比"} {
@@ -221,7 +221,7 @@ func TestRealTradingBarWithPosition(t *testing.T) {
 	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.001", EntryPrice: "80000", MarkPrice: "80500", UnrealizedPnL: "0.5", MarginMode: "cross", PositionSide: "long"}}
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("平仓") {
@@ -280,7 +280,7 @@ func TestRealTagsToggleHidesChartPills(t *testing.T) {
 	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.001", EntryPrice: "80000", MarkPrice: "80500", UnrealizedPnL: "0.5", MarginMode: "cross", PositionSide: "long"}}
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("隐藏提示") {
@@ -338,7 +338,7 @@ func TestRealAccountSwitchFromToolbar(t *testing.T) {
 	s.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", Value: 10}}
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "账户杠杆 / 切换默认 API 账户")
@@ -387,7 +387,7 @@ func TestRealTradingBarLeverageAndSizeMode(t *testing.T) {
 	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.001", EntryPrice: "80000", MarkPrice: "80500", Leverage: "10"}}
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("10x") {
@@ -427,7 +427,7 @@ func TestRealTradingDefaultsToPercent50(t *testing.T) {
 		t.Fatalf("default size mode = %s pct = %v, want percent/0.5", s.SizeMode, s.SizePct)
 	}
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("50%") {
@@ -451,7 +451,7 @@ func TestChartTradeButtonOpensRealTradingBar(t *testing.T) {
 		APIKey: "key", Secret: "secret",
 	}}
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("交易") {
@@ -488,7 +488,7 @@ func TestRealPositionTagShortProfit(t *testing.T) {
 	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "short", Amount: "0.001", EntryPrice: "80000", MarkPrice: "79000", UnrealizedPnL: "10", Leverage: "10"}}
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "real-position-short-profit")
@@ -500,7 +500,7 @@ func TestRealPositionEntryInkContrasts(t *testing.T) {
 	k := paletteFor(false)
 	cases := []struct {
 		name, side, pnl string
-		want            ui.Color
+		want            mygostyle.Color
 	}{
 		{"long profit", "long", "10", k.up},
 		{"short profit", "short", "10", k.down},
@@ -555,7 +555,7 @@ func TestRealReportHistoryHasTimeColumn(t *testing.T) {
 	s.ReportOpen = true
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	texts := tt.Texts()
@@ -747,7 +747,7 @@ func TestRealQuickStopsAndChartPresets(t *testing.T) {
 	s.SL, s.TP = "78000", "82000"
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("止盈止损已设") {
@@ -951,7 +951,7 @@ func TestRealReportHasPerformanceStats(t *testing.T) {
 	}
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 900)
+	tt.Resize(1320, 900)
 	tt.Frame()
 	tt.Frame()
 	for _, want := range []string{"真实交易统计", "账户权益", "已实现盈亏", "胜率", "盈亏比", "最大回撤", "成交笔数", "资金曲线", "收益", "+2.00 USDT", "100.0%"} {
@@ -1015,7 +1015,7 @@ func TestRealTradingBarDraggable(t *testing.T) {
 	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	g, ok := tt.Find("拖动真实交易工具栏")
@@ -1023,15 +1023,15 @@ func TestRealTradingBarDraggable(t *testing.T) {
 		t.Fatal("no drag grip on the live bar")
 	}
 	x0, y0 := center(g)
-	tt.Move(x0, y0)
+	tt.MoveTo(testPoint(x0, y0))
 	tt.Frame()
-	tt.Press(x0, y0)
+	tt.Press(testPoint(x0, y0), 0)
 	tt.Frame()
 	for k := float32(1); k <= 8; k++ {
-		tt.Move(x0-20*k, y0-15*k)
+		tt.MoveTo(testPoint(x0-20*k, y0-15*k))
 		tt.Frame()
 	}
-	tt.Release(x0-160, y0-120)
+	tt.Release(testPoint(x0-160, y0-120))
 	tt.Frame()
 	tt.Frame()
 	if a.set.RealBarX >= 0.5 || a.set.RealBarY >= 1 {
@@ -1056,7 +1056,7 @@ func TestRealTradingBarSingleLine(t *testing.T) {
 	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	bar, ok := tt.Find("真实交易工具栏")
@@ -1087,7 +1087,7 @@ func TestRealTradingBarStatusWidth(t *testing.T) {
 	s.Message = long
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "real-bar-status-elided")
@@ -1142,7 +1142,7 @@ func TestRealStopLineColorsAndLabels(t *testing.T) {
 	}
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 	tones := map[string]string{}
@@ -1191,7 +1191,7 @@ func TestRealStopTagsStickToLines(t *testing.T) {
 	s.Orders = []trading.Order{{Symbol: "BTCUSDT", Algo: true, StopLoss: "79000", TakeProfit: "82000"}}
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	for _, stage := range []struct {
 		name   string
 		lo, hi float64
@@ -1264,7 +1264,7 @@ func TestRealTradingBarFitsItsControls(t *testing.T) {
 	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
 
 	tt := newTester(a, true)
-	tt.SetSize(1440, 820)
+	tt.Resize(1440, 820)
 	tt.Frame()
 	tt.Frame()
 	bar := findBounds(t, tt, "真实交易工具栏")
@@ -1292,7 +1292,7 @@ func TestRealReportShowsQueryErrorInsteadOfEmptyBook(t *testing.T) {
 	s.HistoryErr = "Exchange request failed: context deadline exceeded"
 
 	tt := newTester(a, true)
-	tt.SetSize(1320, 900)
+	tt.Resize(1320, 900)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("查询失败，点刷新重试") {

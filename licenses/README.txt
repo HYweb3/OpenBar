@@ -6,7 +6,7 @@ Go 标准库                        go1.27.3   go/
 github.com/coder/websocket       v1.8.15    github.com/coder/websocket/
 github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.0     github.com/decred/dcrd/dcrec/secp256k1/v4/
 github.com/ebitengine/purego     v0.11.1    github.com/ebitengine/purego/
-github.com/egoist/mygo           v0.11.1    github.com/egoist/mygo/
+github.com/egoist/mygo           v1.0.0-beta.11 github.com/egoist/mygo/
 github.com/go-text/typesetting   v0.3.5     github.com/go-text/typesetting/
 github.com/vmihailenco/msgpack/v5 v5.4.1     github.com/vmihailenco/msgpack/v5/
 github.com/vmihailenco/tagparser/v2 v2.0.0     github.com/vmihailenco/tagparser/v2/

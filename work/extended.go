@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -19,11 +20,11 @@ import (
 
 // The sessions' colors: TradingView's orange for the pre-market, blue after.
 var (
-	preColor  = ui.Hex("#fb8c00")
-	postColor = ui.Hex("#2962ff")
+	preColor  = mygostyle.Hex("#fb8c00")
+	postColor = mygostyle.Hex("#2962ff")
 )
 
-func sessionColor(s market.Session) ui.Color {
+func sessionColor(s market.Session) mygostyle.Color {
 	if s == market.SessionPre {
 		return preColor
 	}
@@ -120,7 +121,8 @@ func (a *application) drawExtended(p *ui.Painter, plot ui.Rect, axisX float32, y
 	col := sessionColor(q.Session)
 	dash(p, plot.X, yy, plot.X+plot.W, yy, px, col, "")
 	tag := span(sessionName(q.Session), size, col, 600)
-	w, _ := p.MeasureText(0, tag)
+
+	w, _ := paintTextSize(p, 0, tag)
 	label(p, plot.X+plot.W-w-8, yy-9, tag, alignStart)
 	p.Fill(ui.Rect{X: plot.X + plot.W, Y: yy - 10, W: axisW, H: 20}, col, 2)
 	label(p, axisX, yy, span(priceText(q.Price), size+0.5, onColor(col), 600), alignStart)
@@ -128,18 +130,17 @@ func (a *application) drawExtended(p *ui.Painter, plot ui.Rect, axisX float32, y
 
 // extDetail is the market's detail's line of its pre-market or after-hours
 // price and move: 盘后 133.63 −3.73%.
-func (a *application) extDetail(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) extDetail(t *ui.Theme, k palette) {
 	q, ok := a.extQuote(a.symbol)
 	if !ok {
 		return
 	}
 	col := sessionColor(q.Session)
-	ui.Row(c.Key("watch-detail-ext")).FillWidth().Padding(4, 14, 0, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Padding(1, 6).Radius(4).Background(col.Alpha(0.16)).Children(func() {
-			ui.Text(c, sessionName(q.Session)).FontSize(11.5).FontWeight(600).TextColor(col).SingleLine()
+	ui.Row().Key("watch-detail-ext").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(4, 14, 0, 14), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+		ui.Box().Style(mygostyle.Padding(1, 6), mygostyle.Radius(4), mygostyle.Background(col.Alpha(0.16))).Children(func() {
+			ui.Text(sessionName(q.Session)).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(col), mygostyle.SingleLine(true))
 		})
-		ui.Text(c, a.commaPrice(a.symbol, q.Price)).FontSize(13.5).FontWeight(600).FontFeatures("tnum").TextColor(k.text).SingleLine().Shrink(0)
-		ui.Text(c, a.signedPrice(a.symbol, q.Price-q.Base)+"  "+fmt.Sprintf("%+.2f%%", q.Change()*100)).FontSize(12.5).
-			FontFeatures("tnum").TextColor(k.move(q.Change())).SingleLine().Shrink(0)
+		ui.Text(a.commaPrice(a.symbol, q.Price)).Style(mygostyle.FontSize(13.5), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.text), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
+		ui.Text(a.signedPrice(a.symbol, q.Price-q.Base)+"  "+fmt.Sprintf("%+.2f%%", q.Change()*100)).Style(mygostyle.FontSize(12.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.move(q.Change())), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
 	})
 }

@@ -6,9 +6,13 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 )
 
 // hyperliquidFake answers /info by the request's "type": each reply is the
@@ -29,12 +33,11 @@ func hyperliquidFake(t *testing.T, asked *[]string) *http.Client {
 			          {"t":1796965200000,"T":1796968799999,"s":"BTC","i":"1h","o":"12","c":"11","h":"13","l":"10","v":"20","n":4},
 			          {"t":1796968800000,"T":1796972399999,"s":"BTC","i":"1h","o":"11","c":"15","h":"16","l":"10","v":"10","n":6}]`
 		case "metaAndAssetCtxs":
-			reply = `[{"universe":[{"szDecimals":5,"name":"BTC","maxLeverage":40},{"szDecimals":2,"name":"SOL","maxLeverage":20},{"szDecimals":0,"name":"DEAD","isDelisted":true}]},
+			reply = `[{"universe":[{"szDecimals":5,"name":"BTC","maxLeverage":40},{"szDecimals":2,"name":"SOL","maxLeverage":20},{"szDecimals":0,"name":"kPEPE","maxLeverage":10},{"szDecimals":0,"name":"DEAD","isDelisted":true}]},
 			         [{"funding":"0.00001","prevDayPx":"46000","markPx":"47000","midPx":"46500","dayNtlVlm":"1000000"},
 			          {"funding":"-0.00002","prevDayPx":"50","markPx":"55","midPx":"54","dayNtlVlm":"200000"},
+			          {"funding":"-0.00004","prevDayPx":"0.003573","markPx":"0.003593","midPx":"0.003594","dayNtlVlm":"4549353"},
 			          {"funding":"0","prevDayPx":"1","markPx":"1","midPx":"1","dayNtlVlm":"1"}]]`
-		case "fundingHistory":
-			reply = `[{"coin":"BTC","fundingRate":"0.00001","time":1796965200000}]`
 		default:
 			t.Errorf("unexpected info type %v", req["type"])
 			reply = `null`
@@ -43,29 +46,30 @@ func hyperliquidFake(t *testing.T, asked *[]string) *http.Client {
 	})}
 }
 
+// Hyperliquid's perpetuals are named as TradingView names them, and a name
+// without .P still reaches the perpetual feed: there is no spot one.
 func TestHyperliquidExchangeOf(t *testing.T) {
-	for _, id := range []string{"HYPERLIQUID:BTCUSDT.P", "HYPERLIQUID:ETHUSDT.P"} {
+	for _, id := range []string{"HYPERLIQUID:BTCUSDC.P", "HYPERLIQUID:BTCUSDC"} {
 		ex, ok := ExchangeOf(id)
 		feed := ex.Feed(nil, id)
 		if !ok || ex.Name != "Hyperliquid" || reflect.TypeOf(feed).String() != "market.Hyperliquid" {
 			t.Errorf("%s: %s %T", id, ex.Name, feed)
 		}
 	}
-	if got := Code("HYPERLIQUID:BTCUSDT.P"); got != "BTCUSDT" {
+	if got := Code("HYPERLIQUID:BTCUSDC.P"); got != "BTCUSDC" {
 		t.Errorf("Code = %q", got)
 	}
-	if got := (Hyperliquid{}).code("HYPERLIQUID:BTCUSDT.P"); got != "BTC" {
-		t.Errorf("coin = %q", got)
-	}
-	if got := (Hyperliquid{}).id("BTC"); got != "HYPERLIQUID:BTCUSDT.P" {
-		t.Errorf("id = %q", got)
+	for _, coin := range []string{"BTC", "kPEPE"} {
+		if got := (Hyperliquid{}).code((Hyperliquid{}).id(coin)); got != coin {
+			t.Errorf("coin of %s = %q", coin, got)
+		}
 	}
 }
 
 func TestHyperliquidKlines(t *testing.T) {
 	var asked []string
 	h := Hyperliquid{HTTP: hyperliquidFake(t, &asked)}
-	got, err := h.Klines(context.Background(), "HYPERLIQUID:BTCUSDT.P", "1h", 1796965200000, 2)
+	got, err := h.Klines(context.Background(), "HYPERLIQUID:BTCUSDC.P", "1h", 1796965200000, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,46 +115,86 @@ func TestHyperliquidSymbolsTickersFunding(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Symbol{
-		{Name: "HYPERLIQUID:BTCUSDT.P", Base: "BTC", Quote: "USDT", Tick: 1},
-		{Name: "HYPERLIQUID:SOLUSDT.P", Base: "SOL", Quote: "USDT", Tick: 0.001},
+		{Name: "HYPERLIQUID:BTCUSDC.P", Base: "BTC", Quote: "USDC", Tick: 1},
+		{Name: "HYPERLIQUID:SOLUSDC.P", Base: "SOL", Quote: "USDC", Tick: 0.001},
+		{Name: "HYPERLIQUID:kPEPEUSDC.P", Base: "kPEPE", Quote: "USDC", Tick: 0.000001},
 	}
 	if !reflect.DeepEqual(syms, want) {
 		t.Fatalf("symbols = %+v, want %+v", syms, want)
 	}
-	one, err := h.Symbols(context.Background(), "HYPERLIQUID:SOLUSDT.P")
-	if err != nil || len(one) != 1 || one[0].Base != "SOL" {
+	one, err := h.Symbols(context.Background(), "HYPERLIQUID:kPEPEUSDC.P")
+	if err != nil || len(one) != 1 || one[0].Base != "kPEPE" {
 		t.Fatalf("one symbol = %+v, %v", one, err)
 	}
-	if _, err := h.Symbols(context.Background(), "HYPERLIQUID:NOPEUSDT.P"); err == nil {
+	if _, err := h.Symbols(context.Background(), "HYPERLIQUID:NOPEUSDC.P"); err == nil {
 		t.Error("unknown symbol accepted")
 	}
 	ticks, err := h.Tickers(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ticks) != 2 || ticks[0].Symbol != "HYPERLIQUID:BTCUSDT.P" || ticks[0].Open != 46000 || ticks[0].Last != 46500 || ticks[0].QuoteVolume != 1e6 {
+	if len(ticks) != 3 || ticks[0].Symbol != "HYPERLIQUID:BTCUSDC.P" || ticks[0].Open != 46000 || ticks[0].Last != 46500 || ticks[0].QuoteVolume != 1e6 {
 		t.Fatalf("tickers = %+v", ticks)
 	}
 	if math.Abs(ticks[0].Change()-(46500.0/46000-1)) > 1e-9 {
 		t.Errorf("change = %v", ticks[0].Change())
 	}
-	f, err := h.Funding(context.Background(), "HYPERLIQUID:BTCUSDT.P")
+	f, err := h.Funding(context.Background(), "HYPERLIQUID:kPEPEUSDC.P")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Mark != 47000 || math.Abs(f.Rate-0.00001) > 1e-9 || f.Next != 1796965200000+3600000 {
+	next := time.UnixMilli(f.Next)
+	if f.Mark != 0.003593 || math.Abs(f.Rate+0.00004) > 1e-12 || f.Hours != 1 || !next.Equal(next.Truncate(time.Hour)) || time.Until(next) > time.Hour || time.Until(next) <= 0 {
 		t.Fatalf("funding = %+v", f)
 	}
 }
 
+// The watchlist's prices come from each coin's activeAssetCtx push, with
+// the day's open and volume, under OpenBar's name for the coin.
+func TestHyperliquidWatch(t *testing.T) {
+	subs := make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		_, sub, err := c.Read(r.Context())
+		if err != nil {
+			return
+		}
+		subs <- string(sub)
+		c.Write(r.Context(), websocket.MessageText, []byte(`{"channel":"subscriptionResponse","data":{}}`))
+		c.Write(r.Context(), websocket.MessageText, []byte(`{"channel":"activeAssetCtx","data":{"coin":"kPEPE","ctx":{"funding":"-0.00004","prevDayPx":"0.003573","dayNtlVlm":"4549353.5","markPx":"0.003593","midPx":"0.003594"}}}`))
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	h := Hyperliquid{HTTP: srv.Client(), WS: "ws" + strings.TrimPrefix(srv.URL, "http")}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var got Ticker
+	err := h.Watch(ctx, []string{"HYPERLIQUID:kPEPEUSDC.P"}, func(x Ticker) { got = x; cancel() })
+	if got.Symbol != "HYPERLIQUID:kPEPEUSDC.P" || got.Open != 0.003573 || got.Last != 0.003594 || got.QuoteVolume != 4549353.5 {
+		t.Fatalf("watch: %+v, %v", got, err)
+	}
+	if sub := <-subs; !strings.Contains(sub, `"type":"activeAssetCtx"`) || !strings.Contains(sub, `"coin":"kPEPE"`) {
+		t.Errorf("subscribed %s", sub)
+	}
+}
+
 func TestHyperliquidTick(t *testing.T) {
-	// Read off the venue's L2 books: BTC's step is 1, ETH's 0.1, SOL's 0.001
-	// and DOGE's 0.000001. SzDecimals is a quantity step, not this.
-	for px, want := range map[float64]float64{
-		46229: 1, 1430.5: 0.1, 56.708: 0.001, 0.046722: 0.000001,
+	// Five significant figures, at most 6-szDecimals decimals, whole
+	// numbers always: the meta and books on 2026-12-11.
+	for _, c := range []struct {
+		px   float64
+		sz   int
+		want float64
+	}{
+		{146229, 5, 1}, {46229, 5, 1}, {1430.5, 4, 0.1}, {56.708, 2, 0.001}, {0.046722, 0, 0.000001},
+		{0.9941, 2, 0.0001}, {0.05204, 1, 0.00001}, {0.000341, 0, 0.000001},
 	} {
-		if got := hyperliquidTick(px); math.Abs(got-want) > 1e-12 {
-			t.Errorf("tick(%v) = %v, want %v", px, got, want)
+		if got := hyperliquidTick(c.px, c.sz); math.Abs(got-c.want) > 1e-12 {
+			t.Errorf("tick(%v, %d) = %v, want %v", c.px, c.sz, got, c.want)
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -64,9 +65,9 @@ func drawApp(t *testing.T) (*application, *ui.Tester) {
 
 func clickPlot(tt *ui.Tester, a *application, x, y float32) {
 	wx, wy := win(a, x, y)
-	tt.Move(wx, wy)
+	tt.MoveTo(testPoint(wx, wy))
 	tt.Frame()
-	tt.ClickAt(wx, wy)
+	tt.ClickAt(testPoint(wx, wy))
 	tt.Frame()
 	tt.Frame()
 }
@@ -75,16 +76,17 @@ func drawings(a *application) []drawing { return a.set.Drawings[a.symbol] }
 
 // feedPlot hands ev, at x, y of the plot, to the active chart as the
 // window would, and lays a frame out.
-func feedPlot(tt *ui.Tester, a *application, ev ui.InputEvent) {
+func feedPlot(tt *ui.Tester, a *application, ev ui.PointerEvent) {
 	a.onCell(a.activeCell(), func() bool { return a.chartInput(ev) })
 	tt.Frame()
 }
 
 // clickWith clicks x, y of the plot with mods held, after moving there.
 func clickWith(tt *ui.Tester, a *application, mods ui.Modifiers, x, y float32) {
-	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerMove, X: x, Y: y, Button: -1, Mods: mods})
-	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerDown, X: x, Y: y, Clicks: 1, Mods: mods})
-	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerUp, X: x, Y: y, Mods: mods})
+
+	feedPlot(tt, a, ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y, Button: -1, Mods: mods})
+	feedPlot(tt, a, ui.PointerEvent{Kind: ui.PointerPress, X: x, Y: y, Clicks: 1, Mods: mods})
+	feedPlot(tt, a, ui.PointerEvent{Kind: ui.PointerRelease, X: x, Y: y, Mods: mods})
 }
 
 // Shift holds a line being drawn, and an end of one dragged, across, down
@@ -132,15 +134,16 @@ func TestShiftHoldsTheAngle(t *testing.T) {
 	a.sel = d.ID
 	tt.Frame()
 	x1, y1 := m.xy(d.Pts[1])
-	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerDown, X: x1, Y: y1, Clicks: 1, Mods: ui.Shift})
-	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerMove, X: x1 + 40, Y: y1 + 80, Mods: ui.Shift})
-	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerMove, X: x1 + 60, Y: y1 + 98, Mods: ui.Shift})
-	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerUp, X: x1 + 60, Y: y1 + 98, Mods: ui.Shift})
+	feedPlot(tt, a, ui.PointerEvent{Kind: ui.PointerPress, X: x1, Y: y1, Clicks: 1, Mods: ui.Shift})
+
+	feedPlot(tt, a, ui.PointerEvent{Kind: ui.PointerMove, X: x1 + 40, Y: y1 + 80, Mods: ui.Shift})
+	feedPlot(tt, a, ui.PointerEvent{Kind: ui.PointerMove, X: x1 + 60, Y: y1 + 98, Mods: ui.Shift})
+	feedPlot(tt, a, ui.PointerEvent{Kind: ui.PointerRelease, X: x1 + 60, Y: y1 + 98, Mods: ui.Shift})
 	got := *a.drawingByID(d.ID)
 	if a.ruler.state != rulerOff || got.Pts[0] != d.Pts[0] || got.Pts[1].P != d.Pts[0].P || got.Pts[1].T != m.snap(x1+60, 0, false).T {
 		t.Fatalf("its end dragged with Shift: %+v, from %+v; measure %+v", got.Pts, d.Pts, a.ruler)
 	}
-	feedPlot(tt, a, ui.InputEvent{Kind: ui.InputPointerDown, X: 650, Y: 420, Clicks: 1, Mods: ui.Shift})
+	feedPlot(tt, a, ui.PointerEvent{Kind: ui.PointerPress, X: 650, Y: 420, Clicks: 1, Mods: ui.Shift})
 	if a.ruler.state != rulerFollows {
 		t.Fatalf("Shift and a press off the drawings: %+v", a.ruler)
 	}
@@ -150,7 +153,7 @@ func TestDrawTrendLineByClicks(t *testing.T) {
 	a, tt := drawApp(t)
 	m := a.mapper()
 	want := []point{m.snap(300, 200, false), m.snap(500, 120, false)}
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 200)
 	if a.creating == nil || len(drawings(a)) != 0 {
 		t.Fatal("one click finished a trend line")
@@ -192,27 +195,27 @@ func TestDrawingMagnetModifier(t *testing.T) {
 		t.Fatal("test point must distinguish snapping from free placement")
 	}
 	wx, wy := win(a, x, y)
-	click(t, tt, "水平线")
-	tt.ClickAtWith(ui.Cmd, wx, wy)
+	clickTool(t, tt, "水平线")
+	clickAtWith(tt, ui.Cmd, wx, wy)
 	tt.Frame()
 	if ds := drawings(a); len(ds) != 1 || ds[0].Pts[0] != wantSnap || a.set.Magnet {
 		t.Fatalf("holding Cmd with magnet off drew %+v, want %+v", ds, wantSnap)
 	}
 
 	click(t, tt, "磁吸")
-	click(t, tt, "水平线")
-	tt.ClickAtWith(ui.Cmd, wx, wy)
+	clickTool(t, tt, "水平线")
+	clickAtWith(tt, ui.Cmd, wx, wy)
 	tt.Frame()
 	if ds := drawings(a); len(ds) != 2 || ds[1].Pts[0] != wantFree || !a.set.Magnet {
 		t.Fatalf("holding Cmd with magnet on drew %+v, want %+v", ds, wantFree)
 	}
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, x, y)
 	if ds := drawings(a); len(ds) != 3 || ds[2].Pts[0] != wantSnap {
 		t.Fatalf("the next click without Cmd drew %+v, want %+v", ds, wantSnap)
 	}
 
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 250, 140)
 	clickPlot(tt, a, 380, 170)
 	ds := drawings(a)
@@ -220,15 +223,16 @@ func TestDrawingMagnetModifier(t *testing.T) {
 		t.Fatalf("expected a new trend line, got %d drawings", len(ds))
 	}
 	x0, y0 := m.xy(ds[3].Pts[0])
-	a.drawInput(ui.InputEvent{Kind: ui.InputPointerDown, X: x0, Y: y0}, true)
-	a.drawInput(ui.InputEvent{Kind: ui.InputPointerMove, X: x, Y: y, Mods: ui.Cmd}, true)
-	a.drawInput(ui.InputEvent{Kind: ui.InputPointerUp, X: x, Y: y, Mods: ui.Cmd}, true)
+	a.drawInput(ui.PointerEvent{Kind: ui.PointerPress, X: x0, Y: y0}, true)
+
+	a.drawInput(ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y, Mods: ui.Cmd}, true)
+	a.drawInput(ui.PointerEvent{Kind: ui.PointerRelease, X: x, Y: y, Mods: ui.Cmd}, true)
 	if got := drawings(a)[3].Pts[0]; got != wantFree {
 		t.Fatalf("dragging the handle with Cmd placed it at %+v, want %+v", got, wantFree)
 	}
 
 	if r, ok := tt.Find("磁吸"); ok {
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
 		tt.Advance(time.Second)
 		shot(t, tt, "drawing-magnet-modifier")
 	}
@@ -240,10 +244,10 @@ func TestDrawRectangleByDragging(t *testing.T) {
 	click(t, tt, "矩形")
 	x0, y0 := win(a, 200, 150)
 	x1, y1 := win(a, 420, 300)
-	tt.Press(x0, y0)
-	tt.Move((x0+x1)/2, (y0+y1)/2)
-	tt.Move(x1, y1)
-	tt.Release(x1, y1)
+	tt.Press(testPoint(x0, y0), 0)
+	tt.MoveTo(testPoint((x0+x1)/2, (y0+y1)/2))
+	tt.MoveTo(testPoint(x1, y1))
+	tt.Release(testPoint(x1, y1))
 	tt.Frame()
 	ds := drawings(a)
 	if len(ds) != 1 || ds[0].Pts[0] != m.snap(200, 150, false) || ds[0].Pts[1] != m.snap(420, 300, false) {
@@ -256,7 +260,7 @@ func TestDrawRectangleByDragging(t *testing.T) {
 
 func TestSelectMoveAndDelete(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	ds := drawings(a)
 	if len(ds) != 1 || ds[0].Kind != "hline" {
@@ -273,10 +277,10 @@ func TestSelectMoveAndDelete(t *testing.T) {
 	}
 	tt.Advance(time.Second) // not a double click, which edits rather than drags
 	x, y := win(a, 600, 201)
-	tt.Press(x, y)
-	tt.Move(x+10, y+30)
-	tt.Move(x+20, y+60)
-	tt.Release(x+20, y+60)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x+10, y+30))
+	tt.MoveTo(testPoint(x+20, y+60))
+	tt.Release(testPoint(x+20, y+60))
 	tt.Frame()
 	m := a.mapper()
 	if got, want := drawings(a)[0].Pts[0].P, m.sc.at(m.y(price)+60, m.ax); math.Abs(got-want) > math.Abs(want)*1e-9 {
@@ -294,16 +298,16 @@ func TestSelectMoveAndDelete(t *testing.T) {
 
 func TestDragAPoint(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 200)
 	clickPlot(tt, a, 500, 120)
 	first := drawings(a)[0].Pts[0]
 	tt.Advance(time.Second)
 	x, y := win(a, 500, 120)
-	tt.Press(x, y)
-	tt.Move(x+40, y+40)
-	tt.Move(x+80, y+80)
-	tt.Release(x+80, y+80)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x+40, y+40))
+	tt.MoveTo(testPoint(x+80, y+80))
+	tt.Release(testPoint(x+80, y+80))
 	tt.Frame()
 	d := drawings(a)[0]
 	if d.Pts[0] != first || d.Pts[1] != a.mapper().snap(580, 200, false) {
@@ -371,7 +375,7 @@ func TestEscapeDropsHalfADrawing(t *testing.T) {
 func TestDrawingsAreKeptByMarket(t *testing.T) {
 	a, tt := drawApp(t)
 	a.file = filepath.Join(t.TempDir(), "settings.json")
-	click(t, tt, "垂直线")
+	clickTool(t, tt, "垂直线")
 	clickPlot(tt, a, 300, 200)
 	if s := loadSettings(a.file); len(s.Drawings["BTCUSDT"]) != 1 || s.Drawings["BTCUSDT"][0].Kind != "vline" {
 		t.Fatalf("saved %+v", s.Drawings)
@@ -392,7 +396,7 @@ func TestDrawingsAreKeptByMarket(t *testing.T) {
 
 func TestTrashAsksTwice(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	click(t, tt, "删除全部画线")
 	if len(drawings(a)) != 1 {
@@ -416,12 +420,12 @@ func sampleDrawings(a *application) []drawing {
 	mid := (hi + lo) / 2
 	return []drawing{
 		{ID: 1, Kind: "trend", Pts: []point{pt(n-88, lo), pt(n-50, hi)}, Width: 2},
-		{ID: 2, Kind: "ray", Pts: []point{pt(n-80, hi), pt(n-40, mid)}, Width: 2, Color: hexColor(ui.Hex("#f0b90b"))},
-		{ID: 3, Kind: "hline", Pts: []point{pt(n-30, mid)}, Width: 1, Color: hexColor(ui.Hex("#ab47bc"))},
-		{ID: 4, Kind: "hray", Pts: []point{pt(n-70, lo)}, Width: 2, Color: hexColor(ui.Hex("#ef5350"))},
+		{ID: 2, Kind: "ray", Pts: []point{pt(n-80, hi), pt(n-40, mid)}, Width: 2, Color: hexColor(mygostyle.Hex("#f0b90b"))},
+		{ID: 3, Kind: "hline", Pts: []point{pt(n-30, mid)}, Width: 1, Color: hexColor(mygostyle.Hex("#ab47bc"))},
+		{ID: 4, Kind: "hray", Pts: []point{pt(n-70, lo)}, Width: 2, Color: hexColor(mygostyle.Hex("#ef5350"))},
 		{ID: 5, Kind: "vline", Pts: []point{pt(n-45, mid)}, Width: 1},
-		{ID: 6, Kind: "channel", Pts: []point{pt(n-35, lo), pt(n-10, mid), pt(n-25, lo-(hi-lo)*0.2)}, Width: 2, Color: hexColor(ui.Hex("#26a69a"))},
-		{ID: 7, Kind: "rect", Pts: []point{pt(n-86, hi), pt(n-72, mid)}, Width: 1, Color: hexColor(ui.Hex("#ff9800"))},
+		{ID: 6, Kind: "channel", Pts: []point{pt(n-35, lo), pt(n-10, mid), pt(n-25, lo-(hi-lo)*0.2)}, Width: 2, Color: hexColor(mygostyle.Hex("#26a69a"))},
+		{ID: 7, Kind: "rect", Pts: []point{pt(n-86, hi), pt(n-72, mid)}, Width: 1, Color: hexColor(mygostyle.Hex("#ff9800"))},
 		{ID: 8, Kind: "fib", Pts: []point{pt(n-62, lo), pt(n-48, hi)}, Width: 1},
 		{ID: 9, Kind: "range", Pts: []point{pt(n-20, mid), pt(n-6, hi)}, Width: 2},
 		{ID: 10, Kind: "text", Pts: []point{pt(n-84, lo)}, Width: 2, Text: "这里是支撑"},
@@ -450,7 +454,7 @@ func TestDrawingShots(t *testing.T) {
 		a.sel = 6
 		tt := newTester(a, dark)
 		x, y := win(a, 640, 260)
-		tt.Move(x, y)
+		tt.MoveTo(testPoint(x, y))
 		tt.Frame()
 		tt.Frame()
 		shot(t, tt, map[bool]string{true: "drawings-dark", false: "drawings-light"}[dark])

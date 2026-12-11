@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -153,6 +154,7 @@ func (a *application) autoStrategy() (strategyEntry, bool) {
 // live trading is already on and the strategy is on this very chart, so a
 // signal can never be sent for another market's account.
 func (a *application) armAutoTrade() {
+	defer a.publishUI()
 	at := a.autoState()
 	global := &a.set.AutoTrade
 	e, ok := a.autoStrategy()
@@ -253,6 +255,7 @@ func (a *application) armAutoTrade() {
 }
 
 func (a *application) disarmAutoTrade() {
+	defer a.publishUI()
 	at := a.autoState()
 	at.On = false
 	at.Dialog = false
@@ -1312,218 +1315,219 @@ func (a *application) notifyRealTrade(action realAction, message string, err err
 }
 
 // autoDialog is the strategy → live setup, opened from the backtest report.
-func (a *application) autoDialog(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) autoDialog(t *ui.Theme, k palette) {
+	c := ui.Current()
 	at, cfg := a.autoState(), &a.set.AutoTrade
 	if !at.Dialog {
 		return
 	}
-	ww, wh := c.Size()
-	dialogBase(c.Key("auto-dialog"), &at.Dialog, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(min(620, ww-32)).Height(min(620, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
-			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("策略自动交易"))
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "策略自动交易", "关闭", func() { at.Dialog, at.StrategyMenu = false, false; a.save() })
-			ui.Row(c).FillWidth().Shrink(0).Padding(0, 22, 6, 22).Children(func() {
-				ui.Tabs(c.Key("auto-tabs"), &a.autoTab, lang.T("设置"), lang.T("运行管理"), lang.T("自动交易记录"))
-			})
-			if a.autoTab == 0 {
-				ui.Row(c).FillWidth().Height(44).Shrink(0).Padding(0, 22).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-					a.strategyPicker(c, t, k, "auto-strategy", lang.T("选择自动交易策略"), &at.StrategyMenu, cfg.IndID, true)
-					ui.Box(c).Grow(1)
-					if at.On {
-						ui.Text(c, lang.F("运行中 · 已处理 %d 笔 · %s", at.Orders, at.LastMessage)).FontSize(12).TextColor(k.up).SingleLine()
-					}
-				})
-			}
-			field := func(label string, controls func()) {
-				ui.Row(c).FillWidth().MinHeight(34).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, lang.T(label)).FontSize(12.5).TextColor(t.TextMuted).Width(72).Shrink(0).SingleLine()
-					ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(controls)
-				})
-			}
-			rule := func() { ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(k.line) }
-			ui.Scroll(c.Key("auto-settings-scroll")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-				if a.autoTab == 1 {
-					a.autoManagerView(c, t, k)
-					return
-				}
-				if a.autoTab == 2 {
-					a.autoOrdersView(c, t, k)
-					return
-				}
-				ui.Column(c).FillWidth().Padding(14, 22, 18, 22).Gap(10).Children(func() {
-					ui.Text(c, lang.T("只对新收盘 K 线的信号下单。每次启动都需要重新点击「启动自动交易」，重启程序不会自动下单。")).
-						FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, lang.T("真实交易工具栏需保持打开，用于驱动轮询和串行提交；自动交易账户在下方单独选择，切换工具栏账户不影响运行中的策略。")).
-						FontSize(12).TextColor(t.TextMuted)
-					if !a.realTrade.On {
-						ui.Text(c, lang.T("真实交易工具栏未打开，无法启动。")).FontSize(12).TextColor(k.down)
-					}
-					if at.Error != "" {
-						ui.Text(c, at.Error).FontSize(12).TextColor(k.down)
-					}
+	size := c.Size()
+	a.tradingModal("auto-dialog", func() { at.Dialog = false }, func() bool { return at.Dialog }, func(backdrop, panel ui.Element) {
+		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
 
-					rule()
-					ui.Text(c, lang.T("API 账户")).FontSize(13).FontWeight(600)
-					ui.Text(c, lang.T("此处选择只影响之后启动的策略；已启动的策略继续使用启动时的账户。")).
-						FontSize(11.5).TextColor(t.TextMuted)
-					field("API 账户", func() {
-						off := len(a.runningAutoRuns()) > 0
-						a.paperMenuButton(c, t, k, "auto-account", a.autoAccountLabel(), lang.T("选择自动交易 API 账户"), &at.AccountMenu, nil, func() {
-							ui.Column(c).Width(340).Padding(6).Gap(2).Children(func() {
-								ui.Text(c, lang.T("自动交易 API 账户")).FontSize(12).FontWeight(600).Padding(4, 6)
-								if paperChoice(c, t, k, "auto-account-toolbar", lang.T("跟随交易工具栏（启动时冻结）"), strings.TrimSpace(cfg.AccountID) == "", off) {
-									cfg.AccountID, at.AccountMenu = "", false
-									a.save()
+		panel.Style(mygostyle.Width(func() float32 { return min(620, size.Get().Width-32) })).Style(mygostyle.Height(func() float32 { return min(620, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("策略自动交易"))
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
+			dialogHeader(t, k, "策略自动交易", "关闭", func() { at.Dialog, at.StrategyMenu = false, false; a.publishUI(); a.save() })
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(38), mygostyle.NoShrink(true), mygostyle.Padding(0, 22, 6, 22)).Children(func() {
+				tabValue := ui.NewSignal(a.autoTab)
+				ui.Tabs(tabValue, lang.T("设置"), lang.T("运行管理"), lang.T("自动交易记录")).OnChange(func() {
+					a.autoTab = tabValue.Peek()
+					a.publishUI()
+				}).Key("auto-tabs")
+			})
+			ui.Show(modelValue(a, func() bool { return a.autoTab == 0 }), func() {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(44), mygostyle.NoShrink(true), mygostyle.Padding(0, 22), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+					tradeRegion(a, func() int64 { return cfg.IndID }, func() {
+						a.strategyPicker(t, k, "auto-strategy", lang.T("选择自动交易策略"), &at.StrategyMenu, cfg.IndID, true)
+					})
+					ui.Box().Style(mygostyle.Grow(1))
+					ui.Show(modelValue(a, func() bool { return at.On }), func() {
+						ui.Text(modelValue(a, func() string { return lang.F("运行中 · 已处理 %d 笔 · %s", at.Orders, at.LastMessage) })).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.up), mygostyle.SingleLine(true))
+					})
+				})
+			})
+			field := func(label string, controls func()) {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(34), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
+					ui.Text(lang.T(label)).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(72), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
+					ui.Row().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(controls)
+				})
+			}
+			rule := func() {
+				ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Margin(4, 0), mygostyle.Background(k.line))
+			}
+			ui.ScrollView().Key("auto-body").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0)).Children(func() {
+				ui.Show(modelValue(a, func() bool { return a.autoTab == 1 }), func() { a.autoManagerView(t, k) })
+				ui.Show(modelValue(a, func() bool { return a.autoTab == 2 }), func() { a.autoOrdersView(t, k) })
+				ui.Show(modelValue(a, func() bool { return a.autoTab == 0 }), func() {
+					ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(14, 22, 18, 22), mygostyle.Gap(10)).Children(func() {
+						ui.Text(lang.T("只对新收盘 K 线的信号下单。每次启动都需要重新点击「启动自动交易」，重启程序不会自动下单。")).
+							Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+						ui.Show(modelValue(a, func() bool { return !a.realTrade.On }), func() {
+							ui.Text(lang.T("真实交易工具栏未打开，无法启动。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.down))
+						})
+						ui.Show(modelValue(a, func() bool { return at.Error != "" }), func() {
+							ui.Text(modelValue(a, func() string { return at.Error })).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.down))
+						})
+
+						rule()
+						ui.Text(lang.T("下单数量")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+						tradeRegion(a, func() autoSizeState { return autoSizeState{cfg.SizeMode, cfg.SizePct} }, func() {
+							field("方式", func() {
+								modes := []tradeOption{{"percent", lang.T("百分比")}, {"fixed", lang.T("固定数量")}}
+								cur := "percent"
+								if cfg.SizeMode == "fixed" {
+									cur = "fixed"
 								}
-								profiles := a.realAccountProfiles()
-								if len(profiles) == 0 {
-									ui.Text(c, lang.T("尚未配置 API 账户，请先在账户设置中新增。")).FontSize(11.5).TextColor(t.TextMuted).Padding(4, 6)
-								}
-								for _, p := range profiles {
-									id := trading.ProfileID(p)
-									if paperChoice(c, t, k, "auto-account-"+id, tradingProfileLabel(p), cfg.AccountID == id, off) {
-										cfg.AccountID, at.AccountMenu = id, false
-										a.save()
+								tradeSegments(t, k, "auto-size", modes, cur, false, func(m string) {
+									cfg.SizeMode = m
+									a.publishUI()
+								})
+							})
+							if cfg.SizeMode == "percent" {
+								field("仓位", func() {
+									var opts []tradeOption
+									cur := ""
+									for _, p := range realSizes {
+										id := sizeText(p)
+										opts = append(opts, tradeOption{id, id})
+										if autoAbs(cfg.SizePct-p) < 1e-9 {
+											cur = id
+										}
 									}
-								}
+									tradeSegments(t, k, "auto-pct", opts, cur, false, func(picked string) {
+										for _, p := range realSizes {
+											if sizeText(p) == picked {
+												cfg.SizePct = p
+												a.publishUI()
+											}
+										}
+									})
+								})
+							} else {
+								field("数量", func() {
+									amountValue := ui.NewSignal(cfg.Amount)
+									ui.TextInput(amountValue).OnChange(func() { cfg.Amount = amountValue.Peek() }).Key("auto-amount").Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.Background(k.field)).Label(lang.T("数量"))
+								})
+							}
+						})
+						ui.Text(lang.T("只限制新增开仓；达到上限后仍会处理平仓信号，不会停止策略。")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted))
+						if atMaxOrders == "" && cfg.MaxOrders > 0 {
+							atMaxOrders = strconv.Itoa(cfg.MaxOrders)
+						}
+						field("下单上限", func() {
+							atMaxOrdersValue := ui.NewSignal(atMaxOrders)
+							ui.TextInput(atMaxOrdersValue).OnChange(func() { atMaxOrders = atMaxOrdersValue.Peek() }).Key("auto-max").Style(mygostyle.Width(96), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.field)).Label(lang.T("下单上限"))
+						})
+
+						allowShortValue := ui.NewSignal(cfg.AllowShort)
+						ui.Checkbox(allowShortValue, lang.T("跟随空头信号")).OnChange(func() { cfg.AllowShort = allowShortValue.Peek() }).Key("auto-short").Style(mygostyle.NoShrink(true))
+
+						rule()
+						ui.Text(lang.T("止盈止损")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+						ui.Text(lang.T("留空则使用策略脚本 strategy.exit 的价格；脚本没给就不设。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+						ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
+							ui.Text(lang.T("止损价")).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(72), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
+
+							sLValue := ui.NewSignal(cfg.SL)
+							ui.TextInput(sLValue).OnChange(func() { cfg.SL = sLValue.Peek() }).Placeholder(lang.T("自动")).Key("auto-sl").Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.field)).Label(lang.T("止损价"))
+							ui.Text(lang.T("止盈价")).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(56), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
+
+							tPValue := ui.NewSignal(cfg.TP)
+							ui.TextInput(tPValue).OnChange(func() { cfg.TP = tPValue.Peek() }).Placeholder(lang.T("自动")).Key("auto-tp").Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.field)).Label(lang.T("止盈价"))
+						})
+
+						rule()
+						ui.Text(lang.T("通知")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+						ui.Text(lang.T("所有实盘下单和平仓（手动与自动）完成后通知。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+
+						onValue := ui.NewSignal(a.set.TradeNotify.On)
+						ui.Checkbox(onValue, lang.T("桌面通知")).OnChange(func() { a.set.TradeNotify.On = onValue.Peek() }).Key("auto-notify").Style(mygostyle.NoShrink(true))
+						field("Webhook", func() {
+							webhookValue := ui.NewSignal(a.set.TradeNotify.Webhook)
+							ui.TextInput(webhookValue).OnChange(func() { a.set.TradeNotify.Webhook = webhookValue.Peek() }).Placeholder("https://").Key("auto-webhook").Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.Background(k.field)).Label("Webhook")
+						})
+
+						rule()
+						ui.Text(lang.T("策略信号警报")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+						ui.Text(lang.T("只发策略信号，不发实盘成交；可自定义消息模板，发送时自动替换 {{参数}}。")).
+							Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+						ui.Text(lang.T("只要开启，信号出现时即按设置推送 Webhook，运行中的策略也不会暂停；接收端若同时直接下单，请自行核对是否重复成交。")).
+							Style(mygostyle.FontSize(11.5), mygostyle.TextColor(k.down))
+
+						signalHookValue := ui.NewSignal(cfg.SignalHook)
+						ui.Checkbox(signalHookValue, lang.T("信号出现时发送 Webhook")).OnChange(func() { cfg.SignalHook = signalHookValue.Peek() }).Key("auto-signal-hook").Style(mygostyle.NoShrink(true))
+						field("信号地址", func() {
+							signalWebhookValue := ui.NewSignal(cfg.SignalWebhook)
+							ui.TextInput(signalWebhookValue).OnChange(func() { cfg.SignalWebhook = signalWebhookValue.Peek() }).Placeholder("https://").Key("auto-signal-webhook").Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.Background(k.field)).Label(lang.T("信号地址"))
+						})
+						field("信号内容", func() {
+							ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
+								messageValue := ui.NewSignal(cfg.SignalMessage)
+								ui.TextArea(messageValue).OnChange(func() { cfg.SignalMessage = messageValue.Peek() }).Placeholder(defaultSignalMessage).Key("auto-signal-message").
+									Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(78), mygostyle.FontSize(12), mygostyle.Background(k.field)).Label(lang.T("信号内容"))
+								ui.Text(lang.F("可用参数：%s", signalPlaceholders)).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(t.TextMuted), mygostyle.MinWidth(0))
+								ui.Text(lang.T("{{live_amount}}/{{live_position_size}} 按真实账户可开仓保证金与杠杆计算，余额未刷新时输出 0；{{strategy.order.contracts}} 是策略脚本回测数量，跟单请用前者。")).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(t.TextMuted), mygostyle.MinWidth(0))
 							})
 						})
-					})
+						ui.Show(modelValue(a, func() bool { return at.SignalMsg != "" }), func() {
+							ui.Text(modelValue(a, func() string { return at.SignalMsg })).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+						})
 
-					rule()
-					ui.Text(c, lang.T("下单数量")).FontSize(13).FontWeight(600)
-					field("方式", func() {
-						modes := []tradeOption{{"percent", lang.T("百分比")}, {"fixed", lang.T("固定数量")}}
-						cur := "percent"
-						if cfg.SizeMode == "fixed" {
-							cur = "fixed"
-						}
-						if m, ok := tradeSegments(c, t, k, "auto-size", modes, cur, false); ok {
-							cfg.SizeMode = m
-						}
-					})
-					if cfg.SizeMode == "percent" {
-						field("仓位", func() {
-							var opts []tradeOption
-							cur := ""
-							for _, p := range realSizes {
-								id := sizeText(p)
-								opts = append(opts, tradeOption{id, id})
-								if autoAbs(cfg.SizePct-p) < 1e-9 {
-									cur = id
-								}
+						rule()
+						ui.Text(lang.T("模拟发送测试")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+						ui.Text(lang.T("仅发送测试消息；接收端可能执行真实交易，请勿使用交易回调地址测试")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+						field("模拟信号", func() {
+							if at.SimKind != "exit" {
+								at.SimKind = "entry"
 							}
-							if picked, ok := tradeSegments(c, t, k, "auto-pct", opts, cur, false); ok {
-								for _, p := range realSizes {
-									if sizeText(p) == picked {
-										cfg.SizePct = p
-									}
-								}
-							}
+							tradeSegments(t, k, "auto-sim-kind", []tradeOption{{"entry", lang.T("开仓")}, {"exit", lang.T("平仓")}}, at.SimKind, false, func(picked string) {
+								at.SimKind, at.SimPreview = picked, ""
+							})
+							ui.Box().Style(mygostyle.Grow(1))
+							ui.Button(lang.T("生成预览")).Key("auto-sim-preview").Label(lang.T("生成模拟消息预览")).OnClick(func() { a.post(func() { a.buildSimSignalPreview() }) })
+							ui.PrimaryButton(lang.T("模拟发送")).Key("auto-sim-send").Label(lang.T("把预览消息发送到信号地址")).OnClick(func() { a.post(func() { a.sendSimSignal() }) })
 						})
-					} else {
-						field("数量", func() {
-							ui.TextInput(c.Key("auto-amount"), &cfg.Amount).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Label(lang.T("数量"))
+						field("预览内容", func() {
+							simPreviewSig := ui.NewSignal(at.SimPreview)
+							ui.TextArea(simPreviewSig).OnChange(func() { at.SimPreview = simPreviewSig.Peek() }).
+								Placeholder(lang.T("点击「生成预览」按当前策略生成模拟消息，也可直接修改后发送")).Key("auto-sim-message").
+								Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(78), mygostyle.FontSize(12), mygostyle.Background(k.field)).Label(lang.T("预览内容"))
 						})
-					}
-					field("开仓上限", func() {
-						ui.TextInput(c.Key("auto-max"), &atMaxOrders).Width(96).Height(32).FontSize(13).FontFeatures("tnum").Background(k.field).Label(lang.T("开仓上限（平仓不计）"))
+						ui.Text(at.SimStatus).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 0, 0, 82))
 					})
-					ui.Text(c, lang.T("只限制新增开仓；达到上限后仍会处理平仓信号，不会停止策略。")).FontSize(11.5).TextColor(t.TextMuted)
-					if atMaxOrders == "" && cfg.MaxOrders > 0 {
-						atMaxOrders = strconv.Itoa(cfg.MaxOrders)
-					}
-					ui.Checkbox(c.Key("auto-short"), &cfg.AllowShort, lang.T("跟随空头信号")).Shrink(0)
-
-					rule()
-					ui.Text(c, lang.T("止盈止损")).FontSize(13).FontWeight(600)
-					ui.Text(c, lang.T("留空则使用策略脚本 strategy.exit 的价格；脚本没给就不设。")).FontSize(12).TextColor(t.TextMuted)
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, lang.T("止损价")).FontSize(12.5).TextColor(t.TextMuted).Width(72).Shrink(0).SingleLine()
-						ui.TextInput(c.Key("auto-sl"), &cfg.SL).Grow(1).MinWidth(0).Height(32).FontSize(13).FontFeatures("tnum").Background(k.field).Placeholder(lang.T("自动")).Label(lang.T("止损价"))
-						ui.Text(c, lang.T("止盈价")).FontSize(12.5).TextColor(t.TextMuted).Width(56).Shrink(0).SingleLine()
-						ui.TextInput(c.Key("auto-tp"), &cfg.TP).Grow(1).MinWidth(0).Height(32).FontSize(13).FontFeatures("tnum").Background(k.field).Placeholder(lang.T("自动")).Label(lang.T("止盈价"))
-					})
-
-					rule()
-					ui.Text(c, lang.T("通知")).FontSize(13).FontWeight(600)
-					ui.Text(c, lang.T("所有实盘下单和平仓（手动与自动）完成后通知。")).FontSize(12).TextColor(t.TextMuted)
-					ui.Checkbox(c.Key("auto-notify"), &a.set.TradeNotify.On, lang.T("桌面通知")).Shrink(0)
-					field("Webhook", func() {
-						ui.TextInput(c.Key("auto-webhook"), &a.set.TradeNotify.Webhook).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Placeholder("https://").Label("Webhook")
-					})
-
-					rule()
-					ui.Text(c, lang.T("策略信号警报")).FontSize(13).FontWeight(600)
-					ui.Text(c, lang.T("只发策略信号，不发实盘成交；可自定义消息模板，发送时自动替换 {{参数}}。")).
-						FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, lang.T("只要开启，信号出现时即按设置推送 Webhook，运行中的策略也不会暂停；接收端若同时直接下单，请自行核对是否重复成交。")).
-						FontSize(11.5).TextColor(k.down)
-					ui.Checkbox(c.Key("auto-signal-hook"), &cfg.SignalHook, lang.T("信号出现时发送 Webhook")).Shrink(0)
-					field("信号地址", func() {
-						ui.TextInput(c.Key("auto-signal-webhook"), &cfg.SignalWebhook).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Placeholder("https://").Label(lang.T("信号地址"))
-					})
-					field("信号内容", func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-							ui.TextArea(c.Key("auto-signal-message"), &cfg.SignalMessage).Grow(1).MinWidth(0).Height(78).FontSize(12).Background(k.field).
-								Placeholder(defaultSignalMessage).Label(lang.T("信号内容"))
-							ui.Text(c, lang.F("可用参数：%s", signalPlaceholders)).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
-							ui.Text(c, lang.T("{{live_amount}}/{{live_position_size}} 按真实账户可开仓保证金与杠杆计算，余额未刷新时输出 0；{{strategy.order.contracts}} 是策略脚本回测数量，跟单请用前者。")).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
-						})
-					})
-					if at.SignalMsg != "" {
-						ui.Text(c, at.SignalMsg).FontSize(12).TextColor(t.TextMuted)
-					}
-
-					rule()
-					ui.Text(c, lang.T("模拟发送测试")).FontSize(13).FontWeight(600)
-					ui.Text(c, lang.T("仅发送测试消息；接收端可能执行真实交易，请勿使用交易回调地址测试")).
-						FontSize(12).TextColor(t.TextMuted)
-					field("模拟信号", func() {
-						if at.SimKind != "exit" {
-							at.SimKind = "entry"
-						}
-						if picked, ok := tradeSegments(c, t, k, "auto-sim-kind", []tradeOption{{"entry", lang.T("开仓")}, {"exit", lang.T("平仓")}}, at.SimKind, false); ok {
-							at.SimKind, at.SimPreview = picked, ""
-						}
-						ui.Box(c).Grow(1)
-						if ui.Button(c.Key("auto-sim-preview"), lang.T("生成预览")).Label(lang.T("生成模拟消息预览")).Clicked() {
-							a.later = append(a.later, func() { a.buildSimSignalPreview() })
-						}
-						if ui.PrimaryButton(c.Key("auto-sim-send"), lang.T("模拟发送")).Label(lang.T("把预览消息发送到信号地址")).Clicked() {
-							a.later = append(a.later, func() { a.sendSimSignal() })
-						}
-					})
-					field("预览内容", func() {
-						ui.TextArea(c.Key("auto-sim-message"), &at.SimPreview).Grow(1).MinWidth(0).Height(78).FontSize(12).
-							Background(k.field).Placeholder(lang.T("点击「生成预览」按当前策略生成模拟消息，也可直接修改后发送")).Label(lang.T("预览内容"))
-					})
-					ui.Text(c, at.SimStatus).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 0, 0, 82)
 				})
 			})
-			ui.Row(c).FillWidth().Height(56).Shrink(0).Padding(0, 22).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
-				if ui.Button(c.Key("auto-cancel"), lang.T("取消")).Clicked() {
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(56), mygostyle.NoShrink(true), mygostyle.Padding(0, 22), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Button(lang.T("取消")).Key("auto-cancel").OnClick(func() {
 					at.Dialog = false
+					a.publishUI()
 					a.save()
-				}
-				ui.Box(c).Grow(1)
-				if at.On {
-					if ui.Button(c.Key("auto-stop"), lang.T("停止自动交易")).Clicked() {
-						a.afterBuild(a.disarmAutoTrade)
+				})
+				ui.Box().Style(mygostyle.Grow(1))
+				tradeRegion(a, func() bool { return at.On }, func() {
+					if at.On {
+						ui.Button(lang.T("停止自动交易")).Key("auto-stop").OnClick(func() {
+							a.disarmAutoTrade()
+						})
+					} else {
+						ui.PrimaryButton(lang.T("启动自动交易")).Key("auto-start").OnClick(func() {
+							a.armAutoTrade()
+							if at.On {
+								at.Dialog = false
+								a.publishUI()
+							}
+						})
 					}
-				} else if ui.PrimaryButton(c.Key("auto-start"), lang.T("启动自动交易")).Clicked() {
-					a.afterBuild(func() {
-						a.armAutoTrade()
-						if at.On {
-							at.Dialog = false
-						}
-					})
-				}
+
+				})
 			})
 		})
 	})
+}
+
+type autoSizeState struct {
+	mode string
+	pct  float64
 }
 
 // atMaxOrders is the dialog's input buffer for the session's order cap.

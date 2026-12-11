@@ -87,7 +87,7 @@ func TestGEXPanel(t *testing.T) {
 	}
 
 	// The magnet's dashed line crosses the chart at its price.
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	yy := chartTop(a) + a.shown.y(k0, a.axis)
 	blue := func(c color.RGBA) bool { return int(c.B) > int(c.R)+80 && int(c.B) > int(c.G)+50 }
@@ -148,7 +148,7 @@ func TestGEXPanel(t *testing.T) {
 			t.Errorf("English GEX panel showed Chinese: %q", s)
 		}
 	}
-	ttEn.Move(1319, 819)
+	ttEn.MoveTo(testPoint(1319, 819))
 	ttEn.Frame()
 	shot(t, ttEn, "gex-light-en")
 }

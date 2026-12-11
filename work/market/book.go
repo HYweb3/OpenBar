@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // bookSnapshotLimit is how many levels a side the snapshot a book starts
@@ -133,9 +134,17 @@ func parseLevels(rows [][2]string) ([][2]float64, error) {
 	return out, nil
 }
 
+var depthEvents = sync.Pool{New: func() any { return new(depthEvent) }}
+
 func parseDepthDiff(data []byte) (DepthDiff, error) {
-	var e depthEvent
-	if err := json.Unmarshal(data, &e); err != nil {
+	e := depthEvents.Get().(*depthEvent)
+	defer func() {
+		clear(e.Bids)
+		clear(e.Asks)
+		*e = depthEvent{Bids: e.Bids[:0], Asks: e.Asks[:0]}
+		depthEvents.Put(e)
+	}()
+	if err := json.Unmarshal(data, e); err != nil {
 		return DepthDiff{}, err
 	}
 	if e.Type != "depthUpdate" {

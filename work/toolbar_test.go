@@ -30,6 +30,33 @@ func TestIntervalLabelsStayWhole(t *testing.T) {
 	}
 }
 
+// A bar size on the row that is not the one chosen reads whole as well: it
+// is drawn in the regular weight, which can fall back to a wider face than
+// the bold's, and a box sized by the bold alone left 1分 reading 1….
+func TestUnchosenIntervalLabelsStayWhole(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	a.openSynced(a.symbol, "1h")
+	tt.Frame()
+	tt.Frame()
+	for _, key := range a.set.FavIntervals {
+		if key == a.interval {
+			continue
+		}
+		iv, ok := intervalOf(key)
+		if !ok {
+			continue
+		}
+		r, ok := tt.Find(onBar(iv))
+		if !ok {
+			continue
+		}
+		if box := inkBox(tt.Image(), r); box[0] < int(r.W)-17 || box[1] < 11 || box[1] > 20 {
+			t.Errorf("%s not chosen: ink %dx%d in a box %.0f wide", iv.name(), box[0], box[1], r.W)
+		}
+	}
+}
+
 // inkBox is the width and height of what r holds besides its background,
 // the color a little in from its left edge.
 func inkBox(img *image.RGBA, r ui.Rect) [2]int {
@@ -86,7 +113,7 @@ func TestStarredIntervalsOnTheBar(t *testing.T) {
 		t.Fatalf("after a click on 30分: %s, menu open %v", a.interval, a.ivMenu)
 	}
 	// A window too narrow for the row folds it back into the menu.
-	tt.SetSize(700, 820)
+	tt.Resize(700, 820)
 	for range 8 {
 		tt.Frame()
 	}
@@ -133,7 +160,7 @@ func TestIntervalRowHoldsStill(t *testing.T) {
 			t.Errorf("%s went from %+v to %+v", names[i], before[i], r)
 		}
 	}
-	tt.Move(10, 400) // no hover on the row
+	tt.MoveTo(testPoint(10, 400)) // no hover on the row
 	tt.Frame()
 	r, _ := tt.Find(onBarName("5分"))
 	if got, want := tt.Image().RGBAAt(int(r.X)+2, int(r.Y)+2), paletteFor(false).bg; !near8(got, want, 6) {

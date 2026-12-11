@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -61,13 +62,37 @@ type fpRow struct{ Bid, Ask float64 }
 // trades, Σ price×qty and Σ price²×qty (for the VWAP), and the largest
 // trade bought and sold, the zero Trade for none.
 type fpBar struct {
-	rows      map[int64]fpRow
+	rows      map[int64]fpRow // unordered trades in the bar currently filling
+	cells     []fpCell        // sealed rows, sorted by price
 	Buy, Sell float64
 	N         int
 	PQ, P2Q   float64
 	bigBuy    market.Trade
 	bigSell   market.Trade
 	first     market.Trade
+}
+
+type fpCell struct {
+	key int64
+	fpRow
+}
+
+// seal makes a single pointer-free allocation for a closed bar. Late trades
+// update the sorted cells in place.
+func (b *fpBar) seal() {
+	if b.rows == nil {
+		return
+	}
+	b.cells = make([]fpCell, 0, len(b.rows))
+	for k, r := range b.rows {
+		b.cells = append(b.cells, fpCell{k, r})
+	}
+	b.rows = nil
+	slices.SortFunc(b.cells, func(a, b fpCell) int { return cmp.Compare(a.key, b.key) })
+}
+
+func (b *fpBar) cellAt(key int64) (int, bool) {
+	return slices.BinarySearchFunc(b.cells, key, func(c fpCell, k int64) int { return cmp.Compare(c.key, k) })
 }
 
 // fpIsland is a stretch of bars all of whose trades came in at once, a
@@ -81,9 +106,15 @@ type fpIsland struct {
 // footprint is a chart's trades by bar and price. It belongs to the main
 // thread: the goroutines bringing trades hand them over with post.
 type footprint struct {
-	gen  int              // the cell's as it started: another market or interval starts another
-	step float64          // the price a row spans
-	bars map[int64]*fpBar // by open time
+	gen          int              // the cell's as it started: another market or interval starts another
+	step         float64          // the price a row spans
+	bars         map[int64]*fpBar // by open time
+	filling      *fpBar
+	scratch      []fpLevel
+	labels       fpLabels
+	retainedFrom int64 // closed bars before this day were evicted
+	resume       func(market.Trade)
+	rowBuffer    map[int64]fpRow
 	// since is where the trades in begin: every one after it is in, but
 	// those after hole while holes > 0, dropped streams' that are coming.
 	since, hole int64
@@ -124,7 +155,51 @@ func (fp *footprint) complete(t, ivMs int64) bool {
 
 // cover moves since back to t, the oldest trade in, and over the islands
 // that reaches.
-func (fp *footprint) cover(t int64) { fp.since, _ = reach(min(fp.since, t), fp.islands) }
+func (fp *footprint) cover(t int64) {
+	fp.since, _ = reach(min(fp.since, t), fp.islands)
+	if fp.retainedFrom != 0 {
+		fp.since = max(fp.since, fp.retainedFrom-1)
+	}
+}
+
+// Keep the requested history and the disk-cache window. When the chart later
+// loads older candles the backfill resumes before the oldest retained trade.
+func (fp *footprint) trim(first int64) {
+	cutoff := min(first, fp.newest-fpCacheDays*dayMs)
+	cutoff -= cutoff % dayMs
+	if cutoff <= fp.retainedFrom || cutoff <= fp.since || fp.holes > 0 {
+		return
+	}
+	for t := range fp.bars {
+		if t < cutoff {
+			delete(fp.bars, t)
+		}
+	}
+	fp.islands = slices.DeleteFunc(fp.islands, func(s fpIsland) bool { return s.to <= cutoff })
+	for i := range fp.islands {
+		if fp.islands[i].from < cutoff {
+			fp.islands[i].from = cutoff
+			fp.islands[i].first = market.Trade{}
+		}
+	}
+	fp.since, fp.retainedFrom = cutoff-1, cutoff
+}
+
+func (fp *footprint) resumeBefore(t int64) {
+	if fp.retainedFrom == 0 || t >= fp.retainedFrom {
+		return
+	}
+	var first market.Trade
+	for _, b := range fp.bars {
+		if b.first.ID != 0 && (first.ID == 0 || b.first.ID < first.ID) {
+			first = b.first
+		}
+	}
+	if first.ID != 0 {
+		fp.retainedFrom = 0
+		fp.resume(first)
+	}
+}
 
 // reach is since carried over the islands it reaches into, as they join on
 // to the trades in, and the oldest trade of those it went over.
@@ -147,13 +222,22 @@ func reach(since int64, islands []fpIsland) (int64, market.Trade) {
 // merge lays an island's bars over the footprint's, the trades counted in
 // them so far dropped.
 func (fp *footprint) merge(s fpIsland, bars map[int64]*fpBar) {
+	if fp.retainedFrom != 0 && s.to <= fp.retainedFrom {
+		return
+	}
 	for t := range fp.bars {
 		if s.from <= t && t < s.to {
 			delete(fp.bars, t)
 		}
 	}
 	for t, b := range bars {
-		fp.bars[t] = b
+		if fp.retainedFrom == 0 || t >= fp.retainedFrom {
+			fp.bars[t] = b
+		}
+	}
+	if fp.retainedFrom != 0 && s.from < fp.retainedFrom {
+		s.from = fp.retainedFrom
+		s.first = market.Trade{}
 	}
 	fp.islands = append(fp.islands, s)
 	fp.cover(fp.since)
@@ -184,13 +268,37 @@ next:
 
 // count counts a trade into the bar opening at open.
 func (fp *footprint) count(t market.Trade, open int64) {
+	if fp.retainedFrom != 0 && open < fp.retainedFrom {
+		return
+	}
 	b := fp.bars[open]
+	if fp.filling != nil && fp.filling != b {
+		fp.filling.seal()
+		fp.filling = nil
+	}
 	if b == nil {
-		b = &fpBar{rows: map[int64]fpRow{}}
+		if fp.rowBuffer == nil {
+			fp.rowBuffer = make(map[int64]fpRow)
+		} else {
+			clear(fp.rowBuffer)
+		}
+		b = &fpBar{rows: fp.rowBuffer}
+		fp.filling = b
 		fp.bars[open] = b
 	}
 	key := int64(math.Floor(t.Price/fp.step + 1e-9))
-	r := b.rows[key]
+	var r fpRow
+	idx := 0
+	if b.rows != nil {
+		r = b.rows[key]
+	} else {
+		var found bool
+		idx, found = b.cellAt(key)
+		if !found {
+			b.cells = slices.Insert(b.cells, idx, fpCell{key: key})
+		}
+		r = b.cells[idx].fpRow
+	}
 	if t.Buy {
 		r.Ask += t.Qty
 		b.Buy += t.Qty
@@ -204,7 +312,11 @@ func (fp *footprint) count(t market.Trade, open int64) {
 			b.bigSell = t
 		}
 	}
-	b.rows[key] = r
+	if b.rows != nil {
+		b.rows[key] = r
+	} else {
+		b.cells[idx].fpRow = r
+	}
 	b.N++
 	b.PQ += t.Price * t.Qty
 	b.P2Q += t.Price * t.Price * t.Qty
@@ -238,18 +350,22 @@ type fpLevel struct {
 
 // levels are the bar's rows, mult merged into each, lowest first, and the
 // one that traded most.
-func (b *fpBar) levels(mult int64) (out []fpLevel, poc int) {
-	merged := map[int64]fpRow{}
-	for k, r := range b.rows {
-		m := merged[k/mult] // prices are positive: no rounding toward zero to mind
-		m.Bid += r.Bid
-		m.Ask += r.Ask
-		merged[k/mult] = m
+func (b *fpBar) levels(mult int64) ([]fpLevel, int) { return b.levelsInto(mult, nil) }
+
+func (b *fpBar) levelsInto(mult int64, out []fpLevel) ([]fpLevel, int) {
+	b.seal()
+	out = out[:0]
+	for _, c := range b.cells {
+		k := c.key / mult
+		n := len(out)
+		if n == 0 || out[n-1].key != k {
+			out = append(out, fpLevel{key: k, fpRow: c.fpRow})
+			continue
+		}
+		out[n-1].Bid += c.Bid
+		out[n-1].Ask += c.Ask
 	}
-	for k, r := range merged {
-		out = append(out, fpLevel{key: k, fpRow: r})
-	}
-	slices.SortFunc(out, func(x, y fpLevel) int { return cmp.Compare(x.key, y.key) })
+	poc := 0
 	for i := range out {
 		l := &out[i]
 		if i > 0 && out[i-1].key == l.key-1 {
@@ -317,7 +433,15 @@ func (a *application) syncFootprint() {
 		a.startFootprint(tf)
 	}
 	fp := a.fp
-	if need := a.tradesNeed(); need != fp.need.Load() {
+	need := a.tradesNeed()
+	first := need
+	// Cumulative indicators also read the complete candles left of the viewport.
+	if a.flowNeed() != math.MaxInt64 {
+		first = min(first, a.live()[0].T)
+	}
+	fp.trim(first)
+	fp.resumeBefore(first)
+	if need != fp.need.Load() {
 		fp.need.Store(need)
 		select {
 		case fp.wake <- struct{}{}:
@@ -371,19 +495,21 @@ func (a *application) startFootprint(tf tradeFeed) {
 	if market.IsPerp(sym) {
 		pace = perpTradePace
 	}
-	deliver := func(trades []market.Trade, then func(*footprint)) {
-		a.post(func() {
-			if c.fp != fp {
-				return
-			}
-			a.on(c, func() {
-				fp.add(trades, a.live(), a.intervalMs())
-				if then != nil {
-					then(fp)
+	delivery := func(source context.Context) fpDeliver {
+		return func(trades []market.Trade, then func(*footprint)) {
+			a.postStream(sym, c, func() {
+				if c.fp != fp || source.Err() != nil {
+					return
 				}
-				fp.rev = tradeRevs.Add(1)
+				a.on(c, func() {
+					fp.add(trades, a.live(), a.intervalMs())
+					if then != nil {
+						then(fp)
+					}
+					fp.rev = tradeRevs.Add(1)
+				})
 			})
-		})
+		}
 	}
 	ivMs := a.intervalMs()
 	// A day's archive is summed into bars that open at multiples of their
@@ -393,11 +519,20 @@ func (a *application) startFootprint(tf tradeFeed) {
 	if dayIv {
 		fp.cache, fp.ivMs = a.footprintCache(sym, ivMs, fp.step), ivMs
 	}
-	fill := &fpFill{tf: tf, sym: sym, pace: pace, step: fp.step, need: &fp.need, wake: fp.wake, deliver: deliver,
-		dayIv: dayIv, ivMs: ivMs, cache: fp.cache}
+	var cancelFill context.CancelFunc
+	startFill := func(anchor <-chan market.Trade, file string) {
+		if cancelFill != nil {
+			cancelFill()
+		}
+		var fc context.Context
+		fc, cancelFill = context.WithCancel(ctx)
+		fill := &fpFill{tf: tf, sym: sym, pace: pace, step: fp.step, need: &fp.need, wake: fp.wake, deliver: delivery(fc), dayIv: dayIv, ivMs: ivMs, cache: file}
+		a.spawn(func() { fill.run(fc, anchor) })
+	}
+	fp.resume = func(low market.Trade) { anchor := make(chan market.Trade, 1); anchor <- low; startFill(anchor, "") }
 	anchor := make(chan market.Trade, 1)
-	a.spawn(func() { streamTrades(ctx, tf, sym, pace, anchor, deliver) })
-	a.spawn(func() { fill.run(ctx, anchor) })
+	a.spawn(func() { streamTrades(ctx, tf, sym, pace, anchor, delivery(ctx)) })
+	startFill(anchor, fp.cache)
 }
 
 // streamTrades hands the market's trades over as they happen, in batches,
@@ -657,6 +792,9 @@ func (f *fpFill) day(ctx context.Context, day int64) (fpIsland, error) {
 	if err != nil {
 		return fpIsland{}, err
 	}
+	if sum.filling != nil {
+		sum.filling.seal()
+	}
 	f.deliver(nil, func(fp *footprint) { fp.merge(s, sum.bars) })
 	return s, nil
 }
@@ -788,6 +926,68 @@ func fpQty(v float64) string {
 	return strings.TrimPrefix(f(v, 2), "0")
 }
 
+type fpLabelKey struct {
+	qty    float64
+	size   float32
+	weight int
+	signed bool
+}
+type fpLabel struct {
+	draw  func(*ui.Painter, float32, float32, mygostyle.Color, align)
+	frame uint64
+}
+type fpLabels struct {
+	font    string
+	scale   float32
+	frame   uint64
+	widths  [4]float32
+	entries map[fpLabelKey]fpLabel
+}
+
+func (l *fpLabels) begin(p *ui.Painter) {
+	if l.entries == nil || l.font != p.Theme().Font || l.scale != p.Scale() {
+		*l = fpLabels{font: p.Theme().Font, scale: p.Scale(), entries: make(map[fpLabelKey]fpLabel)}
+		for i := range l.widths {
+			l.widths[i], _ = paintTextSize(p, 0, span("888K", float32(8+i), mygostyle.Color{}, 600))
+		}
+	}
+	for k, v := range l.entries {
+		if v.frame != l.frame {
+			delete(l.entries, k)
+		}
+	}
+	l.frame++
+}
+
+func (l *fpLabels) paint(p *ui.Painter, qty float64, size float32, weight int, signed bool, ink mygostyle.Color, x, y float32, side align) {
+	key := fpLabelKey{qty, size, weight, signed}
+	entry := l.entries[key]
+	if entry.draw == nil {
+		text := fpQty(math.Abs(qty))
+		if signed {
+			if qty < 0 {
+				text = "-" + text
+			} else {
+				text = "+" + text
+			}
+		}
+		sp := span(text, size, ink, weight)
+		w, h := paintTextSize(p, 0, sp)
+		layout := ui.ShapeRichText([]ui.Span{sp}, mygostyle.Of(mygostyle.Font(p.Theme().Font), mygostyle.FontSize(size)), 0)
+		entry.draw = func(p *ui.Painter, x, y float32, ink mygostyle.Color, side align) {
+			if side == alignEnd {
+				x -= w
+			} else if side == alignCenter {
+				x -= w / 2
+			}
+			p.TextColored(layout, x, y-h/2, mygostyle.Palette.Text, func(int) (mygostyle.Color, bool) { return ink, true })
+		}
+	}
+	entry.frame = l.frame
+	l.entries[key] = entry
+	entry.draw(p, x, y, ink, side)
+}
+
 // drawFootprint draws each bar in sight whose trades are all in as its
 // footprint, by price, with a thin candle on its left; bars whose trades
 // are still coming, or narrower than fpBarSpacing, are candles. Bars
@@ -806,12 +1006,16 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 	n, ivMs := len(bars), a.intervalMs()
 	colW := snap(v.spacing - 6)
 	size := float32(11) // the largest the widest number fits in half a bar at
-	for ; size >= 8; size-- {
-		if w, _ := p.MeasureText(0, span("888K", size, k.text, 600)); w <= (colW-4)/2-3 {
-			break
+	numbers := v.spacing >= fpMinSpacing
+	if numbers {
+		fp.labels.begin(p)
+		for ; size >= 8; size-- {
+			if fp.labels.widths[int(size)-8] <= (colW-4)/2-3 {
+				break
+			}
 		}
+		numbers = size >= 8
 	}
-	numbers := v.spacing >= fpMinSpacing && size >= 8
 	rowPx := float64(fpRowPx)
 	if !numbers {
 		colW, rowPx = snap(v.spacing*0.8), fpBarRowPx
@@ -841,7 +1045,8 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 			candles(i, i)
 			continue
 		}
-		levels, poc := fb.levels(mult)
+		levels, poc := fb.levelsInto(mult, fp.scratch)
+		fp.scratch = levels
 		xc := plot.X + v.x(i, plot.W, n)
 		left := snap(xc - colW/2)
 		cells := ui.Rect{X: left + 4, W: colW - 4}
@@ -891,24 +1096,21 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 				outline(p, r, px, k.amber)
 			}
 			cy := top + (bot-top)/2
-			bid, ask := span(fpQty(l.Bid), size, k.text, 0), span(fpQty(l.Ask), size, k.text, 0)
+			sell, buy := k.text, k.text
+			sellWeight, buyWeight := 0, 0
 			if l.sellHot {
-				bid.Color, bid.Weight = ki.downInk, 700
+				sell, sellWeight = ki.downInk, 700
 			}
 			if l.buyHot {
-				ask.Color, ask.Weight = ki.upInk, 700
+				buy, buyWeight = ki.upInk, 700
 			}
-			label(p, xm-3, cy, bid, alignEnd)
-			label(p, xm+3, cy, ask, alignStart)
+			fp.labels.paint(p, l.Bid, size, sellWeight, false, sell, xm-3, cy, alignEnd)
+			fp.labels.paint(p, l.Ask, size, buyWeight, false, buy, xm+3, cy, alignStart)
 		}
 		if len(levels) > 0 {
 			d := fb.Buy - fb.Sell
-			text := "+" + fpQty(d)
-			if d < 0 {
-				text = "-" + fpQty(-d)
-			}
 			low := snap(y(float64(levels[0].key) * rowP))
-			label(p, xm, low+size, span(text, size, ki.move(d), 600), alignCenter)
+			fp.labels.paint(p, d, size, 600, true, ki.move(d), xm, low+size, alignCenter)
 		}
 	}
 }

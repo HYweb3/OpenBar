@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	mygostyle "github.com/egoist/mygo/style"
 
 	"candle/market"
 )
@@ -260,8 +260,8 @@ func TestPressActivates(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "1h"})
 	tt := newTester(a, true)
 	r := a.cells[1].bounds
-	tt.Press(r.X+100, r.Y+200)
-	tt.Release(r.X+100, r.Y+200)
+	tt.Press(testPoint(r.X+100, r.Y+200), 0)
+	tt.Release(testPoint(r.X+100, r.Y+200))
 	tt.Frame()
 	if a.active != 1 || a.cell != a.cells[1] {
 		t.Fatalf("active %d after a click on the second chart", a.active)
@@ -275,8 +275,8 @@ func TestPressActivates(t *testing.T) {
 		t.Fatalf("the markets: %s %s, active %d", a.cells[0].symbol, a.cells[1].symbol, a.active)
 	}
 	r = a.cells[0].bounds
-	tt.Press(r.X+100, r.Y+200)
-	tt.Release(r.X+100, r.Y+200)
+	tt.Press(testPoint(r.X+100, r.Y+200), 0)
+	tt.Release(testPoint(r.X+100, r.Y+200))
 	tt.Frame()
 	if a.active != 0 {
 		t.Fatal("the first chart did not take a click")
@@ -287,12 +287,12 @@ func TestPressActivates(t *testing.T) {
 // keep theirs. Switched on, they take the active one's at once.
 func TestSyncMarketsAndBars(t *testing.T) {
 	a := layoutApp("3h", [2]string{"ETHUSDT", "5m"}, [2]string{"SOLUSDT", "1d"})
-	a.pick("XRPUSDT")
+	a.choose("XRPUSDT")
 	if got := symbols(a); !slices.Equal(got, []string{"XRPUSDT 1h", "ETHUSDT 5m", "SOLUSDT 1d"}) {
 		t.Fatalf("unsynced: %v", got)
 	}
 	tt := newTester(a, true)
-	a.layoutMenu = true
+	a.setPopup(&a.layoutMenu, true)
 	tt.Frame()
 	click(t, tt, "品种")
 	if !a.set.Sync.Symbol {
@@ -301,14 +301,14 @@ func TestSyncMarketsAndBars(t *testing.T) {
 	if got := symbols(a); !slices.Equal(got, []string{"XRPUSDT 1h", "XRPUSDT 5m", "XRPUSDT 1d"}) {
 		t.Fatalf("synced on: %v", got)
 	}
-	a.layoutMenu = true
+	a.setPopup(&a.layoutMenu, true)
 	tt.Frame()
 	click(t, tt, "周期")
 	if got := symbols(a); !slices.Equal(got, []string{"XRPUSDT 1h", "XRPUSDT 1h", "XRPUSDT 1h"}) {
 		t.Fatalf("bars synced on: %v", got)
 	}
 	a.setActive(2)
-	a.pick("DOGEUSDT")
+	a.choose("DOGEUSDT")
 	a.openSynced(a.symbol, "15m")
 	if got := symbols(a); !slices.Equal(got, []string{"DOGEUSDT 15m", "DOGEUSDT 15m", "DOGEUSDT 15m"}) {
 		t.Fatalf("synced: %v", got)
@@ -331,7 +331,7 @@ func TestSyncCrosshair(t *testing.T) {
 	a := layoutApp("3v", [2]string{"BTCUSDT", "15m"}, [2]string{"ETHUSDT", "1d"})
 	tt := newTester(a, true)
 	r := a.cells[0].bounds
-	tt.Move(r.X+a.cells[0].plotW-80, r.Y+60) // a few hours back: in sight on the 15 minutes
+	tt.MoveTo(testPoint(r.X+a.cells[0].plotW-80, r.Y+60)) // a few hours back: in sight on the 15 minutes
 	tt.Frame()
 	tt.Frame()
 	if a.cross.from != a.cells[0] || math.IsNaN(a.cross.price) {
@@ -377,7 +377,7 @@ func TestSyncCrosshair(t *testing.T) {
 			t.Error("the crosshair synced unsynced")
 		}
 	})
-	tt.Move(r.X+r.W+100, r.Y-20) // off the charts
+	tt.MoveTo(testPoint(r.X+r.W+100, r.Y-20)) // off the charts
 	tt.Frame()
 	if a.cross.from != nil {
 		t.Error("a crosshair with the pointer off the charts")
@@ -414,7 +414,7 @@ func TestCrosshairPastNewestBar(t *testing.T) {
 	n := len(c.bars)
 	x, _ := column(c, n+20)
 	y := c.bounds.Y + 120
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
 	tt.Frame()
 	want := c.bars[n-1].T + 21*3_600_000
@@ -455,7 +455,7 @@ func TestCrosshairPastNewestBar(t *testing.T) {
 	}
 }
 
-func colorNear(c interface{ RGBA() (r, g, b, a uint32) }, want ui.Color) bool {
+func colorNear(c interface{ RGBA() (r, g, b, a uint32) }, want mygostyle.Color) bool {
 	r, g, b, _ := c.RGBA()
 	d := func(x uint32, y uint8) bool { return math.Abs(float64(x>>8)-float64(y)) < 24 }
 	return d(r, want.R) && d(g, want.G) && d(b, want.B)
@@ -471,7 +471,7 @@ func TestSyncedPriceIsTheOneDrawn(t *testing.T) {
 	tt.Frame()
 	c := a.cells[0]
 	y := c.bounds.Y + 60.3 // off the middle of any pixel
-	tt.Move(c.bounds.X+c.plotW-80, y)
+	tt.MoveTo(testPoint(c.bounds.X+c.plotW-80, y))
 	tt.Frame()
 	tt.Frame()
 	if a.cross.from != c || math.IsNaN(a.cross.price) {
@@ -495,11 +495,11 @@ func TestSyncTime(t *testing.T) {
 	tt := newTester(a, true)
 	one, same, five := a.cells[0], a.cells[1], a.cells[2]
 	r := one.bounds
-	tt.Scroll(r.X+100, r.Y+100, 0, notch) // zoom out
-	tt.Press(r.X+100, r.Y+100)
-	tt.Move(r.X+180, r.Y+100)
-	tt.Move(r.X+260, r.Y+100)
-	tt.Release(r.X+260, r.Y+100)
+	tt.Scroll(testPoint(r.X+100, r.Y+100), 0, notch) // zoom out
+	tt.Press(testPoint(r.X+100, r.Y+100), 0)
+	tt.MoveTo(testPoint(r.X+180, r.Y+100))
+	tt.MoveTo(testPoint(r.X+260, r.Y+100))
+	tt.Release(testPoint(r.X+260, r.Y+100))
 	tt.Frame()
 	if one.view.offset > -5 {
 		t.Fatalf("not dragged: offset %v", one.view.offset)
@@ -520,9 +520,9 @@ func TestSyncTime(t *testing.T) {
 		t.Fatalf("back at the newest bar: %v %v", same.view.offset, five.view.offset)
 	}
 	a.set.Sync.Time = false
-	tt.Press(r.X+100, r.Y+100)
-	tt.Move(r.X+200, r.Y+100)
-	tt.Release(r.X+200, r.Y+100)
+	tt.Press(testPoint(r.X+100, r.Y+100), 0)
+	tt.MoveTo(testPoint(r.X+200, r.Y+100))
+	tt.Release(testPoint(r.X+200, r.Y+100))
 	tt.Frame()
 	if same.view.offset != a.home() {
 		t.Fatal("the time synced unsynced")
@@ -537,12 +537,12 @@ func TestSplitterDrags(t *testing.T) {
 	tt := newTester(a, true)
 	l, r := a.cells[0].bounds, a.cells[1].bounds
 	x, y := l.X+l.W+splitGap/2, l.Y+200
-	tt.Press(x, y)
-	tt.Move(x+50, y)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x+50, y))
 	tt.Frame()
-	tt.Move(x+100, y)
+	tt.MoveTo(testPoint(x+100, y))
 	tt.Frame()
-	tt.Release(x+100, y)
+	tt.Release(testPoint(x+100, y))
 	tt.Frame()
 	tt.Frame()
 	if got := a.cells[0].bounds.W; math.Abs(float64(got-l.W-100)) > 1 {
@@ -555,10 +555,10 @@ func TestSplitterDrags(t *testing.T) {
 		t.Fatalf("kept %v", s.Splits)
 	}
 	x = a.cells[0].bounds.X + a.cells[0].bounds.W + splitGap/2
-	tt.Press(x, y)
-	tt.Move(x+1000, y)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x+1000, y))
 	tt.Frame()
-	tt.Release(x+1000, y)
+	tt.Release(testPoint(x+1000, y))
 	tt.Frame()
 	tt.Frame()
 	if got := a.cells[1].bounds.W; math.Abs(float64(got-minCellW)) > 1 {
@@ -571,7 +571,7 @@ func TestMaximize(t *testing.T) {
 	a := layoutApp("4", [2]string{"ETHUSDT", "1h"}, [2]string{"SOLUSDT", "1h"}, [2]string{"XRPUSDT", "1h"})
 	tt := newTester(a, true)
 	r := a.cells[2].bounds
-	tt.Move(r.X+100, r.Y+100)
+	tt.MoveTo(testPoint(r.X+100, r.Y+100))
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "最大化这个图表")
@@ -635,18 +635,18 @@ func TestLayoutShots(t *testing.T) {
 	a := layoutApp("4", [2]string{"ETHUSDT", "5m"}, [2]string{"SOLUSDT", "1d"}, [2]string{"BTCUSDT", "15m"})
 	a.infos["ETHUSDT"] = market.Symbol{Name: "ETHUSDT", Base: "ETH", Quote: "USDT", Tick: 0.01}
 	tt := newTester(a, true)
-	tt.Move(400, 300)
+	tt.MoveTo(testPoint(400, 300))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "layout-4")
-	a.layoutMenu = true
+	a.setPopup(&a.layoutMenu, true)
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "layout-menu")
 	b := layoutApp("8", [2]string{"ETHUSDT", "5m"}, [2]string{"SOLUSDT", "1d"}, [2]string{"BTCUSDT", "15m"},
 		[2]string{"XRPUSDT", "1h"}, [2]string{"DOGEUSDT", "4h"}, [2]string{"ADAUSDT", "1w"}, [2]string{"SUIUSDT", "1m"})
 	tt = newTester(b, false)
-	tt.Move(300, 200)
+	tt.MoveTo(testPoint(300, 200))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "layout-8")
@@ -681,15 +681,15 @@ func TestOneFavBarForTheLayout(t *testing.T) {
 		t.Fatalf("the bar at %+v, the area %+v", bar, a.area)
 	}
 	r := a.cells[2].bounds // top right: the bar is over it
-	tt.Move(r.X+100, r.Y+150)
+	tt.MoveTo(testPoint(r.X+100, r.Y+150))
 	tt.Frame()
 	tt.Frame()
 	btn, ok := tt.Find("最大化这个图表")
 	if !ok || meets(btn, bar) || btn.X+btn.W < r.X+r.W-axisW-40 {
 		t.Fatalf("the maximize button at %+v, the bar at %+v", btn, bar)
 	}
-	a.set.FavBar = false
-	tt.Frame()
+	click(t, tt, "常用工具栏")
+	tt.MoveTo(testPoint(r.X+100, r.Y+150))
 	tt.Frame()
 	if btn, _ := tt.Find("最大化这个图表"); btn.Y != r.Y+6 {
 		t.Fatalf("with no bar the button is at %+v", btn)

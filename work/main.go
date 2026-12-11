@@ -37,6 +37,7 @@ func main() {
 	a := newApplication(set, file, bin, func(fn func()) {
 		mygo.App.WhenReady(func() { win.Update(fn) })
 	})
+	a.postModel = mygo.App.WhenReady
 	a.upd = myGoUpdates()
 	a.icons.dir = iconDir()
 	a.notifyDesktop = func(title, body string) {
@@ -102,6 +103,7 @@ func main() {
 	a.lang = language{chosen: mygo.App.ChosenLocale, choose: mygo.App.SetLocale}
 	mygo.App.OnLocaleChanged(func(tag string) {
 		lang.Set(tag)
+		a.publishUI()
 		a.setMenu()
 	})
 	mygo.App.OnSecondInstance(func([]string, string) {

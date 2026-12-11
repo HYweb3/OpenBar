@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -31,6 +32,7 @@ type drawing struct {
 	Size   float64 // a text's, 0 for 14; an arrow's height, 0 for 18
 	Locked bool    // kept from being moved
 	Hidden bool    `json:",omitzero"` // hidden from the chart by the object tree's eye
+	Behind bool    `json:",omitzero"` // drawn under the candles, sent there by 视觉顺序 (stack.go)
 
 	// A position's account and what the stop-loss loses of it: in percent,
 	// or with RiskAmt in money; 0 for the defaults.
@@ -312,7 +314,7 @@ func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 	case "vline":
 		return math.Abs(float64(x-x0)) <= hitTolerance
 	case "avwap":
-		return hitAVWAP(m, d, x, y)
+		return a.hitAVWAP(m, d, x, y)
 	case "text", "arrow_up", "arrow_down":
 		r, ok := a.textBox[d.ID]
 		return ok && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
@@ -526,10 +528,13 @@ func (a *application) hitDrawing(m mapper, x, y float32) (*drawing, int) {
 			return d, g
 		}
 	}
+	// The one on top first: those over the candles, then those under.
 	ds := a.set.Drawings[a.symbol]
-	for i := len(ds) - 1; i >= 0; i-- {
-		if d := &ds[i]; a.visible(d) && a.hits(m, d, x, y) {
-			return d, a.gripAt(m, d, x, y)
+	for _, behind := range []bool{false, true} {
+		for i := len(ds) - 1; i >= 0; i-- {
+			if d := &ds[i]; d.Behind == behind && a.visible(d) && a.hits(m, d, x, y) {
+				return d, a.gripAt(m, d, x, y)
+			}
 		}
 	}
 	return nil, -1
@@ -543,28 +548,32 @@ func (a *application) visible(d *drawing) bool { return !d.Hidden && !hiddenOn(d
 // by the column's padlock, which leaves each one's own lock as it was.
 func (a *application) drawingLocked(d *drawing) bool { return a.set.LockDrawings || d.Locked }
 
-// drawDrawings paints the market's drawings, and the one being drawn, on
-// the plot, and the grips of the selected one and of the one under the
-// pointer at hx, hy; the caller clips to it.
-func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k palette, hx, hy float32, over bool) {
+// drawDrawings paints completed foreground drawings and records their hit boxes.
+func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k palette) {
 	clear(a.textBox)
 	if a.set.HideDrawings {
 		return
 	}
 	ds := a.set.Drawings[a.symbol]
 	for i := range ds {
-		if a.visible(&ds[i]) {
+		if !ds[i].Behind && a.visible(&ds[i]) {
 			a.drawOne(p, plot, m, k, &ds[i])
 		}
 	}
-	if a.creating != nil {
-		a.drawOne(p, plot, m, k, a.creating)
+}
+
+// drawDrawingInteraction paints a drawing in progress and the selected or hovered
+// grips. Its result tells the retained overlay when to paint the grip cursor.
+func (a *application) drawDrawingInteraction(p *ui.Painter, plot ui.Rect, m mapper, k palette, hx, hy float32, over bool) bool {
+	if a.set.HideDrawings {
+		return false
 	}
-	if d := a.creating; d != nil { // its points so far; a stroke shows none
+	if d := a.creating; d != nil {
+		a.drawOne(p, plot, m, k, d)
 		if d.Kind != "brush" {
 			a.drawGrips(p, plot, m, k, d, pointGrips(len(d.Pts)), -1)
 		}
-		return
+		return false
 	}
 	var hov *drawing
 	lit := -1 // the grip under the pointer, or being dragged
@@ -580,6 +589,21 @@ func (a *application) drawDrawings(p *ui.Painter, plot ui.Rect, m mapper, k pale
 	}
 	if hov != nil && !a.drawingLocked(hov) { // a locked drawing shows no grips
 		a.drawGrips(p, plot, m, k, hov, grips(hov), lit)
+	}
+	return lit >= 0 && over && hx <= plot.W && hy < plot.H
+}
+
+// drawBehind draws the drawings sent under the candles, before them; their
+// grips come with the others', over the candles.
+func (a *application) drawBehind(p *ui.Painter, plot ui.Rect, m mapper, k palette) {
+	if a.set.HideDrawings {
+		return
+	}
+	ds := a.set.Drawings[a.symbol]
+	for i := range ds {
+		if ds[i].Behind && a.visible(&ds[i]) {
+			a.drawOne(p, plot, m, k, &ds[i])
+		}
 	}
 }
 
@@ -603,7 +627,7 @@ func (a *application) drawGrips(p *ui.Painter, plot ui.Rect, m mapper, k palette
 			fill = col
 		}
 		p.Fill(c, fill, radius)
-		p.Stroke(c, col, radius, 1.5)
+		p.Border(c, col, 1.5, radius)
 	}
 }
 
@@ -636,7 +660,8 @@ func (a *application) drawOne(p *ui.Painter, plot ui.Rect, m mapper, k palette, 
 		return
 	case "text":
 		sp := textSpan(d, d.Text, col)
-		tw, th := p.MeasureText(0, sp)
+
+		tw, th := paintTextSize(p, 0, sp)
 		box := ui.Rect{X: x0 - 2, Y: y0 - th/2 - 2, W: tw + 4, H: th + 4}
 		if backOn(d) || d.Border {
 			box = ui.Rect{X: x0 - 6, Y: y0 - th/2 - 4, W: tw + 12, H: th + 8}
@@ -645,7 +670,7 @@ func (a *application) drawOne(p *ui.Painter, plot ui.Rect, m mapper, k palette, 
 			p.Fill(box, backColor(d, col), 4)
 		}
 		if d.Border {
-			p.Stroke(box, d.Color2.or(col), 4, 1)
+			p.Border(box, d.Color2.or(col), 1, 4)
 		}
 		p.RichText(x0, y0-th/2, 0, sp)
 		a.textBox[d.ID] = ui.Rect{X: box.X - plot.X, Y: box.Y - plot.Y, W: box.W, H: box.H}
@@ -739,12 +764,13 @@ func extendedIn(d *drawing, left, right, x0, y0, x1, y1 float32) (float32, float
 }
 
 // statsBox reads lines out in a box by the point x, y, in the drawing's color.
-func (a *application) statsBox(p *ui.Painter, plot ui.Rect, k palette, lines []string, x, y float32, col ui.Color) {
+func (a *application) statsBox(p *ui.Painter, plot ui.Rect, k palette, lines []string, x, y float32, col mygostyle.Color) {
 	spans := make([]ui.Span, len(lines))
 	var bw, bh float32
 	for i, s := range lines {
 		spans[i] = span(s, 11.5, k.text, map[bool]int{true: 600, false: 0}[i == 0])
-		w, h := p.MeasureText(0, spans[i])
+
+		w, h := paintTextSize(p, 0, spans[i])
 		bw, bh = max(bw, w), bh+h
 	}
 	bw, bh = bw+14, bh+8
@@ -754,10 +780,10 @@ func (a *application) statsBox(p *ui.Painter, plot ui.Rect, k palette, lines []s
 	}
 	box := ui.Rect{X: bx, Y: by, W: bw, H: bh}
 	p.Fill(box, k.bg.Alpha(0.92), 4)
-	p.Stroke(box, col, 4, 1)
+	p.Border(box, col, 1, 4)
 	ty := by + 4
 	for _, sp := range spans {
-		_, h := p.MeasureText(0, sp)
+		_, h := paintTextSize(p, 0, sp)
 		p.RichText(bx+7, ty, 0, sp)
 		ty += h
 	}
@@ -774,10 +800,10 @@ func fibSize(d *drawing) float32 {
 // drawFib draws a retracement: its levels across from one point to the
 // other, or on as it extends, the bands between them, their labels, and
 // the line between the points.
-func (a *application) drawFib(p *ui.Painter, plot ui.Rect, m mapper, d *drawing, x0, y0, x1, y1 float32, col ui.Color, w float32) {
+func (a *application) drawFib(p *ui.Painter, plot ui.Rect, m mapper, d *drawing, x0, y0, x1, y1 float32, col mygostyle.Color, w float32) {
 	l, r := spanX(d, plot.X, plot.X+plot.W, x0, x1)
 	on := shownLevels(d)
-	colOf := func(lv fibLevel) ui.Color { return levelColor(d, lv, col) }
+	colOf := func(lv fibLevel) mygostyle.Color { return levelColor(d, lv, col) }
 	yOf := func(lv fibLevel) float32 { return plot.Y + m.y(fibPrice(d, lv.V)) }
 	if backOn(d) {
 		for i := 1; i < len(on); i++ {
@@ -818,18 +844,18 @@ func shownLevels(d *drawing) []fibLevel {
 }
 
 // levelColor is the color of d's level lv: its own, or d's line's col.
-func levelColor(d *drawing, lv fibLevel, col ui.Color) ui.Color {
+func levelColor(d *drawing, lv fibLevel, col mygostyle.Color) mygostyle.Color {
 	if oneColor(d) || !lv.C.set() {
 		return col
 	}
-	return ui.Color(lv.C)
+	return mygostyle.Color(lv.C)
 }
 
 // drawFibChannel draws a Fibonacci channel: its levels as lines parallel
 // to the one between its first two points, 0 on it and 1 through its third,
 // run on as it extends, the bands between them and their labels at the
 // left or right end.
-func (a *application) drawFibChannel(p *ui.Painter, plot ui.Rect, m mapper, d *drawing, x0, y0, x1, y1 float32, col ui.Color, w float32) {
+func (a *application) drawFibChannel(p *ui.Painter, plot ui.Rect, m mapper, d *drawing, x0, y0, x1, y1 float32, col mygostyle.Color, w float32) {
 	off := channelOffset(m, d)
 	ax0, ay0, ax1, ay1 := extendedIn(d, plot.X, plot.X+plot.W, x0, y0, x1, y1)
 	on := shownLevels(d)
@@ -872,7 +898,7 @@ func gannLevels() []fibLevel {
 // drawGannBox draws a Gann box: the box between its corners, its
 // background, its levels across as prices and down as times, labeled by
 // the side and over the top, and its two diagonals.
-func (a *application) drawGannBox(p *ui.Painter, plot ui.Rect, m mapper, d *drawing, x0, y0, x1, y1 float32, col ui.Color, w float32) {
+func (a *application) drawGannBox(p *ui.Painter, plot ui.Rect, m mapper, d *drawing, x0, y0, x1, y1 float32, col mygostyle.Color, w float32) {
 	box := ui.Rect{X: min(x0, x1), Y: min(y0, y1), W: float32(math.Abs(float64(x1 - x0))), H: float32(math.Abs(float64(y1 - y0)))}
 	if backOn(d) {
 		p.Fill(box, backColor(d, col), 0)
@@ -903,7 +929,7 @@ func (a *application) drawGannBox(p *ui.Painter, plot ui.Rect, m mapper, d *draw
 	slices.SortFunc(times, func(a, b timeLabel) int { return cmp.Compare(a.x, b.x) })
 	end := float32(math.Inf(-1))
 	for _, tl := range times {
-		if w, _ := p.MeasureText(0, tl.sp); tl.x-w/2 >= end+4 {
+		if w, _ := paintTextSize(p, 0, tl.sp); tl.x-w/2 >= end+4 {
 			label(p, tl.x, box.Y-size*0.75, tl.sp, alignCenter)
 			end = tl.x + w/2
 		}
@@ -915,7 +941,7 @@ func (a *application) drawGannBox(p *ui.Painter, plot ui.Rect, m mapper, d *draw
 
 // pathHead draws the arrowhead at a path's last point, pointing on from
 // the last point before it elsewhere.
-func pathHead(p *ui.Painter, d *drawing, at func(point) (float32, float32), w float32, col ui.Color) {
+func pathHead(p *ui.Painter, d *drawing, at func(point) (float32, float32), w float32, col mygostyle.Color) {
 	tx, ty := at(d.Pts[len(d.Pts)-1])
 	for i := len(d.Pts) - 2; i >= 0; i-- {
 		fx, fy := at(d.Pts[i])
@@ -937,9 +963,9 @@ func pathHead(p *ui.Painter, d *drawing, at func(point) (float32, float32), w fl
 // bars and time.
 func (a *application) drawRange(p *ui.Painter, plot ui.Rect, m mapper, k palette, d *drawing, x0, y0, x1, y1 float32) {
 	from, to := d.Pts[0], d.Pts[1]
-	col := d.Color.or(ui.Hex(barUp))
+	col := d.Color.or(mygostyle.Hex(barUp))
 	if to.P < from.P {
-		col = d.Color2.or(ui.Hex(barDown))
+		col = d.Color2.or(mygostyle.Hex(barDown))
 	}
 	l, r, top, bottom := min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
 	if backOn(d) {
@@ -974,7 +1000,7 @@ func (a *application) drawRange(p *ui.Painter, plot ui.Rect, m mapper, k palette
 	}
 	var bw, bh float32
 	for _, sp := range lines {
-		w, h := p.MeasureText(0, sp)
+		w, h := paintTextSize(p, 0, sp)
 		bw, bh = max(bw, w), bh+h
 	}
 	bw, bh = bw+16, bh+10
@@ -988,7 +1014,7 @@ func (a *application) drawRange(p *ui.Painter, plot ui.Rect, m mapper, k palette
 	p.Fill(box, col, 4)
 	ty := box.Y + 5
 	for _, sp := range lines {
-		w, h := p.MeasureText(0, sp)
+		w, h := paintTextSize(p, 0, sp)
 		p.RichText(cx-w/2, ty, 0, sp)
 		ty += h
 	}
@@ -1028,7 +1054,7 @@ func (a *application) drawDrawingLabels(p *ui.Painter, plot ui.Rect, m mapper, k
 		}
 		col := drawColor(d, k)
 		if d.Kind == "avwap" {
-			if _, pts := computeAnchoredVWAP(m.bars, d.Pts[0].T); len(pts) > 0 {
+			if _, pts := a.anchored(m.bars, d); len(pts) > 0 {
 				pr := pts[len(pts)-1].VWAP
 				if y := m.y(pr); y >= 0 && y <= plot.H {
 					y += plot.Y
@@ -1058,7 +1084,8 @@ func (a *application) drawDrawingLabels(p *ui.Painter, plot ui.Rect, m mapper, k
 				continue
 			}
 			ts := span(st.crossTime(pt.T, iv), size+0.5, onColor(col), 0)
-			w, _ := p.MeasureText(0, ts)
+
+			w, _ := paintTextSize(p, 0, ts)
 			bx := min(max(plot.X+x-w/2-8, plot.X), plot.X+plot.W-w-16)
 			p.Fill(ui.Rect{X: bx, Y: bottom + 3, W: w + 16, H: timeH - 6}, col, 2)
 			label(p, bx+8, bottom+timeH/2, ts, alignStart)
@@ -1068,7 +1095,7 @@ func (a *application) drawDrawingLabels(p *ui.Painter, plot ui.Rect, m mapper, k
 
 // drawColor is d's color as set, else its kind's: an arrow up rises in the
 // up color, one down falls in the down color, the rest take the accent.
-func drawColor(d *drawing, k palette) ui.Color {
+func drawColor(d *drawing, k palette) mygostyle.Color {
 	switch d.Kind {
 	case "arrow_up":
 		return d.Color.or(k.up)
@@ -1089,7 +1116,7 @@ func arrowSize(d *drawing) float32 {
 // drawArrow draws an arrow marker with its tip at x, y, pointing up from
 // below or down from above, and its label past its tail. It returns the
 // box it covers, for a click to take it.
-func drawArrow(p *ui.Painter, d *drawing, x, y float32, col ui.Color) ui.Rect {
+func drawArrow(p *ui.Painter, d *drawing, x, y float32, col mygostyle.Color) ui.Rect {
 	up, _ := arrowKind(d.Kind)
 	h := arrowSize(d)
 	w, sw, head := h*0.8, h*0.36, h*0.5
@@ -1106,8 +1133,9 @@ func drawArrow(p *ui.Painter, d *drawing, x, y float32, col ui.Color) ui.Rect {
 		return box
 	}
 	sp := span(d.Text, 12, textColor(d, col), 600)
-	sp.Italic = d.Italic
-	tw, th := p.MeasureText(0, sp)
+	sp.Style = mygostyle.Of(sp.Style, mygostyle.Italic(d.Italic))
+
+	tw, th := paintTextSize(p, 0, sp)
 	ty := y + h + 3
 	if !up {
 		ty = y - h - 3 - th
@@ -1121,12 +1149,13 @@ func drawArrow(p *ui.Painter, d *drawing, x, y float32, col ui.Color) ui.Rect {
 // drawCallout draws a callout: its text in a rounded bubble centered on
 // x1, y1, edged in its color, and a leader from the bubble to the dot at
 // x0, y0 it points at. It returns the bubble.
-func drawCallout(p *ui.Painter, d *drawing, x0, y0, x1, y1 float32, col, bg, ink ui.Color) ui.Rect {
+func drawCallout(p *ui.Painter, d *drawing, x0, y0, x1, y1 float32, col, bg, ink mygostyle.Color) ui.Rect {
 	sp := textSpan(d, d.Text, d.TextColor.or(ink))
 	if d.Text == "" { // what to type, till it is
 		sp = textSpan(d, lang.T("标注"), d.TextColor.or(ink).Alpha(0.45))
 	}
-	tw, th := p.MeasureText(0, sp)
+
+	tw, th := paintTextSize(p, 0, sp)
 	tw, th = max(tw, 16), max(th, float32(textSize(d))*1.2)
 	box := ui.Rect{X: x1 - tw/2 - 10, Y: y1 - th/2 - 6, W: tw + 20, H: th + 12}
 	// The leader runs from the dot to where it meets the bubble's edge.
@@ -1137,11 +1166,11 @@ func drawCallout(p *ui.Painter, d *drawing, x0, y0, x1, y1 float32, col, bg, ink
 	if backOn(d) {
 		fill := bg.Mix(col, 0.12)
 		if d.Fill.set() {
-			fill = ui.Color(d.Fill)
+			fill = mygostyle.Color(d.Fill)
 		}
 		p.Fill(box, fill, 6)
 	}
-	p.Stroke(box, col, 6, 1.5)
+	p.Border(box, col, 1.5, 6)
 	p.RichText(x1-tw/2, y1-th/2, 0, sp)
 	return box
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -98,14 +99,14 @@ func TestReadmeShots(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	away := func(tt *ui.Tester) { tt.Move(1459, 879) } // no hover in the picture
+	away := func(tt *ui.Tester) { tt.MoveTo(testPoint(1459, 879)) } // no hover in the picture
 
 	for _, dark := range []bool{false, true} {
 		a := readmeApp("ma", "ma", "vol", "macd")
 		a.indicators[1].Params[0] = 20
 		a.set.Chart.Volume = false // VOL has a pane of its own
 		shoot(map[bool]string{false: "main-light", true: "main-dark"}[dark], a, dark, func(tt *ui.Tester) {
-			tt.Move(chartLeft(a)+610, chartTop(a)+170)
+			tt.MoveTo(testPoint(chartLeft(a)+610, chartTop(a)+170))
 		})
 	}
 
@@ -124,14 +125,14 @@ func TestReadmeShots(t *testing.T) {
 	a.set.Watch = []string{"CME:MES", "CME:MNQ", "CME:NQ", "SSE:000001", "HKEX:HSI", "CME:MGC", "CME:SI", "BTCUSDT", "ETHUSDT", "SOLUSDT"}
 	shoot("watchlist-light", a, false, func(tt *ui.Tester) {
 		if r, ok := tt.Find("ETH/USDT"); ok {
-			tt.Move(r.X+r.W/2, r.Y+r.H/2) // the button taking it off, on hover
+			tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2)) // the button taking it off, on hover
 		}
 	})
 
 	a = readmeApp("boll", "rsi", "kdj")
 	shoot("indicators-dark", a, true, func(tt *ui.Tester) {
 		hoverRow(t, tt, "BOLL 20 2")
-		tt.Move(chartLeft(a)+700, chartTop(a)+a.plotH+60)
+		tt.MoveTo(testPoint(chartLeft(a)+700, chartTop(a)+a.plotH+60))
 	})
 
 	a = readmeApp()
@@ -183,8 +184,8 @@ func readmeDrawings(b []market.Bar, en bool) []drawing {
 	}
 	return []drawing{
 		{ID: 1, Kind: "ray", Pts: []point{pt(hi, b[hi].H), pt(j, b[j].H)}, Width: 2},
-		{ID: 2, Kind: "hline", Pts: []point{pt(lo, b[lo].L)}, Width: 1, Color: hexColor(ui.Hex("#ab47bc"))},
-		{ID: 3, Kind: "text", Pts: []point{pt(n-62, b[lo].L*1.004)}, Width: 2, Text: note, Color: hexColor(ui.Hex("#ab47bc"))},
+		{ID: 2, Kind: "hline", Pts: []point{pt(lo, b[lo].L)}, Width: 1, Color: hexColor(s.Hex("#ab47bc"))},
+		{ID: 3, Kind: "text", Pts: []point{pt(n-62, b[lo].L*1.004)}, Width: 2, Text: note, Color: hexColor(s.Hex("#ab47bc"))},
 		{ID: 4, Kind: "long", Width: 1, Account: 10000, Pts: []point{pt(lo+3, entry), pt(lo+3, entry+2*(entry-stop)), pt(lo+3, stop), {T: b[lo+3].T + positionBars*(b[1].T-b[0].T), P: entry}}},
 	}
 }

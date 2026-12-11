@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -82,7 +83,7 @@ func TestListedOnTheChart(t *testing.T) {
 	}
 	// Its name reads as a stock's does, after the code, small and muted, not
 	// as a pair's quote asset.
-	if title, _ := a.legendSpans(paletteFor(true), len(a.bars)-1); title[1].Text != " 国电电力" || title[1].Size != 12 || title[1].Weight != 0 {
+	if title, _ := a.legendSpans(paletteFor(true), len(a.bars)-1); title[1].Text != " 国电电力" || s.Resolve(title[1].Style).FontSize() != 12 || s.Resolve(title[1].Style).FontWeight() != 0 {
 		t.Fatalf("legend: %+v", title[:2])
 	}
 	sh, _ := time.LoadLocation("Asia/Shanghai")
@@ -144,14 +145,14 @@ func TestSearchFindsListed(t *testing.T) {
 		}
 	}
 	var heads []string
-	for _, g := range groupHits(searchAll("恒生", pairs, localMarkets, stocks, nil, 10)) {
+	for _, g := range groupHits(searchAll("恒生", pairs, localMarkets, stocks, nil, 10), nil) {
 		heads = append(heads, g.sec.label)
 	}
 	if !slices.Equal(heads, []string{"港股"}) {
 		t.Fatalf("恒生 under %v", heads)
 	}
 	heads = nil
-	for _, g := range groupHits(searchAll("eurusd", append(pairs, market.Ticker{Symbol: "EURUSDT"}), localMarkets, stocks, nil, 10)) {
+	for _, g := range groupHits(searchAll("eurusd", append(pairs, market.Ticker{Symbol: "EURUSDT"}), localMarkets, stocks, nil, 10), nil) {
 		heads = append(heads, g.sec.label)
 	}
 	if !slices.Equal(heads, []string{"外汇", "加密货币"}) {
@@ -159,8 +160,8 @@ func TestSearchFindsListed(t *testing.T) {
 	}
 }
 
-// A currency pair picked from the search goes on the watchlist under 外汇 and
-// on the chart as EUR/USD, from Yahoo, live, its prices to a tenth of a pip
+// A currency pair picked from the search is a 外汇 market, on the chart as
+// EUR/USD, from Yahoo, live, its prices to a tenth of a pip
 // (a yen pair's to three decimals), its days from midnight in London, and no
 // volume read out: Yahoo's is all 0.
 func TestForexOnTheChart(t *testing.T) {
@@ -168,15 +169,15 @@ func TestForexOnTheChart(t *testing.T) {
 	a.set.Watch = []string{"BTCUSDT"}
 	a.quotes["FX:EURUSD"] = market.Ticker{Symbol: "FX:EURUSD", Open: 1.0975, Last: 1.0938525199890137}
 	tt := newTester(a, true)
-	a.query = "eur"
+	a.openSymSearch("eur")
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("外汇") || !tt.HasText("1.09385") {
-		t.Fatal("EUR/USD is not under 外汇 in the results with its price")
+	if !symbolRowShown(t, a, tt, "FX:EURUSD") {
+		t.Fatal("EUR/USD is not in the results")
 	}
 	click(t, tt, "EUR/USD 欧元/美元")
-	if a.symbol != "FX:EURUSD" || a.set.Watch[0] != "FX:EURUSD" || sectionOf(a.symbol) != "fx" {
-		t.Fatalf("after picking EUR/USD: showing %s, watch %v", a.symbol, a.set.Watch)
+	if a.symbol != "FX:EURUSD" || sectionOf(a.symbol) != "fx" {
+		t.Fatalf("after picking EUR/USD: showing %s", a.symbol)
 	}
 	if _, ok := a.feedOf(a.symbol).(market.Yahoo); !ok {
 		t.Fatal("EUR/USD not from Yahoo")
@@ -187,6 +188,8 @@ func TestForexOnTheChart(t *testing.T) {
 		b.O, b.H, b.L, b.C, b.V = b.O/72000, b.H/72000, b.L/72000, b.C/72000, 0
 	}
 	a.loading, a.bars, a.atStart, a.stream = false, bars, true, live
+	a.cell.repaintData()
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	for _, want := range []string{"外汇", " 欧元/美元", "  ·  1小时  ·  外汇", "实时"} {
@@ -214,12 +217,11 @@ func TestForexOnTheChart(t *testing.T) {
 }
 
 // A code in digits asks Eastmoney, as a Chinese name does; the A share it
-// finds shows under A股 with its name, and its price comes from Eastmoney,
-// not Yahoo.
+// finds shows with its name, Yahoo not asked.
 func TestSearchAsksEastmoneyForCodes(t *testing.T) {
-	prevZh, prevPrice := searchZhDelay, priceHitsDelay
-	searchZhDelay, priceHitsDelay = 15*time.Millisecond, 15*time.Millisecond
-	t.Cleanup(func() { searchZhDelay, priceHitsDelay = prevZh, prevPrice })
+	prevZh := searchZhDelay
+	searchZhDelay = 15 * time.Millisecond
+	t.Cleanup(func() { searchZhDelay = prevZh })
 	var mu sync.Mutex
 	var asked []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -244,27 +246,27 @@ func TestSearchAsksEastmoneyForCodes(t *testing.T) {
 	a.spawn = func(f func()) { go f() }
 	a.post = func(f func()) { queue <- f }
 	tt := newTester(a, true)
-	a.query = "600795"
+	a.openSymSearch("600795")
 	tt.Frame()
 	deadline := time.After(3 * time.Second)
-	for a.quotes["SSE:600795"].Last == 0 {
+	for len(a.zhFound["600795"]) == 0 {
 		select {
 		case f := <-queue:
 			f()
 			tt.Frame()
 		case <-deadline:
-			t.Fatalf("no price; asked %v", asked)
+			t.Fatalf("nothing found; asked %v", asked)
 		}
 	}
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(" 国电电力") || !tt.HasText("A股") || !tt.HasText("5.38") || !tt.HasText("+2.28%") {
-		t.Fatalf("name %v, heading %v, price %v", tt.HasText(" 国电电力"), tt.HasText("A股"), tt.HasText("5.38"))
+	if !symbolRowShown(t, a, tt, "SSE:600795") || !tt.HasText("国电电力") {
+		t.Fatal("国电电力 not found by its code")
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if slices.ContainsFunc(asked, func(p string) bool { return strings.Contains(p, "spark") }) {
-		t.Fatalf("asked Yahoo for an A share's price: %v", asked)
+	if slices.ContainsFunc(asked, func(p string) bool { return strings.Contains(p, "search") }) {
+		t.Fatalf("asked Yahoo for an A share: %v", asked)
 	}
 }
 

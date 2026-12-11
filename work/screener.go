@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -56,11 +57,12 @@ type screenerPrefs struct {
 }
 
 type screenerState struct {
-	Open    bool
-	Rows    []screenerRow
-	Gen     int
-	stop    context.CancelFunc
-	fetchFn func(ctx context.Context, sym, iv string) ([]market.Bar, error)
+	Open     bool
+	Rows     []screenerRow
+	Gen      int
+	revision int
+	stop     context.CancelFunc
+	fetchFn  func(ctx context.Context, sym, iv string) ([]market.Bar, error)
 }
 
 var screenerIntervals = []string{"5m", "15m", "1h", "4h", "1d"}
@@ -79,18 +81,18 @@ var refreshIcon = svg("<path d='M13 8a5 5 0 1 1-1.3-3.4'/><path d='M13 2.5v2.8h-
 type screenerCol struct {
 	key, label string
 	w          float32
-	align      ui.Align
+	align      mygostyle.Alignment
 }
 
 var screenerCols = []screenerCol{
-	{"sym", "品种", 0, ui.Start},
-	{"last", "最新价", 96, ui.End},
-	{"chg", "涨跌", 72, ui.End},
-	{"rsi", "RSI(14)", 66, ui.End},
-	{"macd", "MACD", 88, ui.Center},
-	{"ema", "EMA 趋势", 92, ui.Center},
-	{"rvol", "量比", 64, ui.End},
-	{"rating", "综合评级", 104, ui.Center},
+	{"sym", "品种", 0, mygostyle.Start},
+	{"last", "最新价", 96, mygostyle.End},
+	{"chg", "涨跌", 72, mygostyle.End},
+	{"rsi", "RSI(14)", 66, mygostyle.End},
+	{"macd", "MACD", 88, mygostyle.Center},
+	{"ema", "EMA 趋势", 92, mygostyle.Center},
+	{"rvol", "量比", 64, mygostyle.End},
+	{"rating", "综合评级", 104, mygostyle.Center},
 }
 
 // evaluateScreenerRow computes technical indicators and composite Buy/Sell
@@ -235,7 +237,8 @@ func evaluateScreenerRowAt(sym string, bars []market.Bar, ivMs, nowMs int64) scr
 }
 
 func (a *application) openScreener() {
-	a.toolsMenu = false
+	defer a.publishUI()
+	a.setPopup(&a.toolsMenu, false)
 	a.scr.Open = true
 	if a.set.Screener.Interval == "" {
 		if slices.Contains(screenerIntervals, a.interval) {
@@ -252,7 +255,10 @@ func (a *application) openScreener() {
 }
 
 func (a *application) closeScreener() {
+	defer a.publishUI()
 	a.scr.Open = false
+	a.scr.Rows = nil
+	a.scr.revision++
 	a.scr.Gen++
 	if a.scr.stop != nil {
 		a.scr.stop()
@@ -319,6 +325,8 @@ func (a *application) runScreener() {
 		jobs = append(jobs, scanJob{idx: i, sym: sym, feed: feed})
 	}
 	a.scr.Rows = rows
+	a.scr.revision++
+	a.publishUI()
 	if len(jobs) == 0 {
 		return
 	}
@@ -375,6 +383,8 @@ func (a *application) runScreener() {
 						return
 					}
 					a.scr.Rows[idx] = row
+					a.scr.revision++
+					a.publishUI()
 				})
 			}
 		})
@@ -537,22 +547,22 @@ func (a *application) toggleScreenerSort(col string) {
 	a.save()
 }
 
-func screenerRatingBadge(r screenerRating, t *ui.Theme, k palette) (text string, bg, border, ink ui.Color, weight int) {
+func screenerRatingBadge(r screenerRating, t *ui.Theme, k palette) (text string, bg, border, ink mygostyle.Color, weight int) {
 	switch r {
 	case ratingStrongBuy:
 		return lang.T("强烈买入"), k.up.Alpha(0.24), k.up.Alpha(0.55), k.upInk, 700
 	case ratingBuy:
-		return lang.T("买入"), k.up.Alpha(0.13), ui.Color{}, k.upInk, 600
+		return lang.T("买入"), k.up.Alpha(0.13), mygostyle.Color{}, k.upInk, 600
 	case ratingSell:
-		return lang.T("卖出"), k.down.Alpha(0.13), ui.Color{}, k.downInk, 600
+		return lang.T("卖出"), k.down.Alpha(0.13), mygostyle.Color{}, k.downInk, 600
 	case ratingStrongSell:
 		return lang.T("强烈卖出"), k.down.Alpha(0.24), k.down.Alpha(0.55), k.downInk, 700
 	default:
-		return lang.T("中性"), k.field, ui.Color{}, t.TextMuted, 500
+		return lang.T("中性"), k.field, mygostyle.Color{}, t.TextMuted, 500
 	}
 }
 
-func screenerMACDBadge(r screenerRow, t *ui.Theme, k palette) (text string, bg, ink ui.Color, weight int) {
+func screenerMACDBadge(r screenerRow, t *ui.Theme, k palette) (text string, bg, ink mygostyle.Color, weight int) {
 	switch {
 	case r.MACDCross > 0:
 		return lang.T("金叉"), k.up.Alpha(0.2), k.upInk, 600
@@ -563,11 +573,11 @@ func screenerMACDBadge(r screenerRow, t *ui.Theme, k palette) (text string, bg, 
 	case !math.IsNaN(r.MACDHist) && r.MACDHist < 0:
 		return lang.T("空头"), k.down.Alpha(0.1), k.downInk, 500
 	default:
-		return "—", ui.Color{}, t.TextMuted, 400
+		return "—", mygostyle.Color{}, t.TextMuted, 400
 	}
 }
 
-func screenerEMABadge(trend int, t *ui.Theme, k palette) (text string, bg, ink ui.Color, weight int) {
+func screenerEMABadge(trend int, t *ui.Theme, k palette) (text string, bg, ink mygostyle.Color, weight int) {
 	switch {
 	case trend >= 2:
 		return lang.T("多头排列"), k.up.Alpha(0.16), k.upInk, 600
@@ -579,7 +589,8 @@ func screenerEMABadge(trend int, t *ui.Theme, k palette) (text string, bg, ink u
 }
 
 // screenerDialog renders the Live Watchlist Technical Scanner modal.
-func (a *application) screenerDialog(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) screenerDialog(t *ui.Theme, k palette) {
+	c := ui.Current()
 	if !a.scr.Open {
 		if a.scr.stop != nil {
 			a.scr.stop()
@@ -587,181 +598,183 @@ func (a *application) screenerDialog(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		return
 	}
-	ww, wh := c.Size()
-	dialogBase(c.Key("screener-dialog"), &a.scr.Open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(min(920, ww-48)).Height(min(660, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
-			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("技术扫描器"))
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "技术扫描器", "关闭扫描器", a.closeScreener)
+	size := c.Size()
+	dialogBase(&a.scr.Open, func(backdrop, panel ui.Element) {
+		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
 
-			// Controls bar: interval pills + Refresh button + scanned status.
-			done := 0
-			for _, r := range a.scr.Rows {
-				if !r.Loading {
-					done++
-				}
+		panel.Style(mygostyle.Width(func() float32 { return min(920, size.Get().Width-48) })).Style(mygostyle.Height(func() float32 { return min(660, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("技术扫描器"))
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
+			dialogHeader(t, k, "技术扫描器", "关闭扫描器", a.closeScreener)
+
+			type tableState struct {
+				prefs    screenerPrefs
+				revision int
 			}
-			ui.Row(c.Key("scr-controls")).FillWidth().Shrink(0).Padding(0, 24, 10, 24).Gap(6).AlignItems(ui.Center).Children(func() {
-				for _, iv := range screenerIntervals {
-					chosen := a.set.Screener.Interval == iv
-					b := ui.ButtonBase(c.Key("scr-iv-" + iv)).Height(28).PaddingX(10).Center().Radius(6).Cursor(ui.CursorPointer).Label(iv)
-					ink := t.TextMuted
-					switch {
-					case chosen:
-						b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
-						ink = k.accent
-					case b.Hovered():
-						b.Background(k.hover).Border(1, k.line)
-						ink = t.Text
-					default:
-						b.Background(k.field).Border(1, k.line)
-					}
-					if b.Children(func() {
-						fixedText(c, ui.Span{Text: iv, Size: 12, Weight: 600, Color: ink, Features: "tnum"})
-					}).Clicked() && !chosen {
-						nextIv := iv
-						a.afterBuild(func() {
-							a.set.Screener.Interval = nextIv
-							a.save()
-							a.runScreener()
-						})
+			state := modelValue(a, func() tableState { return tableState{a.set.Screener, a.scr.revision} })
+			ui.DynamicOn(state.Get, func(tableState) {
+				// Controls bar: interval pills + Refresh button + scanned status.
+				done := 0
+				for _, r := range a.scr.Rows {
+					if !r.Loading {
+						done++
 					}
 				}
-				ref := ui.ButtonBase(c.Key("scr-refresh")).Height(28).PaddingX(10).Margin(0, 0, 0, 6).Center().Radius(6).
-					Cursor(ui.CursorPointer).Background(k.field).Border(1, k.line).
-					Label(lang.T("刷新")).Tooltip(lang.T("重新扫描自选列表"))
-				if ref.Hovered() {
-					ref.Background(k.hover)
-				}
-				if ref.Children(func() {
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, refreshIcon).Size(13, 13).TextColor(t.Text)
-						fixedText(c, ui.Span{Text: lang.T("刷新"), Size: 12, Weight: 500, Color: t.Text})
-					})
-				}).Clicked() {
-					a.afterBuild(a.runScreener)
-				}
-				ui.Box(c).Grow(1)
-				ui.Text(c, lang.F("已扫描 %d/%d", done, len(a.scr.Rows))).
-					FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-			})
+				ui.Row().Key("scr-controls").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(0, 24, 10, 24), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+					for _, iv := range screenerIntervals {
+						chosen := a.set.Screener.Interval == iv
+						b := ui.ButtonBase().Key("scr-iv-"+iv).Style(mygostyle.Height(28), mygostyle.Padding(0, 10, 0, 10), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(iv)
+						ink := t.TextMuted
+						switch {
+						case chosen:
+							b.Style(mygostyle.Background(k.chosen), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.6)))
+							ink = k.accent
+						default:
+							b.Group().Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 
-			// Filter pills row.
-			ui.Row(c.Key("scr-filters")).FillWidth().Shrink(0).Padding(0, 24, 10, 24).Gap(6).AlignItems(ui.Center).Children(func() {
-				for _, f := range screenerFilters {
-					chosen := a.set.Screener.Filter == f.key
-					cnt := 0
-					for _, r := range a.scr.Rows {
-						if matchesScreenerFilter(r, f.key) {
-							cnt++
+							b.Style(mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
 						}
-					}
-					lbl := lang.T(f.label)
-					pill := ui.ButtonBase(c.Key("scr-filter-" + f.key)).Height(26).PaddingX(10).Center().Radius(13).
-						Cursor(ui.CursorPointer).Label(lbl)
-					ink, cntCol := t.TextMuted, k.muted
-					switch {
-					case chosen:
-						pill.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
-						ink, cntCol = k.accent, k.accent.Alpha(0.85)
-					case pill.Hovered():
-						pill.Background(k.hover).Border(1, k.line)
-						ink = t.Text
-					default:
-						pill.Background(k.field).Border(1, k.line)
-					}
-					if pill.Children(func() {
-						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-							fixedText(c, ui.Span{Text: lbl, Size: 12, Weight: 500, Color: ink})
-							if cnt > 0 || f.key == "" {
-								fixedText(c, ui.Span{Text: fmt.Sprintf("%d", cnt), Size: 11, Weight: 500, Color: cntCol, Features: "tnum"})
+						b.Children(func() {
+							fixedText(ui.Span{Text: iv, Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))})
+						}).OnClick(func() {
+							if !chosen {
+								nextIv := iv
+								a.set.Screener.Interval = nextIv
+								a.save()
+								a.runScreener()
 							}
 						})
-					}).Clicked() && a.set.Screener.Filter != f.key {
-						a.set.Screener.Filter = f.key
-						a.save()
 					}
-				}
-			})
-
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
-
-			// Clickable sortable table headers.
-			ui.Row(c.Key("scr-header")).FillWidth().Height(32).Shrink(0).Padding(0, 24).Gap(8).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-				for _, col := range screenerCols {
-					lbl := lang.T(col.label)
-					active := a.set.Screener.SortCol == col.key
-					hdr := ui.Row(c.Key("scr-sort-" + col.key)).FillHeight().AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(lbl)
-					if col.w > 0 {
-						hdr.Width(col.w).Shrink(0)
-					} else {
-						hdr.Grow(1).MinWidth(140)
-					}
-					switch col.align {
-					case ui.End:
-						hdr.Justify(ui.End)
-					case ui.Center:
-						hdr.Justify(ui.Center)
-					}
-					fg := t.TextMuted
-					if active || hdr.Hovered() {
-						fg = t.Text
-					}
-					display := lbl
-					if active {
-						if a.set.Screener.SortDesc {
-							display += " ▼"
-						} else {
-							display += " ▲"
-						}
-					}
-					if hdr.Children(func() {
-						ui.Text(c, display).FontSize(11.5).FontWeight(map[bool]int{true: 600, false: 500}[active]).TextColor(fg).SingleLine()
-					}).Clicked() {
-						a.toggleScreenerSort(col.key)
-					}
-				}
-			})
-
-			// Scrollable result rows.
-			visible := a.screenerVisibleRows()
-			ui.Scroll(c.Key("scr-rows")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-				if len(visible) == 0 {
-					msg := lang.T("当前筛选条件下没有匹配的品种")
-					if len(a.scr.Rows) == 0 {
-						msg = lang.T("自选列表为空，请先添加品种")
-					}
-					ui.Column(c).FillWidth().Padding(48, 24).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, msg).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center)
+					ref := ui.ButtonBase().Key("scr-refresh").Style(mygostyle.Height(28), mygostyle.Padding(0, 10, 0, 10), mygostyle.Margin(0, 0, 0, 6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).
+						Label(lang.T("刷新")).Tooltip(lang.T("重新扫描自选列表"))
+					ref.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+					ref.Children(func() {
+						ui.Row().Style(mygostyle.Gap(5), mygostyle.Align(mygostyle.Center)).Children(func() {
+							ui.Icon(refreshIcon).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.TextColor(t.Text))
+							fixedText(ui.Span{Text: lang.T("刷新"), Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(t.Text))})
+						})
+					}).OnClick(func() {
+						a.runScreener()
 					})
-					return
-				}
-				ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Children(func() {
-					for _, r := range visible {
-						a.screenerResultRow(c, t, k, r)
+					ui.Box().Style(mygostyle.Grow(1))
+					ui.Text(lang.F("已扫描 %d/%d", done, len(a.scr.Rows))).
+						Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+				})
+
+				// Filter pills row.
+				ui.Row().Key("scr-filters").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(0, 24, 10, 24), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+					for _, f := range screenerFilters {
+						chosen := a.set.Screener.Filter == f.key
+						cnt := 0
+						for _, r := range a.scr.Rows {
+							if matchesScreenerFilter(r, f.key) {
+								cnt++
+							}
+						}
+						lbl := lang.T(f.label)
+						pill := ui.ButtonBase().Key("scr-filter-"+f.key).Style(mygostyle.Height(26), mygostyle.Padding(0, 10, 0, 10), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(13), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lbl)
+						ink, cntCol := t.TextMuted, k.muted
+						switch {
+						case chosen:
+							pill.Style(mygostyle.Background(k.chosen), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.6)))
+							ink, cntCol = k.accent, k.accent.Alpha(0.85)
+						default:
+							pill.Group().Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+
+							pill.Style(mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
+						}
+						pill.Children(func() {
+							ui.Row().Style(mygostyle.Gap(5), mygostyle.Align(mygostyle.Center)).Children(func() {
+								fixedText(ui.Span{Text: lbl, Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(ink))})
+								if cnt > 0 || f.key == "" {
+									fixedText(ui.Span{Text: fmt.Sprintf("%d", cnt), Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(500), mygostyle.TextColor(cntCol), mygostyle.FontFeatures("tnum"))})
+								}
+							})
+						}).OnClick(func() {
+							if a.set.Screener.Filter != f.key {
+								a.set.Screener.Filter = f.key
+								a.save()
+							}
+						})
 					}
 				})
-			})
 
+				ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.NoShrink(true), mygostyle.Background(k.line))
+
+				// Clickable sortable table headers.
+				ui.Row().Key("scr-header").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.NoShrink(true), mygostyle.Padding(0, 24), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+					for _, col := range screenerCols {
+						lbl := lang.T(col.label)
+						active := a.set.Screener.SortCol == col.key
+						hdr := ui.Row().Key("scr-sort-"+col.key).Style(mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lbl)
+						if col.w > 0 {
+							hdr.Style(mygostyle.Width(col.w), mygostyle.Shrink(0))
+						} else {
+							hdr.Style(mygostyle.Grow(1), mygostyle.MinWidth(140))
+						}
+						switch col.align {
+						case mygostyle.End:
+							hdr.Style(mygostyle.Justify(mygostyle.End))
+						case mygostyle.Center:
+							hdr.Style(mygostyle.Justify(mygostyle.Center))
+						}
+						fg := t.TextMuted
+						hdr.Group()
+						if active {
+							fg = t.Text
+						}
+						display := lbl
+						if active {
+							if a.set.Screener.SortDesc {
+								display += " ▼"
+							} else {
+								display += " ▲"
+							}
+						}
+						hdr.Children(func() {
+							ui.Text(display).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(mygostyle.Weight(map[bool]int{true: 600, false: 500}[active])), mygostyle.TextColor(fg), mygostyle.SingleLine(true))
+						}).OnClick(func() {
+							a.toggleScreenerSort(col.key)
+						})
+					}
+				})
+
+				// Scrollable result rows.
+				visible := a.screenerVisibleRows()
+				ui.ScrollView().Key("scr-rows").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0)).Children(func() {
+					if len(visible) == 0 {
+						msg := lang.T("当前筛选条件下没有匹配的品种")
+						if len(a.scr.Rows) == 0 {
+							msg = lang.T("自选列表为空，请先添加品种")
+						}
+						ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(48, 24), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
+							ui.Text(msg).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.TextMuted), mygostyle.TextAlign(mygostyle.Center))
+						})
+						return
+					}
+					ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(2, 0, 8, 0)).Children(func() {
+						for _, r := range visible {
+							a.screenerResultRow(t, k, r)
+						}
+					})
+				})
+
+			})
 			// Footer.
-			ui.Row(c).FillWidth().Height(52).Shrink(0).Padding(0, 24).Gap(10).AlignItems(ui.Center).
-				BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
-				ui.Text(c, lang.T("点击任意一行切换到对应品种与周期")).FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine()
-				if ui.PrimaryButton(c.Key("scr-close"), lang.T("关闭")).Clicked() {
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(52), mygostyle.NoShrink(true), mygostyle.Padding(0, 24), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Text(lang.T("点击任意一行切换到对应品种与周期")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.SingleLine(true))
+				ui.PrimaryButton(lang.T("关闭")).Key("scr-close").OnClick(func() {
 					a.closeScreener()
-				}
+				})
 			})
 		})
-	})
+	}, a.closeScreener)
 	if !a.scr.Open && a.scr.stop != nil {
 		a.scr.stop()
 		a.scr.stop = nil
 	}
 }
 
-func (a *application) screenerResultRow(c *ui.Context, t *ui.Theme, k palette, r screenerRow) {
+func (a *application) screenerResultRow(t *ui.Theme, k palette, r screenerRow) {
 	base, quote := a.names(r.Symbol)
 	tag := exchangeTag(r.Symbol)
 	head, sub := a.after(r.Symbol), tag
@@ -775,9 +788,7 @@ func (a *application) screenerResultRow(c *ui.Context, t *ui.Theme, k palette, r
 	if tag != "" {
 		rowName += " " + tag
 	}
-	row := ui.Row(c.Key("scr-row-"+r.Symbol)).FillWidth().Height(42).Shrink(0).Padding(0, 24).Gap(8).
-		AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.5)).
-		Cursor(ui.CursorPointer).Label(lang.F("切换到 %s", rowName))
+	row := ui.Row().Key("scr-row-"+r.Symbol).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(42), mygostyle.NoShrink(true), mygostyle.Padding(0, 24), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line.Alpha(0.5)), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(0, 0, 1, 0)).Label(lang.F("切换到 %s", rowName))
 	if !math.IsNaN(r.BBPos) {
 		row.Tooltip(fmt.Sprintf("%s · BB %%B %.0f%%", rowName, r.BBPos*100))
 	} else if r.Err != "" {
@@ -785,31 +796,31 @@ func (a *application) screenerResultRow(c *ui.Context, t *ui.Theme, k palette, r
 	}
 	switch {
 	case r.Symbol == a.symbol && a.set.Screener.Interval == a.interval:
-		row.Background(k.chosen.Alpha(0.5))
-	case row.Hovered():
-		row.Background(k.hover)
+		row.Style(mygostyle.Background(k.chosen.Alpha(0.5)))
+	default:
+		row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
 	row.Children(func() {
 		// Symbol column.
-		ui.Row(c).Grow(1).MinWidth(140).Gap(8).AlignItems(ui.Center).Children(func() {
-			a.symIcon(c, r.Symbol, 20)
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				ui.RichText(c,
-					ui.Span{Text: base, Size: 13, Weight: 600, Color: k.text},
-					ui.Span{Text: head, Size: 11.5, Color: t.TextMuted},
-				).SingleLine().MinWidth(0)
+		ui.Row().Style(mygostyle.Grow(1), mygostyle.MinWidth(140), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+			a.symIcon(r.Symbol, 20)
+			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
+				ui.RichText(func() {
+					ui.Text(base).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(k.text))
+					ui.Text(head).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted))
+				}).Style(mygostyle.SingleLine(true), mygostyle.MinWidth(0))
 				if sub != "" {
-					ui.Text(c, sub).FontSize(10.5).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+					ui.Text(sub).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.MinWidth(0))
 				}
 			})
 		})
 
 		if r.Loading {
-			ui.Text(c, lang.T("加载中…")).FontSize(12).TextColor(t.TextMuted).Shrink(0).SingleLine()
+			ui.Text(lang.T("加载中…")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 			return
 		}
 		if r.Err != "" {
-			ui.Text(c, lang.T("扫描失败")).FontSize(12).TextColor(k.downInk).Shrink(0).SingleLine()
+			ui.Text(lang.T("扫描失败")).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.downInk), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 			return
 		}
 
@@ -818,16 +829,14 @@ func (a *application) screenerResultRow(c *ui.Context, t *ui.Theme, k palette, r
 		if !math.IsNaN(r.Last) {
 			priceTxt = a.commaPrice(r.Symbol, r.Last)
 		}
-		ui.Text(c, priceTxt).FontSize(13).FontWeight(500).FontFeatures("tnum").TextColor(t.Text).
-			Width(96).Shrink(0).TextAlign(ui.End).SingleLine()
+		ui.Text(priceTxt).Style(mygostyle.FontSize(13), mygostyle.FontWeight(500), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.Text), mygostyle.Width(96), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
 
 		// Change %.
 		chgTxt, chgCol := "—", t.TextMuted
 		if !math.IsNaN(r.ChangePct) {
 			chgTxt, chgCol = pctText(r.ChangePct, 2), k.move(r.ChangePct)
 		}
-		ui.Text(c, chgTxt).FontSize(12.5).FontFeatures("tnum").TextColor(chgCol).
-			Width(72).Shrink(0).TextAlign(ui.End).SingleLine()
+		ui.Text(chgTxt).Style(mygostyle.FontSize(12.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(chgCol), mygostyle.Width(72), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
 
 		// RSI(14).
 		rsiTxt, rsiCol, rsiW := "—", t.TextMuted, 400
@@ -841,26 +850,25 @@ func (a *application) screenerResultRow(c *ui.Context, t *ui.Theme, k palette, r
 				rsiCol, rsiW = k.downInk, 600
 			}
 		}
-		ui.Text(c, rsiTxt).FontSize(12.5).FontWeight(rsiW).FontFeatures("tnum").TextColor(rsiCol).
-			Width(66).Shrink(0).TextAlign(ui.End).SingleLine()
+		ui.Text(rsiTxt).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(mygostyle.Weight(rsiW)), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(rsiCol), mygostyle.Width(66), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
 
 		// MACD badge.
 		macdTxt, macdBg, macdInk, macdW := screenerMACDBadge(r, t, k)
-		ui.Row(c).Width(88).Shrink(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(mygostyle.Width(88), mygostyle.NoShrink(true), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center)).Children(func() {
 			if macdBg.A == 0 {
-				ui.Text(c, macdTxt).FontSize(12).TextColor(macdInk).SingleLine()
+				ui.Text(macdTxt).Style(mygostyle.FontSize(12), mygostyle.TextColor(macdInk), mygostyle.SingleLine(true))
 				return
 			}
-			ui.Box(c).Padding(2, 8).Radius(4).Background(macdBg).Children(func() {
-				ui.Text(c, macdTxt).FontSize(11.5).FontWeight(macdW).TextColor(macdInk).SingleLine()
+			ui.Box().Style(mygostyle.Padding(2, 8), mygostyle.Radius(4), mygostyle.Background(macdBg)).Children(func() {
+				ui.Text(macdTxt).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(mygostyle.Weight(macdW)), mygostyle.TextColor(macdInk), mygostyle.SingleLine(true))
 			})
 		})
 
 		// EMA trend badge.
 		emaTxt, emaBg, emaInk, emaW := screenerEMABadge(r.EMATrend, t, k)
-		ui.Row(c).Width(92).Shrink(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Padding(2, 8).Radius(4).Background(emaBg).Children(func() {
-				ui.Text(c, emaTxt).FontSize(11.5).FontWeight(emaW).TextColor(emaInk).SingleLine()
+		ui.Row().Style(mygostyle.Width(92), mygostyle.NoShrink(true), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Box().Style(mygostyle.Padding(2, 8), mygostyle.Radius(4), mygostyle.Background(emaBg)).Children(func() {
+				ui.Text(emaTxt).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(mygostyle.Weight(emaW)), mygostyle.TextColor(emaInk), mygostyle.SingleLine(true))
 			})
 		})
 
@@ -874,27 +882,24 @@ func (a *application) screenerResultRow(c *ui.Context, t *ui.Theme, k palette, r
 				rvolCol = t.Text
 			}
 		}
-		ui.Text(c, rvolTxt).FontSize(12.5).FontWeight(rvolW).FontFeatures("tnum").TextColor(rvolCol).
-			Width(64).Shrink(0).TextAlign(ui.End).SingleLine()
+		ui.Text(rvolTxt).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(mygostyle.Weight(rvolW)), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(rvolCol), mygostyle.Width(64), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
 
 		// Composite Rating badge.
 		ratTxt, ratBg, ratBorder, ratInk, ratW := screenerRatingBadge(r.Rating, t, k)
-		ui.Row(c).Width(104).Shrink(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-			badge := ui.Box(c).Padding(3, 10).Radius(11).Background(ratBg)
+		ui.Row().Style(mygostyle.Width(104), mygostyle.NoShrink(true), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center)).Children(func() {
+			badge := ui.Box().Style(mygostyle.Padding(3, 10), mygostyle.Radius(11), mygostyle.Background(ratBg))
 			if ratBorder.A > 0 {
-				badge.Border(1, ratBorder)
+				badge.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(ratBorder))
 			}
 			badge.Children(func() {
-				ui.Text(c, ratTxt).FontSize(11.5).FontWeight(ratW).TextColor(ratInk).SingleLine()
+				ui.Text(ratTxt).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(mygostyle.Weight(ratW)), mygostyle.TextColor(ratInk), mygostyle.SingleLine(true))
 			})
 		})
 	})
 
-	if row.Clicked() {
+	row.OnClick(func() {
 		sym, iv := r.Symbol, a.set.Screener.Interval
-		a.afterBuild(func() {
-			a.closeScreener()
-			a.openSynced(sym, iv)
-		})
-	}
+		a.closeScreener()
+		a.openSynced(sym, iv)
+	})
 }

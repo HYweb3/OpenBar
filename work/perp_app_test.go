@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -120,9 +119,9 @@ func TestSearchFindsPerps(t *testing.T) {
 	}
 }
 
-// The search shows each section's first few, the section of the best match
-// first; 全部 shows a section whole, 全部结果 goes back; Enter opens the
-// best of what shows.
+// The symbol search shows each section's first few, the section of the
+// best match first; a category picked shows it whole; Enter opens the best
+// of what shows.
 func TestSearchGroups(t *testing.T) {
 	a := perpApp()
 	var many []market.Ticker
@@ -137,7 +136,7 @@ func TestSearchGroups(t *testing.T) {
 	}
 	a.searchGen++
 	tt := newTester(a, true)
-	a.query = "btc"
+	a.openSymSearch("btc")
 	tt.Frame()
 	tt.Frame()
 	var keys []string
@@ -147,58 +146,35 @@ func TestSearchGroups(t *testing.T) {
 	if !slices.Equal(keys, []string{"crypto", "perp", "us"}) {
 		t.Fatalf("sections %v", keys)
 	}
-	// Prices are asked for what shows: the stocks' first four.
-	priced := 0
-	for id := range a.priced {
-		if strings.HasPrefix(id, "US:") {
-			priced++
-		}
-	}
-	if priced != searchPeek {
-		t.Fatalf("prices asked for %d stocks", priced)
-	}
-	if !tt.HasText("永续合约") || !tt.HasText("美股") || tt.HasText("BTCEUSDT") {
-		t.Fatal("the sections, or more than their first few")
-	}
-	if _, ok := tt.Find("查看全部永续合约"); ok {
-		t.Fatal("全部 on a section that shows whole")
+	if !symbolRowShown(t, a, tt, "BTCAUSDT") || symbolRowShown(t, a, tt, "BTCFUSDT") {
+		t.Fatal("not the coins' first four alone")
 	}
 	shot(t, tt, "search-groups")
-	click(t, tt, "查看全部加密货币")
-	if a.searchKind != "crypto" || tt.HasText("永续合约") || !tt.HasText("‹ 全部结果") {
-		t.Fatalf("the coins whole: %q", a.searchKind)
-	}
-	if _, ok := tt.Find("BTCF/USDT"); !ok {
-		t.Fatal("the sixth coin does not show")
+	click(t, tt, "加密货币")
+	if !symbolRowShown(t, a, tt, "BTCFUSDT") || symbolRowShown(t, a, tt, "BTCUSDT.P") {
+		t.Fatal("the coins not whole, or not alone")
 	}
 	shot(t, tt, "search-whole")
-	click(t, tt, "返回全部结果")
-	if a.searchKind != "" || !tt.HasText("永续合约") {
-		t.Fatal("not back to every section")
-	}
-	a.searchKind = "perp"
+	click(t, tt, "永续合约")
 	if a.firstFinding() != "BTCUSDT.P" {
 		t.Fatalf("Enter in the perpetuals opens %s", a.firstFinding())
 	}
-	a.searchKind = "nonsense"
-	tt.Frame()
-	if a.searchKind != "" {
-		t.Fatal("a section with nothing found kept")
-	}
-	a.query = "nvda"
+	a.set.SearchKind = "" // every category again
+	a.setSearchQuery("nvda")
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if g := a.foundFor("nvda").groups; g[0].sec.key != "us" || g[1].sec.key != "perp" {
 		t.Fatalf("nvda: %v first", g[0].sec.key)
 	}
 	a.perpState = 3
+	a.publishUI()
 	tt.Frame()
 	if !tt.HasText("币安永续没连上（国内要开代理）") {
 		t.Fatal("no word that the perpetuals did not come")
 	}
-	a.pick("ETHUSDT.P")
-	if a.query != "" || a.set.Watch[0] != "ETHUSDT.P" || a.symbol != "ETHUSDT.P" {
-		t.Fatalf("picked ETHUSDT.P: %v %s", a.set.Watch[:2], a.symbol)
+	if a.firstFinding() != "US:NVDA" {
+		t.Fatalf("Enter on nvda opens %s", a.firstFinding())
 	}
 }
 
@@ -264,18 +240,23 @@ func TestPerpDetailFits(t *testing.T) {
 	tt := newTester(a, false)
 	whole := func() (ui.Rect, bool) {
 		r, ok := tt.Find("24 小时成交额")
-		return r, ok && r.H > 13
+		return r, ok && r.H > 13 && r.Y+r.H <= 820
 	}
 	if r, ok := whole(); !ok {
 		t.Fatalf("the turnover's row is cut at the height the detail starts at: %+v", r)
 	}
-	a.set.Chart.WatchDetailH = detailMinH + 30
+	grip := findBounds(t, tt, "拖动调整商品详情的高度")
+	x, y := grip.X+40, grip.Y+grip.H/2
+	to := y + float32(a.set.Chart.WatchDetailH) - (detailMinH + 30)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x, to))
+	tt.Release(testPoint(x, to))
 	tt.Frame()
 	if r, ok := whole(); ok {
 		t.Fatalf("the turnover's row fits %v high: %+v", detailMinH+30, r)
 	}
 	g, _ := tt.Find("标记价格")
-	tt.Scroll(g.X, g.Y, 0, 200)
+	tt.Scroll(testPoint(g.X, g.Y), 0, 200)
 	tt.Frame()
 	if r, ok := whole(); !ok {
 		t.Fatalf("the turnover's row cannot be scrolled to: %+v", r)

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"candle/lang"
 )
@@ -26,25 +27,26 @@ const (
 
 // cx is a compiled expression.
 type cx struct {
-	k    vkind
-	f    func(m *Machine) float64
-	s    func(m *Machine) string
-	tu   func(m *Machine) []float64
-	n    int   // a tuple's size
-	refs []ref // what a tuple's numbers refer to, by place
-	tok  token
-	hist func(m *Machine, k int) float64 // the value k bars back, for x[k], when it has one of its own
+	histSlot int // local register plus one, for compile-time lookback tracking
+	k        vkind
+	f        func(m *Machine) float64
+	s        func(m *Machine) string
+	tu       func(m *Machine) []float64
+	n        int   // a tuple's size
+	refs     []ref // what a tuple's numbers refer to, by place
+	tok      token
+	hist     func(m *Machine, k int) float64 // the value k bars back, for x[k], when it has one of its own
 
-	konst  bool // known as it compiles: kv or ks
-	kv     float64
-	ks     string
-	lit    string // "bool" or "color": what a constant was written as, for input()
+	konst       bool // known as it compiles: kv or ks
+	kv          float64
+	ks          string
+	lit         string // "bool" or "color": what a constant was written as, for input()
 	simple      bool   // the same on every bar: built of constants and inputs
 	source      string // which bar value a series is, for input.source
 	hasInputSrc bool
 	inputSrc    int // input slot of an input.source
 	id          int // a plot's or level's index
-	ref           // what a kFloat refers to
+	ref             // what a kFloat refers to
 }
 
 // ref is what a number refers to, as far as the compiler follows it: an
@@ -136,6 +138,29 @@ type compiler struct {
 
 var versionRE = regexp.MustCompile(`//\s*@version\s*=\s*(\d+)`)
 
+// CompileLazy validates the source and keeps its public declarations available
+// to the indicator picker. The executable is compiled once on first use.
+func CompileLazy(src string) (*Script, error) {
+	s, err := Compile(src)
+	if err != nil {
+		return nil, err
+	}
+	s.run = nil
+	s.slots = nil
+	s.uniformPlots = nil
+	s.plotColors = nil
+	s.arrSlots = nil
+	s.objSlots = nil
+	s.late = sync.OnceValue(func() *Script {
+		compiled, err := Compile(src)
+		if err != nil {
+			panic(err)
+		}
+		return compiled
+	})
+	return s, nil
+}
+
 // Compile reads a script.
 func Compile(src string) (*Script, error) {
 	body, err := parse(src)
@@ -185,6 +210,13 @@ func Compile(src string) (*Script, error) {
 	return s, nil
 }
 
+// A direct plot statement runs on every bar, even when its value is na.
+func (c *compiler) directPlot(x expr, v cx) {
+	if call, ok := x.(*callX); ok && call.fn == "plot" && v.k == kPlot && !c.s.Plots[v.id].Dynamic {
+		c.s.uniformPlots[v.id] = true
+	}
+}
+
 // finish notes the var buffers whose arrays and objects live on.
 func (c *compiler) finish() {
 	for _, v := range c.held {
@@ -197,9 +229,28 @@ func (c *compiler) finish() {
 	}
 }
 
-func (c *compiler) newBuf(carry bool) int {
-	c.s.carry = append(c.s.carry, carry)
-	return len(c.s.carry) - 1
+func (c *compiler) previousSlot() int { return c.slot(1, false) }
+
+func (c *compiler) newLocal(carry bool) int {
+	if carry {
+		return c.slot(1, true)
+	}
+	return c.slot(0, false)
+}
+
+func (c *compiler) requireHistory(slot int, off cx) {
+	k := -1
+	if off.konst && off.kv >= 0 && off.kv < math.MaxInt {
+		k = int(off.kv)
+	}
+	if prev := c.s.slots[slot].lookback; prev >= 0 && (k < 0 || k > prev) {
+		c.s.slots[slot].lookback = k
+	}
+}
+
+func (c *compiler) slot(lookback int, carry bool) int {
+	c.s.slots = append(c.s.slots, slotLayout{lookback, carry})
+	return len(c.s.slots) - 1
 }
 
 func (c *compiler) newStr() int {
@@ -311,6 +362,7 @@ func (c *compiler) stmt(st stmt, sc *scope) (func(*Machine), error) {
 		if err != nil {
 			return nil, err
 		}
+		c.directPlot(st.x, v)
 		switch v.k {
 		case kFloat, kPlot, kHline, kVoid:
 			if v.f == nil {
@@ -345,7 +397,7 @@ func (c *compiler) stmt(st stmt, sc *scope) (func(*Machine), error) {
 			if _, ok := sc.vars[n.text]; ok {
 				return nil, errAt(n, "%s 已经声明过了，要改它的值请用 :=", n.text)
 			}
-			slots[i] = c.newBuf(false)
+			slots[i] = c.newLocal(false)
 			sc.vars[n.text] = &variable{k: kFloat, slot: slots[i], tok: n}
 			if i < len(v.refs) {
 				sc.vars[n.text].ref = v.refs[i]
@@ -355,7 +407,7 @@ func (c *compiler) stmt(st stmt, sc *scope) (func(*Machine), error) {
 			vals := v.tu(m)
 			for i, s := range slots {
 				if s >= 0 {
-					m.buf[s][m.i] = vals[i]
+					m.regs[s] = vals[i]
 				}
 			}
 		}, nil
@@ -454,37 +506,38 @@ func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
 	case kVoid, kMissing:
 		return nil, errAt(st.t, "右边没有值")
 	case kPlot, kHline: // p = plot(…), for fill: the name stands for the plot
+		c.directPlot(st.x, v)
 		sc.vars[st.name] = &variable{k: v.k, slot: v.id, tok: st.t}
 		return func(m *Machine) { v.f(m) }, nil
 	case kStr:
 		slot := c.newStr()
 		sc.vars[st.name] = &variable{k: kStr, slot: slot, simple: v.simple && st.mode == "", tok: st.t, konst: konst, init: initExpr}
 		if st.mode != "" {
-			init := c.newBuf(true)
+			init := c.newLocal(true)
 			return func(m *Machine) {
-				if m.buf[init][m.i] != 1 {
-					m.buf[init][m.i] = 1
+				if m.regs[init] != 1 {
+					m.regs[init] = 1
 					m.str[slot] = v.s(m)
 				}
 			}, nil
 		}
 		return func(m *Machine) { m.str[slot] = v.s(m) }, nil
 	}
-	slot := c.newBuf(st.mode != "")
+	slot := c.newLocal(st.mode != "")
 	vr := &variable{k: kFloat, slot: slot, simple: v.simple && st.mode == "", ref: v.ref, tok: st.t, konst: konst,
 		hasInputSrc: v.hasInputSrc && st.mode == "", inputSrc: v.inputSrc, init: initExpr}
 	sc.vars[st.name] = vr
 	if st.mode != "" {
 		c.held = append(c.held, vr)
-		init := c.newBuf(true)
+		init := c.newLocal(true)
 		return func(m *Machine) {
-			if m.buf[init][m.i] != 1 {
-				m.buf[init][m.i] = 1
-				m.buf[slot][m.i] = v.f(m)
+			if m.regs[init] != 1 {
+				m.regs[init] = 1
+				m.regs[slot] = v.f(m)
 			}
 		}, nil
 	}
-	return func(m *Machine) { m.buf[slot][m.i] = v.f(m) }, nil
+	return func(m *Machine) { m.regs[slot] = v.f(m) }, nil
 }
 
 func (c *compiler) assign(st *assignS, sc *scope) (func(*Machine), error) {
@@ -535,9 +588,9 @@ func (c *compiler) assign(st *assignS, sc *scope) (func(*Machine), error) {
 	vr.ref = vr.ref.or(v.ref)
 	op := arith(st.op[:1])
 	if st.op == ":=" {
-		return func(m *Machine) { m.buf[slot][m.i] = v.f(m) }, nil
+		return func(m *Machine) { m.regs[slot] = v.f(m) }, nil
 	}
-	return func(m *Machine) { m.buf[slot][m.i] = op(m.buf[slot][m.i], v.f(m)) }, nil
+	return func(m *Machine) { m.regs[slot] = op(m.regs[slot], v.f(m)) }, nil
 }
 
 func arith(op string) func(a, b float64) float64 {
@@ -585,7 +638,7 @@ func (c *compiler) forStmt(st *forS, sc *scope) (func(*Machine), error) {
 		return nil, errAt(st.t, "for 的起止要是数")
 	}
 	inner := &scope{parent: sc, vars: map[string]*variable{}}
-	slot := c.newBuf(false)
+	slot := c.newLocal(false)
 	inner.vars[st.v] = &variable{k: kFloat, slot: slot, tok: st.t}
 	c.local++
 	c.loops++
@@ -614,7 +667,7 @@ func (c *compiler) forStmt(st *forS, sc *scope) (func(*Machine), error) {
 		for v := a; step > 0 && v <= b || step < 0 && v >= b; v += step {
 			m.loop(n)
 			n++
-			m.buf[slot][m.i] = v
+			m.regs[slot] = v
 			runBlock(m, body)
 			if m.jump == jumpBreak {
 				m.jump = 0
@@ -1018,6 +1071,9 @@ func (c *compiler) index(x *indexX, sc *scope) (cx, error) {
 		return cx{}, errAt(x.t, "历史引用不能是负数")
 	}
 	hist := base.hist
+	if base.histSlot > 0 {
+		c.requireHistory(base.histSlot-1, off)
+	}
 	if base.konst { // a constant was the same on every bar before
 		kv := base.kv
 		hist = func(m *Machine, k int) float64 {
@@ -1028,14 +1084,15 @@ func (c *compiler) index(x *indexX, sc *scope) (cx, error) {
 		}
 	}
 	if hist == nil { // kept as it is worked out
-		buf := c.newBuf(false)
+		buf := c.newLocal(false)
+		c.requireHistory(buf, off)
 		eval := base.f
 		hist = func(m *Machine, k int) float64 {
-			m.buf[buf][m.i] = eval(m)
+			m.regs[buf] = eval(m)
 			if k > m.i {
 				return math.NaN()
 			}
-			return m.buf[buf][m.i-k]
+			return m.history(buf, k)
 		}
 	}
 	out := numX(func(m *Machine) float64 {
@@ -1055,7 +1112,7 @@ func bufHist(buf int) func(m *Machine, k int) float64 {
 		if k > m.i {
 			return math.NaN()
 		}
-		return m.buf[buf][m.i-k]
+		return m.history(buf, k)
 	}
 }
 
@@ -1074,12 +1131,20 @@ func (c *compiler) name(t token, sc *scope) (cx, error) {
 			return cx{k: v.k, id: v.slot}, nil
 		}
 		slot := v.slot
-		return cx{k: kFloat, simple: v.simple, ref: v.ref, f: func(m *Machine) float64 { return m.buf[slot][m.i] }, hist: bufHist(slot)}, nil
+		return cx{k: kFloat, simple: v.simple, ref: v.ref, f: func(m *Machine) float64 { return m.regs[slot] }, histSlot: slot + 1, hist: bufHist(slot)}, nil
 	}
 	if v, ok, err := c.outerName(t); ok {
 		return v, err
 	}
 	if b, ok := builtinVars[t.text]; ok {
+		switch t.text {
+		case "last_bar_index", "last_bar_time":
+			c.s.globalTail = true
+		case "timenow":
+			c.s.wallClock = true
+		case "barstate.islastconfirmedhistory":
+			c.s.lastHistory = true
+		}
 		return b(c), nil
 	}
 	if b, ok := builtinVars["ta."+t.text]; ok && c.version < 5 { // version 4's names
@@ -1164,9 +1229,9 @@ func (c *compiler) method(recv cx, name string, x *callX, sc *scope) (cx, error)
 	}
 	// recv is worked out once, before the method: it is read twice when
 	// its kind shows only as it runs, and keep.shift() must shift once.
-	slot, eval := c.newBuf(false), recv.f
+	slot, eval := c.newLocal(false), recv.f
 	once := recv
-	once.f, once.hist, once.konst = func(m *Machine) float64 { return m.buf[slot][m.i] }, nil, false
+	once.f, once.hist, once.konst = func(m *Machine) float64 { return m.regs[slot] }, nil, false
 	var out cx
 	if recv.obj == objPoint {
 		out, err = c.pointCall(name, append([]argv{{v: once}}, raw...), x.t)
@@ -1177,10 +1242,10 @@ func (c *compiler) method(recv cx, name string, x *callX, sc *scope) (cx, error)
 		return out, err
 	}
 	if s := out.s; s != nil {
-		out.s = func(m *Machine) string { m.buf[slot][m.i] = eval(m); return s(m) }
+		out.s = func(m *Machine) string { m.regs[slot] = eval(m); return s(m) }
 	}
 	if f := out.f; f != nil {
-		out.f = func(m *Machine) float64 { m.buf[slot][m.i] = eval(m); return f(m) }
+		out.f = func(m *Machine) float64 { m.regs[slot] = eval(m); return f(m) }
 	}
 	return out, nil
 }
@@ -1452,7 +1517,7 @@ func (c *compiler) inline(f *funcS, x *callX, sc *scope, recv *cx) (cx, error) {
 			binds[i] = bind{a, c.newStr()}
 			inner.vars[params[i]] = &variable{k: kStr, slot: binds[i].slot, simple: a.simple, konst: konst}
 		case kFloat:
-			binds[i] = bind{a, c.newBuf(false)}
+			binds[i] = bind{a, c.newLocal(false)}
 			inner.vars[params[i]] = &variable{k: kFloat, slot: binds[i].slot, simple: a.simple, ref: a.ref, konst: konst}
 		default:
 			return cx{}, errAt(a.tok, "这个参数要是数值或文字")
@@ -1471,7 +1536,7 @@ func (c *compiler) inline(f *funcS, x *callX, sc *scope, recv *cx) (cx, error) {
 			if b.v.k == kStr {
 				m.str[b.slot] = b.v.s(m)
 			} else {
-				m.buf[b.slot][m.i] = b.v.f(m)
+				m.regs[b.slot] = b.v.f(m)
 			}
 		}
 		runBlock(m, ss)

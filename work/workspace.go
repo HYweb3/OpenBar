@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -193,152 +194,178 @@ func (a *application) defaultTemplateName() string {
 
 // templates, at the top of the list of indicators, are those kept: a
 // click puts one on the chart; 存为模板 names the chart's to keep.
-func (a *application) templates(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Row(c).FillWidth().MinHeight(28).Padding(16, 12, 6, 0).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, lang.T("指标模板")).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1)
-		if !a.tplNaming && len(a.indicators) > 0 && ui.Button(c, lang.T("存为模板")).Label(lang.T("把图上的指标存为模板")).Clicked() {
-			a.tplNaming, a.tplName, a.tplFocus = true, a.defaultTemplateName(), true
+func (a *application) templates(t *ui.Theme, k palette) {
+	type templateState struct {
+		naming, empty bool
+		count         int
+	}
+	state := modelValue(a, func() templateState { return templateState{a.tplNaming, len(a.indicators) == 0, len(a.set.Templates)} })
+	ui.DynamicOn(state.Get, func(templateState) { a.templateRows(t, k) })
+}
+
+func (a *application) templateRows(t *ui.Theme, k palette) {
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(28), mygostyle.Padding(16, 12, 6, 0), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+		ui.Text(lang.T("指标模板")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.Grow(1))
+		if !a.tplNaming && len(a.indicators) > 0 {
+			ui.Button(lang.T("存为模板")).Label(lang.T("把图上的指标存为模板")).OnClick(func() {
+				a.tplNaming, a.tplName, a.tplFocus = true, a.defaultTemplateName(), true
+				a.publishUI()
+			})
 		}
 	})
 	if a.tplNaming {
-		taken := slices.ContainsFunc(a.set.Templates, func(o indTemplate) bool { return o.Name == strings.TrimSpace(a.tplName) })
-		nameRow(c, k, "tpl-name", &a.tplName, &a.tplFocus, "模板名称", taken, func(keep bool) {
+		taken := func(name string) bool {
+			return slices.ContainsFunc(a.set.Templates, func(o indTemplate) bool { return o.Name == strings.TrimSpace(name) })
+		}
+		nameRow(k, "tpl-name", &a.tplName, &a.tplFocus, "模板名称", taken, func(keep bool) {
 			if keep {
 				a.saveTemplate(a.tplName)
 			}
 			a.tplNaming = false
+			a.publishUI()
 		})
 	}
 	if len(a.set.Templates) == 0 && !a.tplNaming {
-		ui.Text(c, lang.T("把图上的一组指标存下来，换个图表一点就全套加上。")).FontSize(12).TextColor(t.TextMuted).Padding(4, 12).FillWidth()
+		ui.Text(lang.T("把图上的一组指标存下来，换个图表一点就全套加上。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(4, 12), mygostyle.Width(mygostyle.Fill))
 	}
 	for i, tp := range a.set.Templates {
-		row := ui.Row(c.Key(fmt.Sprintf("tpl-%d", i))).FillWidth().Height(40).Shrink(0).Padding(0, 12).Gap(12).AlignItems(ui.Center).
-			Radius(6).Cursor(ui.CursorPointer).Label(lang.F("套用模板 %s", tp.Name))
-		if row.Hovered() {
-			row.Background(k.hover)
-		}
+		row := ui.Row().Key(fmt.Sprintf("tpl-%d", i)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(40), mygostyle.NoShrink(true), mygostyle.Padding(0, 12), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("套用模板 %s", tp.Name))
+		row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		row.Children(func() {
-			ui.Text(c, tp.Name).FontSize(13).FontWeight(600).Shrink(0).MaxWidth(200).SingleLine()
+			ui.Text(tp.Name).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.NoShrink(true), mygostyle.MaxWidth(200), mygostyle.SingleLine(true))
 			var parts []string
 			for _, ind := range tp.Indicators {
 				if kind, ok := kindOf(ind.Kind); ok {
 					parts = append(parts, kind.short)
 				}
 			}
-			ui.Text(c, strings.Join(parts, " · ")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-			if legendButton(c, t, k, fmt.Sprintf("tpl-add-%d", i), lang.F("追加模板 %s", tp.Name), plusIcon).Clicked() {
-				a.afterBuild(func() { a.applyTemplate(tp, true) })
-			}
-			if legendButton(c, t, k, fmt.Sprintf("tpl-del-%d", i), lang.F("删除模板 %s", tp.Name), trashIcon).Clicked() {
+			ui.Text(strings.Join(parts, " · ")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+			legendButton(t, k, fmt.Sprintf("tpl-add-%d", i), lang.F("追加模板 %s", tp.Name), plusIcon).OnClick(func() {
+				a.applyTemplate(tp, true)
+			})
+			legendButton(t, k, fmt.Sprintf("tpl-del-%d", i), lang.F("删除模板 %s", tp.Name), trashIcon).OnClick(func() {
 				name := tp.Name
-				a.later = append(a.later, func() {
-					a.set.Templates = slices.DeleteFunc(slices.Clone(a.set.Templates), func(o indTemplate) bool { return o.Name == name })
-					a.save()
-				})
-			}
+				a.set.Templates = slices.DeleteFunc(slices.Clone(a.set.Templates), func(o indTemplate) bool { return o.Name == name })
+				a.save()
+			})
 		})
-		if row.Clicked() {
-			a.afterBuild(func() { a.applyTemplate(tp, false) })
-		}
+		row.OnClick(func() {
+			a.applyTemplate(tp, false)
+		})
 	}
 }
 
 // workspaces, in the layout menu, are the layouts kept: a click shows one,
 // the + beside it opens a new tab with it, and 保存当前布局 names the one
 // shown to keep.
-func (a *application) workspaces(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Box(c).FillWidth().Height(1).Margin(6, 0).Background(k.line)
-	ui.Row(c).FillWidth().Padding(0, 6, 4, 6).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, lang.T("保存的布局")).FontSize(12).TextColor(t.TextMuted)
-		ui.Box(c).Grow(1) // the button at the end, level with each layout's + and ×
-		if !a.wsNaming && ui.Button(c, lang.T("保存当前布局")).Label(lang.T("把现在的布局和每个图表存下来")).Clicked() {
-			// The one opened last, to save it again as it is now; else a new one.
-			name := a.set.Workspace
-			if name == "" {
-				name = lang.F("我的布局 %d", len(a.set.Workspaces)+1)
-			}
-			a.wsNaming, a.wsName, a.wsFocus = true, name, true
+func (a *application) workspaces(t *ui.Theme, k palette) {
+	type workspaceState struct {
+		naming  bool
+		current string
+		count   int
+	}
+	state := modelValue(a, func() workspaceState { return workspaceState{a.wsNaming, a.set.Workspace, len(a.set.Workspaces)} })
+	ui.DynamicOn(state.Get, func(workspaceState) { a.workspaceRows(t, k) })
+}
+
+func (a *application) workspaceRows(t *ui.Theme, k palette) {
+	ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Margin(6, 0), mygostyle.Background(k.line))
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 6, 4, 6), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+		ui.Text(lang.T("保存的布局")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+		ui.Box().Style(mygostyle.Grow(1)) // the button at the end, level with each layout's + and ×
+		if !a.wsNaming {
+			ui.Button(lang.T("保存当前布局")).Label(lang.T("把现在的布局和每个图表存下来")).OnClick(func() {
+				// The one opened last, to save it again as it is now; else a new one.
+				name := a.set.Workspace
+				if name == "" {
+					name = lang.F("我的布局 %d", len(a.set.Workspaces)+1)
+				}
+				a.wsNaming, a.wsName, a.wsFocus = true, name, true
+				a.publishUI()
+			})
 		}
 	})
 	if a.wsNaming {
-		taken := slices.ContainsFunc(a.set.Workspaces, func(o workspace) bool { return o.Name == strings.TrimSpace(a.wsName) })
-		nameRow(c, k, "ws-name", &a.wsName, &a.wsFocus, "布局名称", taken, func(keep bool) {
+		taken := func(name string) bool {
+			return slices.ContainsFunc(a.set.Workspaces, func(o workspace) bool { return o.Name == strings.TrimSpace(name) })
+		}
+		nameRow(k, "ws-name", &a.wsName, &a.wsFocus, "布局名称", taken, func(keep bool) {
 			if keep {
 				a.saveWorkspace(a.wsName)
 			}
 			a.wsNaming = false
+			a.publishUI()
 		})
 	}
 	if len(a.set.Workspaces) == 0 && !a.wsNaming {
-		ui.Text(c, lang.T("存下布局、每个图表的品种、周期和指标，以后一点就回来。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 6, 4, 6).MaxWidth(300)
+		ui.Text(lang.T("存下布局、每个图表的品种、周期和指标，以后一点就回来。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 6, 4, 6), mygostyle.MaxWidth(300))
 	}
 	for i, w := range a.set.Workspaces {
 		root, _ := layoutOf(w.Layout)
 		current := w.Name == a.set.Workspace
-		row := ui.Row(c.Key(fmt.Sprintf("ws-%d", i))).FillWidth().Height(32).Padding(0, 6).Gap(8).AlignItems(ui.Center).
-			Radius(4).Cursor(ui.CursorPointer).Label(lang.F("打开布局 %s", w.Name))
+		row := ui.Row().Key(fmt.Sprintf("ws-%d", i)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 6), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("打开布局 %s", w.Name))
 		switch {
 		case current:
-			row.Background(k.chosen)
-		case row.Hovered():
-			row.Background(k.hover)
+			row.Style(mygostyle.Background(k.chosen))
+		default:
+			row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		}
 		row.Children(func() {
 			col := t.TextMuted
 			if current {
 				col = k.accent
 			}
-			layoutIcon(c, root, col)
-			ui.Text(c, w.Name).FontSize(13).MinWidth(0).MaxWidth(220).SingleLine()
-			ui.Box(c).Grow(1) // the + and the × sit at the row's end, however long the name
+			layoutIcon(root, col)
+			ui.Text(w.Name).Style(mygostyle.FontSize(13), mygostyle.MinWidth(0), mygostyle.MaxWidth(220), mygostyle.SingleLine(true))
+			ui.Box().Style(mygostyle.Grow(1)) // the + and the × sit at the row's end, however long the name
 			// A new tab from this layout, as the strip's + asks; the row itself
 			// opens it here.
-			if legendButton(c, t, k, fmt.Sprintf("ws-new-%d", i), lang.F("用布局 %s 新建", w.Name), plusIcon).Clicked() {
+			legendButton(t, k, fmt.Sprintf("ws-new-%d", i), lang.F("用布局 %s 新建", w.Name), plusIcon).OnClick(func() {
 				saved := w
-				a.layoutMenu = false
-				a.afterBuild(func() { a.tabAddAs(saved) })
-			}
-			if legendButton(c, t, k, fmt.Sprintf("ws-del-%d", i), lang.F("删除布局 %s", w.Name), trashIcon).Clicked() {
+				a.setPopup(&a.layoutMenu, false)
+				a.tabAddAs(saved)
+			})
+			legendButton(t, k, fmt.Sprintf("ws-del-%d", i), lang.F("删除布局 %s", w.Name), trashIcon).OnClick(func() {
 				name := w.Name
-				a.later = append(a.later, func() {
-					a.set.Workspaces = slices.DeleteFunc(slices.Clone(a.set.Workspaces), func(o workspace) bool { return o.Name == name })
-					if a.set.Workspace == name {
-						a.set.Workspace = ""
-					}
-					a.save()
-				})
-			}
+				a.set.Workspaces = slices.DeleteFunc(slices.Clone(a.set.Workspaces), func(o workspace) bool { return o.Name == name })
+				if a.set.Workspace == name {
+					a.set.Workspace = ""
+				}
+				a.save()
+			})
 		})
-		if row.Clicked() {
-			a.layoutMenu = false
-			a.afterBuild(func() { a.loadWorkspace(w) })
-		}
+		row.OnClick(func() {
+			a.setPopup(&a.layoutMenu, false)
+			a.loadWorkspace(w)
+		})
 	}
 }
 
 // nameRow is a name being typed for what is kept, with 保存 and 取消;
 // Enter keeps it, Escape does not. A name taken already is saved over:
 // the button says 覆盖.
-func nameRow(c *ui.Context, k palette, key string, name *string, focus *bool, label string, taken bool, done func(keep bool)) {
-	ui.Row(c).FillWidth().Padding(0, 6, 6, 6).Gap(6).AlignItems(ui.Center).Children(func() {
-		in := ui.TextInput(c.Key(key), name).Grow(1).MinWidth(0).Height(30).FontSize(13).Background(k.field).Label(lang.T(label))
+func nameRow(k palette, key string, name *string, focus *bool, label string, taken func(string) bool, done func(keep bool)) {
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 6, 6, 6), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+		nameValue := ui.NewSignal(*name)
+		in := ui.TextInput(nameValue).OnChange(func() { *name = nameValue.Peek() })
+		in.Key(key).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(30), mygostyle.FontSize(13), mygostyle.Background(k.field)).Label(lang.T(label))
 		if *focus {
 			in.Focus()
 			*focus = false
 		}
-		submitted := in.Submitted()
-		saveLabel := "保存"
-		if taken {
-			saveLabel = "覆盖"
+		keep := func() {
+			if strings.TrimSpace(*name) != "" {
+				done(true)
+			}
 		}
-		save := ui.Button(c.Key(key+"-save"), lang.T(saveLabel)).Label(lang.T(saveLabel)).Clicked()
-		cancel := ui.Button(c, lang.T("取消")).Clicked()
-		switch {
-		case (submitted || save) && strings.TrimSpace(*name) != "":
-			done(true)
-		case cancel:
-			done(false)
+		in.OnSubmit(keep)
+		saveLabel := func() string {
+			if taken(nameValue.Get()) {
+				return lang.T("覆盖")
+			}
+			return lang.T("保存")
 		}
+		ui.Button(saveLabel).Key(key + "-save").OnClick(keep)
+		ui.Button(lang.T("取消")).OnClick(func() { done(false) })
 	})
 }

@@ -34,6 +34,8 @@ var (
 	_ Feed = Yahoo{}
 	_ Feed = Perp{}
 	_ Feed = (*TqSdk)(nil)
+	_ Feed = Oanda{}
+	_ Feed = Biquote{}
 )
 
 func get(ctx context.Context, c *http.Client, u string) ([]byte, error) {
@@ -80,6 +82,25 @@ func (e *StatusError) Error() string { return e.Text }
 // Binance answers 429 to too many and 418 once it has banned the address.
 func (e *StatusError) Throttled() bool {
 	return e.Code == http.StatusTooManyRequests || e.Code == http.StatusTeapot
+}
+
+// A pollDelay waits after each response, so a slow request never shortens
+// the interval before the next one. Each feed loop owns its timer.
+type pollDelay struct{ timer *time.Timer }
+
+func (p *pollDelay) wait(ctx context.Context, d time.Duration) error {
+	if p.timer == nil {
+		p.timer = time.NewTimer(d)
+	} else {
+		p.timer.Reset(d)
+	}
+	select {
+	case <-ctx.Done():
+		p.timer.Stop()
+		return ctx.Err()
+	case <-p.timer.C:
+		return nil
+	}
 }
 
 func retryAfter(h http.Header) time.Duration {

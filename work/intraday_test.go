@@ -101,6 +101,7 @@ func fillMinutes(tt *ui.Tester, d *intraday, missing ...int64) {
 		i := slices.IndexFunc(d.days, func(b market.Bar) bool { return b.T == t })
 		m.iv, m.bars = "1m", fakeMinutes(d.days[i], 1440)
 	}
+	d.refresh()
 	tt.Frame()
 	tt.Frame()
 }
@@ -141,8 +142,9 @@ func TestIntradayFromTheColumn(t *testing.T) {
 	i := n - 10
 	b := a.bars[i]
 
-	tt.ClickAt(at(a, i, b.H*1.02)) // well above the candle
-	tt.ClickAt(at(a, i, b.H*1.02))
+	tt.ClickAt(testPoint(at(a, i, b.H*1.02)))
+
+	tt.ClickCount(testPoint(at(a, i, b.H*1.02)), 2)
 	tt.Frame()
 	if d := a.intra; d == nil || d.days[d.last] != b || d.span != 1 || d.got[b.T] == nil {
 		t.Fatalf("above the candle: %+v", d)
@@ -163,8 +165,8 @@ func TestIntradayFromTheColumn(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	x, y := at(a, n-1, b.C)
-	tt.ClickAt(x+3*a.view.spacing, y) // right of the newest
-	tt.ClickAt(x+3*a.view.spacing, y)
+	tt.ClickAt(testPoint(x+3*a.view.spacing, y))
+	tt.ClickCount(testPoint(x+3*a.view.spacing, y), 2)
 	tt.Frame()
 	if a.intra != nil || a.view.spacing != defaultView().spacing {
 		t.Fatalf("right of the newest: intraday %v, spacing %v", a.intra != nil, a.view.spacing)
@@ -175,8 +177,8 @@ func TestIntradayFromTheColumn(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	b = a.bars[n-10]
-	tt.ClickAt(at(a, n-10, b.C))
-	tt.ClickAt(at(a, n-10, b.C))
+	tt.ClickAt(testPoint(at(a, n-10, b.C)))
+	tt.ClickCount(testPoint(at(a, n-10, b.C)), 2)
 	if a.intra != nil {
 		t.Fatal("hours opened the minutes")
 	}
@@ -189,14 +191,14 @@ func TestIntradayOnAClick(t *testing.T) {
 	a, tt := dailyApp(t)
 	a.file = filepath.Join(t.TempDir(), "settings.json")
 	n := len(a.bars)
-	tt.ClickAt(at(a, n-10, a.bars[n-10].C))
+	tt.ClickAt(testPoint(at(a, n-10, a.bars[n-10].C)))
 	tt.Frame()
 	if a.intra != nil {
 		t.Fatal("a click opened the minutes with the setting off")
 	}
 
 	openSettings(t, tt, "K线")
-	tt.Scroll(700, 500, 0, 600) // the last on the page
+	tt.Scroll(testPoint(700, 500), 0, 600) // the last on the page
 	tt.Frame()
 	click(t, tt, "单击 K 线打开分时")
 	click(t, tt, "确认")
@@ -206,9 +208,9 @@ func TestIntradayOnAClick(t *testing.T) {
 
 	tt.Advance(time.Second)
 	x, y := at(a, n-10, a.bars[n-10].C)
-	tt.Press(x, y)
-	tt.Move(x+30, y)
-	tt.Release(x+30, y)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x+30, y))
+	tt.Release(testPoint(x+30, y))
 	tt.Frame()
 	if a.intra != nil {
 		t.Fatal("a drag opened the minutes")
@@ -218,18 +220,18 @@ func TestIntradayOnAClick(t *testing.T) {
 	i := int(math.Round(float64(a.view.index(150-a.bounds.X, a.plotW, n))))
 	tt.Advance(time.Second)
 	x, y = at(a, i, a.bars[i].C)
-	tt.ClickAt(x, y)
+	tt.ClickAt(testPoint(x, y))
 	tt.Frame()
 	if d := a.intra; d == nil || d.last != i {
 		t.Fatalf("a click: %+v", d)
 	}
-	tt.ClickAt(x, y)
+	tt.ClickAt(testPoint(x, y))
 	tt.Frame()
 	if a.intra == nil {
 		t.Fatal("the double click's second click closed it")
 	}
 	tt.Advance(time.Second)
-	tt.ClickAt(x, y)
+	tt.ClickAt(testPoint(x, y))
 	tt.Frame()
 	if a.intra != nil {
 		t.Fatal("a click beside it later did not close it")
@@ -241,13 +243,13 @@ func TestIntradayOnAClick(t *testing.T) {
 func TestIntradayCrosshairStaysInTheDialog(t *testing.T) {
 	a, tt := dailyApp(t)
 	n := len(a.bars)
-	tt.ClickAt(at(a, n-10, a.bars[n-10].C))
-	tt.ClickAt(at(a, n-10, a.bars[n-10].C))
+	tt.ClickAt(testPoint(at(a, n-10, a.bars[n-10].C)))
+	tt.ClickCount(testPoint(at(a, n-10, a.bars[n-10].C)), 2)
 	fillMinutes(tt, a.intra)
-	tt.Move(500, 400)
+	tt.MoveTo(testPoint(500, 400))
 	tt.Frame()
 	before := tt.Image()
-	tt.Move(800, 400)
+	tt.MoveTo(testPoint(800, 400))
 	tt.Frame()
 	after := tt.Image()
 	changed := 0
@@ -268,8 +270,8 @@ func TestIntradayCrosshairStaysInTheDialog(t *testing.T) {
 func TestIntradayDays(t *testing.T) {
 	a, tt := dailyApp(t)
 	n := len(a.bars)
-	tt.ClickAt(at(a, n-3, a.bars[n-3].C))
-	tt.ClickAt(at(a, n-3, a.bars[n-3].C))
+	tt.ClickAt(testPoint(at(a, n-3, a.bars[n-3].C)))
+	tt.ClickCount(testPoint(at(a, n-3, a.bars[n-3].C)), 2)
 	d := a.intra
 	fillMinutes(tt, d)
 	loc := a.set.Chart.loc()
@@ -281,7 +283,7 @@ func TestIntradayDays(t *testing.T) {
 			t.Fatalf("the title does not say %s: %v", want, d.title(loc))
 		}
 	}
-	tt.Move(1200, 760) // off the minutes
+	tt.MoveTo(testPoint(1200, 760)) // off the minutes
 	tt.Frame()
 	shot(t, tt, "intraday-day")
 
@@ -301,9 +303,9 @@ func TestIntradayDays(t *testing.T) {
 	fillMinutes(tt, d)
 
 	x, y := float32(660), float32(420)
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	for range 5 {
-		tt.Wheel(x, y, 0, -notch)
+		tt.Wheel(testPoint(x, y), 0, -notch, false, 0)
 	}
 	tt.Frame()
 	if d.span != 6 || d.first() != n-6 {
@@ -314,7 +316,7 @@ func TestIntradayDays(t *testing.T) {
 	if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, "1 天的分时数据源已经不给了") }) {
 		t.Fatal("no word of the day missing")
 	}
-	tt.Move(1000, 300)
+	tt.MoveTo(testPoint(1000, 300))
 	tt.Frame()
 	shot(t, tt, "intraday-days")
 	tt.Key(0, ui.KeyPageUp)
@@ -322,13 +324,13 @@ func TestIntradayDays(t *testing.T) {
 		t.Fatalf("PageUp with days: %d to %d", d.first(), d.last)
 	}
 	for range 20 {
-		tt.Wheel(x, y, 0, -notch)
+		tt.Wheel(testPoint(x, y), 0, -notch, false, 0)
 	}
 	if d.span != maxIntraDays {
 		t.Fatalf("up to %d days", d.span)
 	}
 	for range 20 {
-		tt.Wheel(x, y, 0, notch)
+		tt.Wheel(testPoint(x, y), 0, notch, false, 0)
 	}
 	if d.span != 1 {
 		t.Fatalf("down to %d days", d.span)
@@ -340,17 +342,17 @@ func TestIntradayDays(t *testing.T) {
 func TestIntradayCrosshairShots(t *testing.T) {
 	a, tt := dailyApp(t)
 	n := len(a.bars)
-	tt.ClickAt(at(a, n-3, a.bars[n-3].C))
-	tt.ClickAt(at(a, n-3, a.bars[n-3].C))
+	tt.ClickAt(testPoint(at(a, n-3, a.bars[n-3].C)))
+	tt.ClickCount(testPoint(at(a, n-3, a.bars[n-3].C)), 2)
 	fillMinutes(tt, a.intra)
-	tt.Move(700, 330)
+	tt.MoveTo(testPoint(700, 330))
 	tt.Frame()
 	shot(t, tt, "intraday-hover")
 	for range 3 {
-		tt.Wheel(700, 330, 0, -notch)
+		tt.Wheel(testPoint(700, 330), 0, -notch, false, 0)
 	}
 	fillMinutes(tt, a.intra)
-	tt.Move(330, 300) // the box goes right of the pointer
+	tt.MoveTo(testPoint(330, 300)) // the box goes right of the pointer
 	tt.Frame()
 	shot(t, tt, "intraday-days-hover")
 }

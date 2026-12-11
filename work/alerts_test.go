@@ -11,6 +11,7 @@ import (
 
 	"candle/lang"
 	"candle/market"
+	"candle/pine"
 )
 
 // The default webhook client must allow slow receivers five more seconds than
@@ -19,6 +20,45 @@ func TestDefaultWebhookTimeoutIsExtended(t *testing.T) {
 	a := newApplication(defaultSettings(), "", market.Binance{}, func(func()) {})
 	if a.webhookHTTP == nil || a.webhookHTTP.Timeout != 15*time.Second {
 		t.Fatalf("webhook timeout = %v, want 15s", a.webhookHTTP)
+	}
+}
+
+func TestAlertSeriesBarConfirmation(t *testing.T) {
+	a := testApp()
+	script, err := pine.Compile("indicator(\"confirmation\")\nplot(barstate.isconfirmed ? close : 0)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind := scriptKind("confirmation", script, "", "")
+	al := priceAlert{ID: 1, Symbol: a.symbol, Interval: a.interval}
+	s := a.evalIndAlertSeries(&al, &kind, a.bars, false)
+	last := len(a.bars) - 1
+	vm := s.vm
+	if s.at(0, last) != 0 {
+		t.Fatal("open bar marked confirmed")
+	}
+	a.evalIndAlertSeries(&al, &kind, a.bars, true)
+	if s.vm != vm || s.at(0, last) != a.bars[last].C {
+		t.Fatal("confirmation did not update the existing Pine machine")
+	}
+}
+
+func TestDeleteIndicatorAlertReleasesState(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	a.addAlert(priceAlert{Symbol: a.symbol, Interval: a.interval, Cond: "up", IndKind: "ma", IndParams: "20", Price: 100})
+	id := a.alertID
+	if _, prev := a.indAlertPrev[id]; !prev || !a.indAlertSeen[id] || a.indAlertSeries[id] == nil {
+		t.Fatal("indicator was not seeded")
+	}
+	a.openAlerts(0)
+	tt.Frame()
+	click(t, tt, "删除警报")
+	_, prev := a.indAlertPrev[id]
+	_, seen := a.indAlertSeen[id]
+	_, series := a.indAlertSeries[id]
+	if len(a.set.Alerts) != 0 || prev || seen || series {
+		t.Fatal("deleted indicator alert retained evaluation state")
 	}
 }
 

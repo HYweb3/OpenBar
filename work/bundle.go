@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"candle/lang"
@@ -38,6 +39,8 @@ var syncDelay, syncEvery = 2 * time.Second, 3 * time.Second
 // syncer is the bundles' state: the dialogs asking for a file or a folder,
 // and the sync folder's.
 type syncer struct {
+	watching bool
+	folder   *syncFolder
 	saveFile func(name string, data []byte) (string, error) // where an export goes, "" for none
 	openFile func() ([]byte, error)                         // what to import, nil for none
 	pickDir  func() (string, error)                         // the sync folder, "" for none
@@ -49,6 +52,14 @@ type syncer struct {
 	offer    *syncOffer                                     // a folder chosen that holds a bundle already
 }
 
+// syncFolder shares only the last observed timestamp with the polling goroutine.
+// Changing directories retires the poller, including its timer.
+type syncFolder struct {
+	dir  string
+	stop chan struct{}
+	mod  atomic.Pointer[time.Time]
+}
+
 // syncOffer is a sync folder chosen that holds a bundle: whose setup to
 // keep, the folder's or this machine's, is the user's to say.
 type syncOffer struct {
@@ -58,9 +69,13 @@ type syncOffer struct {
 }
 
 // machineOwn is s with what is this machine's alone as from has it: the
-// 快期 login, the local API and the sync folder.
+// 快期 login, the OANDA account and its token, the local API and the sync
+// folder. A token trades the account, live ones included, so it stays with
+// the machine the settings page says keeps it: never in an export, never in
+// a sync folder another machine's setup is read from.
 func machineOwn(s, from settings) settings {
 	s.TqUser, s.TqPass = from.TqUser, from.TqPass
+	s.Oanda = from.Oanda
 	s.LocalAPI, s.LocalAPIPort = from.LocalAPI, from.LocalAPIPort
 	s.SyncDir, s.SyncAt = from.SyncDir, from.SyncAt
 	s.TradeNotify.Webhook = from.TradeNotify.Webhook
@@ -266,6 +281,7 @@ func (a *application) chooseSyncDir(dir string) {
 		return
 	}
 	a.set.SyncDir, a.set.SyncAt, a.syncer.sum = dir, time.Time{}, [32]byte{}
+	a.updateSyncWatch()
 	a.pushSync()
 }
 
@@ -279,6 +295,7 @@ func (a *application) settleOffer(theirs bool) {
 	}
 	if !theirs {
 		a.set.SyncDir, a.set.SyncAt, a.syncer.sum = o.dir, time.Time{}, [32]byte{}
+		a.updateSyncWatch()
 		a.pushSync()
 		return
 	}
@@ -293,12 +310,14 @@ func (a *application) settleOffer(theirs bool) {
 // a push then leaves alone.
 func (a *application) synced(dir string, at time.Time) {
 	a.set.SyncDir, a.set.SyncAt, a.syncer.err = dir, at, ""
+	a.updateSyncWatch()
 	_, a.syncer.sum, _ = a.bundle(at)
 	a.save()
 }
 
 func (a *application) stopSync() {
 	a.set.SyncDir, a.set.SyncAt = "", time.Time{}
+	a.updateSyncWatch()
 	a.syncer.err, a.syncer.offer, a.syncer.sum, a.syncer.mod = "", nil, [32]byte{}, time.Time{}
 	a.save()
 }
@@ -341,9 +360,50 @@ func (a *application) pushSync() {
 
 // watchSync looks at the sync folder every syncEvery while OpenBar runs.
 func (a *application) watchSync() {
+	a.syncer.watching = true
+	a.updateSyncWatch()
+}
+
+func (a *application) updateSyncWatch() {
+	s := &a.syncer
+	if !s.watching {
+		return
+	}
+	dir := a.set.SyncDir
+	if s.folder != nil && s.folder.dir != dir {
+		close(s.folder.stop)
+		s.folder = nil
+		s.mod = time.Time{}
+	}
+	if dir == "" {
+		return
+	}
+	mod := s.mod
+	if s.folder != nil {
+		s.folder.mod.Store(&mod)
+		return
+	}
+	folder := &syncFolder{dir: dir, stop: make(chan struct{})}
+	folder.mod.Store(&mod)
+	s.folder = folder
 	go func() {
-		for range time.Tick(syncEvery) {
-			a.post(a.pullSync)
+		t := time.NewTicker(syncEvery)
+		defer t.Stop()
+		path := filepath.Join(dir, bundleFile)
+		for {
+			select {
+			case <-folder.stop:
+				return
+			case <-t.C:
+				if info, err := os.Stat(path); err == nil && info.ModTime().Equal(*folder.mod.Load()) {
+					continue
+				}
+				a.post(func() {
+					if s.folder == folder {
+						a.pullSync()
+					}
+				})
+			}
 		}
 	}()
 }
@@ -386,6 +446,7 @@ func (a *application) pullSync() {
 // wrote or took, whatever the machines' clocks say. The one it last had,
 // it gets what changed here since, as when the folder could not be written.
 func (a *application) takeSynced(dir string, mod time.Time, data []byte) {
+	defer a.updateSyncWatch()
 	b, s, err := parseBundle(data)
 	if err != nil {
 		a.syncer.err, a.syncer.mod = lang.F("文件夹里的 %s 读不出来：%s", bundleFile, err), mod

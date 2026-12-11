@@ -20,7 +20,7 @@ func addKind(t *testing.T, tt *ui.Tester, a *application, key string) *indicator
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	a.indList, a.indQuery = false, ""
+	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if ind := a.indicators[len(a.indicators)-1]; ind.Kind != key {
 		t.Fatalf("searching %q added %q", key, ind.Kind)
@@ -44,9 +44,9 @@ func barTrades(tape *fakeTape, ivMs int64) map[int64][]market.Trade {
 // formula gives on the tape's trades.
 func TestFlowKindsFromTrades(t *testing.T) {
 	a, tt, tape, drain := footprintApp(t)
-	cvd := addKind(t, tt, a, "cvd")
-	vwap := addKind(t, tt, a, "svwap")
-	big := addKind(t, tt, a, "bigtrades")
+	cvd := addKind(t, tt.Tester, a, "cvd")
+	vwap := addKind(t, tt.Tester, a, "svwap")
+	big := addKind(t, tt.Tester, a, "bigtrades")
 	big.Params[0] = 1.5
 	if a.fp == nil {
 		t.Fatal("no trades coming for the order flow kinds")
@@ -60,7 +60,7 @@ func TestFlowKindsFromTrades(t *testing.T) {
 	if tt.HasText(lang.T("载入成交中…")) {
 		t.Fatal("still loading with every trade in")
 	}
-	shot(t, tt, "flow-kinds")
+	shot(t, tt.Tester, "flow-kinds")
 
 	n := len(a.bars)
 	byBar := barTrades(tape, a.intervalMs())

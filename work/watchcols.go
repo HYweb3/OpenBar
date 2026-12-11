@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -17,7 +18,7 @@ type watchColumn struct {
 	hidden     bool
 }
 
-var watchColumns = []watchColumn{
+var watchColumns = [...]watchColumn{
 	{"last", "最新价", priceColW, false},
 	{"chg", "涨跌", amountColW, false},
 	{"pct", "涨跌%", pctColW, false},
@@ -38,8 +39,8 @@ type watchColPref struct {
 
 // watchColPrefs are the settings' columns, one for each of watchColumns in
 // its order, those the settings lack as they start.
-func (a *application) watchColPrefs() []watchColPref {
-	out := make([]watchColPref, len(watchColumns))
+func (a *application) watchColPrefs() [len(watchColumns)]watchColPref {
+	var out [len(watchColumns)]watchColPref
 	for i, col := range watchColumns {
 		out[i] = watchColPref{Key: col.key, Hidden: col.hidden}
 		if j := slices.IndexFunc(a.set.WatchCols, func(p watchColPref) bool { return p.Key == col.key }); j >= 0 {
@@ -55,9 +56,9 @@ func (a *application) watchColPrefs() []watchColPref {
 // setWatchCol changes column key's settings with set, and saves them.
 func (a *application) setWatchCol(key string, set func(*watchColPref)) {
 	prefs := a.watchColPrefs()
-	if i := slices.IndexFunc(prefs, func(p watchColPref) bool { return p.Key == key }); i >= 0 {
+	if i := slices.IndexFunc(prefs[:], func(p watchColPref) bool { return p.Key == key }); i >= 0 {
 		set(&prefs[i])
-		a.set.WatchCols = prefs
+		a.set.WatchCols = prefs[:]
 		a.save()
 	}
 }
@@ -96,56 +97,45 @@ func (a *application) watchCols(rowW float32) []shownCol {
 	return cols
 }
 
-// searchCols are the columns of what the search finds: the last price, with
-// amount the move in price, and the move over 24 hours.
-func searchCols(amount bool) []shownCol {
-	cols := []shownCol{{"last", "最新价", priceColW}}
-	if amount {
-		cols = append(cols, shownCol{"chg", "涨跌", amountColW})
-	}
-	return append(cols, shownCol{"pct", "24h", pctColW})
-}
-
 // watchColsMenu switches the watchlist's columns of numbers on and off, the
 // market's always showing, and puts them back as they started.
 func (a *application) watchColsMenu(m *ui.Menu) {
 	for i, p := range a.watchColPrefs() {
-		if m.Item(lang.T(watchColumns[i].label)).ID("col-" + p.Key).Checked(!p.Hidden).Chosen() {
+		m.Item(lang.T(watchColumns[i].label)).ID("col-" + p.Key).Checked(!p.Hidden).OnClick(func() {
 			a.setWatchCol(p.Key, func(p *watchColPref) { p.Hidden = !p.Hidden })
-		}
+		})
 	}
 	m.Separator()
-	if m.Item(lang.T("恢复默认的列和列宽")).ID("cols-reset").Disabled(a.set.WatchCols == nil).Chosen() {
+	m.Item(lang.T("恢复默认的列和列宽")).ID("cols-reset").Disabled(a.set.WatchCols == nil).OnClick(func() {
 		a.set.WatchCols = nil
 		a.save()
-	}
+	})
 }
 
 var columnsIcon = svg("<rect x='2' y='3' width='12' height='10' rx='1.5'/><path d='M6.5 3v10M10 3v10'/>")
 
 // colGrip is the edge left of column col in the watchlist's header, dragged
 // to make it wider or narrower; a double click gives it its own width.
-func (a *application) colGrip(c *ui.Context, k palette, col shownCol) {
+func (a *application) colGrip(k palette, col shownCol) {
 	label := lang.F("拖动调整「%s」列宽", lang.T(col.label))
-	grip := ui.Box(c.Key("col-grip-" + col.key)).Width(6).FillHeight().Shrink(0).Center().Cursor(ui.CursorResizeColumn).Label(label)
-	if grip.Hovered() || grip.Dragging() {
-		grip.Children(func() { ui.Box(c).Width(2).Height(16).Radius(1).Background(k.accent.Alpha(0.6)) })
-	}
-	if dx, _, ok := grip.Dragged(); ok && dx != 0 {
-		w := float64(min(max(col.w-dx, colMinW), colMaxW))
+	grip := ui.Box().Key("col-grip-"+col.key).Style(s.Width(6), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorResizeColumn)).Label(label)
+	grip.Draw(func(p *ui.Painter, r ui.Rect) {
+		if p.Hovered() || p.Pressed() {
+			p.Fill(ui.Rect{X: r.X + (r.W-2)/2, Y: r.Y + (r.H-16)/2, W: 2, H: 16}, k.accent.Alpha(.6), 1)
+		}
+	})
+	onHandleDrag(grip, func(dx, _ float32) {
 		prefs := a.watchColPrefs()
 		for i := range prefs {
 			if prefs[i].Key == col.key {
-				prefs[i].W = w
+				w := prefs[i].W
+				if w == 0 {
+					w = float64(watchColumns[i].w)
+				}
+				prefs[i].W = min(max(w-float64(dx), colMinW), colMaxW)
 			}
 		}
-		a.set.WatchCols = prefs
-		c.Invalidate()
-	}
-	if _, _, ended := grip.DragEnded(); ended {
-		a.save()
-	}
-	if grip.DoubleClicked() {
-		a.setWatchCol(col.key, func(p *watchColPref) { p.W = 0 })
-	}
+		a.set.WatchCols = prefs[:]
+		a.publishUI()
+	}, a.save, func() { a.setWatchCol(col.key, func(p *watchColPref) { p.W = 0 }) })
 }

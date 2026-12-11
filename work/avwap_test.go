@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -148,9 +149,9 @@ func TestAnchoredVWAPUI(t *testing.T) {
 	tt.Frame()
 
 	// 1. Tool rail visibility at 1320x820.
-	r, ok := tt.Find("锚定 VWAP")
-	if !ok || r.H < toolBtn || r.Y+r.H > 820 || r.X > toolsW {
-		t.Fatalf("锚定 VWAP button out of rail bounds: ok=%v rect=%+v", ok, r)
+	r, ok := tt.Find("更多预测和测量工具") // 锚定 VWAP's group
+	if !ok || r.Y+r.H > 820 || r.X > toolsW {
+		t.Fatalf("锚定 VWAP's group out of rail bounds: ok=%v rect=%+v", ok, r)
 	}
 
 	// Capture bare chart pixels before placing AVWAP for visual comparison.
@@ -162,7 +163,7 @@ func TestAnchoredVWAPUI(t *testing.T) {
 	anchorX := m.v.x(anchorBar, m.w, len(m.bars))
 	anchorY := m.y(m.bars[anchorBar].C)
 
-	click(t, tt, "锚定 VWAP")
+	clickTool(t, tt, "锚定 VWAP")
 	if a.tool != "avwap" {
 		t.Fatalf("tool = %q, want avwap", a.tool)
 	}
@@ -189,7 +190,7 @@ func TestAnchoredVWAPUI(t *testing.T) {
 		t.Fatalf("computed anchorIdx=%d len=%d", anchorIdx, len(pts))
 	}
 	img := tt.Image()
-	col := ui.Hex("#2962ff")
+	col := mygostyle.Hex("#2962ff")
 
 	// Check main AVWAP curve pixels at midpoint bar.
 	midPt := pts[len(pts)/2]
@@ -350,6 +351,7 @@ func TestAnchoredVWAPUI(t *testing.T) {
 
 	// 10. English mode: zero Chinese in rail, bar, settings tabs, and Object Tree.
 	lang.Set("en")
+	a.publishUI()
 	t.Cleanup(func() { lang.Set("") })
 	a.sel = drawings(a)[0].ID
 	tt.Frame()

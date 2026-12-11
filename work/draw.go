@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -14,13 +15,13 @@ import (
 
 // palette is the window's colors, after TradingView's.
 type palette struct {
-	bg, line, grid, field, chip, hover, chosen ui.Color
-	sel                                        ui.Color // the market shown, in the watchlist: a grey, not the accent
-	strip                                      ui.Color // the tabs' strip, the tab shown cut out of it in bg
-	text, muted, accent                        ui.Color
-	up, down, amber                            ui.Color
-	upInk, downInk                             ui.Color // up and down for text and lines, set by withInk
-	cross, label, onLabel                      ui.Color
+	bg, line, grid, field, chip, hover, chosen mygostyle.Color
+	sel                                        mygostyle.Color // the market shown, in the watchlist: a grey, not the accent
+	strip                                      mygostyle.Color // the tabs' strip, the tab shown cut out of it in bg
+	text, muted, accent                        mygostyle.Color
+	up, down, amber                            mygostyle.Color
+	upInk, downInk                             mygostyle.Color // up and down for text and lines, set by withInk
+	cross, label, onLabel                      mygostyle.Color
 }
 
 func paletteFor(dark bool) palette {
@@ -32,19 +33,19 @@ func paletteFor(dark bool) palette {
 func themePalette(dark bool) palette {
 	if dark {
 		return palette{
-			bg: ui.Hex("#131722"), sel: ui.Hex("#1e222d"), strip: ui.Hex("#0b0e14"), line: ui.Hex("#2a2e39"), grid: ui.RGBA(255, 255, 255, 0.045),
-			field: ui.Hex("#1e222d"), chip: ui.Hex("#2a2e39"), hover: ui.RGBA(255, 255, 255, 0.05), chosen: ui.RGBA(41, 98, 255, 0.2),
-			text: ui.Hex("#d1d4dc"), muted: ui.Hex("#787b86"), accent: ui.Hex("#2962ff"),
-			up: ui.Hex("#26a69a"), down: ui.Hex("#ef5350"), amber: ui.Hex("#f0b90b"),
-			cross: ui.Hex("#9598a1"), label: ui.Hex("#363a45"), onLabel: ui.Hex("#ffffff"),
+			bg: mygostyle.Hex("#131722"), sel: mygostyle.Hex("#1e222d"), strip: mygostyle.Hex("#0b0e14"), line: mygostyle.Hex("#2a2e39"), grid: mygostyle.RGBA(255, 255, 255, 0.045),
+			field: mygostyle.Hex("#1e222d"), chip: mygostyle.Hex("#2a2e39"), hover: mygostyle.RGBA(255, 255, 255, 0.05), chosen: mygostyle.RGBA(41, 98, 255, 0.2),
+			text: mygostyle.Hex("#d1d4dc"), muted: mygostyle.Hex("#787b86"), accent: mygostyle.Hex("#2962ff"),
+			up: mygostyle.Hex("#26a69a"), down: mygostyle.Hex("#ef5350"), amber: mygostyle.Hex("#f0b90b"),
+			cross: mygostyle.Hex("#9598a1"), label: mygostyle.Hex("#363a45"), onLabel: mygostyle.Hex("#ffffff"),
 		}
 	}
 	return palette{
-		bg: ui.Hex("#ffffff"), sel: ui.Hex("#f0f1f4"), strip: ui.Hex("#e9ecf2"), line: ui.Hex("#e0e3eb"), grid: ui.RGBA(0, 0, 0, 0.05),
-		field: ui.Hex("#f0f3fa"), chip: ui.Hex("#f0f3fa"), hover: ui.RGBA(0, 0, 0, 0.04), chosen: ui.RGBA(41, 98, 255, 0.1),
-		text: ui.Hex("#131722"), muted: ui.Hex("#787b86"), accent: ui.Hex("#2962ff"),
-		up: ui.Hex("#089981"), down: ui.Hex("#f23645"), amber: ui.Hex("#d39e00"),
-		cross: ui.Hex("#9598a1"), label: ui.Hex("#131722"), onLabel: ui.Hex("#ffffff"),
+		bg: mygostyle.Hex("#ffffff"), sel: mygostyle.Hex("#f0f1f4"), strip: mygostyle.Hex("#e9ecf2"), line: mygostyle.Hex("#e0e3eb"), grid: mygostyle.RGBA(0, 0, 0, 0.05),
+		field: mygostyle.Hex("#f0f3fa"), chip: mygostyle.Hex("#f0f3fa"), hover: mygostyle.RGBA(0, 0, 0, 0.04), chosen: mygostyle.RGBA(41, 98, 255, 0.1),
+		text: mygostyle.Hex("#131722"), muted: mygostyle.Hex("#787b86"), accent: mygostyle.Hex("#2962ff"),
+		up: mygostyle.Hex("#089981"), down: mygostyle.Hex("#f23645"), amber: mygostyle.Hex("#d39e00"),
+		cross: mygostyle.Hex("#9598a1"), label: mygostyle.Hex("#131722"), onLabel: mygostyle.Hex("#ffffff"),
 	}
 }
 
@@ -54,16 +55,16 @@ func (k palette) apply(t *ui.Theme) {
 	t.Radius = 6
 	t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = k.bg, k.field, k.hover, k.hover
 	t.Border, t.Text, t.TextMuted = k.line, k.text, k.muted
-	t.Accent, t.AccentText = k.accent, ui.Hex("#ffffff")
-	t.AccentHover, t.AccentPressed = k.accent.Mix(ui.Hex("#ffffff"), 0.12), k.accent.Mix(ui.Hex("#000000"), 0.12)
+	t.Accent, t.AccentText = k.accent, mygostyle.Hex("#ffffff")
+	t.AccentHover, t.AccentPressed = k.accent.Mix(mygostyle.Hex("#ffffff"), 0.12), k.accent.Mix(mygostyle.Hex("#000000"), 0.12)
 	t.Selection = k.accent.Alpha(0.3)
 }
 
 // breaks is the day lines' color unless the settings say otherwise.
-func (k palette) breaks() ui.Color { return k.accent.Alpha(0.55) }
+func (k palette) breaks() mygostyle.Color { return k.accent.Alpha(0.55) }
 
 // move is the color of text telling a move up or down.
-func (k palette) move(v float64) ui.Color {
+func (k palette) move(v float64) mygostyle.Color {
 	if v >= 0 {
 		return k.upInk
 	}
@@ -73,7 +74,7 @@ func (k palette) move(v float64) ui.Color {
 // withInk sets the colors labels, text and lines take for up and down, as
 // st.Ink says. Automatic, they are up and down, unless one is lost on the
 // background bg: then its border's, then the text's.
-func (k palette) withInk(st *style, bg ui.Color) palette {
+func (k palette) withInk(st *style, bg mygostyle.Color) palette {
 	up, down := readable(k.up, st.BorderUp.or(k.up), bg, k.text), readable(k.down, st.BorderDown.or(k.down), bg, k.text)
 	switch st.Ink {
 	case "body":
@@ -85,8 +86,8 @@ func (k palette) withInk(st *style, bg ui.Color) palette {
 	return k
 }
 
-func readable(c, border, bg, text ui.Color) ui.Color {
-	near := func(c ui.Color) bool { d := luma(c) - luma(bg); return d < 0.12 && d > -0.12 }
+func readable(c, border, bg, text mygostyle.Color) mygostyle.Color {
+	near := func(c mygostyle.Color) bool { d := luma(c) - luma(bg); return d < 0.12 && d > -0.12 }
 	switch {
 	case !near(c):
 		return c
@@ -104,25 +105,56 @@ const (
 	alignEnd
 )
 
-func span(s string, size float32, c ui.Color, weight int) ui.Span {
-	return ui.Span{Text: s, Size: size, Color: c, Weight: weight, Features: "tnum"}
+func paintTextSize(p *ui.Painter, width float32, sp ui.Span) (float32, float32) {
+	layout := p.ShapeText(sp.Text, sp.Style, width)
+	return layout.Width, layout.Height
+}
+
+type chartTextStyle struct {
+	size   float32
+	color  mygostyle.Color
+	weight int
+}
+
+var chartTextStyles = make(map[chartTextStyle]mygostyle.Attr)
+var chartGlyphStyles = make(map[mygostyle.Attr]mygostyle.Attr)
+
+func span(s string, size float32, c mygostyle.Color, weight int) ui.Span {
+	key := chartTextStyle{size, c, weight}
+	attr, ok := chartTextStyles[key]
+	if !ok {
+		if len(chartTextStyles) >= 256 {
+			clear(chartTextStyles)
+			clear(chartGlyphStyles)
+		}
+		attr = mygostyle.Of(mygostyle.FontSize(size), mygostyle.TextColor(c), mygostyle.FontWeight(mygostyle.Weight(weight)), mygostyle.FontFeatures("tnum"))
+		chartTextStyles[key] = attr
+		// RichText takes inline size and weight but reads font features from
+		// the paragraph. Keep its glyphs and the separately measured tnum width.
+		chartGlyphStyles[attr] = mygostyle.Of(mygostyle.FontSize(size), mygostyle.FontWeight(mygostyle.Weight(weight)))
+	}
+	return ui.Span{Text: s, Style: attr}
 }
 
 // label draws sp with its middle at y and x at its start, center or end.
 func label(p *ui.Painter, x, y float32, sp ui.Span, a align) {
-	w, h := p.MeasureText(0, sp)
+	w, h := paintTextSize(p, 0, sp)
 	switch a {
 	case alignCenter:
 		x -= w / 2
 	case alignEnd:
 		x -= w
 	}
+	if glyph, ok := chartGlyphStyles[sp.Style]; ok && len(sp.Text) > 0 && sp.Text[0] >= '0' && sp.Text[0] <= '9' {
+		p.TextSpans(p.ShapeText(sp.Text, glyph, 0), []ui.Span{sp}, x, y-h/2, mygostyle.Palette.Text)
+		return
+	}
 	p.RichText(x, y-h/2, 0, sp)
 }
 
 // dash draws a horizontal or vertical line from x0, y0 to x1, y1, w wide, in a
 // pattern: "" dashed, "dotted", "solid".
-func dash(p *ui.Painter, x0, y0, x1, y1, w float32, c ui.Color, pattern string) {
+func dash(p *ui.Painter, x0, y0, x1, y1, w float32, c mygostyle.Color, pattern string) {
 	on, off := float32(4), float32(3)
 	switch pattern {
 	case "dotted":
@@ -132,13 +164,15 @@ func dash(p *ui.Painter, x0, y0, x1, y1, w float32, c ui.Color, pattern string) 
 		return
 	}
 	if y0 == y1 {
+		y := y0 - w/2
 		for x := x0; x < x1; x += on + off {
-			p.Line(x, y0, min(x+on, x1), y0, w, c)
+			p.Fill(ui.Rect{X: x, Y: y, W: min(x+on, x1) - x, H: w}, c, 0)
 		}
 		return
 	}
+	x := x0 - w/2
 	for y := y0; y < y1; y += on + off {
-		p.Line(x0, y, x0, min(y+on, y1), w, c)
+		p.Fill(ui.Rect{X: x, Y: y, W: w, H: min(y+on, y1) - y}, c, 0)
 	}
 }
 
@@ -157,7 +191,7 @@ const pieceMax = 32
 type liner struct {
 	p              *ui.Painter
 	w              float32
-	c              ui.Color
+	c              mygostyle.Color
 	pts            [][2]float32 // the piece
 	open           bool         // its last line's start is in pts
 	at             bool         // there is a point to go on from: x, y
@@ -236,7 +270,7 @@ func (l *liner) flush() {
 // fillPieces fills between top and bottom over bars i0 to i1, at x from
 // left to right, in device-pixel-aligned vertical strips coalesced across
 // flat runs: pure GPU rectangles with no path mask rasterization or seam.
-func fillPieces(p *ui.Painter, x, top, bottom func(int) float32, i0, i1 int, c ui.Color) {
+func fillPieces(p *ui.Painter, x, top, bottom func(int) float32, i0, i1 int, c mygostyle.Color) {
 	if i1 <= i0 || c.A == 0 {
 		return
 	}
@@ -300,16 +334,20 @@ func fillPieces(p *ui.Painter, x, top, bottom func(int) float32, i0, i1 int, c u
 }
 
 // outline draws r's edges one device pixel (px) wide, inside it.
-func outline(p *ui.Painter, r ui.Rect, px float32, c ui.Color) {
+func outline(p *ui.Painter, r ui.Rect, px float32, c mygostyle.Color) {
 	if r.W <= 2*px || r.H <= 2*px {
 		p.Fill(r, c, 0)
 		return
 	}
-	l, rt := r.X+px/2, r.X+r.W-px/2
-	p.Line(l, r.Y, l, r.Y+r.H, px, c)
-	p.Line(rt, r.Y, rt, r.Y+r.H, px, c)
-	p.Line(r.X, r.Y+px/2, r.X+r.W, r.Y+px/2, px, c)
-	p.Line(r.X, r.Y+r.H-px/2, r.X+r.W, r.Y+r.H-px/2, px, c)
+	if c.A == 255 {
+		p.Border(r, c, px, 0)
+		return
+	}
+	// The two translucent edges at each corner overlap.
+	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: px, H: r.H}, c, 0)
+	p.Fill(ui.Rect{X: r.X + r.W - px, Y: r.Y, W: px, H: r.H}, c, 0)
+	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: px}, c, 0)
+	p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - px, W: r.W, H: px}, c, 0)
 }
 
 func pctText(v float64, d int) string {
@@ -336,10 +374,10 @@ func (a *application) rising(i int) bool {
 	return a.barRising(a.bars, i)
 }
 
-// packColor is a ui.Color in Pine's packed RGBA layout (R<<24|G<<16|B<<8|A),
+// packColor is a mygostyle.Color in Pine's packed RGBA layout (R<<24|G<<16|B<<8|A),
 // used to hand the chart's fg/bg theme colors to scripts. A fully transparent
 // color packs to zero, which Pine treats as "not set" and falls back.
-func packColor(c ui.Color) uint32 {
+func packColor(c mygostyle.Color) uint32 {
 	if c.A == 0 {
 		return 0
 	}
@@ -347,22 +385,22 @@ func packColor(c ui.Color) uint32 {
 }
 
 // luma is a color's lightness, 0 black to 1 white.
-func luma(c ui.Color) float64 {
+func luma(c mygostyle.Color) float64 {
 	return (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
 }
 
 // onColor is text that reads on a label filled with c.
-func onColor(c ui.Color) ui.Color {
+func onColor(c mygostyle.Color) mygostyle.Color {
 	if luma(c) > 0.62 {
-		return ui.Hex("#131722")
+		return mygostyle.Hex("#131722")
 	}
-	return ui.Hex("#ffffff")
+	return mygostyle.Hex("#ffffff")
 }
 
 // barInkColor is bars[i]'s color for what is drawn as a line or as text, which
 // must show on the background: a body as light as a white background (or as
 // dark as a black one) gives way to its border's color, then to the text's.
-func (a *application) barInkColor(bars []market.Bar, i int, k palette) ui.Color {
+func (a *application) barInkColor(bars []market.Bar, i int, k palette) mygostyle.Color {
 	k = k.withInk(&a.set.Chart, a.set.Chart.Background.or(k.bg))
 	if a.barRising(bars, i) {
 		return k.upInk
@@ -371,13 +409,13 @@ func (a *application) barInkColor(bars []market.Bar, i int, k palette) ui.Color 
 }
 
 // inkColor is bar i's color for what is drawn as a line or as text.
-func (a *application) inkColor(i int, k palette) ui.Color {
+func (a *application) inkColor(i int, k palette) mygostyle.Color {
 	return a.barInkColor(a.bars, i, k)
 }
 
 // scriptBarColors gives the color barcolor gives bar i, of the scripts
 // shown, the last one's that colors it; nil when none colors a bar.
-func (a *application) scriptBarColors() func(i int) (ui.Color, bool) {
+func (a *application) scriptBarColors() func(i int) (mygostyle.Color, bool) {
 	type source struct {
 		cols       []float64
 		off, first int
@@ -401,7 +439,7 @@ func (a *application) scriptBarColors() func(i int) (ui.Color, bool) {
 	if len(sources) == 0 {
 		return nil
 	}
-	return func(i int) (ui.Color, bool) {
+	return func(i int) (mygostyle.Color, bool) {
 		for n := len(sources) - 1; n >= 0; n-- {
 			src := sources[n]
 			if j := i - src.off; j >= src.first && j < len(src.cols) {
@@ -410,11 +448,11 @@ func (a *application) scriptBarColors() func(i int) (ui.Color, bool) {
 				}
 			}
 		}
-		return ui.Color{}, false
+		return mygostyle.Color{}, false
 	}
 }
 
-func (a *application) barColor(i int, k palette) ui.Color {
+func (a *application) barColor(i int, k palette) mygostyle.Color {
 	if a.rising(i) {
 		return k.up
 	}
@@ -425,11 +463,221 @@ func (a *application) barColor(i int, k palette) ui.Color {
 // pixels a DIP: where a one-pixel line at v comes out sharp.
 func midPixel(v, s float32) float32 { return (float32(math.Floor(float64(v*s))) + 0.5) / s }
 
-// drawChart paints the bars in r: the candles' pane, the indicators' panes
-// below it, the price axis on the right of each and the time axis under
-// them all, as the settings have them. hx, hy is the pointer, relative to r,
-// when over.
-func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy float32, over bool) {
+// barCountdown holds the last price tag's geometry in chart coordinates.
+// The axis label repaints on its own timer. Only bar expiry changes chart geometry.
+type barCountdown struct {
+	deadline int64
+	y, size  float32
+	ink      mygostyle.Color
+	covered  bool
+	coverY   float32
+}
+
+func (c barCountdown) paint(p *ui.Painter, axis ui.Rect, left int64) {
+	paint := func() { label(p, axis.X+8, axis.Y+c.y, span(countdown(left), c.size, c.ink, 0), alignStart) }
+	if !c.covered {
+		paint()
+		return
+	}
+	// The crosshair's price tag covers this part of the countdown.
+	top := min(max(c.coverY-10, 0), axis.H)
+	bottom := min(max(c.coverY+10, 0), axis.H)
+	p.Clip(ui.Rect{X: axis.X, Y: axis.Y, W: axis.W, H: top}, 0, paint)
+	p.Clip(ui.Rect{X: axis.X, Y: axis.Y + bottom, W: axis.W, H: axis.H - bottom}, 0, paint)
+}
+
+// Chart render state belongs to the UI thread. Bound retained histories and
+// textures across closed windows and chart layouts.
+type chartBaseKey struct {
+	box                     ui.Rect
+	style                   style
+	palette                 palette
+	view                    view
+	scale                   prices
+	bars                    barStamp
+	model                   uint64
+	dpi                     float32
+	gen                     int
+	sym, interval           string
+	legend                  ui.Rect
+	english, hidden, replay bool
+	selection               int64
+	active                  int
+	ext                     extState
+	gex                     time.Time
+}
+
+type chartOverlay struct {
+	panes    []paneBox
+	scales   []paneScale
+	mapper   mapper
+	ref      float64
+	decimals int
+}
+
+func (o chartOverlay) paneScaleChanged() bool {
+	for _, p := range o.scales {
+		if scale := p.view.scale; scale.manual != p.sc.manual || scale.manual && scale != p.sc {
+			return true
+		}
+	}
+	return false
+}
+
+type chartRenderState struct {
+	owner, layer ui.Element
+	paintBase    func(*ui.Painter, ui.Rect)
+	model        uint64
+	hx, hy       float32
+	over, active bool
+	key          chartBaseKey
+	overlay      chartOverlay
+	timer        barCountdown
+	paints       uint64
+	anchors      map[int64]avwapMemo
+	profiles     map[int64]vpvrMemo
+	compares     []projectedCompare
+}
+
+var chartRenderStates = make(map[*cell]*chartRenderState)
+
+func (c *cell) renderState() *chartRenderState {
+	if state := chartRenderStates[c]; state != nil {
+		return state
+	}
+	if len(chartRenderStates) >= 16 {
+		for old, state := range chartRenderStates {
+			if old.chartEl != state.owner || !state.owner.Valid() {
+				delete(chartRenderStates, old)
+			}
+		}
+	}
+	state := &chartRenderState{}
+	chartRenderStates[c] = state
+	return state
+}
+
+var testChartCanvas bool
+
+// The retained layer renders its canvas at the window's device scale and
+// rebuilds after atlas growth. Canvas.Draw alone uses a scale-1 painter.
+func (a *application) installChartLayer(c *cell, state *chartRenderState) {
+	owner := c.chartEl
+	state.owner, state.layer, state.active = owner, ui.Element{}, false
+	a.chartContext.Post(func() {
+		if !owner.Valid() || c.chartEl != owner {
+			return
+		}
+		owner.Children(func() {
+			state.paintBase = func(p *ui.Painter, r ui.Rect) {
+				if !state.active {
+					return
+				}
+				a.on(c, func() {
+					state.timer = barCountdown{}
+					state.overlay = a.drawChartBase(p, r, state.key.palette, 0, 0, false, &state.timer, true)
+				})
+				state.paints++
+			}
+			state.layer = ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Top(0), mygostyle.Bottom(0)).IgnoreInput(true).Draw(state.paintBase).Cache()
+		})
+		// Some previews and background feeds publish without bumping dataRevision.
+		if a.uiReaders == nil {
+			a.uiReaders = make(map[any]func())
+		}
+		a.uiReaders[state] = func() {
+			if !owner.Valid() {
+				delete(a.uiReaders, state)
+				if chartRenderStates[c] == state {
+					delete(chartRenderStates, c)
+				}
+				return
+			}
+			state.model++
+		}
+		owner.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if !state.active || len(state.overlay.mapper.bars) == 0 {
+				return
+			}
+			timer := state.timer
+			a.on(c, func() {
+				m, k := state.overlay.mapper, state.key.palette
+				dot := false
+				if a.creating != nil || len(a.set.Drawings[a.symbol]) > 0 {
+					plot := ui.Rect{X: r.X, Y: r.Y, W: m.w, H: m.h}
+					p.Clip(plot, 0, func() { dot = a.drawDrawingInteraction(p, plot, m, k, state.hx, state.hy, state.over) })
+				}
+				a.drawCrosshair(p, r, k, state.hx, state.hy, state.over, &timer, state.overlay)
+				if dot {
+					pointerDot(p, r.X+state.hx, r.Y+state.hy, k)
+				}
+			})
+			if left := timer.deadline - p.Now().UnixMilli(); timer.deadline != 0 && left > 0 {
+				timer.paint(p, ui.Rect{X: r.X + r.W - axisW, Y: r.Y, W: axisW, H: r.H}, left)
+				p.RepaintAfter(time.Duration(left%1000+1) * time.Millisecond)
+			}
+		})
+	})
+}
+
+func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy float32, over bool, timer *barCountdown) {
+	if timer != nil && a.chartEl.Valid() && a.chartContext != nil {
+		state := a.renderState()
+		useLayer := testChartCanvas || p.Accelerated()
+		if useLayer && state.owner != a.chartEl {
+			a.installChartLayer(a.cell, state)
+		}
+		active := useLayer && state.layer.Valid() && a.canCacheChart(r, hy, over) && max(r.W, r.H)*p.Scale() < 8192
+		if active {
+			key := chartBaseKey{
+				box: r, dpi: p.Scale(), model: state.model, style: a.set.Chart, palette: k,
+				view: a.view, scale: a.scale, bars: a.barStamp(a.bars), gen: a.gen,
+				sym: a.symbol, interval: a.interval, english: lang.English(),
+				hidden: a.set.HideDrawings, replay: a.replay.active, selection: a.sel, active: a.active,
+				ext: a.ext[a.symbol], gex: a.gex.report.at,
+			}
+			if key.style.HighLowMarks {
+				key.legend = a.legendBox
+			}
+			state.hx, state.hy, state.over = hx, hy, over
+			if !state.active || state.key != key || state.overlay.paneScaleChanged() || state.timer.deadline != 0 && p.Now().UnixMilli() >= state.timer.deadline {
+				state.active, state.key = true, key
+				state.layer.Draw(state.paintBase)
+			}
+			*timer = barCountdown{}
+			return
+		}
+		if state.active {
+			state.active = false
+			state.layer.Draw(state.paintBase)
+		}
+	}
+	overlay := a.drawChartBase(p, r, k, hx, hy, over, timer, false)
+	if len(overlay.mapper.bars) > 0 {
+		a.drawCrosshair(p, r, k, hx, hy, over, timer, overlay)
+	}
+}
+
+func (a *application) canCacheChart(r ui.Rect, hy float32, over bool) bool {
+	if r.W <= 0 || r.H <= 0 || (a.drag != dragNone && a.drag != dragMeasure && a.drag != dragCreate) || a.modalOpen() || a.realVisibleHere() {
+		return false
+	}
+	if over && a.sepAt(hy) >= 0 {
+		return false
+	}
+	// Paper orders and fills paint above the grips in the plot.
+	if account, _ := a.paperShown(); account != nil && (a.creating != nil || len(a.set.Drawings[a.symbol]) > 0) {
+		return false
+	}
+	for i := range a.indicators {
+		if !a.indicators[i].Hidden && a.indicators[i].Kind == "micro" {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy float32, over bool, timer *barCountdown, retained bool) chartOverlay {
 	st := &a.set.Chart
 	bottom := r.Y + r.H - timeH // the top of the time axis
 	mainH, panes := a.layout(r.H - timeH)
@@ -455,13 +703,13 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	bars, _ := a.displayBars()
 	n := len(bars)
 	if n == 0 || plot.W <= 0 || plot.H <= 0 {
-		return
+		return chartOverlay{}
 	}
 	v := a.view
 	a.clampView(&v, plot.W, n)
 	from, to := v.span(plot.W, n)
 	if to < from {
-		return
+		return chartOverlay{}
 	}
 	// On a percent scale prices read as the move from the first bar in sight.
 	ref := bars[from].C
@@ -500,7 +748,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	showValue := st.LastPrice == "" || st.LastPrice == "value"
 	showLine := st.LastPrice == "" || st.LastPrice == "line"
 	ly := min(max(mid(y(last.C)), plot.Y+10), plot.Y+plot.H-24)
-	now := time.Now().UnixMilli() + a.clock
+	now := p.Now().UnixMilli() + a.clock
 	iv, _ := intervalOf(a.interval)
 	closeAt := barClose(last.T, iv)
 	// No countdown in a replay or Renko: bricks do not close on a fixed clock.
@@ -627,8 +875,9 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	if st.Watermark {
 		base, quote := a.names(a.symbol)
 		iv, _ := intervalOf(a.interval)
-		wm := ui.Span{Text: base + suffix(quote) + " · " + iv.name(), Size: 56, Weight: 700, Color: k.text.Alpha(0.07)}
-		w, h := p.MeasureText(0, wm)
+		wm := ui.Span{Text: base + suffix(quote) + " · " + iv.name(), Style: mygostyle.Of(mygostyle.FontSize(56), mygostyle.FontWeight(700), mygostyle.TextColor(k.text.Alpha(0.07)))}
+
+		w, h := paintTextSize(p, 0, wm)
 		p.RichText(plot.X+(plot.W-w)/2, plot.Y+(plot.H-h)/2, 0, wm)
 	}
 
@@ -644,7 +893,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	// The volume takes the candles' colors, but one lost on the background
 	// (white rising candles on white) gives way to the bars' own.
 	bg := st.Background.or(k.bg)
-	volUp, volDown := readable(k.up, ui.Hex(barUp), bg, ui.Hex(barUp)), readable(k.down, ui.Hex(barDown), bg, ui.Hex(barDown))
+	volUp, volDown := readable(k.up, mygostyle.Hex(barUp), bg, mygostyle.Hex(barUp)), readable(k.down, mygostyle.Hex(barDown), bg, mygostyle.Hex(barDown))
 	p.Clip(plot, 0, func() {
 		a.shadeSessions(p, plot, bars, from, to, func(i int) float32 { return mid(xAt(i)) }, v.spacing)
 		for i := from; i <= to && st.Volume && maxVol > 0; {
@@ -668,6 +917,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		a.drawGEXBands(p, plot, y, k)
 		a.drawUnderlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true})
 		a.drawLiqMap(p, plot, bars, xAt, v.spacing, y)
+		a.drawBehind(p, plot, dm, k)
 		if !a.drawIntraday(p, plot, bars, v, from, to, y, k) {
 			a.drawBars(p, plot, k, bars, v, from, to, y, basePrice, bw, px, mid, snap)
 		}
@@ -696,10 +946,12 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 				extremeMark(p, plot, mid(xAt(m.i)), snap(y(m.price)), span(priceText(m.price), size, k.text, 0), k.muted, px, legend)
 			}
 		}
-		a.drawDrawings(p, plot, dm, k, hx, hy, over)
+		a.drawDrawings(p, plot, dm, k)
+		if !retained {
+			a.drawDrawingInteraction(p, plot, dm, k, hx, hy, over)
+		}
 		a.drawPaper(p, plot, bars, v, from, to, y, k, size, px, mid)
 		a.drawRealTrading(p, plot, y, k)
-		a.drawMeasure(p, plot, dm, k)
 	})
 
 	drawTags(p, plot.X+plot.W, tags, size+0.5) // under the last price's label
@@ -718,14 +970,46 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 	}
 	a.drawDrawingLabels(p, plot, dm, k, priceText, size, bottom)
 	if running {
-		left := closeAt - now
-		label(p, axisX, ly+14, span(countdown(left), size, onColor(lastCol).Alpha(0.85), 0), alignStart)
-		p.After(time.Duration(left%1000+10) * time.Millisecond)
+		if timer == nil { // static image export
+			label(p, axisX, ly+14, span(countdown(closeAt-now), size, onColor(lastCol).Alpha(0.85), 0), alignStart)
+		} else {
+			*timer = barCountdown{deadline: closeAt - a.clock, y: ly + 14 - r.Y, size: size, ink: onColor(lastCol).Alpha(.85)}
+		}
 	}
-
 	scales := make([]paneScale, len(panes))
 	for i, pn := range panes {
 		scales[i] = a.drawPane(p, ui.Rect{X: plot.X, Y: r.Y + pn.y, W: plot.W, H: pn.h}, &a.indicators[pn.idx], xAt, from, to, k, bw, px, mid)
+	}
+
+	return chartOverlay{panes, scales, dm, ref, d}
+}
+
+func (a *application) drawCrosshair(p *ui.Painter, r ui.Rect, k palette, hx, hy float32, over bool, timer *barCountdown, o chartOverlay) {
+	st := &a.set.Chart
+	m := o.mapper
+	bars, v, n := m.bars, m.v, len(m.bars)
+	plot := ui.Rect{X: r.X, Y: r.Y, W: m.w, H: m.h}
+	if a.ruler.state != rulerOff {
+		p.Clip(plot, 0, func() { a.drawMeasure(p, plot, m, k) })
+	}
+	bottom := r.Y + r.H - timeH
+	axisX := plot.X + plot.W + 8
+	size, px := float32(st.TextSize), 1/p.Scale()
+	ivMs := m.iv
+	panes, scales := o.panes, o.scales
+	mid := func(y float32) float32 { return midPixel(y, p.Scale()) }
+	y := func(pr float64) float32 { return plot.Y + m.y(pr) }
+	priceAt := func(y float32) float64 { return m.sc.at(y-plot.Y, m.ax) }
+	priceText := func(pr float64) string {
+		if st.Scale == "percent" && o.ref > 0 {
+			return pctText((pr/o.ref-1)*100, 2)
+		}
+		return formatPrice(pr, o.decimals)
+	}
+	coverTimer := func(y float32) {
+		if timer != nil && timer.deadline != 0 && abs32(timer.y-(y-r.Y)) < 10+size {
+			timer.covered, timer.coverY = true, y-r.Y
+		}
 	}
 
 	// The crosshair runs down every pane; its line across, and the label on
@@ -738,6 +1022,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		across := func(top, h float32, text string) {
 			dash(p, plot.X, cy, plot.X+plot.W, cy, px, cross, st.CrossStyle)
 			cly := min(max(cy, top+10), top+h-10) // the label stays on the axis
+			coverTimer(cly)
 			p.Fill(ui.Rect{X: plot.X + plot.W, Y: cly - 10, W: axisW, H: 20}, k.label, 2)
 			label(p, axisX, cly, span(text, size+0.5, k.onLabel, 0), alignStart)
 		}
@@ -751,7 +1036,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 			}
 		}
 		ts := span(st.crossTime(t, ivMs), size+0.5, k.onLabel, 0)
-		w, _ := p.MeasureText(0, ts)
+		w, _ := paintTextSize(p, 0, ts)
 		bx := min(max(cx-w/2-8, plot.X), plot.X+plot.W-w-16)
 		p.Fill(ui.Rect{X: bx, Y: bottom + 3, W: w + 16, H: timeH - 6}, k.label, 2)
 		label(p, bx+8, bottom+timeH/2, ts, alignStart)
@@ -771,12 +1056,13 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		if pr := a.cross.price; a.cross.from.symbol == a.symbol && !math.IsNaN(pr) {
 			if cy := mid(y(pr)); cy >= plot.Y && cy <= plot.Y+plot.H {
 				dash(p, plot.X, cy, plot.X+plot.W, cy, px, cross, st.CrossStyle)
+				coverTimer(cy)
 				p.Fill(ui.Rect{X: plot.X + plot.W, Y: cy - 10, W: axisW, H: 20}, k.label, 2)
 				label(p, axisX, cy, span(priceText(pr), size+0.5, k.onLabel, 0), alignStart)
 			}
 		}
 		ts := span(st.crossTime(timeAt(bars, float32(i), ivMs), ivMs), size+0.5, k.onLabel, 0)
-		w, _ := p.MeasureText(0, ts)
+		w, _ := paintTextSize(p, 0, ts)
 		bx := min(max(cx-w/2-8, plot.X), plot.X+plot.W-w-16)
 		p.Fill(ui.Rect{X: bx, Y: bottom + 3, W: w + 16, H: timeH - 6}, k.label, 2)
 		label(p, bx+8, bottom+timeH/2, ts, alignStart)
@@ -788,12 +1074,13 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 // arrow pointing back at the tip. A label that would lie on the legend,
 // avoid, goes to the other side or, there too, down below it. Off the plot,
 // as on a scale held by hand, it is left out.
-func extremeMark(p *ui.Painter, plot ui.Rect, x, y float32, sp ui.Span, line ui.Color, px float32, avoid ui.Rect) {
+func extremeMark(p *ui.Painter, plot ui.Rect, x, y float32, sp ui.Span, line mygostyle.Color, px float32, avoid ui.Rect) {
 	if y < plot.Y || y > plot.Y+plot.H {
 		return
 	}
 	const gap, lead, pad = 3, 14, 4 // from the tip to the arrow, the arrow, the arrow to the text
-	w, h := p.MeasureText(0, sp)
+
+	w, h := paintTextSize(p, 0, sp)
 	reach := gap + lead + pad + w
 	fits := func(dir float32) bool {
 		if dir > 0 {
@@ -898,14 +1185,11 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 		i0, i1 := max(from-1, 0), min(to+1, n-1)
 		x := func(i int) float32 { return plot.X + v.x(i, plot.W, n) }
 		if st.Type == "area" && i0 <= i1 {
-			// One path, its gradient spanning it: pieces would each have their own.
-			var area ui.Path
-			area.MoveTo(x(i0), y(bars[i0].C))
-			for i := i0 + 1; i <= i1; i++ {
-				area.LineTo(x(i), y(bars[i].C))
+			points := make([][2]float32, i1-i0+1)
+			for i := i0; i <= i1; i++ {
+				points[i-i0] = [2]float32{x(i), y(bars[i].C)}
 			}
-			area.LineTo(x(i1), plot.Y+plot.H).LineTo(x(i0), plot.Y+plot.H).Close()
-			p.FillPathGradient(&area, ui.LinearGradient{From: col.Alpha(0.28), To: col.Alpha(0.02), Angle: 180})
+			fillCurveGradient(p, points, plot.Y+plot.H, ui.LinearGradient{From: col.Alpha(0.28), To: col.Alpha(0.02), Angle: 180})
 		}
 		line := liner{p: p, w: 2, c: col}
 		for i := i0; i <= i1; i++ {
@@ -981,28 +1265,28 @@ func (a *application) legendSpans(k palette, i int) (title, spans []ui.Span) {
 	if st.Title {
 		iv, _ := intervalOf(a.interval)
 		title = []ui.Span{
-			{Text: base, Size: 14, Weight: 600, Color: k.text},
-			{Text: a.after(a.symbol), Size: 12, Color: k.muted},
-			{Text: "  ·  " + iv.name() + "  ·  " + venue(a.symbol) + map[bool]string{true: " · RTH"}[a.rth()], Size: 12, Color: k.muted}}
+			{Text: base, Style: mygostyle.Of(mygostyle.FontSize(14), mygostyle.FontWeight(600), mygostyle.TextColor(k.text))},
+			{Text: a.after(a.symbol), Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.TextColor(k.muted))},
+			{Text: "  ·  " + iv.name() + "  ·  " + venue(a.symbol) + map[bool]string{true: " · RTH"}[a.rth()], Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.TextColor(k.muted))}}
 		if !market.IsListed(a.symbol) { // a pair reads as one name: BTC/USDT
-			title[1].Size, title[1].Weight, title[1].Color = 14, 600, k.text
+			title[1].Style = title[0].Style
 		}
 		if market.IsPerp(a.symbol) { // BTC/USDT, then 永续 and the funding
 			_, quote := a.names(a.symbol)
 			title[1].Text = suffix(quote)
-			title = slices.Insert(title, 2, ui.Span{Text: " " + a.perpKind(a.symbol), Size: 12, Color: k.muted})
+			title = slices.Insert(title, 2, ui.Span{Text: " " + a.perpKind(a.symbol), Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.TextColor(k.muted))})
 			if f := a.funding; a.fundingOf == a.symbol {
 				left := max(f.Next-time.Now().UnixMilli(), 0) / 1000
 				title = append(title, ui.Span{Text: lang.F("  ·  标记 %s  ·  资金费率 %+.4f%%  %02d:%02d:%02d",
-					a.priceText(a.symbol, f.Mark), f.Rate*100, left/3600, left/60%60, left%60) + fundingText(f), Size: 12, Color: k.muted})
+					a.priceText(a.symbol, f.Mark), f.Rate*100, left/3600, left/60%60, left%60) + fundingText(f), Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.TextColor(k.muted))})
 			}
 		}
 		if st.Type == "renko" && brickSize > 0 {
-			title = append(title, ui.Span{Text: "  ·  " + lang.T("砖形图") + " " + formatPrice(brickSize, d), Size: 12, Color: k.muted})
+			title = append(title, ui.Span{Text: "  ·  " + lang.T("砖形图") + " " + formatPrice(brickSize, d), Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.TextColor(k.muted))})
 		}
 		if st.Type == "footprint" {
 			if hint := a.fpHint(); hint != "" {
-				title = append(title, ui.Span{Text: "  ·  " + hint, Size: 12, Color: k.muted})
+				title = append(title, ui.Span{Text: "  ·  " + hint, Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.TextColor(k.muted))})
 			}
 		}
 	}
@@ -1012,7 +1296,7 @@ func (a *application) legendSpans(k palette, i int) (title, spans []ui.Span) {
 			name string
 			v    float64
 		}{{"开", b.O}, {"高", b.H}, {"低", b.L}, {"收", b.C}} {
-			spans = append(spans, ui.Span{Text: lang.T(f.name) + " ", Size: 12, Color: k.muted}, span(formatPrice(f.v, d)+"    ", 12, col, 0))
+			spans = append(spans, ui.Span{Text: lang.T(f.name) + " ", Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.TextColor(k.muted))}, span(formatPrice(f.v, d)+"    ", 12, col, 0))
 		}
 	}
 	if st.Change {
@@ -1027,7 +1311,7 @@ func (a *application) legendSpans(k palette, i int) (title, spans []ui.Span) {
 		spans = append(spans, span(formatSigned(move, d)+fmt.Sprintf(" (%+.2f%%)    ", pct), 12, k.move(move), 0))
 	}
 	if st.VolumeValue && hasVolume(a.symbol) {
-		spans = append(spans, ui.Span{Text: lang.T("量") + " ", Size: 12, Color: k.muted}, span(formatVolume(b.V)+" "+a.volumeUnit(a.symbol), 12, k.text, 0))
+		spans = append(spans, ui.Span{Text: lang.T("量") + " ", Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.TextColor(k.muted))}, span(formatVolume(b.V)+" "+a.volumeUnit(a.symbol), 12, k.text, 0))
 	}
 	return title, spans
 }

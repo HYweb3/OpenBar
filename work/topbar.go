@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -40,56 +41,64 @@ var (
 	exchangeAPIcon = svg("<circle cx='5' cy='5.2' r='2.7'/><path d='M6.9 7.1 13.2 13.4M10.2 10.2l1.7-1.7M12 12l1.6-1.6'/>")
 )
 
+func popupButtonStyle(k palette, open func() bool) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		if open() {
+			return s.Background(k.chosen)
+		}
+		return s.Hover(s.Background(k.hover))
+	})
+}
+
 // chartTypeButton shows the chart type's icon, and a menu of them all.
-func (a *application) chartTypeButton(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) chartTypeButton(t *ui.Theme, k palette) {
 	st := &a.set.Chart
-	b := ui.ButtonBase(c.Key("chart-type")).Size(32, 28).Shrink(0).Margin(0, 2, 0, 6).Center().Radius(4).Cursor(ui.CursorPointer).
+	b := ui.ButtonBase().Key("chart-type").Style(s.Width(32), s.Height(28), s.NoShrink(true), s.Margin(0, 2, 0, 6), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).
 		Label(lang.T("图表类型")).Tooltip(lang.T("图表类型"))
-	switch {
-	case a.typeMenu:
-		b.Background(k.chosen)
-	case b.Hovered():
-		b.Background(k.hover)
-	}
+	open := a.popup(&a.typeMenu)
+	b.Style(popupButtonStyle(k, open.Get))
 	icon := chartTypeIcons[st.Type]
 	if icon == nil {
 		icon = candleIcon
 	}
-	b.Children(func() { ui.Icon(c, icon).Size(18, 18).TextColor(t.Text) })
-	if b.Clicked() {
-		a.typeMenu = !a.typeMenu
-	}
-	ui.Popover(c, b, &a.typeMenu, func() {
-		ui.Column(c).Width(184).Padding(4).Gap(2).Children(func() {
+	b.Children(func() {
+		ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(t.Text))
+	})
+	b.OnClick(func() {
+		a.setPopup(&a.typeMenu, !a.typeMenu)
+	})
+	ui.Popover(b, open, func(panel ui.Element) {
+		ui.Column().Style(s.Width(184), s.Padding(4), s.Gap(2)).Children(func() {
 			_, hasTrades := a.tradesOf(a.symbol)
 			for _, o := range chartTypes {
 				chosen := st.Type == o.key
 				off := o.key == "footprint" && !hasTrades
-				row := ui.Row(c.Key("chart-type-"+o.key)).FillWidth().Height(32).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(4).
-					Cursor(ui.CursorPointer).Label(lang.T(o.label))
+				row := ui.Row().Key("chart-type-"+o.key).Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(lang.T(o.label))
 				col := t.Text
 				switch {
 				case off:
-					row.Cursor(ui.CursorDefault).Tooltip(lang.T("足迹图目前只支持币安现货和永续")).AccessDisabled(true)
+					row.Style(s.Cursor(s.CursorDefault)).Tooltip(lang.T("足迹图目前只支持币安现货和永续")).AccessDisabled(true)
 					col = t.TextMuted.Alpha(0.6)
 				case chosen:
-					row.Background(k.chosen)
+					row.Style(s.Background(k.chosen))
 					col = k.accent
-				case row.Hovered():
-					row.Background(k.hover)
+				default:
+					row.Style(s.Hover(s.Background(k.hover)))
 				}
 				row.Children(func() {
-					ui.Icon(c, chartTypeIcons[o.key]).Size(16, 16).TextColor(col)
-					ui.Text(c, lang.T(o.label)).FontSize(13).TextColor(col).Grow(1).SingleLine()
+					ui.Icon(chartTypeIcons[o.key]).Style(s.Width(16), s.Height(16), s.TextColor(col))
+					ui.Text(lang.T(o.label)).Style(s.FontSize(13), s.TextColor(col), s.Grow(1), s.SingleLine(true))
 					if chosen {
-						ui.Icon(c, checkIcon).Size(14, 14).TextColor(col)
+						ui.Icon(checkIcon).Style(s.Width(14), s.Height(14), s.TextColor(col))
 					}
 				})
-				if row.Clicked() && !off {
-					a.typeMenu = false
-					st.Type = o.key
-					a.save()
-				}
+				row.OnClick(func() {
+					if !off {
+						a.setPopup(&a.typeMenu, false)
+						st.Type = o.key
+						a.save()
+					}
+				})
 			}
 		})
 	})
@@ -97,48 +106,51 @@ func (a *application) chartTypeButton(c *ui.Context, t *ui.Theme, k palette) {
 
 // currentWatchButton watches the chart's market, or takes it off: the star
 // beside its name on the top bar.
-func (a *application) currentWatchButton(c *ui.Context, t *ui.Theme, k palette) {
-	watched := a.watched(a.symbol)
-	label, icon, ink := lang.T("将当前品种加入自选"), starIcon, t.TextMuted
-	if watched {
-		label, icon, ink = lang.T("将当前品种移出自选"), starFillIcon, k.amber
-	}
-	shortcut := "Alt+W"
-	if runtime.GOOS == "darwin" {
-		shortcut = "⌥W"
-	}
-	b := ui.ButtonBase(c.Key("watch-current")).Size(24, 24).Shrink(0).Center().Radius(4).
-		Cursor(ui.CursorPointer).Label(label).Tooltip(label + " (" + shortcut + ")").AccessSelected(watched)
-	if b.Hovered() {
-		b.Background(k.hover)
-		if !watched {
-			ink = k.amber // the star the click fills in
+func (a *application) currentWatchButton(t *ui.Theme, k palette) {
+	state := modelValue(a, func() bool { return a.watched(a.symbol) })
+	ui.DynamicOn(state.Get, func(watched bool) {
+		label, icon, ink := lang.T("将当前品种加入自选"), starIcon, t.TextMuted
+		if watched {
+			label, icon, ink = lang.T("将当前品种移出自选"), starFillIcon, k.amber
 		}
-	}
-	if b.Children(func() { ui.Icon(c, icon).Size(15, 15).TextColor(ink) }).Clicked() {
-		a.afterBuild(a.toggleWatchCurrent)
-	}
+		shortcut := "Alt+W"
+		if runtime.GOOS == "darwin" {
+			shortcut = "⌥W"
+		}
+		b := ui.ButtonBase().Key("watch-current").Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(label).Tooltip(label + " (" + shortcut + ")").AccessSelected(watched)
+		b.Group().Style(s.Hover(s.Background(k.hover)))
+		b.Children(func() {
+			ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(ink))
+		}).OnClick(func() {
+			a.toggleWatchCurrent()
+		})
+	})
 }
 
 // toolsButton opens a compact popover menu of power tools (Order Book,
 // Technical Screener, Strategy Tester, Chart Notes, CSV Export, Local AI API)
 // without crowding the top bar.
-func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
-	b := ui.ButtonBase(c.Key("tools")).Size(32, 28).Shrink(0).Margin(0, 4, 0, 2).Center().Radius(4).Cursor(ui.CursorPointer).
+func (a *application) toolsButton(t *ui.Theme, k palette) {
+	b := ui.ButtonBase().Key("tools").Style(s.Width(32), s.Height(28), s.NoShrink(true), s.Margin(0, 4, 0, 2), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).
 		Label(lang.T("工具")).Tooltip(lang.T("工具：盘口深度、技术扫描器、策略回测、交易笔记"))
-	col := t.Text
-	switch {
-	case a.toolsMenu || a.set.OrderBook || a.set.GEX || a.scr.Open || a.stratOpen || a.notesOpen || a.set.Paper.On || a.trading.Open || a.realTrade.On:
-		b.Background(k.chosen)
-		col = k.accent
-	case b.Hovered():
-		b.Background(k.hover)
-	}
-	b.Children(func() { ui.Icon(c, toolsIcon).Size(17, 17).TextColor(col) })
-	if b.Clicked() {
-		a.toolsMenu = !a.toolsMenu
-	}
-	ui.Popover(c, b, &a.toolsMenu, func() {
+	open := a.popup(&a.toolsMenu)
+	active := modelValue(a, func() bool {
+		return a.set.OrderBook || a.set.GEX || a.scr.Open || a.stratOpen || a.notesOpen || a.set.Paper.On || a.trading.Open || a.realTrade.On
+	})
+	selected := func() bool { return open.Get() || active.Get() }
+	b.Style(popupButtonStyle(k, selected))
+	b.Children(func() {
+		ui.Icon(toolsIcon).Style(s.Width(17), s.Height(17), s.TextColor(func() s.Color {
+			if selected() {
+				return k.accent
+			}
+			return t.Text
+		}))
+	})
+	b.OnClick(func() {
+		a.setPopup(&a.toolsMenu, !a.toolsMenu)
+	})
+	ui.Popover(b, open, func(panel ui.Element) {
 		type toolItem struct {
 			key, label, shortcut string
 			icon                 *ui.SVG
@@ -157,44 +169,43 @@ func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 			{key: "tool-real-trading", label: "真实交易", icon: liveTradeIcon, active: a.realTrade.On, do: a.toggleRealTrading},
 			{key: "tool-paper", label: "模拟交易", icon: paperIcon, active: a.set.Paper.On, do: a.togglePaper},
 			{key: "tool-exchange-trading", label: "交易所 API", icon: exchangeAPIcon, active: a.trading.Open, do: a.openTrading},
-			{key: "tool-csv", label: "导出 CSV 数据…", icon: csvIcon, sepBefore: true, do: func() { a.later = append(a.later, func() { a.post(a.exportCSV) }) }},
+			{key: "tool-csv", label: "导出 CSV 数据…", icon: csvIcon, sepBefore: true, do: func() { a.post(a.exportCSV) }},
 			{key: "tool-api", label: "本地 AI / API", icon: apiIcon, dot: a.api != nil, do: func() { a.openSettingsPage("本地接口") }},
 		}
-		ui.Column(c).Width(244).Padding(4).Gap(2).Children(func() {
+		ui.Column().Style(s.Width(244), s.Padding(4), s.Gap(2)).Children(func() {
 			for _, it := range items {
 				if it.sepBefore {
-					ui.Box(c).FillWidth().Height(1).Margin(2, 6).Background(k.line)
+					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Margin(2, 6), s.Background(k.line))
 				}
-				row := ui.Row(c.Key(it.key)).FillWidth().Height(32).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(4).
-					Cursor(ui.CursorPointer).Label(lang.T(it.label))
+				row := ui.Row().Key(it.key).Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(lang.T(it.label))
 				ink := t.Text
 				switch {
 				case it.active:
-					row.Background(k.chosen)
+					row.Style(s.Background(k.chosen))
 					ink = k.accent
-				case row.Hovered():
-					row.Background(k.hover)
+				default:
+					row.Style(s.Hover(s.Background(k.hover)))
 				}
 				row.Children(func() {
-					ui.Icon(c, it.icon).Size(16, 16).TextColor(ink)
-					ui.Text(c, lang.T(it.label)).FontSize(13).TextColor(ink).Grow(1).SingleLine()
+					ui.Icon(it.icon).Style(s.Width(16), s.Height(16), s.TextColor(ink))
+					ui.Text(lang.T(it.label)).Style(s.FontSize(13), s.TextColor(ink), s.Grow(1), s.SingleLine(true))
 					if it.count > 0 {
-						pill(c, strconv.Itoa(it.count), k.accent, 16)
+						pill(strconv.Itoa(it.count), k.accent, 16)
 					}
 					if it.dot {
-						ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(paletteFor(t.Dark).up)
+						ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.NoShrink(true), s.Background(paletteFor(t.Dark).up))
 					}
 					if it.active {
-						ui.Icon(c, checkIcon).Size(14, 14).TextColor(ink)
+						ui.Icon(checkIcon).Style(s.Width(14), s.Height(14), s.TextColor(ink))
 					}
 					if it.shortcut != "" {
-						ui.Text(c, it.shortcut).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0).SingleLine()
+						ui.Text(it.shortcut).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(t.TextMuted), s.NoShrink(true), s.SingleLine(true))
 					}
 				})
-				if row.Clicked() {
-					a.toolsMenu = false
+				row.OnClick(func() {
+					a.setPopup(&a.toolsMenu, false)
 					it.do()
-				}
+				})
 			}
 		})
 	})
@@ -202,8 +213,8 @@ func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 
 // undoButtons are 撤销 and 重做 for the drawings, as the keys and the
 // chart's menu do them, faint with nothing to take back or do again.
-func (a *application) undoButtons(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Row(c).Shrink(0).Gap(2).Margin(0, 6, 0, 0).AlignItems(ui.Center).Children(func() {
+func (a *application) undoButtons(t *ui.Theme, k palette) {
+	ui.Row().Style(s.NoShrink(true), s.Gap(2), s.Margin(0, 6, 0, 0), s.Align(s.Center)).Children(func() {
 		for _, o := range []struct {
 			key, label, tip string
 			icon            *ui.SVG
@@ -213,55 +224,55 @@ func (a *application) undoButtons(c *ui.Context, t *ui.Theme, k palette) {
 			{"undo", "撤销画线", lang.F("撤销画线（%sZ）", cmdKey), undoIcon, len(a.undo) == 0, a.undoDrawings},
 			{"redo", "重做画线", lang.T("重做画线"), redoIcon, len(a.redo) == 0, a.redoDrawings},
 		} {
-			b := ui.ButtonBase(c.Key(o.key)).Size(28, 28).Shrink(0).Center().Radius(4).Label(lang.T(o.label)).Tooltip(o.tip)
+			b := ui.ButtonBase().Key(o.key).Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(4)).Label(lang.T(o.label)).Tooltip(o.tip)
 			ink := t.TextMuted
 			if o.none {
 				b.Disabled(true)
 				ink = ink.Alpha(0.4)
 			} else {
-				b.Cursor(ui.CursorPointer)
-				if b.Hovered() {
-					b.Background(k.hover)
+				b.Style(s.Cursor(s.CursorPointer))
+				b.Style(s.Hover(s.Background(k.hover)))
+			}
+			b.Children(func() {
+				ui.Icon(o.icon).Style(s.Width(17), s.Height(17), s.TextColor(ink))
+			})
+			b.OnClick(func() {
+				if !o.none {
+					o.do()
+					a.save()
 				}
-			}
-			b.Children(func() { ui.Icon(c, o.icon).Size(17, 17).TextColor(ink) })
-			if b.Clicked() && !o.none {
-				o.do()
-				a.save()
-			}
+			})
 		}
 	})
 }
 
 // snapshotButton, by the watchlist's, copies the chart as a picture or
 // saves it to a file, as TradingView's camera does.
-func (a *application) snapshotButton(c *ui.Context, t *ui.Theme, k palette) {
-	b := ui.ButtonBase(c.Key("snapshot")).Size(32, 32).Shrink(0).Margin(0, 4, 0, 0).Center().Radius(6).Cursor(ui.CursorPointer).
+func (a *application) snapshotButton(t *ui.Theme, k palette) {
+	b := ui.ButtonBase().Key("snapshot").Style(s.Width(32), s.Height(32), s.NoShrink(true), s.Margin(0, 4, 0, 0), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).
 		Label(lang.T("图表截图")).Tooltip(lang.T("图表截图"))
-	switch {
-	case a.shotMenu:
-		b.Background(k.chosen)
-	case b.Hovered():
-		b.Background(k.hover)
-	}
-	b.Children(func() { ui.Icon(c, cameraIcon).Size(19, 19).TextColor(t.TextMuted) })
-	if b.Clicked() {
-		a.shotMenu = !a.shotMenu
-	}
-	ui.Popover(c, b, &a.shotMenu, func() {
-		ui.Column(c).Width(212).Padding(4).Gap(2).Children(func() {
-			if menuItem(c, k, "shot-copy", copyIcon, lang.T("复制图表图片")) {
-				a.shotMenu = false
-				a.later = append(a.later, func() { a.post(a.copySnapshot) })
-			}
-			if menuItem(c, k, "shot-save", saveIcon, lang.T("保存图表图片…")) {
-				a.shotMenu = false
-				a.later = append(a.later, func() { a.post(a.saveSnapshot) })
-			}
-			if menuItem(c, k, "shot-csv", csvIcon, lang.T("导出 CSV 数据…")) {
-				a.shotMenu = false
-				a.later = append(a.later, func() { a.post(a.exportCSV) })
-			}
+	open := a.popup(&a.shotMenu)
+	b.Style(popupButtonStyle(k, open.Get))
+	b.Children(func() {
+		ui.Icon(cameraIcon).Style(s.Width(19), s.Height(19), s.TextColor(t.TextMuted))
+	})
+	b.OnClick(func() {
+		a.setPopup(&a.shotMenu, !a.shotMenu)
+	})
+	ui.Popover(b, open, func(panel ui.Element) {
+		ui.Column().Style(s.Width(212), s.Padding(4), s.Gap(2)).Children(func() {
+			menuItem(k, "shot-copy", copyIcon, lang.T("复制图表图片")).OnClick(func() {
+				a.setPopup(&a.shotMenu, false)
+				a.post(a.copySnapshot)
+			})
+			menuItem(k, "shot-save", saveIcon, lang.T("保存图表图片…")).OnClick(func() {
+				a.setPopup(&a.shotMenu, false)
+				a.post(a.saveSnapshot)
+			})
+			menuItem(k, "shot-csv", csvIcon, lang.T("导出 CSV 数据…")).OnClick(func() {
+				a.setPopup(&a.shotMenu, false)
+				a.post(a.exportCSV)
+			})
 		})
 	})
 }
@@ -305,14 +316,15 @@ func (a *application) snapshot() ([]byte, error) {
 		return nil, errors.New(lang.T("图表还没画出来"))
 	}
 	k := a.pal
-	img := ui.Render(func(c *ui.Context) {
-		ui.Box(c).FillWidth().FillHeight().Draw(func(p *ui.Painter, rr ui.Rect) {
+	img := ui.Render(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, rr ui.Rect) {
 			a.on(cl, func() {
-				a.drawChart(p, rr, k, -1, -1, false)
+				a.drawChart(p, rr, k, -1, -1, false, nil)
 				base, quote := a.names(a.symbol)
 				iv, _ := intervalOf(a.interval)
 				title := span(base+suffix(quote)+" · "+iv.name()+" · "+venue(a.symbol), 13, k.text, 600)
-				w, h := p.MeasureText(0, title)
+
+				w, h := paintTextSize(p, 0, title)
 				p.Fill(ui.Rect{X: rr.X + 8, Y: rr.Y + 6, W: w + 12, H: h + 6}, a.set.Chart.Background.or(k.bg).Alpha(0.85), 4)
 				p.RichText(rr.X+14, rr.Y+9, 0, title)
 			})

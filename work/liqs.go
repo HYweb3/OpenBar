@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/deriv"
@@ -104,7 +105,7 @@ func (a *application) syncLiqs() {
 				began := time.Now()
 				src.StreamForceOrders(ctx, sym, func(o market.ForceOrder) {
 					at := time.Now()
-					a.post(func() {
+					a.postStream(sym, nil, func() {
 						if a.liqs[sym] == f {
 							a.addLiq(f, o, at)
 						}
@@ -249,7 +250,7 @@ func (l liqKind) legend(a *application, k palette) []ui.Span {
 	var out []ui.Span
 	for _, w := range liqWindows {
 		p := liqPace(f, w.ms, now)
-		col := map[deriv.Pace]ui.Color{deriv.Quiet: k.muted, deriv.Active: k.text, deriv.Cascade: k.amber}[p]
+		col := map[deriv.Pace]s.Color{deriv.Quiet: k.muted, deriv.Active: k.text, deriv.Cascade: k.amber}[p]
 		out = append(out, span("  "+w.name+" ", 12, k.muted, 0), span(lang.T(paceNames[p]), 12, col, 0))
 	}
 	since := time.UnixMilli(f.since).In(a.set.Chart.loc()).Format("15:04")
@@ -295,6 +296,6 @@ func (a *application) drawLiqBubbles(p *ui.Painter, plot ui.Rect, bars []market.
 			continue
 		}
 		p.Fill(box, col.Alpha(0.35), r)
-		p.Stroke(box, col.Alpha(0.9), r, 1)
+		p.Border(box, col.Alpha(0.9), 1, r)
 	}
 }

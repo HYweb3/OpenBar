@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"candle/market"
@@ -91,6 +92,22 @@ func (a *application) readSymbolCache(file string) (map[string]market.Symbol, bo
 	var c cachedSymbols
 	if json.Unmarshal(data, &c) != nil || c.Cache != marketCacheKey() || len(c.List) == 0 {
 		return nil, false, false
+	}
+	// The map key usually already owns the pair name and its base asset.
+	quotes := make(map[string]string)
+	for key, sym := range c.List {
+		if sym.Name == key {
+			sym.Name = key
+		}
+		if strings.HasPrefix(sym.Name, sym.Base) {
+			sym.Base = sym.Name[:len(sym.Base)]
+		}
+		if quote, ok := quotes[sym.Quote]; ok {
+			sym.Quote = quote
+		} else {
+			quotes[sym.Quote] = sym.Quote
+		}
+		c.List[key] = sym
 	}
 	return c.List, true, marketCacheFresh(c.At)
 }

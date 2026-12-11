@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -34,6 +35,7 @@ type scriptEditor struct {
 
 // openEditor opens the script keyed key, or a new one holding src.
 func (a *application) openEditor(key, src string) {
+	defer a.publishUI()
 	if k := customs[key]; k != nil && k.custom != "" {
 		data, err := os.ReadFile(k.custom)
 		if err != nil {
@@ -59,6 +61,7 @@ func (a *application) openEditor(key, src string) {
 // leaveEditor closes the editor, back to the indicator list when it was
 // opened from there.
 func (a *application) leaveEditor() {
+	defer a.publishUI()
 	if a.ed != nil {
 		a.indList = a.ed.fromList
 	}
@@ -66,15 +69,31 @@ func (a *application) leaveEditor() {
 }
 
 func (a *application) closeEditor(force bool) {
+	defer a.publishUI()
 	ed := a.ed
 	if ed == nil {
 		return
 	}
-	if !force && ed.st.Buffer.String() != ed.saved && !(ed.arming == "cancel" && time.Since(ed.armed) < 4*time.Second) {
-		ed.arming, ed.armed = "cancel", time.Now()
+	if !force && ed.st.Buffer.String() != ed.saved && !(ed.arming == "cancel" && a.chartTime().Sub(ed.armed) < 4*time.Second) {
+		a.armEditor(ed, "cancel")
 		return
 	}
 	a.leaveEditor()
+}
+
+// armEditor keeps the confirmation visible for four seconds or until another action replaces it.
+func (a *application) armEditor(ed *scriptEditor, action string) {
+	now := a.chartTime()
+	ed.arming, ed.armed = action, now
+	a.publishUI()
+	if a.chartContext != nil {
+		a.chartContext.After(4*time.Second, func() {
+			if a.ed == ed && ed.arming == action && ed.armed == now {
+				ed.arming = ""
+				a.publishUI()
+			}
+		})
+	}
 }
 
 // check compiles the text when it changed.
@@ -101,48 +120,43 @@ func (ed *scriptEditor) check() {
 	ed.st.SetDiagnostics(v, diags)
 }
 
-func (a *application) editorDialog(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) editorDialog(t *ui.Theme, k palette) {
+	c := ui.Current()
 	ed := a.ed
 	if ed == nil {
 		return
 	}
 	ed.check()
 	open := true
-	ww, wh := c.Size()
+	size := c.Size()
 	title := lang.T("新建指标")
 	if kind := customs[ed.key]; kind != nil {
 		title = lang.F("编辑指标 · %s", filepath.Base(kind.custom))
 	}
-	dialogBase(c.Key("script-editor"), &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(min(980, ww-60)).Height(min(760, wh-40)).Radius(10).Background(k.bg).Border(1, k.line).
-			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(title)
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, title, "关闭编辑器", func() { a.closeEditor(false) })
-			ui.Box(c).FillWidth().Grow(1).MinHeight(0).Margin(0, 16).Radius(6).Border(1, k.line).Clip().Children(func() {
-				editor.View(c, ed.st).FillWidth().FillHeight()
+	dialogBase(&open, func(backdrop, panel ui.Element) {
+		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
+
+		panel.Style(mygostyle.Width(func() float32 { return min(980, size.Get().Width-60) })).Style(mygostyle.Height(func() float32 { return min(760, size.Get().Height-40) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(title)
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
+			dialogHeader(t, k, title, "关闭编辑器", func() { a.closeEditor(false) })
+			ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Margin(0, 16), mygostyle.Radius(6), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Overflow(mygostyle.Clip)).Children(func() {
+				editor.View(ed.st).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill))
 			})
-			a.editorStatus(c, t, k, ed)
-			a.editorButtons(c, t, k, ed)
+			state := modelValue(a, func() [3]string { return [3]string{ed.key, ed.message, ed.arming} })
+			ui.Dynamic(func() { ed.st.Version(); state.Get(); ed.check(); a.editorStatus(t, k, ed); a.editorButtons(t, k, ed) })
 		})
-	})
+	}, func() { a.closeEditor(false); open = a.ed != nil })
 	if !open {
 		a.closeEditor(false)
 	}
-	if ed.arming != "" {
-		if left := 4*time.Second - time.Since(ed.armed); left > 0 {
-			c.After(left)
-		} else {
-			ed.arming = ""
-		}
-	}
+
 }
 
-func (a *application) editorStatus(c *ui.Context, t *ui.Theme, k palette, ed *scriptEditor) {
-	ui.Row(c).FillWidth().MinHeight(34).Padding(8, 20, 0, 20).Gap(8).AlignItems(ui.Center).Children(func() {
+func (a *application) editorStatus(t *ui.Theme, k palette, ed *scriptEditor) {
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(34), mygostyle.Padding(8, 20, 0, 20), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 		switch {
 		case ed.err != "":
-			ui.Text(c, ed.err).FontSize(12).TextColor(k.down).Grow(1).MinWidth(0)
+			ui.Text(ed.err).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.down), mygostyle.Grow(1), mygostyle.MinWidth(0))
 		case ed.script != nil:
 			s := ed.script
 			where := lang.T("画在 K 线上")
@@ -159,60 +173,59 @@ func (a *application) editorStatus(c *ui.Context, t *ui.Theme, k palette, ed *sc
 			if n := len(s.Warnings) - 1; n > 0 {
 				text += lang.F("（还有 %d 条提示）", n)
 			}
-			ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+			ui.Text(text).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0))
 		}
 		if ed.message != "" {
-			ui.Text(c, ed.message).FontSize(12).TextColor(k.accent).Shrink(0)
+			ui.Text(ed.message).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.accent), mygostyle.NoShrink(true))
 		}
 	})
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-func (a *application) editorButtons(c *ui.Context, t *ui.Theme, k palette, ed *scriptEditor) {
+func (a *application) editorButtons(t *ui.Theme, k palette, ed *scriptEditor) {
 	kind := customs[ed.key]
 	onChart := false
 	for _, ind := range a.indicators { // the active chart's: 保存并加到图上 adds it there
 		onChart = onChart || ind.Kind == ed.key && ed.key != ""
 	}
-	armed := func(what string) bool { return ed.arming == what && time.Since(ed.armed) < 4*time.Second }
-	ui.Row(c).FillWidth().Height(64).Shrink(0).Padding(0, 20).Gap(10).AlignItems(ui.Center).Children(func() {
+	armed := func(what string) bool { return ed.arming == what && a.chartTime().Sub(ed.armed) < 4*time.Second }
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(64), mygostyle.NoShrink(true), mygostyle.Padding(0, 20), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
 		if kind != nil {
 			del := lang.T("删除")
 			if armed("delete") {
 				del = lang.T("再点一次删除")
 			}
-			b := ui.Button(c, del).Label(lang.T("删除指标"))
+			b := ui.Button(del).Label(lang.T("删除指标"))
 			if armed("delete") {
-				b.TextColor(k.down)
+				b.Style(mygostyle.TextColor(k.down))
 			}
-			if b.Clicked() {
+			b.OnClick(func() {
 				if armed("delete") {
 					key := ed.key
-					a.later = append(a.later, func() {
-						if err := a.deleteScript(key); err != nil {
-							ed.message = lang.F("没删掉：%s", err.Error())
-							return
-						}
-						a.leaveEditor()
-					})
+					if err := a.deleteScript(key); err != nil {
+						ed.message = lang.F("没删掉：%s", err.Error())
+						return
+					}
+					a.leaveEditor()
 				} else {
-					ed.arming, ed.armed = "delete", time.Now()
+					a.armEditor(ed, "delete")
 				}
-			}
-			if ui.Button(c, lang.T("在文件夹中显示")).Clicked() {
+			})
+			ui.Button(lang.T("在文件夹中显示")).OnClick(func() {
 				showInFolder(kind.custom)
-			}
+			})
 		}
-		ui.Box(c).Grow(1)
+		ui.Box().Style(mygostyle.Grow(1))
 		cancel := lang.T("取消")
 		if armed("cancel") {
 			cancel = lang.T("放弃修改")
 		}
-		if ui.Button(c, cancel).Clicked() {
+		ui.Button(cancel).OnClick(func() {
 			a.closeEditor(armed("cancel"))
-		}
+		})
 		save := func(add bool) {
+			defer a.publishUI()
 			src := ed.st.Buffer.String()
 			key, err := a.saveScript(ed.key, src)
 			if err != nil {
@@ -229,17 +242,17 @@ func (a *application) editorButtons(c *ui.Context, t *ui.Theme, k palette, ed *s
 				a.leaveEditor()
 			}
 		}
-		if ui.Button(c, lang.T("保存")).Label(lang.T("保存指标")).Clicked() {
-			a.later = append(a.later, func() { save(false) })
-		}
+		ui.Button(lang.T("保存")).Label(lang.T("保存指标")).OnClick(func() {
+			save(false)
+		})
 		if ed.err == "" {
 			label := lang.T("保存并加到图上")
 			if onChart {
 				label = lang.T("保存并关闭")
 			}
-			if ui.PrimaryButton(c, label).Clicked() {
-				a.later = append(a.later, func() { save(true) })
-			}
+			ui.PrimaryButton(label).OnClick(func() {
+				save(true)
+			})
 		}
 	})
 }

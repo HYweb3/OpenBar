@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -90,6 +91,7 @@ func (a *application) onPrice(sym string, price float64) {
 	if acct.Symbol != sym || !acct.busy() {
 		return
 	}
+	defer a.publishUI()
 	if acct.onBar(market.Bar{T: time.Now().UnixMilli(), O: price, H: price, L: price, C: price}) {
 		base, _ := a.names(sym)
 		a.notify(lang.F("模拟交易：%s 有成交", base), "")
@@ -98,6 +100,7 @@ func (a *application) onPrice(sym string, price float64) {
 }
 
 func (a *application) togglePaper() {
+	defer a.publishUI()
 	a.set.Paper.On = !a.set.Paper.On
 	a.save()
 }
@@ -131,6 +134,7 @@ func (a *application) paperMark() float64 {
 // paperOrder places the bar's order of side: at the price now, or waiting
 // for the one typed.
 func (a *application) paperOrder(side int) {
+	defer a.publishUI()
 	acct, f := &a.set.Paper.Acct, &a.paper
 	price, ok := a.livePrice()
 	if !ok || !a.paperHere() {
@@ -157,6 +161,7 @@ func (a *application) paperOrder(side int) {
 }
 
 func (a *application) paperClose() {
+	defer a.publishUI()
 	acct := &a.set.Paper.Acct
 	if acct.close(a.paperMark(), time.Now().UnixMilli(), exitManual) {
 		a.save()
@@ -164,6 +169,7 @@ func (a *application) paperClose() {
 }
 
 func (a *application) paperReverse() {
+	defer a.publishUI()
 	acct := &a.set.Paper.Acct
 	if a.paperHere() && acct.reverse(a.paperMark(), time.Now().UnixMilli()) {
 		a.save()
@@ -173,6 +179,7 @@ func (a *application) paperReverse() {
 // setStops sets the position's stop-loss and take-profit as typed, empty
 // for none: each on its side of the price now.
 func (a *application) setStops() bool {
+	defer a.publishUI()
 	acct, f := &a.set.Paper.Acct, &a.paper
 	price := a.paperMark()
 	side := float64(acct.Pos.Side)
@@ -200,6 +207,7 @@ func (a *application) setStops() bool {
 // resetPaper starts the live account over with the money typed and its
 // leverage.
 func (a *application) resetPaper() {
+	defer a.publishUI()
 	acct, f := &a.set.Paper.Acct, &a.paper
 	money, ok := parsePrice(f.capital)
 	if !ok {
@@ -209,7 +217,8 @@ func (a *application) resetPaper() {
 	open := acct.ReportOpen
 	*acct = newPaperAccount(money, acct.Leverage)
 	acct.ReportOpen = open
-	f.err, f.lev = "", false
+	f.err = ""
+	a.setPopup(&f.lev, false)
 	a.save()
 }
 
@@ -218,49 +227,72 @@ func (a *application) resetPaper() {
 // position's close, reverse and stops. There is one account and one form,
 // so one bar, on the active chart, which its orders trade. It docks at the
 // bottom and can be dragged by its grip off the panes it would hide.
-func (a *application) paperBar(c *ui.Context, t *ui.Theme, k palette) {
-	if !a.set.Paper.On || a.cell != a.activeCell() || a.replay.active || a.replay.picking {
-		return
-	}
+func (a *application) paperBar(t *ui.Theme, k palette) {
+	tradeCellRegion(a, func() paperBarState {
+		acct, f := &a.set.Paper.Acct, &a.paper
+		return paperBarState{a.set.Paper.On && a.cell == a.activeCell() && !a.replay.active && !a.replay.picking, a.paperHere(), acct.Pos, acct.Leverage, a.orderSize(), f.kind, len(acct.Orders), f.err, acct.Symbol}
+	}, func() {
+		if a.set.Paper.On && a.cell == a.activeCell() && !a.replay.active && !a.replay.picking {
+			owner := a.cell
+			ui.DynamicOn(func() bool { return owner.chartEl.Size().Get().Width-axisW < 820 }, func(compact bool) {
+				a.on(owner, func() { a.buildPaperBar(t, k, compact) })
+			})
+		}
+	})
+}
+
+func (a *application) buildPaperBar(t *ui.Theme, k palette, compact bool) {
 	acct, f := &a.set.Paper.Acct, &a.paper
-	compact := a.plotW > 0 && a.plotW < 820
-	a.floatingBar(c, t, k, "paper", &a.set.PaperBarX, &a.set.PaperBarY, lang.T("拖动模拟交易工具栏"), func(grip func()) {
-		ui.Column(c.Key("paper-bar")).Padding(0, 6).Radius(8).Background(k.field).Border(1, k.line).
-			Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.25)).Label(lang.T("模拟交易")).Children(func() {
-			ui.Row(c).Height(40).Gap(2).AlignItems(ui.Center).Children(func() {
+	a.floatingBar(t, k, "paper", &a.set.PaperBarX, &a.set.PaperBarY, lang.T("拖动模拟交易工具栏"), func(grip func()) {
+		ui.Column().Key("paper-bar").Style(mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.25)})).Label(lang.T("模拟交易")).Children(func() {
+			ui.Row().Style(mygostyle.Height(40), mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
 				grip()
-				a.paperAccountPill(c, t, k, compact)
-				replayDivider(c, k, compact)
-				a.paperMenuButton(c, t, k, "paper-lev", leverageText(acct.Leverage), lang.T("杠杆与初始资金"), &f.lev, func() {
+				tradeRegion(a, func() paperPillState { return paperPillState{acct.Cash, a.paperMark(), acct.Pos, acct.ReportOpen} }, func() { a.paperAccountPill(t, k, compact) })
+				replayDivider(k, compact)
+				a.paperMenuButton(t, k, "paper-lev", leverageText(acct.Leverage), lang.T("杠杆与初始资金"), &f.lev, func() {
 					f.capital = strconv.FormatFloat(acct.Initial, 'f', -1, 64)
-				}, func() { a.paperSettingsMenu(c, t, k) })
-				replayDivider(c, k, compact)
+				}, func() { a.paperSettingsMenu(t, k) })
+				replayDivider(k, compact)
 				if !a.paperHere() {
 					base, _ := a.names(acct.Symbol)
-					ui.Text(c, lang.F("持仓在 %s", base)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Margin(0, 6)
-					a.replayTextButton(c, t, k, "paper-goto", "切过去", "切到持仓的品种", replayIcon, compact, func() { a.choose(acct.Symbol) })
+					ui.Text(lang.F("持仓在 %s", base)).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.Margin(0, 6))
+					a.replayTextButton(t, k, "paper-goto", "切过去", "切到持仓的品种", replayIcon, compact, func() { a.choose(acct.Symbol) })
 				} else {
-					a.paperOrderControls(c, t, k, compact)
+					a.paperOrderControls(t, k, compact)
 				}
 				if acct.Pos.Side != 0 {
-					replayDivider(c, k, compact)
-					a.paperPositionControls(c, t, k, compact)
+					replayDivider(k, compact)
+					a.paperPositionControls(t, k, compact)
 				}
-				replayDivider(c, k, compact)
-				if a.replayIconButton(c, t, k, "paper-off", "关闭模拟交易", "关闭模拟交易（账户会保留）", clearIcon, false, compact) {
-					a.afterBuild(a.togglePaper)
-				}
+				replayDivider(k, compact)
+				a.replayIconButton(t, k, "paper-off", "关闭模拟交易", "关闭模拟交易（账户会保留）", clearIcon, false, compact).OnClick(func() {
+					a.togglePaper()
+				})
 			})
 			if f.err != "" {
-				ui.Text(c, f.err).FontSize(12).TextColor(k.downInk).Padding(0, 8, 6, 8).SingleLine()
+				ui.Text(f.err).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.downInk), mygostyle.Padding(0, 8, 6, 8), mygostyle.SingleLine(true))
 			}
 		})
 	})
 }
 
+type paperPillState struct {
+	cash, price float64
+	pos         paperPosition
+	open        bool
+}
+
+type paperBarState struct {
+	visible, here  bool
+	position       paperPosition
+	leverage, size float64
+	kind, orders   int
+	err, symbol    string
+}
+
 // paperAccountPill is the account's equity, or the open position's gain,
 // opening the report.
-func (a *application) paperAccountPill(c *ui.Context, t *ui.Theme, k palette, compact bool) {
+func (a *application) paperAccountPill(t *ui.Theme, k palette, compact bool) {
 	acct := &a.set.Paper.Acct
 	st := acct.stats(a.paperMark())
 	text, col := lang.F("权益 %s", formatWholeUSD(st.Equity)), t.Text
@@ -272,121 +304,137 @@ func (a *application) paperAccountPill(c *ui.Context, t *ui.Theme, k palette, co
 	case compact:
 		text = formatWholeUSD(st.Equity)
 	}
-	b := ui.ButtonBase(c.Key("paper-stats")).Height(28).PaddingX(8).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
+	b := ui.ButtonBase().Key("paper-stats").Style(mygostyle.Height(28), mygostyle.Padding(0, 8, 0, 8), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).
 		Label(lang.T("模拟交易统计")).Tooltip(lang.T("查看模拟交易绩效与成交记录"))
-	switch {
-	case acct.ReportOpen:
-		b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
-	case b.Hovered():
-		b.Background(k.hover).Border(1, k.line)
-	default:
-		b.Background(k.bg.Alpha(0.5)).Border(1, k.line)
+	if acct.ReportOpen {
+		b.Style(mygostyle.Background(k.chosen), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.6)))
+	} else {
+		b.Style(mygostyle.Background(k.bg.Alpha(0.5)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
-	if b.Children(func() {
-		fixedText(c, ui.Span{Text: text, Size: 12, Weight: 600, Color: col, Features: "tnum"})
-	}).Clicked() {
-		a.afterBuild(func() { acct.ReportOpen = !acct.ReportOpen })
-	}
+	b.Children(func() {
+		fixedText(ui.Span{Text: text, Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(col), mygostyle.FontFeatures("tnum"))})
+	}).OnClick(func() {
+		acct.ReportOpen = !acct.ReportOpen
+		a.publishUI()
+	})
+}
+
+// A rebuilt toolbar can briefly have two anchors for the same model flag.
+// Each anchor owns its projection until MyGo disposes that mount.
+func (a *application) tradePopup(open *bool) *ui.Signal[bool] {
+	shown := modelValue(a, func() bool { return *open })
+	ui.Watch(shown.Get, func(v, _ bool) { *open = v })
+	return shown
 }
 
 // paperMenuButton is a button of the bar opening a menu: prepare runs as it
 // opens.
-func (a *application) paperMenuButton(c *ui.Context, t *ui.Theme, k palette, key, text, tip string, open *bool, prepare, menu func()) {
-	b := ui.ButtonBase(c.Key(key)).Height(28).PaddingX(8).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).Label(tip).Tooltip(tip)
-	switch {
-	case *open:
-		b.Background(k.chosen)
-	case b.Hovered():
-		b.Background(k.hover)
-	}
+func (a *application) paperMenuButton[V ui.StringValue](t *ui.Theme, k palette, key string, text V, tip string, open *bool, prepare, menu func()) {
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Height(28), mygostyle.Padding(0, 8, 0, 8), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip)
+	shown := a.tradePopup(open)
+	b.Style(mygostyle.Dynamic(func() mygostyle.Attr {
+		if shown.Get() {
+			return mygostyle.Background(k.chosen)
+		}
+		return mygostyle.Hover(mygostyle.Background(k.hover))
+	}))
 	b.Children(func() {
-		fixedText(c, ui.Span{Text: text, Size: 12.5, Weight: 600, Color: t.Text, Features: "tnum"})
+		ui.Text(text).Style(mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.FontFeatures("tnum"))
 	})
-	if b.Clicked() {
-		*open = !*open
+	b.OnClick(func() {
+		*open = !shown.Peek()
 		if *open && prepare != nil {
 			prepare()
 		}
-	}
-	ui.Popover(c, b, open, menu)
+		shown.Set(*open)
+	})
+	ui.Popover(b, shown, func(ui.Element) { menu() })
 }
 
 // paperChoice is a row of a menu of the bar's, checked when chosen.
-func paperChoice(c *ui.Context, t *ui.Theme, k palette, key, text string, chosen, off bool) bool {
-	row := ui.Row(c.Key(key)).FillWidth().Height(28).Padding(0, 10).AlignItems(ui.Center).Radius(4).Label(text)
+func paperChoice(t *ui.Theme, k palette, key, text string, chosen, off bool) ui.Element {
+	row := ui.ButtonBase().Disabled(off).Key(key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(28), mygostyle.Padding(0, 10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4)).Label(text)
 	ink := t.Text
 	switch {
 	case off:
 		ink = t.TextMuted.Alpha(0.5)
 	case chosen:
-		row.Background(k.chosen)
+		row.Style(mygostyle.Background(k.chosen))
 		ink = k.accent
-	case row.Hovered():
-		row.Background(k.hover)
+	default:
+		row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
 	if !off {
-		row.Cursor(ui.CursorPointer)
+		row.Style(mygostyle.Cursor(mygostyle.CursorPointer))
 	}
 	row.Children(func() {
-		ui.Text(c, text).FontSize(13).FontFeatures("tnum").TextColor(ink).Grow(1).SingleLine()
+		ui.Text(text).Style(mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(ink), mygostyle.Grow(1), mygostyle.SingleLine(true))
 		if chosen {
-			ui.Icon(c, checkIcon).Size(14, 14).TextColor(ink)
+			ui.Icon(checkIcon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(ink))
 		}
 	})
-	return row.Clicked() && !off
+	return row
 }
 
 // paperSettingsMenu chooses the leverage, while nothing is open, and starts
 // the account over with money of the user's.
-func (a *application) paperSettingsMenu(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) paperSettingsMenu(t *ui.Theme, k palette) {
 	acct, f := &a.set.Paper.Acct, &a.paper
-	ui.Column(c).Width(220).Padding(10).Gap(8).Children(func() {
-		ui.Text(c, lang.T("杠杆")).FontSize(12).TextColor(t.TextMuted)
+	ui.Column().Style(mygostyle.Width(220), mygostyle.Padding(10), mygostyle.Gap(8)).Children(func() {
+		ui.Text(lang.T("杠杆")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
 		if acct.busy() {
-			ui.Text(c, lang.T("有持仓或挂单时不能改杠杆")).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(lang.T("有持仓或挂单时不能改杠杆")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted))
 		}
-		ui.Grid(c).Columns(4).GapX(4).GapY(4).FillWidth().Children(func() {
+		ui.Box().Style(mygostyle.Columns(mygostyle.Repeat(4, mygostyle.Fr(1))), mygostyle.GapX(4), mygostyle.GapY(4), mygostyle.Width(mygostyle.Fill)).Children(func() {
 			for _, l := range paperLeverages {
-				if paperChoice(c, t, k, "paper-lev-"+leverageText(l), leverageText(l), l == acct.Leverage, acct.busy()) {
+				paperChoice(t, k, "paper-lev-"+leverageText(l), leverageText(l), l == acct.Leverage, acct.busy()).OnClick(func() {
 					acct.Leverage = l
 					a.save()
-				}
+				})
 			}
 		})
-		ui.Text(c, lang.T("初始资金")).FontSize(12).TextColor(t.TextMuted)
-		ui.TextInput(c.Key("paper-capital"), &f.capital).FillWidth().Height(30).FontSize(13).FontFeatures("tnum").Background(k.field).Label(lang.T("初始资金"))
-		if ui.Button(c.Key("paper-reset"), lang.T("按此资金重置账户")).Clicked() {
+		ui.Text(lang.T("初始资金")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+
+		capitalValue := ui.NewSignal(f.capital)
+		ui.TextInput(capitalValue).OnChange(func() { f.capital = capitalValue.Peek() }).Key("paper-capital").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.field)).Label(lang.T("初始资金"))
+		ui.Button(lang.T("按此资金重置账户")).Key("paper-reset").OnClick(func() {
 			a.resetPaper()
-		}
+		})
 	})
 }
 
 // paperOrderControls are the order's kind, price and size, and 买入 卖出.
-func (a *application) paperOrderControls(c *ui.Context, t *ui.Theme, k palette, compact bool) {
+func (a *application) paperOrderControls(t *ui.Theme, k palette, compact bool) {
 	f := &a.paper
-	a.paperMenuButton(c, t, k, "paper-kind", lang.T(paperKinds[f.kind]), lang.T("订单类型"), &f.kinds, nil, func() {
-		ui.Column(c).Width(150).Padding(4).Gap(2).Children(func() {
+	a.paperMenuButton(t, k, "paper-kind", lang.T(paperKinds[f.kind]), lang.T("订单类型"), &f.kinds, nil, func() {
+		ui.Column().Style(mygostyle.Width(150), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 			for i, name := range paperKinds {
-				if paperChoice(c, t, k, "paper-kind-"+strconv.Itoa(i), lang.T(name), f.kind == i, false) {
-					f.kind, f.kinds = i, false
+				paperChoice(t, k, "paper-kind-"+strconv.Itoa(i), lang.T(name), f.kind == i, false).OnClick(func() {
+					defer a.publishUI()
+					f.kind = i
+					a.setPopup(&f.kinds, false)
 					if p, ok := a.livePrice(); ok && f.price == "" {
 						f.price = strconv.FormatFloat(p, 'f', -1, 64)
 					}
-				}
+				})
 			}
 		})
 	})
 	if f.kind != 0 {
-		ui.TextInput(c.Key("paper-price"), &f.price).Width(96).Height(28).FontSize(12.5).FontFeatures("tnum").Background(k.bg).
-			Placeholder(lang.T("价格")).Label(lang.T("挂单价格"))
+		priceValue := ui.NewSignal(f.price)
+		ui.TextInput(priceValue).OnChange(func() { f.price = priceValue.Peek() }).
+			Placeholder(lang.T("价格")).Key("paper-price").Style(mygostyle.Width(96), mygostyle.Height(28), mygostyle.FontSize(12.5), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.bg)).
+			Label(lang.T("挂单价格"))
 	}
-	a.paperMenuButton(c, t, k, "paper-size", sizeText(a.orderSize()), lang.T("下单占可用资金的比例"), &f.sizes, nil, func() {
-		ui.Column(c).Width(110).Padding(4).Gap(2).Children(func() {
+	a.paperMenuButton(t, k, "paper-size", sizeText(a.orderSize()), lang.T("下单占可用资金的比例"), &f.sizes, nil, func() {
+		ui.Column().Style(mygostyle.Width(110), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 			for _, s := range paperSizes {
-				if paperChoice(c, t, k, "paper-size-"+sizeText(s), sizeText(s), s == a.orderSize(), false) {
-					a.set.Paper.Size, f.sizes = s, false
+				paperChoice(t, k, "paper-size-"+sizeText(s), sizeText(s), s == a.orderSize(), false).OnClick(func() {
+					a.set.Paper.Size = s
+					a.setPopup(&f.sizes, false)
 					a.save()
-				}
+				})
 			}
 		})
 	})
@@ -396,56 +444,51 @@ func (a *application) paperOrderControls(c *ui.Context, t *ui.Theme, k palette, 
 	}
 	for _, o := range []struct {
 		key, label string
-		tint, ink  ui.Color
+		tint, ink  mygostyle.Color
 		side       int
 	}{{"paper-buy", "买入", k.up, k.upInk, 1}, {"paper-sell", "卖出", k.down, k.downInk, -1}} {
-		b := ui.ButtonBase(c.Key(o.key)).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
-			Label(lang.T(o.label)).Border(1, o.tint.Alpha(0.45))
-		bg := o.tint.Alpha(0.16)
-		if b.Hovered() {
-			bg = o.tint.Alpha(0.28)
-		}
-		b.Background(bg)
-		if b.Children(func() {
-			fixedText(c, ui.Span{Text: lang.T(o.label), Size: 12.5, Weight: 600, Color: o.ink})
-		}).Clicked() {
-			side := o.side
-			a.afterBuild(func() { a.paperOrder(side) })
-		}
+		b := ui.ButtonBase().Key(o.key).Style(mygostyle.Height(28), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(o.tint.Alpha(0.45))).Label(lang.T(o.label))
+		b.Style(mygostyle.Background(o.tint.Alpha(0.16)), mygostyle.Hover(mygostyle.Background(o.tint.Alpha(0.28))))
+		b.Children(func() {
+			fixedText(ui.Span{Text: lang.T(o.label), Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(o.ink))})
+		}).OnClick(func() {
+			a.paperOrder(o.side)
+		})
 	}
 	if n := len(a.set.Paper.Acct.Orders); n > 0 {
-		a.paperMenuButton(c, t, k, "paper-orders", lang.F("挂单 %d", n), lang.T("挂单"), &f.orders, nil, func() { a.paperOrdersMenu(c, t, k) })
+		a.paperMenuButton(t, k, "paper-orders", lang.F("挂单 %d", n), lang.T("挂单"), &f.orders, nil, func() { a.paperOrdersMenu(t, k) })
 	}
 }
 
 // paperOrdersMenu lists the orders waiting, each to cancel.
-func (a *application) paperOrdersMenu(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) paperOrdersMenu(t *ui.Theme, k palette) {
 	acct := &a.set.Paper.Acct
-	ui.Column(c).Width(240).Padding(4).Gap(2).Children(func() {
+	ui.Column().Style(mygostyle.Width(240), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 		for _, o := range acct.Orders {
-			ui.Row(c.Key(fmt.Sprintf("paper-order-%d", o.ID))).FillWidth().Height(30).Padding(0, 4, 0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, orderText(o.Kind, o.Side)+"  "+a.commaPrice(acct.Symbol, o.Price)).FontSize(12.5).FontFeatures("tnum").Grow(1).SingleLine()
-				if a.replayIconButton(c, t, k, fmt.Sprintf("paper-cancel-%d", o.ID), "撤单", "撤单", clearIcon, false, true) {
+			ui.Row().Key(fmt.Sprintf("paper-order-%d", o.ID)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.Padding(0, 4, 0, 10), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+				ui.Text(orderText(o.Kind, o.Side)+"  "+a.commaPrice(acct.Symbol, o.Price)).Style(mygostyle.FontSize(12.5), mygostyle.FontFeatures("tnum"), mygostyle.Grow(1), mygostyle.SingleLine(true))
+				a.replayIconButton(t, k, fmt.Sprintf("paper-cancel-%d", o.ID), "撤单", "撤单", clearIcon, false, true).OnClick(func() {
 					acct.cancel(o.ID)
+					a.publishUI()
 					a.save()
-				}
+				})
 			})
 		}
 	})
 }
 
 // paperPositionControls close the position, reverse it, and set its stops.
-func (a *application) paperPositionControls(c *ui.Context, t *ui.Theme, k palette, compact bool) {
+func (a *application) paperPositionControls(t *ui.Theme, k palette, compact bool) {
 	acct, f := &a.set.Paper.Acct, &a.paper
-	a.replayTextButton(c, t, k, "paper-close", "平仓", "按现价平掉持仓", clearIcon, compact, a.paperClose)
+	a.replayTextButton(t, k, "paper-close", "平仓", "按现价平掉持仓", clearIcon, compact, a.paperClose)
 	if a.paperHere() {
-		a.replayTextButton(c, t, k, "paper-reverse", "反手", "平掉持仓，再反向开同样多", replayIcon, compact, a.paperReverse)
+		a.replayTextButton(t, k, "paper-reverse", "反手", "平掉持仓，再反向开同样多", replayIcon, compact, a.paperReverse)
 	}
 	stops := lang.T("止盈止损")
 	if acct.Pos.SL > 0 || acct.Pos.TP > 0 {
 		stops += " ✓"
 	}
-	a.paperMenuButton(c, t, k, "paper-stops", stops, lang.T("给持仓设止损和止盈"), &f.stops, func() {
+	a.paperMenuButton(t, k, "paper-stops", stops, lang.T("给持仓设止损和止盈"), &f.stops, func() {
 		f.sl, f.tp = "", ""
 		if acct.Pos.SL > 0 {
 			f.sl = strconv.FormatFloat(acct.Pos.SL, 'f', -1, 64)
@@ -454,18 +497,23 @@ func (a *application) paperPositionControls(c *ui.Context, t *ui.Theme, k palett
 			f.tp = strconv.FormatFloat(acct.Pos.TP, 'f', -1, 64)
 		}
 	}, func() {
-		ui.Column(c).Width(220).Padding(10).Gap(8).Children(func() {
+		ui.Column().Style(mygostyle.Width(220), mygostyle.Padding(10), mygostyle.Gap(8)).Children(func() {
 			for _, in := range []struct {
 				key, name string
 				text      *string
 			}{{"paper-sl", "止损", &f.sl}, {"paper-tp", "止盈", &f.tp}} {
-				ui.Text(c, lang.T(in.name)).FontSize(12).TextColor(t.TextMuted)
-				ui.TextInput(c.Key(in.key), in.text).FillWidth().Height(30).FontSize(13).FontFeatures("tnum").Background(k.field).
-					Placeholder(lang.T("不设")).Label(lang.T(in.name))
+				ui.Text(lang.T(in.name)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+				textValue := ui.NewSignal(*in.text)
+				ui.TextInput(textValue).OnChange(func() { *in.text = textValue.Peek() }).
+					Placeholder(lang.T("不设")).Key(in.key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.field)).
+					Label(lang.T(in.name))
 			}
-			if ui.PrimaryButton(c.Key("paper-stops-set"), lang.T("设置")).Clicked() && a.setStops() {
-				f.stops = false
-			}
+			ui.PrimaryButton(lang.T("设置")).Key("paper-stops-set").OnClick(func() {
+				if a.setStops() {
+					f.stops = false
+					a.publishUI()
+				}
+			})
 		})
 	})
 }

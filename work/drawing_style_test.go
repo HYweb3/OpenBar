@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -77,7 +78,7 @@ func TestStyledDrawingShots(t *testing.T) {
 		}
 		if kind == "fib" { // its levels, below
 			for range 4 {
-				tt.Wheel(660, 500, 0, 240)
+				tt.Wheel(testPoint(660, 500), 0, 240, false, 0)
 				tt.Frame()
 			}
 			tt.Frame()
@@ -168,10 +169,10 @@ func TestExtendedLineHits(t *testing.T) {
 
 // A dashed line has gaps where a solid one has none.
 func TestDashedLine(t *testing.T) {
-	c := ui.Hex("#2962ff")
+	c := s.Hex("#2962ff")
 	count := func(style int) (n int) {
-		tt := ui.NewTester(func(cx *ui.Context) {
-			ui.Box(cx).Size(400, 100).Draw(func(p *ui.Painter, r ui.Rect) {
+		tt := ui.NewTester(func() {
+			ui.Box().Style(s.Width(400), s.Height(100)).Draw(func(p *ui.Painter, r ui.Rect) {
 				strokeLine(p, r.X+10, r.Y+20, r.X+390, r.Y+80, 2, c, style)
 			})
 		}, 400, 100)
@@ -198,7 +199,7 @@ func TestDashedLine(t *testing.T) {
 // once, 取消 puts it back, 确认 keeps it as one step to undo.
 func TestDrawingSettingsDialog(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 300)
 	clickPlot(tt, a, 600, 200)
 	if len(drawings(a)) != 1 {
@@ -207,10 +208,10 @@ func TestDrawingSettingsDialog(t *testing.T) {
 	before := cloneDrawing(drawings(a)[0])
 	open := func() {
 		wx, wy := win(a, 450, 250)
-		tt.Move(wx, wy)
+		tt.MoveTo(testPoint(wx, wy))
 		tt.Frame()
-		tt.ClickAt(wx, wy)
-		tt.ClickAt(wx, wy) // a double click: the clock has not moved
+		tt.ClickAt(testPoint(wx, wy))
+		tt.ClickCount(testPoint(wx, wy), 2) // a double click: the clock has not moved
 		tt.Frame()
 		tt.Frame()
 		if !a.drawDialog {
@@ -282,7 +283,7 @@ func TestSaveAsDefault(t *testing.T) {
 // does on the others.
 func TestHiddenOnAnInterval(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 250)
 	id := drawings(a)[0].ID
 	a.openDrawing(id)
@@ -316,7 +317,7 @@ func k(*application) palette { return paletteFor(true) }
 // chart's zone, on the bar nearest it.
 func TestTypedCoordinates(t *testing.T) {
 	a, tt := drawApp(t)
-	click(t, tt, "趋势线")
+	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 300)
 	clickPlot(tt, a, 600, 200)
 	a.openDrawing(drawings(a)[0].ID)
@@ -328,7 +329,7 @@ func TestTypedCoordinates(t *testing.T) {
 		if !ok {
 			t.Fatalf("no %s", label)
 		}
-		tt.ClickAt(r.X+30, r.Y+r.H/2)
+		tt.ClickAt(testPoint(r.X+30, r.Y+r.H/2))
 		tt.Frame()
 		press(tt, ui.Cmd, ui.KeyA)
 		for _, ch := range text {

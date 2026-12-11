@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -25,9 +26,9 @@ func renderPineTest(t *testing.T, sc *pine.Script, vm *pine.Machine, n int) *ima
 	}
 	s := &series{vm: vm, out: vm.Plots}
 	kind := scriptKind("test", sc, "", "")
-	tt := ui.NewTester(func(cx *ui.Context) {
-		ui.Box(cx).Size(240, 120).Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(r, ui.Hex("#000000"), 0)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(mygostyle.Width(240), mygostyle.Height(120)).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, mygostyle.Hex("#000000"), 0)
 			cv := canvas{p: p, r: r, from: 0, to: n - 1, px: 1, sp: 200 / float32(n-1),
 				x: func(i int) float32 { return r.X + 20 + float32(i)*200/float32(n-1) },
 				y: func(v float64) float32 { return r.Y + 110 - float32(v) }, mid: func(v float32) float32 { return v }}
@@ -50,7 +51,7 @@ hline(50, color = color.new(col, 50), linestyle = hline.style_solid, linewidth =
 	}
 	bars := []market.Bar{makeBar(0, 1, 1, 1, 1), makeBar(1, 1, 1, 1, 1)}
 	for _, color := range []string{"#ff0000", "#0000ff"} {
-		c := ui.Hex(color)
+		c := mygostyle.Hex(color)
 		vm := sc.Run(nil, bars, []float64{float64(pine.Pack(c.R, c.G, c.B, 255))}, 0, pine.Env{})
 		img := renderPineTest(t, sc, vm, len(bars))
 		c.R, c.B = c.R/2, c.B/2
@@ -792,8 +793,11 @@ func TestAdvancedIndicatorsUI(t *testing.T) {
 		t.Fatal("Patterns category (形态) missing from indicator catalog")
 	}
 	for _, q := range []string{"SMC", "Patterns", "LinReg", "RSI Div"} {
-		a.indQuery = q
-		tt.Frame()
+		if err := tt.Focus(lang.T("搜索指标")); err != nil {
+			t.Fatal(err)
+		}
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.Type(q)
 		click(t, tt, "添加 "+q)
 	}
 	tt.Key(0, ui.KeyEscape)

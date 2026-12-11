@@ -236,6 +236,7 @@ func TestIconsShow(t *testing.T) {
 	shot(t, tt, "icons")
 
 	a.set.Chart.Logo = false
+	a.publishUI()
 	tt.Frame()
 	if n := count(tt.Image(), legend, magenta); n != 0 {
 		t.Fatalf("the legend's icon turned off: %d of its pixels", n)
@@ -403,9 +404,9 @@ func TestPerpLogos(t *testing.T) {
 // and color kept, and a small one as it came.
 func TestIconsKeptSmall(t *testing.T) {
 	for _, c := range []struct{ w, h, wantW, wantH int }{
-		{1534, 1225, 96, 76}, // SanDisk's
-		{250, 250, 96, 96},
-		{100, 400, 24, 96},
+		{1534, 1225, 64, 51}, // SanDisk's
+		{250, 250, 64, 64},
+		{100, 400, 16, 64},
 		{32, 32, 32, 32},
 	} {
 		img := image.NewRGBA(image.Rect(0, 0, c.w, c.h))
@@ -426,5 +427,27 @@ func TestIconsKeptSmall(t *testing.T) {
 	}
 	if _, err := decodeIcon([]byte("not a picture")); err == nil {
 		t.Error("no error for what is not a picture")
+	}
+}
+
+func TestIconsEvictedFromMemoryReloadFromDisk(t *testing.T) {
+	feed := &fakeBinance{urls: map[string]string{}, icon: iconPNG(t, magenta)}
+	for i := range iconLimit + 1 {
+		key := fmt.Sprint(i)
+		feed.urls[key] = "https://example.invalid/" + key + ".png"
+	}
+	a := iconApp(t.TempDir(), feed)
+	for i := range iconLimit {
+		if iconOf(a, fmt.Sprint(i)) == nil {
+			t.Fatal(i)
+		}
+	}
+	hot := iconOf(a, "0")
+	iconOf(a, fmt.Sprint(iconLimit))
+	if len(a.icons.bitmaps) != iconLimit || a.icons.bitmaps["1"] != nil || a.icons.bitmaps["0"] != hot {
+		t.Fatal("evicted the wrong icon")
+	}
+	if iconOf(a, "1") == nil || feed.fetches != iconLimit+1 {
+		t.Fatal("evicted icon not recovered from disk")
 	}
 }

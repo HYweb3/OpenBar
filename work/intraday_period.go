@@ -162,7 +162,7 @@ func (a *application) intradayFit(w float32, bars []market.Bar) {
 		return // a session just begun: not yet a day to fit
 	}
 	a.ivFit = a.gen
-	slots := max(intradaySlots(a.symbol), traded)
+	slots := max(intradaySlots(a.symbol, bars[i0].T), traded)
 	a.view.spacing = min(max(w/float32(slots), minSpacing), a.widest())
 	a.view.offset = w/a.view.spacing - float32(traded) // the session's first bar at the left edge
 	a.scale = prices{}
@@ -170,16 +170,36 @@ func (a *application) intradayFit(w float32, bars []market.Bar) {
 	a.post(func() {}) // this frame was laid out already, for the view before the fit
 }
 
-// intradaySlots is the minutes a session of sym trades, as the dialog counts
-// them: the instrument's own, and a day's for a market whose session is
-// unknown — a pair trades round the clock.
-func intradaySlots(sym string) int {
+// intradaySlots is the minutes the session of sym that begins at its first bar
+// at trades, as the dialog counts them: the instrument's own, and a day's for
+// a market whose session is unknown — a pair trades round the clock.
+func intradaySlots(sym string, at int64) int {
 	if in, ok := market.InstrumentOf(sym); ok {
-		if m := in.Minutes(); m > 0 {
+		if m := dayMinutesOf(in, at); m > 0 {
 			return m
 		}
 	}
 	return 24 * 60
+}
+
+// dayMinutesOf is how many minutes the day of a bar at at trades: the
+// instrument's own, less its night's where no bar of the night's hours is a
+// night at all — a day beginning at its open, the evening before having held
+// none, as after a holiday. The bars are the only place that is written
+// down: the exchange's calendar would have to be, and is not.
+func dayMinutesOf(in market.Instrument, at int64) int {
+	if in.Night <= 21*time.Hour { // no night session: nothing to leave out
+		return in.Minutes()
+	}
+	loc := in.Loc
+	if loc == nil {
+		loc = time.UTC
+	}
+	d := time.UnixMilli(at).In(loc)
+	if m := d.Hour()*60 + d.Minute(); m >= 21*60 || m < int(in.Opens/time.Minute) {
+		return in.Minutes() // the evening's, or the small hours of the night's
+	}
+	return in.Minutes() - int((in.Night-21*time.Hour)/time.Minute)
 }
 
 // intradayScale spreads 分时's prices as far above the close before the

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 )
@@ -20,8 +21,6 @@ var ErrNoArchive = errors.New("binance: no trades archive for the day")
 const (
 	binanceArchive = "https://data.binance.vision"
 	dayMs          = 86_400_000
-	// An archive is read whole, to unzip: a busy day of BTC's perpetual is
-	// some 40 MB. Downloading one may take minutes without a proxy.
 	maxArchive     = 1 << 30
 	archiveTimeout = 10 * time.Minute
 )
@@ -73,14 +72,20 @@ func dayTrades(ctx context.Context, c *http.Client, dir, sym string, day int64, 
 	default:
 		return &StatusError{Code: res.StatusCode, Text: "binance archive " + name + ": " + res.Status, RetryAfter: retryAfter(res.Header)}
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, maxArchive+1))
+	archive, err := os.CreateTemp("", "openbar-aggTrades-*.zip")
 	if err != nil {
 		return fmt.Errorf("binance archive %s: %w", name, err)
 	}
-	if len(data) > maxArchive {
+	defer os.Remove(archive.Name())
+	defer archive.Close()
+	size, err := io.Copy(archive, io.LimitReader(res.Body, maxArchive+1))
+	if err != nil {
+		return fmt.Errorf("binance archive %s: %w", name, err)
+	}
+	if size > maxArchive {
 		return fmt.Errorf("binance archive %s: over %d bytes", name, maxArchive)
 	}
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	zr, err := zip.NewReader(archive, size)
 	if err != nil {
 		return fmt.Errorf("binance archive %s: %w", name, err)
 	}

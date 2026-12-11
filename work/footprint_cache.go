@@ -1,10 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"candle/market"
@@ -50,12 +54,17 @@ func readFootprintCache(file string, ivMs int64, step float64) (fpIsland, map[in
 	if file == "" {
 		return fpIsland{}, nil, false
 	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return fpIsland{}, nil, false
+	footprintWrites.Lock()
+	c := footprintWrites.latest[file]
+	footprintWrites.Unlock()
+	if c == nil {
+		data, err := os.ReadFile(file)
+		c = new(fpCacheFile)
+		if err != nil || json.Unmarshal(data, c) != nil {
+			return fpIsland{}, nil, false
+		}
 	}
-	var c fpCacheFile
-	if json.Unmarshal(data, &c) != nil || c.V != fpCacheVersion || c.Step != step || c.IvMs != ivMs || c.From >= c.To || len(c.Bars) == 0 {
+	if c.V != fpCacheVersion || c.Step != step || c.IvMs != ivMs || c.From >= c.To || len(c.Bars) == 0 {
 		return fpIsland{}, nil, false
 	}
 	s := fpIsland{from: c.From, to: c.To}
@@ -64,7 +73,7 @@ func readFootprintCache(file string, ivMs int64, step float64) (fpIsland, map[in
 		if cb.T < c.From || cb.T >= c.To || cb.T%ivMs != 0 {
 			return fpIsland{}, nil, false
 		}
-		b := &fpBar{rows: make(map[int64]fpRow, len(cb.Rows)), first: market.Trade{ID: cb.First[0], T: cb.First[1]},
+		b := &fpBar{cells: make([]fpCell, 0, len(cb.Rows)), first: market.Trade{ID: cb.First[0], T: cb.First[1]},
 			N: cb.N, PQ: cb.PQ[0], P2Q: cb.PQ[1]}
 		if big := cb.Big[0]; big[2] > 0 {
 			b.bigBuy = market.Trade{T: int64(big[0]), Price: big[1], Qty: big[2], Buy: true}
@@ -73,10 +82,12 @@ func readFootprintCache(file string, ivMs int64, step float64) (fpIsland, map[in
 			b.bigSell = market.Trade{T: int64(big[0]), Price: big[1], Qty: big[2]}
 		}
 		for _, r := range cb.Rows {
-			b.rows[int64(r[0])] = fpRow{Bid: r[1], Ask: r[2]}
+			b.cells = append(b.cells, fpCell{int64(r[0]), fpRow{Bid: r[1], Ask: r[2]}})
 			b.Sell += r[1]
 			b.Buy += r[2]
 		}
+		// Version 2 files written from maps can have rows in any order.
+		slices.SortFunc(b.cells, func(a, b fpCell) int { return cmp.Compare(a.key, b.key) })
 		bars[cb.T] = b
 		if s.first.ID == 0 || b.first.ID != 0 && b.first.ID < s.first.ID {
 			s.first = b.first
@@ -91,7 +102,7 @@ func readFootprintCache(file string, ivMs int64, step float64) (fpIsland, map[in
 // fpCacheDays UTC days of them.
 func (fp *footprint) cacheable() (from, to int64) {
 	iv := fp.ivMs
-	if fp.cache == "" || iv <= 0 || fp.since == math.MaxInt64 {
+	if iv <= 0 || fp.since == math.MaxInt64 {
 		return 0, 0
 	}
 	to = fp.newest - fp.newest%iv
@@ -110,34 +121,79 @@ func (fp *footprint) cacheable() (from, to int64) {
 	return from, to
 }
 
-// saveFootprint caches the bars the footprint has every trade of, once
-// they have changed: on the main thread, the file's one writer.
+// While a write is pending, reopening the chart can read the latest snapshot.
+var footprintWrites = struct {
+	sync.Mutex
+	latest map[string]*fpCacheFile
+}{latest: make(map[string]*fpCacheFile)}
+
+// saveFootprint copies closed bars before their owner resumes receiving trades.
 func (a *application) saveFootprint(fp *footprint) {
+	if fp.cache == "" {
+		return
+	}
 	from, to := fp.cacheable()
 	if from >= to || [2]int64{from, to} == fp.saved {
 		return
 	}
-	c := fpCacheFile{V: fpCacheVersion, Step: fp.step, IvMs: fp.ivMs, From: from, To: to}
+	c := &fpCacheFile{V: fpCacheVersion, Step: fp.step, IvMs: fp.ivMs, From: from, To: to,
+		Bars: make([]fpCacheBar, 0, min(int64(len(fp.bars)), (to-from)/fp.ivMs))}
 	for t := from; t < to; t += fp.ivMs {
 		b := fp.bars[t]
 		if b == nil {
 			continue
 		}
-		cb := fpCacheBar{T: t, First: [2]int64{b.first.ID, b.first.T}, Rows: make([][3]float64, 0, len(b.rows)),
+		b.seal()
+		cb := fpCacheBar{T: t, First: [2]int64{b.first.ID, b.first.T}, Rows: make([][3]float64, 0, len(b.cells)),
 			N: b.N, PQ: [2]float64{b.PQ, b.P2Q}, Big: [2][3]float64{
 				{float64(b.bigBuy.T), b.bigBuy.Price, b.bigBuy.Qty}, {float64(b.bigSell.T), b.bigSell.Price, b.bigSell.Qty}}}
-		for k, r := range b.rows {
-			cb.Rows = append(cb.Rows, [3]float64{float64(k), r.Bid, r.Ask})
+		for _, r := range b.cells {
+			cb.Rows = append(cb.Rows, [3]float64{float64(r.key), r.Bid, r.Ask})
 		}
 		c.Bars = append(c.Bars, cb)
 	}
 	if len(c.Bars) == 0 {
 		return
 	}
+	file := fp.cache
+	if a.spawn == nil {
+		if err := c.write(file); err != nil {
+			return
+		}
+	} else {
+		footprintWrites.Lock()
+		running := footprintWrites.latest[file] != nil
+		footprintWrites.latest[file] = c
+		footprintWrites.Unlock()
+		if !running {
+			a.spawn(func() { flushFootprint(file) })
+		}
+	}
+	fp.saved, fp.savedAt = [2]int64{from, to}, time.Now()
+}
+
+func (c *fpCacheFile) write(file string) error {
 	data, err := json.Marshal(c)
 	if err != nil {
-		return
+		return err
 	}
-	writeFile(fp.cache, data)
-	fp.saved, fp.savedAt = [2]int64{from, to}, time.Now()
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	return writeAtomic(file, data)
+}
+
+func flushFootprint(file string) {
+	footprintWrites.Lock()
+	for {
+		c := footprintWrites.latest[file]
+		footprintWrites.Unlock()
+		c.write(file)
+		footprintWrites.Lock()
+		if footprintWrites.latest[file] == c {
+			delete(footprintWrites.latest, file)
+			footprintWrites.Unlock()
+			return
+		}
+	}
 }

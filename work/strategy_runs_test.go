@@ -675,7 +675,7 @@ func TestAutoDialogTradeLogRowHoverShowsFullText(t *testing.T) {
 	if !ok {
 		t.Fatalf("no symbol line in row: %v", tt.Texts())
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
 	tt.Frame()
 	tt.Advance(700 * time.Millisecond)
 	tt.Frame()
@@ -1701,6 +1701,7 @@ func TestAddStrategyIntervalFilter(t *testing.T) {
 
 	// A period that the selected account no longer has resets to All.
 	a.autoAddInterval = "3m"
+	a.publishUI()
 	tt.Frame()
 	if a.autoAddInterval != "" {
 		t.Fatalf("unavailable period kept: %q", a.autoAddInterval)

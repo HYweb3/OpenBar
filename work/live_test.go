@@ -124,7 +124,7 @@ func TestLive(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	tt.Move(560, 400)
+	tt.MoveTo(testPoint(560, 400))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "live-eth-1d")

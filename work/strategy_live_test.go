@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	mygostyle "github.com/egoist/mygo/style"
 
 	"candle/lang"
 	"candle/market"
@@ -827,7 +827,7 @@ func TestDefaultTrendStrategyIsUsable(t *testing.T) {
 	}
 }
 
-var _ = ui.Center
+var _ = mygostyle.Center
 
 // injectAutoResult replaces the strategy series' result without letting
 // seriesFor recompute it on the next frame.
@@ -1214,7 +1214,7 @@ func TestAutoDialogSimSignal(t *testing.T) {
 	a.addIndicator(kindOfMust(t, "strat_ma_cross"))
 	a.set.AutoTrade.IndID = a.indicators[0].ID
 	tt := newTester(a, true)
-	tt.SetSize(1320, 1500)
+	tt.Resize(1320, 1500)
 	tt.Frame()
 	for _, want := range []string{"模拟发送测试", "生成预览", "模拟发送"} {
 		if !tt.HasText(want) {

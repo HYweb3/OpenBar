@@ -87,26 +87,18 @@ func TestUSListIsKept(t *testing.T) {
 	}
 }
 
-// Results show as the query is typed, before any price; the prices of the
-// futures and stocks among them come a moment after, in one request, and
-// Yahoo's search is not asked while Nasdaq's list is in.
+// Results show as the query is typed, and Yahoo's search is not asked while
+// Nasdaq's list is in.
 func TestSearchShowsAtOnce(t *testing.T) {
-	prevUS, prevPrice := searchUSDelay, priceHitsDelay
-	searchUSDelay, priceHitsDelay = 20*time.Millisecond, 15*time.Millisecond
-	t.Cleanup(func() { searchUSDelay, priceHitsDelay = prevUS, prevPrice })
-	var searches, sparks atomic.Int32
+	prevUS := searchUSDelay
+	searchUSDelay = 20 * time.Millisecond
+	t.Cleanup(func() { searchUSDelay = prevUS })
+	var searches atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/search") {
 			searches.Add(1)
 			fmt.Fprint(w, `{"quotes":[]}`)
-			return
 		}
-		sparks.Add(1)
-		var parts []string
-		for _, s := range strings.Split(r.URL.Query().Get("symbols"), ",") {
-			parts = append(parts, fmt.Sprintf(`%q:{"close":[215.38],"chartPreviousClose":217.92}`, s))
-		}
-		fmt.Fprint(w, "{"+strings.Join(parts, ",")+"}")
 	}))
 	defer srv.Close()
 	queue := make(chan func(), 100)
@@ -118,20 +110,11 @@ func TestSearchShowsAtOnce(t *testing.T) {
 	a.spawn = func(f func()) { go f() }
 	a.post = func(f func()) { queue <- f }
 	tt := newTester(a, true)
-	a.query = "nvd"
+	a.openSymSearch("nvd")
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(" 英伟达") || tt.HasText("215.38") {
-		t.Fatal("NVIDIA is not in the results at once, or its price came with it")
-	}
-	deadline := time.After(3 * time.Second)
-	for a.quotes["US:NVDA"].Last == 0 {
-		select {
-		case f := <-queue:
-			f()
-		case <-deadline:
-			t.Fatal("no price")
-		}
+	if !symbolRowShown(t, a, tt, "US:NVDA") {
+		t.Fatal("NVIDIA is not in the results at once")
 	}
 	// Long enough for a search of Yahoo's, a moment after the typing, to come.
 	for end := time.After(60 * time.Millisecond); ; {
@@ -144,13 +127,8 @@ func TestSearchShowsAtOnce(t *testing.T) {
 		break
 	}
 	tt.Frame()
-	if !tt.HasText("215.38") || !tt.HasText("-1.17%") || sparks.Load() != 1 || searches.Load() != 0 {
-		t.Fatalf("price shown %v, %d price requests, %d searches of Yahoo's", tt.HasText("215.38"), sparks.Load(), searches.Load())
-	}
-	tt.Frame()
-	tt.Frame()
-	if sparks.Load() != 1 {
-		t.Fatal("asked for the prices again")
+	if searches.Load() != 0 {
+		t.Fatalf("%d searches of Yahoo's", searches.Load())
 	}
 	shot(t, tt, "search-nvd")
 }
