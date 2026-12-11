@@ -180,12 +180,26 @@ func coinbaseIntSide(s string) string {
 	return "sell"
 }
 
-// coinbaseIntWireAmount converts OpenBar's base-unit order size into the
-// gateway's USD amount for perpetual/inverse contracts. Quote-unit callers
-// already speak USD; unknown prices fall back to the caller's value so a
-// network hiccup can never silently double-size an order.
+// coinbaseIntLinear reports whether the instrument is USDC-settled. The
+// Deribit gateway takes linear futures/perpetuals amounts in base coins and
+// inverse contracts amounts in USD, so the conversion direction differs.
+func coinbaseIntLinear(symbol string) bool {
+	s := strings.ToUpper(symbol)
+	return strings.Contains(s, "_USDC-") || strings.HasSuffix(s, "_USDC-PERPETUAL")
+}
+
+// coinbaseIntWireAmount converts OpenBar's base-unit order size into the unit
+// expected by the gateway: USD for inverse contracts, base coins for USDC
+// linear contracts. Quote-unit callers speak the venue's quote currency; an
+// unknown price falls back to the caller's value so a network hiccup can never
+// silently double-size an order.
 func (c *Client) coinbaseIntWireAmount(ctx context.Context, r OrderRequest) string {
-	if strings.EqualFold(r.QuantityUnit, "quote") || strings.EqualFold(r.QuantityUnit, "usd") {
+	linear := coinbaseIntLinear(r.Symbol)
+	quote := strings.EqualFold(r.QuantityUnit, "quote") || strings.EqualFold(r.QuantityUnit, "usd")
+	if linear && !quote {
+		return r.Amount
+	}
+	if !linear && quote {
 		return r.Amount
 	}
 	px := strings.TrimSpace(r.Price)
@@ -209,6 +223,9 @@ func (c *Client) coinbaseIntWireAmount(ctx context.Context, r OrderRequest) stri
 		p, _ := strconv.ParseFloat(px, 64)
 		a, _ := strconv.ParseFloat(r.Amount, 64)
 		if p > 0 && a > 0 {
+			if linear {
+				return strconv.FormatFloat(a/p, 'f', 8, 64)
+			}
 			return strconv.FormatFloat(a*p, 'f', 2, 64)
 		}
 	}

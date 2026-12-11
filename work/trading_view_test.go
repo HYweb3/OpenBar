@@ -672,3 +672,15 @@ func TestExchangeTradingShowsChoicesInWords(t *testing.T) {
 		}
 	}
 }
+
+func TestCoinbaseProfilesDefaultToUSDCSymbols(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.selectTradingProfile(trading.Config{Exchange: trading.Coinbase, Market: trading.Spot})
+	if a.trading.Symbol != "BTC-USDC" {
+		t.Errorf("Coinbase spot symbol = %q, want BTC-USDC", a.trading.Symbol)
+	}
+	a.selectTradingProfile(trading.Config{Exchange: trading.CoinbaseInt, Market: trading.Perpetual})
+	if a.trading.Symbol != "BTC_USDC-PERPETUAL" {
+		t.Errorf("Coinbase Int symbol = %q, want BTC_USDC-PERPETUAL", a.trading.Symbol)
+	}
+}

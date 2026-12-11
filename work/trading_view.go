@@ -275,11 +275,11 @@ func (a *application) selectTradingProfile(cfg trading.Config) {
 	} else if cfg.Exchange == trading.Gate {
 		s.Symbol = "BTC_USDT"
 	} else if cfg.Exchange == trading.Coinbase {
-		s.Symbol = "BTC-USD"
+		s.Symbol = "BTC-USDC"
 	} else if cfg.Exchange == trading.Kraken {
 		s.Symbol = "XBTUSD"
 	} else if cfg.Exchange == trading.CoinbaseInt {
-		s.Symbol = "BTC-PERPETUAL"
+		s.Symbol = "BTC_USDC-PERPETUAL"
 	} else if cfg.Exchange == trading.KrakenFutures {
 		s.Symbol = "PF_XBTUSD"
 	} else {
@@ -1027,11 +1027,11 @@ func (a *application) tradeSymbolInput(c *ui.Context, t *ui.Theme, k palette) {
 	} else if s.Config.Exchange == trading.Gate {
 		example = "BTC_USDT"
 	} else if s.Config.Exchange == trading.Coinbase {
-		example = "BTC-USD"
+		example = "BTC-USDC"
 	} else if s.Config.Exchange == trading.Kraken {
 		example = "XBTUSD"
 	} else if s.Config.Exchange == trading.CoinbaseInt {
-		example = "BTC-PERPETUAL"
+		example = "BTC_USDC-PERPETUAL"
 	} else if s.Config.Exchange == trading.KrakenFutures {
 		example = "PF_XBTUSD"
 	}

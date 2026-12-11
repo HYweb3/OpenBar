@@ -21,12 +21,21 @@ type LotSpec struct {
 // BTC-USDT-SWAP -> BTC.
 func BaseSymbol(symbol string) string {
 	s := strings.ToUpper(strings.TrimSpace(symbol))
-	// Coinbase International instruments: BTC-PERPETUAL / BTC-USD-PERP -> BTC.
+	// Coinbase International instruments: BTC-PERPETUAL / BTC_USDC-PERPETUAL
+	// and the legacy BTC-USD-PERP spelling all reduce to BTC.
 	if strings.HasSuffix(s, "-PERPETUAL") {
-		return strings.TrimSuffix(s, "-PERPETUAL")
+		s = strings.TrimSuffix(s, "-PERPETUAL")
+		return strings.TrimSuffix(s, "_USDC")
 	}
 	if i := strings.Index(s, "-USD-PERP"); i > 0 {
 		return s[:i]
+	}
+	// Coinbase Advanced Trade spot pairs: BTC-USDC / BTC-USD / BTC-USDT.
+	if i := strings.LastIndex(s, "-"); i > 0 {
+		switch s[i:] {
+		case "-USDC", "-USD", "-USDT":
+			return s[:i]
+		}
 	}
 	// Kraken Derivatives symbols: PF_XBTUSD / PI_XBTUSD -> XBT.
 	if strings.HasPrefix(s, "PF_") || strings.HasPrefix(s, "PI_") {
@@ -100,8 +109,9 @@ var lotSpecs = map[Exchange]map[string]LotSpec{
 		"ETH": {Step: 0.0001, MinQty: 0.0001, MinNotional: 10},
 		"SOL": {Step: 0.01, MinQty: 0.01, MinNotional: 10},
 	},
-	// Coinbase International (Deribit gateway): linear perpetuals quote in
-	// USD; amount is in base coins. Rules verified from the instrument meta.
+	// Coinbase International (Deribit gateway): inverse contracts quote in
+	// USD while USDC linear contracts take base coins. The size rules below
+	// are expressed in base coins and verified from the instrument meta.
 	CoinbaseInt: {
 		"BTC":  {Step: 0.0001, MinQty: 0.0001, MinNotional: 10},
 		"ETH":  {Step: 0.001, MinQty: 0.001, MinNotional: 10},

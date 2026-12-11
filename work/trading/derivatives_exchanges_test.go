@@ -321,6 +321,9 @@ func TestDerivativesMarketSupportAndValidation(t *testing.T) {
 	if e := c1.validateSymbol("BTC-USD-PERP"); e != nil {
 		t.Errorf("CoinbaseInt legacy symbol: %v", e)
 	}
+	if e := c1.validateSymbol("BTC_USDC-PERPETUAL"); e != nil {
+		t.Errorf("CoinbaseInt USDC symbol: %v", e)
+	}
 	if e := c1.validateSymbol("BTCUSDT"); e == nil {
 		t.Error("CoinbaseInt should reject BTCUSDT")
 	}
@@ -338,6 +341,12 @@ func TestDerivativesMarketSupportAndValidation(t *testing.T) {
 	if b := BaseSymbol("BTC-PERPETUAL"); b != "BTC" {
 		t.Errorf("BaseSymbol CoinbaseInt = %q", b)
 	}
+	if b := BaseSymbol("BTC_USDC-PERPETUAL"); b != "BTC" {
+		t.Errorf("BaseSymbol CoinbaseInt USDC = %q", b)
+	}
+	if b := BaseSymbol("BTC-USDC"); b != "BTC" {
+		t.Errorf("BaseSymbol Coinbase spot USDC = %q", b)
+	}
 	if b := BaseSymbol("PF_XBTUSD"); b != "XBT" {
 		t.Errorf("BaseSymbol KrakenFutures = %q", b)
 	}
@@ -346,6 +355,9 @@ func TestDerivativesMarketSupportAndValidation(t *testing.T) {
 	}
 	if _, ok := OrderSpec(CoinbaseInt, "BTC-PERPETUAL"); !ok {
 		t.Error("CoinbaseInt BTC spec missing")
+	}
+	if _, ok := OrderSpec(CoinbaseInt, "BTC_USDC-PERPETUAL"); !ok {
+		t.Error("CoinbaseInt USDC BTC spec missing")
 	}
 	if _, ok := OrderSpec(KrakenFutures, "PF_XBTUSD"); !ok {
 		t.Error("KrakenFutures XBT spec missing")
@@ -359,5 +371,13 @@ func TestCoinbaseIntWireAmount(t *testing.T) {
 	}
 	if got := c.coinbaseIntWireAmount(t.Context(), OrderRequest{Symbol: "BTC-PERPETUAL", Amount: "10", QuantityUnit: "quote"}); got != "10" {
 		t.Errorf("quote amount = %q, want 10", got)
+	}
+	// USDC linear contracts take base coins directly; quote-unit callers
+	// must be converted from USDC into base coins at the supplied price.
+	if got := c.coinbaseIntWireAmount(t.Context(), OrderRequest{Symbol: "BTC_USDC-PERPETUAL", Amount: "0.0002", Price: "50000"}); got != "0.0002" {
+		t.Errorf("USDC base amount = %q, want 0.0002", got)
+	}
+	if got := c.coinbaseIntWireAmount(t.Context(), OrderRequest{Symbol: "BTC_USDC-PERPETUAL", Amount: "10", Price: "50000", QuantityUnit: "quote"}); got != "0.00020000" {
+		t.Errorf("USDC quote-to-base amount = %q, want 0.00020000", got)
 	}
 }

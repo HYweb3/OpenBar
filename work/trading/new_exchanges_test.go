@@ -311,13 +311,13 @@ func TestCoinbaseFullFlow(t *testing.T) {
 			return 200, `{"accounts":[{"uuid":"1","currency":"USDT","available_balance":{"value":"100"},"hold":{"value":"20"}}]}`
 		},
 		"GET /api/v3/brokerage/orders/historical/batch": func(r *http.Request) (int, string) {
-			if got := r.URL.Query().Get("product_id"); got != "BTC-USD" {
-				t.Errorf("product_id = %q, want BTC-USD", got)
+			if got := r.URL.Query().Get("product_id"); got != "BTC-USDC" {
+				t.Errorf("product_id = %q, want BTC-USDC", got)
 			}
 			if got := r.URL.Query().Get("order_status"); got != "OPEN" {
 				t.Errorf("order_status = %q, want OPEN", got)
 			}
-			return 200, `{"orders":[{"order_id":"1","client_order_id":"ob1","product_id":"BTC-USD","side":"BUY","order_type":"LIMIT","status":"OPEN","created_time":"2023-11-14T22:13:20Z","filled_size":"0","filled_value":"0","average_filled_price":"0","order_configuration":{"limit_limit_gtc":{"base_size":"0.01","limit_price":"60000","post_only":false}}}]}`
+			return 200, `{"orders":[{"order_id":"1","client_order_id":"ob1","product_id":"BTC-USDC","side":"BUY","order_type":"LIMIT","status":"OPEN","created_time":"2023-11-14T22:13:20Z","filled_size":"0","filled_value":"0","average_filled_price":"0","order_configuration":{"limit_limit_gtc":{"base_size":"0.01","limit_price":"60000","post_only":false}}}]}`
 		},
 		"POST /api/v3/brokerage/orders": func(r *http.Request) (int, string) {
 			return 200, `{"success":true,"order":{"order_id":"2"}}`
@@ -331,11 +331,11 @@ func TestCoinbaseFullFlow(t *testing.T) {
 	if e != nil || len(bs) != 1 || bs[0].Free != "100" || bs[0].Total != "120" {
 		t.Fatalf("balances: %v %+v", e, bs)
 	}
-	os, e := c.Orders(context.Background(), "BTC-USD", false)
+	os, e := c.Orders(context.Background(), "BTC-USDC", false)
 	if e != nil || len(os) != 1 || os[0].ID != "1" || os[0].Amount != "0.01" || os[0].Price != "60000" {
 		t.Fatalf("orders: %v %+v", e, os)
 	}
-	o, e := c.Place(context.Background(), OrderRequest{Symbol: "BTC-USD", Side: "buy", Type: "market", Amount: "0.01", ClientID: "ob2", QuantityUnit: "base"})
+	o, e := c.Place(context.Background(), OrderRequest{Symbol: "BTC-USDC", Side: "buy", Type: "market", Amount: "0.01", ClientID: "ob2", QuantityUnit: "base"})
 	if e != nil || o.ID != "2" {
 		t.Fatalf("place: %v %+v", e, o)
 	}

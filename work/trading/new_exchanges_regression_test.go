@@ -205,17 +205,17 @@ func TestGateHistoryOrders(t *testing.T) {
 func TestCoinbaseHistoryOrders(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"GET /api/v3/brokerage/orders/historical/batch": func(r *http.Request) (int, string) {
-			if got := r.URL.Query().Get("product_id"); got != "BTC-USD" {
-				t.Errorf("product_id = %q, want BTC-USD", got)
+			if got := r.URL.Query().Get("product_id"); got != "BTC-USDC" {
+				t.Errorf("product_id = %q, want BTC-USDC", got)
 			}
 			if got := r.URL.Query().Get("order_status"); got != "" {
 				t.Errorf("order_status = %q, want empty for history", got)
 			}
-			return 200, `{"orders":[{"order_id":"h1","client_order_id":"ob1","product_id":"BTC-USD","side":"BUY","order_type":"LIMIT","status":"FILLED","created_time":"2023-11-14T22:13:20Z","filled_size":"0.01","filled_value":"600","average_filled_price":"60000","order_configuration":{"limit_limit_gtc":{"base_size":"0.01","limit_price":"59000"}}}]}`
+			return 200, `{"orders":[{"order_id":"h1","client_order_id":"ob1","product_id":"BTC-USDC","side":"BUY","order_type":"LIMIT","status":"FILLED","created_time":"2023-11-14T22:13:20Z","filled_size":"0.01","filled_value":"600","average_filled_price":"60000","order_configuration":{"limit_limit_gtc":{"base_size":"0.01","limit_price":"59000"}}}]}`
 		},
 	}
 	c := newRoutedClient(t, Config{Exchange: Coinbase, Market: Spot, APIKey: "key", Secret: testPEMKey}, routes)
-	os, e := c.Orders(context.Background(), "BTC-USD", true)
+	os, e := c.Orders(context.Background(), "BTC-USDC", true)
 	if e != nil || len(os) != 1 || os[0].ID != "h1" || os[0].Amount != "0.01" || os[0].Price != "59000" || os[0].Filled != "0.01" || os[0].AvgPrice != "60000" || os[0].Time == "" {
 		t.Fatalf("coinbase history: %v %+v", e, os)
 	}
@@ -305,5 +305,20 @@ func TestSupportedMarketsAndDefaults(t *testing.T) {
 	}
 	if got := DefaultMarket(Bybit, Spot); got != Spot {
 		t.Fatalf("Bybit default market = %q, want spot", got)
+	}
+}
+
+func TestCoinbaseUSDCSpotSymbol(t *testing.T) {
+	c, _ := NewClient(Config{Exchange: Coinbase, Market: Spot, APIKey: "k", Secret: testPEMKey}, nil)
+	for _, symbol := range []string{"BTC-USDC", "BTC-USD", "BTC-USDT"} {
+		if e := c.validateSymbol(symbol); e != nil {
+			t.Errorf("Coinbase spot symbol %q: %v", symbol, e)
+		}
+	}
+	if e := c.validateSymbol("BTCUSDC"); e == nil {
+		t.Error("Coinbase should reject a symbol without a quote separator")
+	}
+	if b := BaseSymbol("BTC-USDC"); b != "BTC" {
+		t.Errorf("BaseSymbol BTC-USDC = %q", b)
 	}
 }

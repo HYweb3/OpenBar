@@ -289,8 +289,10 @@ func (c *Client) validateSymbol(symbol string) error {
 			return errors.New("Use an OKX spot symbol such as BTC-USDT")
 		}
 	case Coinbase:
-		if strings.Count(symbol, "-") != 1 || !strings.HasSuffix(symbol, "-USD") {
-			return errors.New("Use a Coinbase symbol such as BTC-USD")
+		// Advanced Trade quotes most pairs in USDC; legacy USD and USDT
+		// pairs remain valid where the venue still lists them.
+		if strings.Count(symbol, "-") != 1 || !(strings.HasSuffix(symbol, "-USDC") || strings.HasSuffix(symbol, "-USD") || strings.HasSuffix(symbol, "-USDT")) {
+			return errors.New("Use a Coinbase symbol such as BTC-USDC")
 		}
 	case CoinbaseInt:
 		// Current gateway instruments are BTC-PERPETUAL / ETH-PERPETUAL.
