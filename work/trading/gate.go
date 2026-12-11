@@ -30,27 +30,97 @@ func gateSymbol(symbol string) string {
 }
 
 func gateOrder(r map[string]any, contract bool) Order {
+	size := firstText(r, "size", "initial_size", "amount")
+	side := strings.ToLower(str(r, "side"))
+	// Gate futures orders carry no `side`: the sign of size is the side.
+	if contract && side == "" && number(size) {
+		if strings.HasPrefix(size, "-") {
+			side = "sell"
+		} else {
+			side = "buy"
+		}
+	}
+	price := firstText(r, "price", "order_price")
+	kind := strings.ToLower(str(r, "type"))
+	if contract && kind == "" {
+		if price == "" || price == "0" {
+			kind = "market"
+		} else {
+			kind = "limit"
+		}
+	}
+	// `filled_size` is legitimately "0" for an unfilled trigger order, so do
+	// not use firstText here (it skips zero strings).
+	filled := str(r, "filled_total")
+	if filled == "" {
+		filled = str(r, "filled_size")
+	}
+	if filled == "" {
+		filled = str(r, "filled")
+	}
+	if filled == "" && contract && number(size) {
+		// Futures orders report the remaining quantity as `left`, not
+		// `filled_total`. Derive filled from size - left.
+		if left := str(r, "left"); number(left) {
+			if v, ok := subtractDecimal(abs(size), abs(left)); ok {
+				filled = v
+			}
+		}
+	}
+	fillPrice := str(r, "fill_price")
+	// Market orders are wire price "0". Showing the actual fill price is far
+	// more useful than a literal zero in the order table.
+	if (price == "" || price == "0") && number(fillPrice) && nonzero(fillPrice) {
+		price = fillPrice
+	} else if price == "0" {
+		price = ""
+	}
+	status := strings.ToLower(firstText(r, "status", "state"))
+	if status == "finished" {
+		if finish := strings.ToLower(str(r, "finish_as")); finish != "" {
+			status = finish
+		}
+	}
 	o := Order{
-		ID:           firstText(r, "id"),
+		ID:           firstText(r, "id", "id_string"),
 		ClientID:     strings.TrimPrefix(firstText(r, "client_order_id", "text"), "t-"),
 		Symbol:       firstText(r, "contract", "symbol"),
-		Side:         strings.ToLower(str(r, "side")),
-		Amount:       str(r, "size"),
-		Price:        str(r, "price"),
-		AvgPrice:     str(r, "fill_price"),
-		Filled:       str(r, "filled_total"),
-		Status:       strings.ToLower(firstText(r, "status", "state")),
+		Side:         side,
+		Amount:       size,
+		Price:        price,
+		AvgPrice:     fillPrice,
+		Filled:       filled,
+		Type:         kind,
+		Status:       status,
 		TriggerPrice: str(r, "trigger_price"),
 		Time:         firstText(r, "create_time", "update_time"),
-		ReduceOnly:   str(r, "reduce_only") == "true",
+		ReduceOnly:   str(r, "reduce_only") == "true" || str(r, "is_reduce_only") == "true",
 	}
 	if contract {
 		o.Symbol = strings.ReplaceAll(o.Symbol, "_", "")
 	}
-	if o.Amount == "" {
-		o.Amount = str(r, "initial_size")
-	}
 	return o
+}
+
+// gatePriceOrder flattens Gate's {initial, trigger} price-order wire shape
+// into the flat shape gateOrder understands. Without it, the order table
+// showed empty symbol/side/size and no trigger price for TP/SL orders.
+func gatePriceOrder(r map[string]any) map[string]any {
+	flat := make(map[string]any, len(r)+8)
+	for k, v := range r {
+		flat[k] = v
+	}
+	if initial, ok := r["initial"].(map[string]any); ok {
+		for k, v := range initial {
+			flat[k] = v
+		}
+	}
+	if trigger, ok := r["trigger"].(map[string]any); ok {
+		if p := str(trigger, "price"); p != "" {
+			flat["trigger_price"] = p
+		}
+	}
+	return flat
 }
 
 func (c *Client) gateBalances(ctx context.Context) ([]Balance, error) {
@@ -93,20 +163,19 @@ func (c *Client) gateBalances(ctx context.Context) ([]Balance, error) {
 func (c *Client) gateOrders(ctx context.Context, symbol string, history bool) ([]Order, error) {
 	native := gateSymbol(symbol)
 	base := "/api/v4/spot/orders"
-	q := values("symbol", native, "limit", historyLimit(history))
+	name := "symbol"
+	if c.cfg.Market == Perpetual {
+		base = "/api/v4/futures/usdt/orders"
+		name = "contract"
+	}
+	q := values("limit", historyLimit(history))
+	if native != "" {
+		q.Set(name, native)
+	}
 	if history {
 		q.Set("status", "finished")
 	} else {
 		q.Set("status", "open")
-	}
-	if c.cfg.Market == Perpetual {
-		base = "/api/v4/futures/usdt/orders"
-		q = values("contract", native, "limit", historyLimit(history))
-		if history {
-			q.Set("status", "finished")
-		} else {
-			q.Set("status", "open")
-		}
 	}
 	v, e := c.request(ctx, "GET", base, q, nil, "")
 	if e != nil {
@@ -127,7 +196,10 @@ func (c *Client) gateOrders(ctx context.Context, symbol string, history bool) ([
 		// Gate stores triggered TP/SL exits in a separate price-order stream.
 		// This optional endpoint is best-effort: some accounts/regions return
 		// 404 for it, which must not hide the regular open orders.
-		pq := values("contract", native, "limit", historyLimit(history))
+		pq := values("limit", historyLimit(history))
+		if native != "" {
+			pq.Set("contract", native)
+		}
 		if history {
 			pq.Set("status", "finished")
 		} else {
@@ -145,7 +217,7 @@ func (c *Client) gateOrders(ctx context.Context, symbol string, history bool) ([
 			if str(r, "id") == "" {
 				continue
 			}
-			o := gateOrder(r, true)
+			o := gateOrder(gatePriceOrder(r), true)
 			o.Algo = true
 			o.Type = "trigger"
 			setExitTrigger(&o)

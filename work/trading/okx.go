@@ -72,7 +72,11 @@ func (c *Client) okxOrders(ctx context.Context, symbol string, history bool) ([]
 	if history {
 		path = "/api/v5/trade/orders-history"
 	}
-	v, e := c.request(ctx, "GET", path, values("instType", typ, "instId", symbol, "limit", "100"), nil, "")
+	q := values("instType", typ, "limit", "100")
+	if symbol != "" {
+		q.Set("instId", symbol)
+	}
+	v, e := c.request(ctx, "GET", path, q, nil, "")
 	if e != nil {
 		return nil, e
 	}
@@ -92,7 +96,10 @@ func (c *Client) okxOrders(ctx context.Context, symbol string, history bool) ([]
 		if history {
 			path = "/api/v5/trade/orders-algo-history"
 		}
-		q := values("ordType", "conditional", "instType", typ, "instId", symbol, "limit", "100")
+		q := values("ordType", "conditional", "instType", typ, "limit", "100")
+		if symbol != "" {
+			q.Set("instId", symbol)
+		}
 		states := []string{""}
 		if history {
 			states = []string{"effective", "canceled", "order_failed"}

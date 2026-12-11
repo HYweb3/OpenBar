@@ -394,3 +394,39 @@ func TestCoinbaseIntWireAmount(t *testing.T) {
 		t.Errorf("USDC quote-to-base amount = %q, want 0.00020000", got)
 	}
 }
+
+// A blank symbol must query every instrument, and Deribit hides fully
+// unfilled closed orders unless include_unfilled is set. Market orders' wire
+// price is zero, so the average fill price is what the table should show.
+func TestCoinbaseIntBlankSymbolOrderQueries(t *testing.T) {
+	var gotInclude, gotCurrency string
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /api/v2/public/auth": func(*http.Request) (int, string) {
+			return 200, `{"jsonrpc":"2.0","result":{"access_token":"gateway-token","expires_in":900}}`
+		},
+		"GET /api/v2/private/get_open_orders": func(*http.Request) (int, string) {
+			return 200, `{"jsonrpc":"2.0","result":[{"order_id":"o-open","label":"ob1","instrument_name":"BTC_USDC-PERPETUAL","direction":"buy","order_type":"limit","amount":"0.0001","filled_amount":"0","price":"30000","order_state":"open","creation_timestamp":1700000000000}]}`
+		},
+		"GET /api/v2/private/get_order_history_by_currency": func(r *http.Request) (int, string) {
+			gotInclude = r.URL.Query().Get("include_unfilled")
+			gotCurrency = r.URL.Query().Get("currency")
+			return 200, `{"jsonrpc":"2.0","result":[{"order_id":"o-cancel","label":"ob2","instrument_name":"BTC_USDC-PERPETUAL","direction":"buy","order_type":"market","amount":"0.0001","filled_amount":"0","price":"0","average_price":"46600","order_state":"cancelled","creation_timestamp":1700000000000}]}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: CoinbaseInt, Market: Perpetual, APIKey: "k", Secret: testPEMKey}, routes)
+	open, e := c.Orders(context.Background(), "", false)
+	if e != nil || len(open) != 1 || open[0].ID != "o-open" {
+		t.Fatalf("open orders: %v %+v", e, open)
+	}
+	hist, e := c.Orders(context.Background(), "", true)
+	if e != nil || len(hist) != 1 {
+		t.Fatalf("history: %v %+v", e, hist)
+	}
+	if gotInclude != "true" || gotCurrency != "USDC" {
+		t.Fatalf("history params: include_unfilled=%q currency=%q", gotInclude, gotCurrency)
+	}
+	o := hist[0]
+	if o.ID != "o-cancel" || o.Status != "cancelled" || o.Price != "46600" || o.Symbol != "BTC_USDC-PERPETUAL" {
+		t.Fatalf("history row = %+v", o)
+	}
+}

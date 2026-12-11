@@ -36,7 +36,18 @@ func envelope(ex Exchange, data string) string {
 }
 func wireClient(t *testing.T, ex Exchange, market Market, f wireTransport) *Client {
 	t.Helper()
-	c, e := NewClient(Config{Exchange: ex, Market: market, APIKey: "key-private", Secret: "secret-private", Passphrase: "pass-private", Demo: true}, &http.Client{Transport: f})
+	// Clock sync is a public, unsigned read. Mock it locally so call counters
+	// in signature/retry tests only see the endpoint under test.
+	clock := wireTransport(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/api/v3/time", "/fapi/v1/time":
+			return wireResponse(`{"serverTime":1796518923456}`), nil
+		case "/v5/market/time":
+			return wireResponse(`{"retCode":0,"result":{"time":"1796518923456"}}`), nil
+		}
+		return f(r)
+	})
+	c, e := NewClient(Config{Exchange: ex, Market: market, APIKey: "key-private", Secret: "secret-private", Passphrase: "pass-private", Demo: true}, &http.Client{Transport: clock})
 	if e != nil {
 		t.Fatal(e)
 	}

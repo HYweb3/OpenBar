@@ -66,11 +66,16 @@ func (c *Client) binanceOrders(ctx context.Context, symbol string, history bool)
 	if c.cfg.Market == Perpetual {
 		base = "/fapi/v1/"
 	}
+	// openOrders accepts a blank symbol (all instruments); allOrders does not.
 	name := "openOrders"
-	if history {
+	if history && symbol != "" {
 		name = "allOrders"
 	}
-	v, e := c.request(ctx, "GET", base+name, values("symbol", symbol, "limit", historyLimit(history)), nil, "")
+	q := values("limit", historyLimit(history))
+	if symbol != "" {
+		q.Set("symbol", symbol)
+	}
+	v, e := c.request(ctx, "GET", base+name, q, nil, "")
 	if e != nil {
 		return nil, e
 	}
@@ -87,10 +92,14 @@ func (c *Client) binanceOrders(ctx context.Context, symbol string, history bool)
 	}
 	if c.cfg.Market == Perpetual {
 		name = "openAlgoOrders"
-		if history {
+		if history && symbol != "" {
 			name = "allAlgoOrders"
 		}
-		v, e = c.request(ctx, "GET", base+name, values("symbol", symbol, "limit", historyLimit(history)), nil, "")
+		aq := values("limit", historyLimit(history))
+		if symbol != "" {
+			aq.Set("symbol", symbol)
+		}
+		v, e = c.request(ctx, "GET", base+name, aq, nil, "")
 		if e != nil {
 			return out, e
 		}

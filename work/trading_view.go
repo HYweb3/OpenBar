@@ -33,6 +33,7 @@ type tradingAPI interface {
 type tradingIdentity struct {
 	Config         trading.Config
 	Symbol         string
+	OrderSymbol    string
 	PositionSymbol string
 	History        bool
 }
@@ -50,7 +51,7 @@ type tradingState struct {
 	Open, Enabled, Busy                                               bool
 	Config                                                            trading.Config
 	Profiles                                                          []trading.Config
-	Symbol, PositionSymbol, Tab                                       string
+	Symbol, OrderSymbol, PositionSymbol, Tab                          string
 	History                                                           bool
 	Side, Kind, Amount, Price, MarginMode, PositionSide, QuantityUnit string
 	SL, TP                                                            string
@@ -73,6 +74,7 @@ func (s *tradingState) currentIdentity() tradingIdentity {
 	return tradingIdentity{
 		Config:         s.Config,
 		Symbol:         strings.TrimSpace(s.Symbol),
+		OrderSymbol:    strings.TrimSpace(s.OrderSymbol),
 		PositionSymbol: strings.TrimSpace(s.PositionSymbol),
 		History:        s.History,
 	}
@@ -556,7 +558,7 @@ func (a *application) refreshTrading(kind string) {
 		case "balances":
 			balances, e = client.Balances(ctx)
 		case "orders":
-			orders, e = client.Orders(ctx, id.Symbol, id.History)
+			orders, e = client.Orders(ctx, id.OrderSymbol, id.History)
 		case "positions":
 			positions, e = client.Positions(ctx, id.PositionSymbol)
 		}
@@ -1016,29 +1018,45 @@ func (a *application) tradeAccountRow(c *ui.Context, t *ui.Theme, k palette, p t
 	return row.Clicked() && !a.trading.Busy && !chosen
 }
 
+func tradeSymbolExample(cfg trading.Config) string {
+	example := "BTCUSDT"
+	switch cfg.Exchange {
+	case trading.OKX:
+		example = "BTC-USDT"
+		if cfg.Market == trading.Perpetual {
+			example = "BTC-USDT-SWAP"
+		}
+	case trading.Gate:
+		example = "BTC_USDT"
+	case trading.Coinbase:
+		example = "BTC-USDC"
+	case trading.Kraken:
+		example = "XBTUSD"
+	case trading.CoinbaseInt:
+		example = "BTC_USDC-PERPETUAL"
+	case trading.KrakenFutures:
+		example = "PF_XBTUSD"
+	}
+	return example
+}
+
 // tradeSymbolInput is the exchange's own code of the market asked about, with
 // an example of how the exchange writes it.
 func (a *application) tradeSymbolInput(c *ui.Context, t *ui.Theme, k palette) {
 	s := &a.trading
-	example := "BTCUSDT"
-	if s.Config.Exchange == trading.OKX {
-		example = "BTC-USDT"
-		if s.Config.Market == trading.Perpetual {
-			example = "BTC-USDT-SWAP"
-		}
-	} else if s.Config.Exchange == trading.Gate {
-		example = "BTC_USDT"
-	} else if s.Config.Exchange == trading.Coinbase {
-		example = "BTC-USDC"
-	} else if s.Config.Exchange == trading.Kraken {
-		example = "XBTUSD"
-	} else if s.Config.Exchange == trading.CoinbaseInt {
-		example = "BTC_USDC-PERPETUAL"
-	} else if s.Config.Exchange == trading.KrakenFutures {
-		example = "PF_XBTUSD"
-	}
+	example := tradeSymbolExample(s.Config)
 	tradeTextInput(c, k, "trade-symbol", "交易所原生品种代码", &s.Symbol, false, s.Busy).Width(200).Placeholder(example)
 	ui.Text(c, lang.F("代码示例：%s", example)).FontSize(12).TextColor(t.TextMuted).SingleLine()
+}
+
+// tradeOrderSymbolInput filters the order page. It starts empty: a blank
+// field means every instrument the venue is willing to return.
+func (a *application) tradeOrderSymbolInput(c *ui.Context, t *ui.Theme, k palette) {
+	s := &a.trading
+	example := tradeSymbolExample(s.Config)
+	tradeTextInput(c, k, "trade-order-symbol", lang.T("订单品种筛选"), &s.OrderSymbol, false, s.Busy).
+		Width(200).Placeholder(lang.T("留空查询所有订单"))
+	ui.Text(c, lang.F("留空查询所有订单；填写交易所原生品种代码则只显示该标的，如 %s", example)).FontSize(12).TextColor(t.TextMuted).SingleLine()
 }
 
 // tradePositionSymbolInput filters only the positions page. An empty field
@@ -1128,9 +1146,12 @@ func tradeEmpty(c *ui.Context, t *ui.Theme, k palette, text string) {
 func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 	s := &a.trading
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-		if s.Tab == "positions" {
+		switch s.Tab {
+		case "positions":
 			a.tradePositionSymbolInput(c, t, k)
-		} else if s.Tab != "balances" {
+		case "orders":
+			a.tradeOrderSymbolInput(c, t, k)
+		case "place":
 			a.tradeSymbolInput(c, t, k)
 		}
 		if s.Tab == "orders" {

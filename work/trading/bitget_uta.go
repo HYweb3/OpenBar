@@ -111,7 +111,11 @@ func (c *Client) utaOrders(ctx context.Context, symbol string, history bool) ([]
 	if history {
 		path = "/api/v3/trade/history-orders"
 	}
-	out, err := c.utaOrderPages(ctx, path, values("category", c.utaCategory(), "symbol", symbol, "limit", "100"), history)
+	q := values("category", c.utaCategory(), "limit", "100")
+	if symbol != "" {
+		q.Set("symbol", symbol)
+	}
+	out, err := c.utaOrderPages(ctx, path, q, history)
 	if err != nil {
 		return out, err
 	}
@@ -136,7 +140,7 @@ func (c *Client) utaOrders(ctx context.Context, symbol string, history bool) ([]
 				if err != nil {
 					return out, err
 				}
-				if o.Symbol == symbol {
+				if symbol == "" || o.Symbol == symbol {
 					out = append(out, o)
 				}
 			}
@@ -154,7 +158,7 @@ func (c *Client) utaOrders(ctx context.Context, symbol string, history bool) ([]
 				if err != nil {
 					return out, err
 				}
-				if o.Symbol == symbol {
+				if symbol == "" || o.Symbol == symbol {
 					out = append(out, o)
 				}
 			}

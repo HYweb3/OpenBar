@@ -90,3 +90,39 @@ func TestBybitProtectOneWayPositionIdx(t *testing.T) {
 		t.Fatalf("positionIdx = %q, want 0 for one-way account", gotIdx)
 	}
 }
+
+// Gate futures orders do not carry a `side` field; the sign of `size` is the
+// side. Finished market orders show a wire price of "0" and put the real fill
+// in `fill_price`. Price orders nest everything under initial/trigger.
+func TestGateOrderHistoryFields(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /api/v4/futures/usdt/orders": func(r *http.Request) (int, string) {
+			if r.URL.Query().Get("contract") != "" {
+				t.Fatal("blank symbol must not send a contract filter")
+			}
+			return 200, `[{"id":36028843971581099,"contract":"BTC_USDT","size":-1,"left":0,"price":"0","fill_price":"46691.1","status":"finished","finish_as":"filled","text":"t-client1","create_time":1796974640}]`
+		},
+		"GET /api/v4/futures/usdt/price_orders": func(r *http.Request) (int, string) {
+			return 200, `[{"id":2131281870762020864,"status":"finished","finish_as":"cancelled","trigger":{"price":"23432","rule":2},"initial":{"contract":"BTC_USDT","size":1,"price":"0","text":"t-sl1","is_reduce_only":true},"filled_size":"0","create_time":1796972169}]`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: Gate, Market: Perpetual, APIKey: "k", Secret: "s"}, routes)
+	orders, e := c.Orders(context.Background(), "", true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(orders) != 2 {
+		t.Fatalf("orders = %+v", orders)
+	}
+	o := orders[0]
+	if o.Side != "sell" || o.Type != "market" || o.Filled != "1" || o.Price != "46691.1" || o.Status != "filled" || o.Symbol != "BTCUSDT" {
+		t.Fatalf("regular order = %+v", o)
+	}
+	sl := orders[1]
+	if sl.Symbol != "BTCUSDT" || sl.Side != "buy" || sl.Amount != "1" || sl.TriggerPrice != "23432" || !sl.Algo || sl.Type != "trigger" || !sl.ReduceOnly {
+		t.Fatalf("price order = %+v", sl)
+	}
+	if sl.ClientID != "sl1" || sl.Filled != "0" || sl.Status != "cancelled" {
+		t.Fatalf("price order detail = %+v", sl)
+	}
+}

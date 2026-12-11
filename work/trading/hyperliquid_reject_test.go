@@ -24,6 +24,7 @@ func TestHLOrderStatusParsesRejections(t *testing.T) {
 		{"insufficient margin", `{"status":"ok","response":{"type":"order","data":{"statuses":[{"error":"Insufficient margin"}]}}}`, true},
 		{"cancel success string", `{"status":"ok","response":{"type":"cancel","data":{"statuses":["success"]}}}`, false},
 		{"cancel waiting string", `{"status":"ok","response":{"type":"cancel","data":{"statuses":["waiting"]}}}`, false},
+		{"armed trigger order", `{"status":"ok","response":{"type":"order","data":{"statuses":["waitingForTrigger"]}}}`, false},
 		{"cancel error string", `{"status":"ok","response":{"type":"cancel","data":{"statuses":["Order not found"]}}}`, true},
 		{"no statuses wrapper", `{"status":"ok","response":{"type":"default"}}`, false},
 	}
@@ -162,4 +163,51 @@ func jsonDecoder(body string) *json.Decoder {
 	d := json.NewDecoder(io.NopCloser(strings.NewReader(body)))
 	d.UseNumber()
 	return d
+}
+
+// A trigger order still needs a valid wire limit price. Sending "0" gets
+// rejected by the venue with "Order has invalid price" even though the trigger
+// price itself is valid.
+func TestHLProtectWireLimitPrice(t *testing.T) {
+	secret := "012345678901234567890123456789012345678901234567890123456789abcd"
+	var wirePrice string
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /info type=meta": func(*http.Request) (int, string) {
+			return 200, `{"universe":[{"name":"BTC","szDecimals":5,"maxLeverage":50}]}`
+		},
+		"POST /info type=userRole": func(*http.Request) (int, string) {
+			return 200, `{"role":"agent","user":"0x0000000000000000000000000000000000000001"}`
+		},
+		"POST /info type=clearinghouseState": func(*http.Request) (int, string) {
+			return 200, `{"marginSummary":{"accountValue":"120"},"withdrawable":"100","assetPositions":[{"position":{"coin":"BTC","szi":"0.0001","entryPx":"59000","markPx":"60000","unrealizedPnl":"1","leverage":{"value":"5","type":"cross"}}}]}`
+		},
+		"POST /info type=allMids": func(*http.Request) (int, string) {
+			return 200, `{"BTC":"60000"}`
+		},
+		"POST /exchange": func(r *http.Request) (int, string) {
+			b, _ := io.ReadAll(r.Body)
+			var env struct {
+				Action struct {
+					Orders []struct {
+						Price string `json:"p"`
+					} `json:"orders"`
+				} `json:"action"`
+			}
+			if e := json.Unmarshal(b, &env); e == nil && len(env.Action.Orders) == 1 {
+				wirePrice = env.Action.Orders[0].Price
+			}
+			return 200, `{"status":"ok","response":{"data":{"statuses":[{"resting":{"oid":9,"status":"new"}}]}}}`
+		},
+	}
+	c, e := NewClient(Config{Exchange: Hyperliquid, Market: Perpetual, APIKey: "0x0000000000000000000000000000000000000001", Secret: secret}, &http.Client{Transport: bodyAwareRoundTripper{routes: routes}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := Position{Symbol: "BTCUSDT", Side: "long", Amount: "0.0001", MarkPrice: "60000", MarginMode: "cross", PositionSide: "net"}
+	if _, e := c.ProtectWithClientIDs(context.Background(), p, "23200", "", "sl1", ""); e != nil {
+		t.Fatalf("protect: %v", e)
+	}
+	if wirePrice != "23200" {
+		t.Fatalf("trigger wire price = %q, want the rounded trigger price", wirePrice)
+	}
 }

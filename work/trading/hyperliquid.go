@@ -271,7 +271,9 @@ func hlOrderStatus(o map[string]any) error {
 	for _, raw := range st {
 		if msg, ok := raw.(string); ok {
 			low := strings.ToLower(msg)
-			if low == "success" || low == "waiting" || low == "ok" {
+			// waitingForTrigger is the venue's success state for a TP/SL
+			// order that is armed but has not fired yet.
+			if low == "success" || low == "waiting" || low == "ok" || low == "waitingfortrigger" || low == "triggered" {
 				continue
 			}
 			return errors.New(msg)
@@ -581,7 +583,10 @@ func (c *Client) hlProtect(ctx context.Context, p Position, trigger, kind, id st
 		Type:     "order",
 		Grouping: "positionTpsl",
 		Orders: []hlOrderWire{{
-			Asset: asset, IsBuy: p.Side == "short", Price: "0", Size: size,
+			// A trigger order still carries a wire limit price. Sending "0"
+			// is rejected as an invalid price; the rounded trigger price is
+			// valid and is only the post-trigger bound of the market order.
+			Asset: asset, IsBuy: p.Side == "short", Price: px, Size: size,
 			ReduceOnly: true, Cloid: hlCloid(id),
 			OrderType: hlOrderType{Trigger: &hlOrderTypeTrigger{IsMarket: true, TriggerPx: px, Tpsl: tpsl}},
 		}},

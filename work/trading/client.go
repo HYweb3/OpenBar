@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,6 +34,71 @@ type Client struct {
 	// Hyperliquid account queries must name the master account, not the API
 	// wallet that signs. Resolved once from userRole and cached here.
 	hlAccount string
+
+	// Bybit rejects a signed request when the local clock drifts outside
+	// recvWindow. The offset (server - local, ms) is refreshed from the public
+	// /v5/market/time endpoint and reused until it goes stale.
+	clockOffset atomic.Int64
+	clockSynced atomic.Int64
+}
+
+func (c *Client) syncVenueClock(ctx context.Context, force bool) {
+	timePath, isBinance := "", false
+	switch c.cfg.Exchange {
+	case Bybit:
+		timePath = "/v5/market/time"
+	case Binance:
+		isBinance = true
+		timePath = "/api/v3/time"
+		if c.cfg.Market == Perpetual {
+			timePath = "/fapi/v1/time"
+		}
+	default:
+		return
+	}
+	local := c.now().UnixMilli()
+	if !force {
+		if synced := c.clockSynced.Load(); synced > 0 && local-synced < 5*60*1000 {
+			return
+		}
+	}
+	// Remember the attempt even when the public endpoint is unreachable so a
+	// missing time route cannot add latency to every signed request.
+	c.clockSynced.Store(local)
+	short, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	r, e := http.NewRequestWithContext(short, "GET", c.host+timePath, nil)
+	if e != nil {
+		return
+	}
+	resp, e := c.http.Do(r)
+	if e != nil {
+		return
+	}
+	defer resp.Body.Close()
+	b, e := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if e != nil {
+		return
+	}
+	var v map[string]any
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	if d.Decode(&v) != nil {
+		return
+	}
+	server := ""
+	if isBinance {
+		server = str(v, "serverTime")
+	} else if str(v, "retCode") == "0" {
+		server = str(obj(v["result"]), "time")
+	}
+	ms, e := strconv.ParseInt(server, 10, 64)
+	if e != nil {
+		return
+	}
+	now := c.now().UnixMilli()
+	c.clockOffset.Store(ms - now)
+	c.clockSynced.Store(now)
 }
 
 func NewClient(cfg Config, h *http.Client) (*Client, error) {
@@ -148,6 +214,7 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 		attempts = 3
 	}
 	var networkErr error
+	timestampRetries := 0
 	for attempt := 0; attempt < attempts; attempt++ {
 		q := cloneValues(original)
 		requestPath := path
@@ -155,7 +222,8 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 		headers := http.Header{}
 		headers.Set("Content-Type", "application/json")
 		if c.cfg.Exchange == Binance {
-			q.Set("timestamp", strconv.FormatInt(stamp.UnixMilli(), 10))
+			c.syncVenueClock(ctx, false)
+			q.Set("timestamp", strconv.FormatInt(stamp.UnixMilli()+c.clockOffset.Load(), 10))
 			q.Set("recvWindow", "5000")
 			q.Set("signature", hex.EncodeToString(mac(c.cfg.Secret, q.Encode())))
 			headers.Set("X-MBX-APIKEY", c.cfg.APIKey)
@@ -186,7 +254,8 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 		}
 		if c.cfg.Exchange == Bybit {
 			// Bybit V5 signs timestamp + apiKey + recvWindow + (query for GET / JSON for POST).
-			ts := strconv.FormatInt(stamp.UnixMilli(), 10)
+			c.syncVenueClock(ctx, false)
+			ts := strconv.FormatInt(stamp.UnixMilli()+c.clockOffset.Load(), 10)
 			recv := "5000"
 			payload := ts + c.cfg.APIKey + recv
 			if method == "GET" {
@@ -295,6 +364,20 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 			failed = failed || code != "0"
 		}
 		if failed {
+			staleClock := (c.cfg.Exchange == Bybit && code == "10002") ||
+				(c.cfg.Exchange == Binance && code == "-1021")
+			if staleClock && timestampRetries < 2 {
+				// Timestamp rejection means the venue never accepted the
+				// order; it is safe to re-sign with the corrected clock.
+				// Restart the attempt loop without treating this as a
+				// network replay: a write is retried only after an explicit
+				// venue-side timestamp rejection.
+				resp.Body.Close()
+				timestampRetries++
+				c.syncVenueClock(ctx, true)
+				attempt = -1
+				continue
+			}
 			if write && (resp.StatusCode >= 500 || code == "-1007" || code == "40010" || code == "40725" || code == "45001" || code == "50004") {
 				return nil, &UnknownOutcome{ClientID: id}
 			}
@@ -488,8 +571,11 @@ func (c *Client) Balances(ctx context.Context) ([]Balance, error) {
 	}
 }
 func (c *Client) Orders(ctx context.Context, symbol string, history bool) ([]Order, error) {
-	if e := c.validateSymbol(symbol); e != nil {
-		return nil, e
+	// A blank symbol means every instrument the venue will return.
+	if symbol != "" {
+		if e := c.validateSymbol(symbol); e != nil {
+			return nil, e
+		}
 	}
 	switch c.cfg.Exchange {
 	case Binance:

@@ -224,7 +224,10 @@ func (c *Client) coinbaseOrders(ctx context.Context, symbol string, history bool
 	// orders. The old /orders/active call and the "symbol" query parameter
 	// were not the documented shape, and live rows came back with the wrong
 	// field types. Use product_id + order_status on /orders/historical/batch.
-	q := values("product_id", symbol, "limit", "100")
+	q := values("limit", "100")
+	if symbol != "" {
+		q.Set("product_id", symbol)
+	}
 	if !history {
 		q.Set("order_status", "OPEN")
 	}

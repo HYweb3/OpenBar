@@ -153,7 +153,13 @@ func (c *Client) bybitOrders(ctx context.Context, symbol string, history bool) (
 	if history {
 		base = "/v5/order/history"
 	}
-	q := values("category", bybitCategory(c), "symbol", symbol, "limit", historyLimit(history))
+	q := values("category", bybitCategory(c), "limit", historyLimit(history))
+	if symbol != "" {
+		q.Set("symbol", symbol)
+	} else if c.cfg.Market == Perpetual {
+		// Bybit linear order pages need symbol or settleCoin.
+		q.Set("settleCoin", "USDT")
+	}
 	v, e := c.request(ctx, "GET", base, q, nil, "")
 	if e != nil {
 		return nil, e

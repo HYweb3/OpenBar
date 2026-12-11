@@ -252,6 +252,11 @@ func coinbaseIntOrder(r map[string]any) Order {
 	if o.Filled == "" {
 		o.Filled = "0"
 	}
+	// Market orders carry a wire price of 0; the fill price is what a reader
+	// actually wants to see in the order table.
+	if (o.Price == "" || o.Price == "0" || o.Price == "0.0") && number(o.AvgPrice) && nonzero(o.AvgPrice) {
+		o.Price = o.AvgPrice
+	}
 	if strings.Contains(str(r, "order_type"), "stop") || strings.Contains(str(r, "original_order_type"), "stop") || o.TriggerPrice != "" {
 		o.Algo = true
 	}
@@ -300,29 +305,44 @@ func (c *Client) coinbaseIntBalances(ctx context.Context) ([]Balance, error) {
 
 func (c *Client) coinbaseIntOrders(ctx context.Context, symbol string, history bool) ([]Order, error) {
 	q := url.Values{}
-	if symbol == "" {
-		return nil, errors.New("Coinbase International requires a symbol to query orders")
-	}
-	q.Set("instrument_name", symbol)
-	method := "get_open_orders_by_instrument"
+	// Deribit's gateway offers currency-wide open orders and order history;
+	// the *_by_instrument variants need an instrument name and cannot be used
+	// for the blank "query everything" field.
+	method := "get_open_orders"
 	if history {
-		method = "get_order_history_by_instrument"
+		method = "get_order_history_by_currency"
+		q.Set("currency", "USDC")
+		q.Set("count", "100")
+		// Deribit's history omits fully unfilled orders unless asked. Without
+		// this, a limit order that was placed and cancelled looks like it never
+		// existed in the order page.
+		q.Set("include_unfilled", "true")
+	}
+	if symbol != "" {
+		q = url.Values{"instrument_name": {symbol}}
+		method = "get_open_orders_by_instrument"
+		if history {
+			method = "get_order_history_by_instrument"
+			q.Set("count", "100")
+			q.Set("include_unfilled", "true")
+		}
 	}
 	v, e := c.coinbaseIntRequest(ctx, method, q, "")
 	if e != nil {
 		return nil, e
 	}
-	rs, ok := v.([]any)
-	if !ok {
+	var rs []map[string]any
+	switch x := v.(type) {
+	case []any:
+		rs = rows(x)
+	case map[string]any:
+		rs = rows(x["orders"])
+	default:
 		return nil, errors.New("Invalid Coinbase International orders response")
 	}
 	var out []Order
 	seen := map[string]bool{}
-	for _, row := range rs {
-		r, ok := row.(map[string]any)
-		if !ok {
-			continue
-		}
+	for _, r := range rs {
 		o := coinbaseIntOrder(r)
 		if o.ID == "" {
 			continue

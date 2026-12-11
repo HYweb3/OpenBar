@@ -23,6 +23,7 @@ type fakeTradingAPI struct {
 	positions                         []trading.Position
 	leverages                         []trading.LeverageSetting
 	positionMode, positionSymbol      string
+	orderSymbol                       string
 	places, cancels, closes, protects int
 	request                           trading.OrderRequest
 	placeResult                       *trading.Order
@@ -32,7 +33,8 @@ type fakeTradingAPI struct {
 func (f *fakeTradingAPI) Balances(context.Context) ([]trading.Balance, error) {
 	return f.balances, f.err
 }
-func (f *fakeTradingAPI) Orders(context.Context, string, bool) ([]trading.Order, error) {
+func (f *fakeTradingAPI) Orders(_ context.Context, symbol string, _ bool) ([]trading.Order, error) {
+	f.orderSymbol = symbol
 	return f.orders, f.err
 }
 func (f *fakeTradingAPI) Positions(_ context.Context, symbol string) ([]trading.Position, error) {
@@ -138,6 +140,28 @@ func TestPositionsFilterQueriesOnlySelectedSymbol(t *testing.T) {
 	}
 	if !tt.HasText("持仓品种筛选") || !tt.HasText("留空显示所有持仓") {
 		t.Fatalf("positions filter hint missing: %v", tt.Texts())
+	}
+}
+
+func TestOrderFilterStartsBlankAndIsIndependentOfPlaceSymbol(t *testing.T) {
+	a, f := tradingTestApp()
+	a.trading.Tab = "orders"
+	if a.trading.Symbol == "" {
+		t.Fatal("place-order symbol should keep its own default")
+	}
+	tt := newTester(a, true)
+	tt.Frame()
+	if f.orderSymbol != "" {
+		t.Fatalf("orders page should query every symbol by default, asked for %q", f.orderSymbol)
+	}
+	if !tt.HasText("订单品种筛选") || !tt.HasText("留空查询所有订单") {
+		t.Fatalf("order filter hint missing: %v", tt.Texts())
+	}
+	a.trading.OrderSymbol = "BTC_USDT"
+	a.trading.identity = tradingIdentity{}
+	tt.Frame()
+	if f.orderSymbol != "BTC_USDT" {
+		t.Fatalf("order filter not used: asked for %q", f.orderSymbol)
 	}
 }
 
