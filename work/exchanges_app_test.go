@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"candle/lang"
 	"candle/market"
 )
 
@@ -152,13 +153,14 @@ func TestHyperliquidSearchFilter(t *testing.T) {
 	tt := newTester(a, true)
 	click(t, tt, "切换品种")
 	click(t, tt, "永续合约")
-	click(t, tt, "Hyperliquid")
+	pickExchange(t, tt, "Hyperliquid")
 	if !symbolRowShown(t, a, tt, "HYPERLIQUID:BTCUSDC.P") || !symbolRowShown(t, a, tt, "HYPERLIQUID:kPEPEUSDC.P") || symbolRowShown(t, a, tt, "BYBIT:BTCUSDT.P") {
 		t.Fatal("the Hyperliquid filter did not show its perpetuals alone")
 	}
 	shot(t, tt, "search-hyperliquid")
 	click(t, tt, "加密货币")
-	if _, ok := tt.Find("Hyperliquid"); ok {
+	click(t, tt, lang.T("选择交易所"))
+	if _, ok := tt.Find(lang.F("交易所：%s", "Hyperliquid")); ok {
 		t.Fatal("a Hyperliquid filter among the spot pairs")
 	}
 }
