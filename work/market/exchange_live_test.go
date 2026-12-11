@@ -20,7 +20,11 @@ func TestExchangesLive(t *testing.T) {
 	tr.Proxy = SystemProxy
 	c := &http.Client{Transport: tr, Timeout: 30 * time.Second}
 	for _, ex := range Exchanges[1:] {
-		for _, id := range []string{ex.Prefix + "BTCUSDT", ex.Prefix + "BTCUSDT.P"} {
+		ids := []string{ex.Prefix + "BTCUSDT", ex.Prefix + "BTCUSDT.P"}
+		if ex.Prefix == hyperliquidPrefix {
+			ids = []string{ex.Prefix + "BTCUSDC.P"} // perpetuals only, in USDC
+		}
+		for _, id := range ids {
 			t.Run(id, func(t *testing.T) { liveFeed(t, ex.Feed(c, id), id) })
 		}
 	}

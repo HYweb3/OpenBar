@@ -28,10 +28,12 @@ var (
 	_ Crypto = Mexc{}
 	_ Crypto = MexcPerp{}
 	_ Crypto = Bitget{}
+	_ Crypto = Hyperliquid{}
 	_ Funder = Perp{}
 	_ Funder = Bybit{}
 	_ Funder = MexcPerp{}
 	_ Funder = Bitget{}
+	_ Funder = Hyperliquid{}
 )
 
 // An Exchange is a crypto exchange whose spot pairs and USDT perpetuals
@@ -39,6 +41,7 @@ var (
 // the exchange's own symbol, and ".P" for a perpetual: "BYBIT:BTCUSDT",
 // "BYBIT:BTCUSDT.P". Binance's have no prefix, as they had before the
 // others came, so the settings, watchlists and drawings keyed by them stay.
+// Spot is nil for an exchange OpenBar follows the perpetuals of only.
 type Exchange struct {
 	Prefix     string
 	Name       string // as the legend shows it: "Bybit"
@@ -52,6 +55,7 @@ var Exchanges = []Exchange{
 	{bybitPrefix, "Bybit", func(c *http.Client) Crypto { return Bybit{HTTP: c, Category: "spot"} }, func(c *http.Client) Crypto { return Bybit{HTTP: c, Category: "linear"} }},
 	{mexcPrefix, "MEXC", func(c *http.Client) Crypto { return Mexc{HTTP: c} }, func(c *http.Client) Crypto { return MexcPerp{HTTP: c} }},
 	{bitgetPrefix, "Bitget", func(c *http.Client) Crypto { return Bitget{HTTP: c, Market: "spot"} }, func(c *http.Client) Crypto { return Bitget{HTTP: c, Market: "USDT-FUTURES"} }},
+	{hyperliquidPrefix, "Hyperliquid", nil, func(c *http.Client) Crypto { return Hyperliquid{HTTP: c} }},
 }
 
 // ExchangeOf is the exchange a crypto market is on; false for a future's,
@@ -71,7 +75,7 @@ func ExchangeOf(id string) (Exchange, bool) {
 // Feed is the feed of a crypto market: its exchange's spot pairs' or
 // perpetuals'.
 func (ex Exchange) Feed(c *http.Client, id string) Crypto {
-	if IsPerp(id) {
+	if IsPerp(id) || ex.Spot == nil {
 		return ex.Perp(c)
 	}
 	return ex.Spot(c)
