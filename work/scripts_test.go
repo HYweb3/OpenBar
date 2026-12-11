@@ -57,6 +57,9 @@ plot(pJ)`},
 		{"vol", []float64{20}, `indicator("x")
 plot(volume)
 plot(ta.sma(volume, 20))`},
+		{"amo", []float64{20}, `indicator("x")
+plot(volume * hlc3)
+plot(ta.sma(volume * hlc3, 20))`},
 	} {
 		k, _ := kindOf(c.kind)
 		want := make([][]float64, len(k.plots)+k.state)

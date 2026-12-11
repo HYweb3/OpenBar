@@ -215,6 +215,7 @@ var en = map[string]string{
 	"最新价":         "Last price",
 	"24h":         "24h",
 	"成交额":         "Turnover",
+	"成交额（估算）":     "Turnover (est.)",
 	"自选列表的列":      "Watchlist columns",
 	"选择显示的列":      "Choose the columns shown",
 	"恢复默认的列和列宽":   "Reset columns and widths",

@@ -232,6 +232,7 @@ macOS 去掉 `-skip-dmg` 会一并打包 DMG；未配 Apple 开发者证书时�
 | RSI | 14 | 涨幅、跌幅各做 Wilder 平滑（RMA，α = 1/n，首值是 SMA） |
 | KDJ | 9, 3, 3 | RSV 是收盘价在 9 根最高最低之间的位置；K、D 从 0 起逐级平滑（同 TradingView 社区脚本）；J = 3K − 2D |
 | VOL | 20 | 成交量和它的 20 根均量 |
+| AMO | 20 | 成交额，按成交量 × 典型价 (高+低+收)/3 估算，和它的 20 根均线 |
 | VPVR | 24 行、70% 价值区、30% 宽 | 可视范围成交量分布：按价位分桶统计涨跌量，标出 POC 与 VAH/VAL 价值区 |
 
 MA、EMA、BOLL、MACD、RSI 支持换源（开、高、低、收、hl2、hlc3、ohlc4），MA、EMA、BOLL 支持偏移。其余 30 个内置项（27 个指标与 3 个策略）以 Pine Script 实现（源码位于 `work/indicators`），默认值与 TradingView 一致：

@@ -177,6 +177,9 @@ var indKinds = []indKind{
 	{key: "vol", short: "VOL", name: "成交量", alias: "Volume", pane: true, decimals: -2, category: "成交量",
 		params: []paramDef{pnum("均线周期", 20, 0, 500, 1)},
 		plots:  []plotDef{{name: "成交量", color: barUp, down: barDown, style: plotVolume}, line("均线|线", "#2962ff")}, calc: calcVOL},
+	{key: "amo", short: "AMO", name: "成交额（估算）", alias: "Turnover Amount 成交金额", pane: true, decimals: -2, category: "成交量",
+		params: []paramDef{pnum("均线周期", 20, 0, 500, 1)},
+		plots:  []plotDef{{name: "成交额", color: barUp, down: barDown, style: plotVolume}, line("均线|线", "#2962ff")}, calc: calcAMO},
 	{key: "vpvr", short: "VPVR", name: "成交量分布", alias: "Volume Profile POC VAH VAL 筹码分布", decimals: -1, category: "成交量",
 		params: []paramDef{
 			pnum("行数", 24, 10, 120, 1),
@@ -882,6 +885,16 @@ func calcVOL(b []market.Bar, _ func(int) float64, p []float64, out [][]float64, 
 		out[0][i] = b[i].V
 	}
 	movingAverage(v, out[1], from, n)
+}
+
+// calcAMO is the turnover, estimated as the volume at the bar's typical
+// price, (H+L+C)/3, and its SMA, none for a period of 0.
+func calcAMO(b []market.Bar, _ func(int) float64, p []float64, out [][]float64, from int) {
+	v := func(i int) float64 { return b[i].V * (b[i].H + b[i].L + b[i].C) / 3 }
+	for i := from; i < len(b); i++ {
+		out[0][i] = v(i)
+	}
+	movingAverage(v, out[1], from, iparam(p, 0))
 }
 
 // calcVPVR leaves per-bar plots as NaN; VPVR computes over the visible bars

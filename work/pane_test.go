@@ -11,6 +11,8 @@ import (
 
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
 )
 
 // countPixels is how many pixels of r f takes.
@@ -490,5 +492,34 @@ func TestCrossingFillAndZoomedOutGradientShowNoGaps(t *testing.T) {
 	}
 	if got := img.RGBAAt(160, 60); got.G < 200 {
 		t.Fatalf("right half of crossing fill uncolored: %v", got)
+	}
+}
+
+// 成交额 (#74) is found among the indicators and added as a pane of its own,
+// its bars the volume at each bar's typical price.
+func TestAddTurnover(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	click(t, tt, "指标")
+	if err := tt.Focus(lang.T("搜索指标")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("成交额")
+	click(t, tt, "添加 AMO")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if len(a.indicators) != 1 || a.indicators[0].Kind != "amo" {
+		t.Fatalf("indicators %+v", a.indicators)
+	}
+	if _, ok := tt.Find("AMO 20"); !ok {
+		t.Fatal("no AMO legend")
+	}
+	n := len(a.bars) - 10
+	tt.MoveTo(testPoint(barX(a, n), chartTop(a)+100))
+	tt.Frame()
+	k, _ := kindOf("amo")
+	b := a.bars[n]
+	if want := "成交额 " + a.valueText(k, b.V*(b.H+b.L+b.C)/3); !tt.HasText(want) {
+		t.Fatalf("the legend does not read %q", want)
 	}
 }

@@ -229,6 +229,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -skip-dmg
 | RSI | 14 | Wilder smoothing (RMA, α = 1/n, SMA seed) on gains and losses |
 | KDJ | 9, 3, 3 | RSV over 9-bar high/low; K and D smoothed from 0 (TradingView community convention); J = 3K − 2D |
 | VOL | 20 | Volume bars with 20-bar moving average |
+| AMO | 20 | Turnover estimated as volume × typical price (H+L+C)/3, with 20-bar moving average |
 | VPVR | 24 rows, 70% VA, 30% width | Visible range volume profile across price buckets with up/down split, POC, and VAH/VAL value area |
 
 The remaining 30 built-ins (27 indicators and 3 strategies) are written in Pine Script (`work/indicators`) with TradingView default parameters:
