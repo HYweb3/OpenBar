@@ -30,6 +30,33 @@ func TestIntervalLabelsStayWhole(t *testing.T) {
 	}
 }
 
+// A bar size on the row that is not the one chosen reads whole as well: it
+// is drawn in the regular weight, which can fall back to a wider face than
+// the bold's, and a box sized by the bold alone left 1分 reading 1….
+func TestUnchosenIntervalLabelsStayWhole(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	a.openSynced(a.symbol, "1h")
+	tt.Frame()
+	tt.Frame()
+	for _, key := range a.set.FavIntervals {
+		if key == a.interval {
+			continue
+		}
+		iv, ok := intervalOf(key)
+		if !ok {
+			continue
+		}
+		r, ok := tt.Find(onBar(iv))
+		if !ok {
+			continue
+		}
+		if box := inkBox(tt.Image(), r); box[0] < int(r.W)-17 || box[1] < 11 || box[1] > 20 {
+			t.Errorf("%s not chosen: ink %dx%d in a box %.0f wide", iv.name(), box[0], box[1], r.W)
+		}
+	}
+}
+
 // inkBox is the width and height of what r holds besides its background,
 // the color a little in from its left edge.
 func inkBox(img *image.RGBA, r ui.Rect) [2]int {
