@@ -248,6 +248,9 @@ type application struct {
 	// menu's alert price, kept from the press because the pointer has left
 	// the candles by the time an item is chosen.
 	menuPrice float64
+	// menuDrawing is the drawing right-clicked, 0 for none: the menu puts it
+	// over or under the others and the candles.
+	menuDrawing int64
 
 	// The price alerts: the dialog and its form, the ⊕ by the price axis,
 	// each market's last price heard, for telling a crossing, and the
