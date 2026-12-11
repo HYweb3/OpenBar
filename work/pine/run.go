@@ -2,7 +2,7 @@ package pine
 
 import (
 	"math"
-	"slices"
+	"math/bits"
 	"time"
 
 	"candle/lang"
@@ -42,18 +42,32 @@ type Script struct {
 	Strategy     StrategyConfig
 	Warnings     []*Error // what OpenBar skips
 
-	src      string
-	declared bool
-	run      []func(*Machine)
-	carry    []bool // by buffer: a var's, which a bar starts with as the last one ended
-	nstr     int
-	arrays   bool  // it makes arrays
-	arrSlots []int // the var buffers that hold arrays: what they reach lives on to the next bar
-	objects  bool  // it makes labels, lines, boxes, points or objects of its own types
-	points   bool  // points
-	udts     bool  // objects of its own types
-	objSlots []int // the var buffers that hold points or objects of its own types
-	nsec     int   // its request.security calls
+	late              func() *Script
+	globalTail        bool
+	lastHistory       bool
+	wallClock         bool
+	securityLookahead bool
+	uniformPlots      []bool
+	plotColors        []float64
+	src               string
+	declared          bool
+	run               []func(*Machine)
+	slots             []slotLayout
+	nstr              int
+	arrays            bool  // it makes arrays
+	arrSlots          []int // the var buffers that hold arrays: what they reach lives on to the next bar
+	objects           bool  // it makes labels, lines, boxes, points or objects of its own types
+	points            bool  // points
+	udts              bool  // objects of its own types
+	objSlots          []int // the var buffers that hold points or objects of its own types
+	nsec              int   // its request.security calls
+}
+
+const seriesBuffer = -2 // directly addressed by window functions and security outputs
+
+type slotLayout struct {
+	lookback int  // -1 for dynamic indexing, zero for a scalar
+	carry    bool // a var starts each bar at its previous value
 }
 
 // Input is a setting the script asks for. Its value is a number: a bool's
@@ -235,24 +249,38 @@ type Machine struct {
 	Strategy   *StrategyResult
 	Err        error // what stopped it
 
-	s          *Script
-	bars       []market.Bar
-	env        Env
-	inputs     []float64
-	i, n       int
-	buf        [][]float64
-	str        []string
-	jump       int
-	strat      *strategyState
-	arrs       arrays // by id
-	obj        objects
-	saved      arrays          // arrs as the newest bar began, to run it again from
-	savedOb    objects         // and obj
-	savedStrat *strategyState  // and strat
-	savedAt    int             // that bar
-	lastFrom   int             // actual start bar of the last Run, for tests
-	secs       map[int]*secRun // request.security's longer bars and values, by call
-	parent     *Machine        // the script's, for request.security's expression: what it reads of it
+	s             *Script
+	bars          []market.Bar
+	secFrom       int
+	generation    uint64
+	prefix        barPrefix
+	lastTime      int64
+	usedDay       bool
+	tradingDays   map[int64]int64
+	projectedTime bool
+	savedStrings  []string
+	savedLogs     []LogEntry
+	env           Env
+	inputs        []float64
+	i, n          int
+	regs          []float64
+	histories     []int
+	masks         []int
+	constants     map[uint64][]float64
+	writable      [][]float64
+	buf           [][]float64
+	str           []string
+	jump          int
+	strat         *strategyState
+	arrs          arrays // by id
+	obj           objects
+	savedObjectID int
+	marks         reach
+	savedStrat    *strategyState  // working orders and summary as the newest bar began
+	savedAt       int             // bar to which the live journal rolls back
+	lastFrom      int             // actual start bar of the last Run, for tests
+	secs          map[int]*secRun // request.security's longer bars and values, by call
+	parent        *Machine        // the script's, for request.security's expression: what it reads of it
 }
 
 // Shows is whether item key shows in where (DisplayPane, DisplayStatusLine,
@@ -284,27 +312,92 @@ func (m *Machine) loop(n int) {
 	}
 }
 
+func (m *Machine) samePrefix(bars []market.Bar, env Env) bool {
+	if m.parent != nil || m.n < 2 || len(bars) < m.n || bars[m.n-1].T != m.lastTime {
+		return false
+	}
+	if m.env.Ticker != env.Ticker || m.env.IntervalMs != env.IntervalMs || m.env.Period != env.Period || m.env.Loc != env.Loc || math.Float64bits(m.env.Tick) != math.Float64bits(env.Tick) {
+		return false
+	}
+	return m.prefix.matches(bars[:m.n-1]) && (!m.usedDay || m.sameCalendar(env))
+}
+
+// Closures with the same code can capture different calendars. Verify the
+// dates the script actually used. A failing callback is rerun at its bar so
+// the VM reports the ordinary script error and location.
+func (m *Machine) sameCalendar(env Env) (same bool) {
+	if env.DayOf == nil || m.env.DayOf == nil {
+		return env.DayOf == nil && m.env.DayOf == nil
+	}
+	defer func() {
+		if recover() != nil {
+			same = false
+		}
+	}()
+	for t, day := range m.tradingDays {
+		if env.DayOf(t) != day {
+			return false
+		}
+	}
+	return true
+}
+
 // Run works the script out on bars with the inputs given, from bar from on:
 // the bars before it must be those m ran on last. A nil machine, or one of
 // another script, starts again from the first bar.
 func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, env Env) (out *Machine) {
+	if s.late != nil {
+		return s.late().Run(m, bars, inputs, from, env)
+	}
+	if env.Loc == nil {
+		env.Loc = time.UTC
+	}
 	if m == nil || m.s != s || m.Err != nil || from < 0 || from > m.n {
 		m, from = &Machine{s: s}, 0
+	}
+	sameInputs := m.setInputs(s, inputs)
+	if from == 0 && sameInputs && m.samePrefix(bars, env) {
+		from = m.n - 1
+	}
+	resized := len(bars) != m.n
+	redrawHistory := s.lastHistory && (resized || m.env.LastClosed != env.LastClosed)
+	if from > 0 && (from < m.n-1 || len(bars) < m.n || s.wallClock || resized && (s.globalTail || m.projectedTime) || redrawHistory) {
+		from = 0
+	}
+	if from == m.n && from > 0 {
+		from--
+	}
+	m.secFrom = from
+	m.generation++
+	// A developing lookahead value can repaint earlier chart bars in its bucket.
+	if from > 0 && s.securityLookahead {
+		for _, r := range m.secs {
+			if r.sub.s.securityLookahead || len(r.of) > 1 && r.of[len(r.of)-1] == r.of[len(r.of)-2] {
+				from = 0
+				break
+			}
+		}
 	}
 	// Arrays, objects, and strategy state change in place: the newest bar
 	// runs again from them as they were saved when it began.
 	keepAO := s.arrays || s.objects
 	keeps := keepAO || s.IsStrategy
 	if keeps && from > 0 {
-		ok := from == m.savedAt &&
-			(!keepAO || m.saved.byID != nil) &&
-			(!s.IsStrategy || m.savedStrat != nil)
+		ok := from == m.savedAt
 		if ok {
 			if keepAO {
-				m.arrs, m.obj = m.saved.clone(), m.savedOb.clone()
+				for id := m.arrs.cutoff + 1; id <= m.arrs.next; id++ {
+					delete(m.marks.arrs, id)
+				}
+				for id := m.savedObjectID + 1; id <= m.obj.next; id++ {
+					delete(m.marks.objs, id)
+				}
+				m.arrs.checkpoint(true)
+				m.obj.checkpoint(true)
+				m.obj.next = m.savedObjectID
 			}
 			if s.IsStrategy {
-				m.strat = m.savedStrat.clone()
+				m.strat = m.savedStrat.checkpoint(m.strat)
 			}
 		} else {
 			from = 0
@@ -312,11 +405,14 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 	}
 	if from == 0 {
 		m.arrs, m.obj = arrays{byID: map[int][]float64{}}, objects{}
-		m.saved, m.savedOb, m.savedStrat, m.savedAt = arrays{}, objects{}, nil, -1
+		m.savedStrat, m.savedAt = nil, -1
+		m.marks = reach{}
 		m.Strategy = nil
 		m.AlertCalls, m.Logs = nil, nil
-		if m.strat != nil {
-			m.strat.signals = nil
+		if m.secFrom == 0 {
+			m.usedDay = false
+			clear(m.tradingDays)
+			m.projectedTime = false
 		}
 		if s.IsStrategy {
 			m.strat = newStrategyState(s.Strategy, len(bars))
@@ -327,54 +423,102 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 		if m.strat != nil {
 			m.strat.ensureLen(len(bars), from)
 		}
-		keep := m.AlertCalls[:0]
-		for _, ac := range m.AlertCalls {
-			if ac.Bar < from {
-				keep = append(keep, ac)
-			}
-		}
-		m.AlertCalls = keep
-		m.Logs = slices.DeleteFunc(m.Logs, func(l LogEntry) bool { return l.Bar >= from })
-		if m.strat != nil {
-			m.strat.signals = slices.DeleteFunc(m.strat.signals, func(s StrategySignal) bool { return s.Bar >= from })
+		copy(m.str, m.savedStrings)
+		m.Logs = m.savedLogs
+		for n := len(m.AlertCalls); n > 0 && m.AlertCalls[n-1].Bar >= from; n-- {
+			m.AlertCalls = m.AlertCalls[:n-1]
 		}
 	}
 	m.lastFrom = from
 	out = m
 	n := len(bars)
-	m.bars, m.env, m.inputs, m.n = bars, env, s.fitInputs(inputs), n
-	if env.Loc == nil {
-		m.env.Loc = time.UTC
+	m.bars, m.env, m.n = bars, env, n
+	if n > 0 {
+		m.lastTime = bars[n-1].T
+	}
+	if m.parent == nil {
+		m.prefix.remember(bars[:max(0, n-1)], m.secFrom)
 	}
 	if from == 0 {
 		m.str = make([]string, s.nstr)
-		m.secs = nil
+		if m.secFrom == 0 {
+			m.secs = nil
+		}
 	}
 	grow := func(b []float64) []float64 {
 		if cap(b) < n {
-			g := make([]float64, n, n+n/4+64)
+			capacity := n
+			if len(b) > 0 {
+				capacity += n/4 + 64
+			}
+			g := make([]float64, n, capacity)
 			copy(g, b[:min(from, len(b))])
 			return g
 		}
 		return b[:n]
 	}
-	growAll := func(bs [][]float64, k int) [][]float64 {
+	m.writable = m.writable[:0]
+	columns := func(bs [][]float64, k int) [][]float64 {
 		if len(bs) != k {
-			bs = make([][]float64, k)
-		}
-		for j := range bs {
-			bs[j] = grow(bs[j])
+			return make([][]float64, k)
 		}
 		return bs
 	}
-	m.buf = growAll(m.buf, len(s.carry))
+	growAll := func(bs [][]float64, k int) [][]float64 {
+		bs = columns(bs, k)
+		for j := range bs {
+			bs[j] = grow(bs[j])
+			m.writable = append(m.writable, bs[j])
+		}
+		return bs
+	}
+	if len(m.buf) != len(s.slots) {
+		m.regs = make([]float64, len(s.slots))
+		m.masks = make([]int, len(s.slots))
+		m.buf = make([][]float64, len(s.slots))
+		for j, slot := range s.slots {
+			k := slot.lookback
+			if k != 0 && k != seriesBuffer {
+				m.histories = append(m.histories, j)
+			}
+		}
+	}
+	for j, slot := range s.slots {
+		k := slot.lookback
+		switch {
+		case k < 0:
+			m.buf[j] = grow(m.buf[j])
+			m.masks[j] = -1
+		case k > 0 && n > 0 && len(m.buf[j]) <= min(k, n-1):
+			size := 1 << bits.Len(uint(min(k, n-1)))
+			m.buf[j] = growRing(m.buf[j], size, from)
+			m.masks[j] = size - 1
+		}
+	}
 	m.Plots = growAll(m.Plots, len(s.Plots))
-	m.PlotColors = growAll(m.PlotColors, len(s.Plots))
-	m.FillColors = growAll(m.FillColors, len(s.Fills))
-	m.FillTopVal = growAll(m.FillTopVal, len(s.Fills))
-	m.FillBotVal = growAll(m.FillBotVal, len(s.Fills))
-	m.FillTopCol = growAll(m.FillTopCol, len(s.Fills))
-	m.FillBotCol = growAll(m.FillBotCol, len(s.Fills))
+	prepare := func(row *[]float64, constant bool, v float64) {
+		if constant {
+			*row = m.constantSeries(v, n)
+			return
+		}
+		*row = grow(*row)
+		m.writable = append(m.writable, *row)
+	}
+	m.PlotColors = columns(m.PlotColors, len(s.Plots))
+	for j := range s.Plots {
+		prepare(&m.PlotColors[j], s.uniformPlots[j], s.plotColors[j])
+	}
+	m.FillColors = columns(m.FillColors, len(s.Fills))
+	m.FillTopVal = columns(m.FillTopVal, len(s.Fills))
+	m.FillBotVal = columns(m.FillBotVal, len(s.Fills))
+	m.FillTopCol = columns(m.FillTopCol, len(s.Fills))
+	m.FillBotCol = columns(m.FillBotCol, len(s.Fills))
+	for j, f := range s.Fills {
+		prepare(&m.FillColors[j], f.Gradient, nan)
+		for _, group := range [][][]float64{m.FillTopVal, m.FillBotVal, m.FillTopCol, m.FillBotCol} {
+			prepare(&group[j], !f.Gradient, nan)
+		}
+	}
 	m.BgColors = growAll(m.BgColors, len(s.Bgs))
 	m.BarColors = growAll(m.BarColors, len(s.Barcolors))
 	m.ShapeVals = growAll(m.ShapeVals, len(s.Shapes))
@@ -411,32 +555,42 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 	}()
 	for i := from; i < n; i++ {
 		m.i = i
-		for b, carry := range s.carry {
-			if carry && i > 0 {
-				m.buf[b][i] = m.buf[b][i-1]
-			} else {
+		for b, slot := range s.slots {
+			if slot.lookback == seriesBuffer {
 				m.buf[b][i] = math.NaN()
+			} else if slot.carry && i > 0 {
+				m.regs[b] = m.history(b, 1)
+			} else {
+				m.regs[b] = math.NaN()
 			}
 		}
-		for _, out := range [][][]float64{m.Plots, m.PlotColors, m.FillColors, m.FillTopVal, m.FillBotVal, m.FillTopCol, m.FillBotCol, m.BgColors, m.BarColors, m.ShapeVals, m.ShapeCols, m.ShapeTextCols, m.AlertVals} {
-			for _, o := range out {
-				o[i] = math.NaN()
-			}
+		for _, o := range m.writable {
+			o[i] = math.NaN()
 		}
 		m.jump = 0
-		if keeps && i == n-1 && (i != m.savedAt || (keepAO && m.saved.byID == nil) || (m.strat != nil && m.savedStrat == nil)) {
+		if i == n-1 {
+			m.savedStrings = append(m.savedStrings[:0], m.str...)
+			m.savedLogs = m.Logs
+		}
+		if keeps && i == n-1 {
 			m.savedAt = i
 			if keepAO {
-				m.saved, m.savedOb = m.arrs.clone(), m.obj.clone()
+				m.arrs.checkpoint(false)
+				m.obj.checkpoint(false)
+				m.savedObjectID = m.obj.next
 			}
 			if m.strat != nil {
-				m.savedStrat = m.strat.clone()
+				m.savedStrat = m.strat.checkpoint(m.savedStrat)
 			}
 		}
 		if m.strat != nil {
 			m.strat.beforeBar(i, bars[i], m.tick())
 		}
 		runBlock(m, s.run)
+		for _, j := range m.histories {
+			b := m.buf[j]
+			b[i&m.masks[j]] = m.regs[j]
+		}
 		if m.strat != nil {
 			m.strat.afterBar(i, bars[i], m.tick())
 		}
@@ -445,21 +599,62 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 		}
 	}
 	if m.strat != nil {
-		m.Strategy = m.strat.finalize(bars, m.env)
+		m.Strategy = m.strat.finalize(bars, m.env, m.Strategy, from)
 	}
 	return m
 }
 
-// fitInputs is inputs as many as the script has, the defaults filling in.
-func (s *Script) fitInputs(in []float64) []float64 {
-	out := make([]float64, len(s.Inputs))
-	for j, d := range s.Inputs {
-		out[j] = d.Def
-		if j < len(in) && !math.IsNaN(in[j]) {
-			out[j] = in[j]
-		}
+// Keep the public per-bar view for color readers. Repeated constant columns
+// (including unused gradient channels) need only one backing slice per value.
+func (m *Machine) constantSeries(v float64, n int) []float64 {
+	key := math.Float64bits(v)
+	row := m.constants[key]
+	if len(row) >= n {
+		return row[:n]
+	}
+	if m.constants == nil {
+		m.constants = map[uint64][]float64{}
+	}
+	start := len(row)
+	row = append(row, make([]float64, n-start)...)
+	for i := start; i < n; i++ {
+		row[i] = v
+	}
+	m.constants[key] = row
+	return row
+}
+
+func growRing(b []float64, n, from int) []float64 {
+	out := make([]float64, n)
+	for i := max(0, from-len(b)); i < from; i++ {
+		out[i%n] = b[i%len(b)]
 	}
 	return out
+}
+
+func (m *Machine) history(slot, k int) float64 {
+	if k == 0 {
+		return m.regs[slot]
+	}
+	b := m.buf[slot]
+	return b[(m.i-k)&m.masks[slot]]
+}
+
+// setInputs retains the effective values independently of caller mutations.
+func (m *Machine) setInputs(s *Script, in []float64) bool {
+	same := len(m.inputs) == len(s.Inputs)
+	if !same {
+		m.inputs = make([]float64, len(s.Inputs))
+	}
+	for j, d := range s.Inputs {
+		v := d.Def
+		if j < len(in) && !math.IsNaN(in[j]) {
+			v = in[j]
+		}
+		same = same && math.Float64bits(v) == math.Float64bits(m.inputs[j])
+		m.inputs[j] = v
+	}
+	return same
 }
 
 // Source is the series bar values key names.

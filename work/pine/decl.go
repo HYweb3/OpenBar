@@ -386,6 +386,9 @@ func compilePlot(c *compiler, a []cx, x *callX) (cx, error) {
 	}
 	hidden, shown := drawArgs(fmt.Sprintf("plot:%d", len(c.s.Plots)), a[11], a[10])
 	p := Plot{Title: title, Color: first, Dynamic: dynamic, Style: int(style), Width: width, Histbase: hb, Hidden: hidden, ForceOverlay: c.forced(a[14])}
+	s := c.s
+	s.uniformPlots = append(s.uniformPlots, false)
+	s.plotColors = append(s.plotColors, col.kv)
 	c.s.Plots = append(c.s.Plots, p)
 	j := len(c.s.Plots) - 1
 	series, lw, off := a[0], a[3], or(a[7], 0)
@@ -394,7 +397,9 @@ func compilePlot(c *compiler, a []cx, x *callX) (cx, error) {
 	}
 	return cx{k: kPlot, id: j, f: func(m *Machine) float64 {
 		m.Plots[j][m.i] = series.f(m)
-		m.PlotColors[j][m.i] = col.f(m)
+		if !s.uniformPlots[j] {
+			m.PlotColors[j][m.i] = col.f(m)
+		}
 		if m.i == 0 {
 			shown(m)
 			m.PlotOffset[j] = int(math.Round(off.f(m)))
@@ -835,17 +840,17 @@ func init() {
 var skipped = map[string]bool{}
 
 func (c *compiler) volumeIndex(sign float64) cx {
-	o := c.newBuf(false)
+	o := c.previousSlot()
 	return numX(func(m *Machine) float64 {
 		v := 1.0
 		if m.i > 0 {
-			v = m.buf[o][m.i-1]
+			v = m.history(o, 1)
 			b, p := m.bars[m.i], m.bars[m.i-1]
 			if (b.V-p.V)*sign > 0 && p.C != 0 {
 				v += (b.C - p.C) / p.C * v
 			}
 		}
-		m.buf[o][m.i] = v
+		m.regs[o] = v
 		return v
 	})
 }

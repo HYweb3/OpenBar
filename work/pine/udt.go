@@ -231,7 +231,8 @@ func (c *compiler) assignField(st *assignS, head, path string, sc *scope) (func(
 		add := st.op == "+="
 		return func(m *Machine) {
 			s := v.s(m)
-			if o, ok := m.obj.udts.get(id(m)); ok {
+			h := id(m)
+			if o, ok := m.obj.udts.editable(h); ok {
 				if add {
 					s = o.strs[f.at] + s
 				}
@@ -245,7 +246,8 @@ func (c *compiler) assignField(st *assignS, head, path string, sc *scope) (func(
 	op := arith(st.op[:1])
 	return func(m *Machine) {
 		x := v.f(m)
-		if o, ok := m.obj.udts.get(id(m)); ok {
+		h := id(m)
+		if o, ok := m.obj.udts.editable(h); ok {
 			if op != nil {
 				x = op(o.nums[f.at], x)
 			}
@@ -253,6 +255,8 @@ func (c *compiler) assignField(st *assignS, head, path string, sc *scope) (func(
 		}
 	}, nil
 }
+
+func cloneInst(v inst) inst { v.nums, v.strs = slices.Clone(v.nums), slices.Clone(v.strs); return v }
 
 // udtCall compiles u.new(…) and u.copy(p), or, of recv, an object of u,
 // recv.copy().
