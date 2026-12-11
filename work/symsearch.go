@@ -112,23 +112,24 @@ func (a *application) searchGroups(f searchFilter) []hitGroup {
 	return filtered
 }
 
+// symbolFilters is the symbol search's categories, as TradingView's: grey
+// pills, the one picked dark. Picking one keeps the type the same weight, so
+// none of them moves.
 func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field ui.Element) {
-	pill := func(key, label string, on bool) bool {
-		b := ui.ButtonBase(c.Key(key)).Height(25).PaddingX(8).Center().Radius(12).Cursor(ui.CursorPointer).Label(lang.T(label)).AccessSelected(on)
-		ink := t.TextMuted
-		switch {
-		case on:
-			b.Background(k.chosen)
-			ink = k.accent
-		case b.Hovered():
-			b.Background(k.hover)
-			ink = t.Text
-		}
-		return b.Children(func() { ui.Text(c, lang.T(label)).FontSize(12).TextColor(ink).SingleLine() }).Clicked()
-	}
-	ui.Row(c.Key("market-filters")).FillWidth().Shrink(0).Wrap().Padding(0, 20, 6, 20).Gap(4).Children(func() {
+	ui.Row(c.Key("market-filters")).FillWidth().Shrink(0).Wrap().Padding(2, 28, 12, 28).Gap(6).Children(func() {
 		category := func(key, label string) {
-			if pill("category-"+key, label, a.set.SearchKind == key) {
+			on := a.set.SearchKind == key
+			b := ui.ButtonBase(c.Key("category-" + key)).Height(34).PaddingX(15).Center().Radius(17).Cursor(ui.CursorPointer).
+				Label(lang.T(label)).AccessSelected(on)
+			bg, ink := k.sel, t.Text
+			switch {
+			case on:
+				bg, ink = t.Text, k.bg
+			case b.Hovered():
+				bg = k.line
+			}
+			b.Background(bg).Children(func() { ui.Text(c, lang.T(label)).FontSize(14).TextColor(ink).SingleLine() })
+			if b.Clicked() {
 				if a.set.SearchKind != key {
 					a.set.SearchKind, a.set.SearchExchange = key, ""
 					a.save()
@@ -141,6 +142,12 @@ func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field
 			category(sec.key, sec.label)
 		}
 	})
+}
+
+// exchangeMenu is the symbol search's 交易所 ⌄ beside the field: the exchanges
+// of the category picked, in a menu, the one picked showing on the button.
+// Nothing when the category has one exchange or none.
+func (a *application) exchangeMenu(c *ui.Context, t *ui.Theme, k palette, field ui.Element) {
 	var venues []option
 	for _, ex := range searchVenues {
 		if a.set.SearchKind == "" || slices.Contains(strings.Fields(ex.kinds), a.set.SearchKind) {
@@ -148,23 +155,166 @@ func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field
 		}
 	}
 	if len(venues) < 2 {
+		a.exMenu = false
 		return
 	}
-	ui.Row(c.Key("exchange-filters")).FillWidth().Shrink(0).Wrap().Padding(0, 20, 6, 20).Gap(4).Children(func() {
-		exchange := func(key, label string) {
-			if pill("exchange-"+key, label, a.set.SearchExchange == key) {
-				if a.set.SearchExchange != key {
-					a.set.SearchExchange = key
-					a.save()
-				}
-				field.Focus()
-			}
+	shown := lang.T("全部")
+	for _, v := range venues {
+		if v.key == a.set.SearchExchange {
+			shown = lang.T(v.label)
 		}
-		exchange("", "全部交易所")
-		for _, ex := range venues {
-			exchange(ex.key, ex.label)
-		}
+	}
+	b := ui.ButtonBase(c.Key("exchange-menu")).Height(34).Padding(0, 12, 0, 14).Shrink(0).Radius(17).Border(1, k.line).
+		Cursor(ui.CursorPointer).Label(lang.T("选择交易所"))
+	if a.exMenu || b.Hovered() {
+		b.Background(k.hover)
+	}
+	b.Children(func() {
+		ui.Row(c).FillHeight().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, lang.T("交易所")).FontSize(14).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, shown).FontSize(14).TextColor(t.Text).SingleLine()
+			ui.Icon(c, chevronIcon).Size(10, 10).Shrink(0).Rotate(90).TextColor(t.TextMuted)
+		})
 	})
+	if b.Clicked() {
+		a.exMenu = !a.exMenu
+	}
+	// The menu scrolls in what the window has below the button: above it,
+	// in the dialog's top, it would not fit.
+	_, wh := c.Size()
+	under := b.Bounds()
+	room := max(wh-under.Y-under.H-16, 160)
+	ui.Popover(c, b, &a.exMenu, func() {
+		ui.Scroll(c.Key("exchange-list")).Width(200).MaxHeight(room).Children(func() {
+			item := func(key, label string) {
+				on := a.set.SearchExchange == key
+				// Not the bare name, which the rows show too.
+				name := lang.T(label)
+				if key != "" {
+					name = lang.F("交易所：%s", lang.T(label))
+				}
+				r := ui.ButtonBase(c.Key("exchange-" + key)).FillWidth().Height(32).PaddingX(10).Radius(6).Cursor(ui.CursorPointer).
+					Label(name).AccessSelected(on)
+				if r.Hovered() {
+					r.Background(k.hover)
+				}
+				r.Children(func() {
+					ui.Row(c).FillWidth().FillHeight().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, lang.T(label)).FontSize(13).TextColor(t.Text).SingleLine().Grow(1).MinWidth(0)
+						if on {
+							ui.Icon(c, checkIcon).Size(14, 14).Shrink(0).TextColor(k.accent)
+						}
+					})
+				})
+				if r.Clicked() {
+					if !on {
+						a.set.SearchExchange = key
+						a.save()
+					}
+					a.exMenu = false
+					field.Focus()
+				}
+			}
+			ui.Column(c).FillWidth().Padding(4).Children(func() {
+				item("", "全部交易所")
+				for _, v := range venues {
+					item(v.key, v.label)
+				}
+			})
+		})
+	})
+}
+
+// A row of the symbol search's, as TradingView's: roomy, the logo large.
+const (
+	pickRowH  = 80
+	pickIconW = 48
+)
+
+// pickRow is one market the symbol search found: its logo, its code, what it
+// is and of what kind, the exchange, and the button watching it. A click on
+// the row shows it; act reports one on the button.
+func (a *application) pickRow(c *ui.Context, t *ui.Theme, k palette, sym string) (open, act bool) {
+	base, quote := a.names(sym)
+	tag, label := exchangeTag(sym), base+a.after(sym)
+	if tag != "" {
+		label += "  " + tag
+	}
+	listed := market.IsListed(sym)
+	in, _ := market.InstrumentOf(sym)
+	row := ui.Row(c.Key("row-"+sym)).FillWidth().Height(pickRowH).Shrink(0).Padding(0, 22, 0, 28).Gap(16).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Label(label)
+	selected := len(a.visibleSearchHits) > a.searchIdx && a.visibleSearchHits[a.searchIdx].Symbol == sym
+	switch {
+	case selected:
+		row.Background(k.sel).AccessSelected(true)
+		if a.searchReveal {
+			row.ScrollIntoView()
+			a.searchReveal = false
+		}
+	case row.Hovered() || sym == a.symbol || a.symSearchCompare && a.hasCompare(sym):
+		row.Background(k.hover)
+	}
+	row.Children(func() {
+		a.symIcon(c, sym, pickIconW)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Start).Children(func() {
+				name := []ui.Span{{Text: base, Size: 17, Weight: 500, Color: k.text}}
+				if !listed && quote != "" {
+					name = append(name, ui.Span{Text: suffix(quote), Size: 15, Color: t.TextMuted})
+				}
+				ui.RichText(c, name...).Shrink(1).MinWidth(0).SingleLine()
+				if in.Delay > 0 { // TradingView's D, high beside the name
+					ui.Text(c, "D").FontSize(10).FontWeight(700).TextColor(k.amber).Shrink(0).SingleLine()
+				}
+			})
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				if listed {
+					if d := strings.TrimSpace(a.after(sym)); d != "" {
+						ui.Text(c, d).FontSize(14).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+					}
+				}
+				ui.Text(c, a.kindTag(sym)).FontSize(11).FontWeight(500).TextColor(t.TextMuted).SingleLine().Shrink(0).
+					Padding(1, 6).Radius(4).Background(k.line.Alpha(0.6))
+			})
+		})
+		ui.Text(c, venueName(sym)).FontSize(14).TextColor(t.Text).SingleLine().Shrink(0)
+		act = a.watchToggle(c, t, k, sym)
+	})
+	return row.Clicked() && !act, act
+}
+
+// kindTag is what sym is, for its row in the symbol search: 现货, 永续,
+// 期货, 指数, 外汇 or 股票.
+func (a *application) kindTag(sym string) string {
+	in, _ := market.InstrumentOf(sym)
+	switch {
+	case market.IsPerp(sym):
+		return a.perpKind(sym)
+	case in.Index:
+		return lang.T("指数")
+	case in.Future:
+		return lang.T("期货")
+	case in.FX:
+		return lang.T("外汇")
+	case market.IsListed(sym):
+		return lang.T("股票")
+	}
+	return lang.T("现货")
+}
+
+// venueName is where sym trades, by the name the exchange filter gives it.
+func venueName(sym string) string {
+	ex := symbolExchange(sym)
+	for _, v := range searchVenues {
+		if v.key == ex {
+			return lang.T(v.label)
+		}
+	}
+	if in, ok := market.InstrumentOf(sym); ok && in.Venue != "" {
+		return lang.T(in.Venue)
+	}
+	return ex
 }
 
 // symbolSearch is the search over the charts, as TradingView's: opened by
@@ -176,7 +326,7 @@ func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field
 func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 	if !a.symSearch {
 		if a.symShown { // closed by Escape or a click beside it
-			a.symShown = false
+			a.symShown, a.exMenu = false, false
 			a.symSearchCompare, a.symTab = false, -1
 			a.pendTab = nil // a tab left unpicked is not made
 			a.clearSearch()
@@ -186,32 +336,55 @@ func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 	first := !a.symShown
 	a.symShown = true
 	compare := a.symSearchCompare
-	_, wh := c.Size()
+	ww, wh := c.Size()
 	dialogBase(c.Key("symbol-search"), &a.symSearch, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panelLabel := lang.T("搜索品种")
+		panelLabel, closeLabel := lang.T("搜索品种"), lang.T("关闭搜索")
 		if compare {
-			panelLabel = lang.T("对比品种")
+			panelLabel, closeLabel = lang.T("对比品种"), lang.T("关闭对比")
 		}
-		panel.Width(620).Height(min(600, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
-			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(panelLabel)
+		ring, shade := ui.RGBA(0, 0, 0, 0.06), ui.RGBA(0, 0, 0, 0.2)
+		if t.Dark {
+			ring, shade = ui.RGBA(255, 255, 255, 0.07), ui.RGBA(0, 0, 0, 0.55)
+		}
+		// Large as TradingView's, and no title: the field says what it is.
+		panel.Width(min(860, ww-48)).Height(min(760, wh-48)).Radius(18).Background(k.bg).Border(1, ring).
+			Shadow(0, 16, 48, 0, shade).Label(panelLabel)
 		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			closeDialog := func() { a.symSearch, a.symSearchCompare, a.symTab = false, false, -1 }
-			if compare {
-				dialogHeader(c, t, k, "对比品种", "关闭对比", closeDialog)
-			} else {
-				dialogHeader(c, t, k, "搜索品种", "关闭搜索", closeDialog)
-			}
 			var field ui.Element
-			ui.Box(c).FillWidth().Shrink(0).Padding(0, 20, 10, 20).Children(func() {
-				field = a.searchBox(c, t, k)
+			ui.Row(c.Key("pick-field")).FillWidth().Height(70).Shrink(0).Padding(22, 20, 12, 28).Gap(14).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, searchIcon).Size(22, 22).TextColor(t.TextMuted).Shrink(0)
+				field = a.searchField(c, t, k, pickFont)
 				if first {
 					field.Focus()
+				}
+				if a.query != "" || a.qb.compose != "" {
+					// A filled disc, as a search field's: not the dialog's close beside it.
+					x := ui.ButtonBase(c.Key("clear")).Size(28, 28).Shrink(0).Center().Label(lang.T("清空搜索")).Cursor(ui.CursorPointer)
+					disc := t.TextMuted.Alpha(0.45)
+					if x.Hovered() {
+						disc = t.TextMuted.Alpha(0.7)
+					}
+					if x.Children(func() {
+						ui.Box(c).Size(18, 18).Radius(9).Center().Background(disc).Children(func() {
+							ui.Icon(c, clearIcon).Size(8, 8).TextColor(k.bg)
+						})
+					}).Clicked() {
+						a.clearSearch()
+					}
+				}
+				a.exchangeMenu(c, t, k, field)
+				x := ui.ButtonBase(c.Key("pick-close")).Size(32, 32).Shrink(0).Center().Radius(8).Label(closeLabel).Cursor(ui.CursorPointer)
+				if x.Hovered() {
+					x.Background(k.hover)
+				}
+				if x.Children(func() { ui.Icon(c, clearIcon).Size(14, 14).TextColor(t.TextMuted) }).Clicked() {
+					a.symSearch, a.symSearchCompare, a.symTab = false, false, -1
 				}
 			})
 			a.symbolFilters(c, t, k, field)
 			if compare && len(a.compares) > 0 {
-				ui.Row(c.Key("compare-pills")).FillWidth().Shrink(0).Wrap().Padding(0, 20, 8, 20).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key("compare-pills")).FillWidth().Shrink(0).Wrap().Padding(0, 28, 10, 28).Gap(6).AlignItems(ui.Center).Children(func() {
 					for _, cs := range a.compares {
 						sym := cs.Symbol
 						name := a.compareDisplayName(sym)
