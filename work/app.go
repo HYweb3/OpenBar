@@ -131,6 +131,7 @@ type application struct {
 	paper                            paperForm            // the live paper trading bar's order being made
 	trading                          tradingState
 	realTrade                        realTradingState
+	autoAccounts                     map[string]*autoAccountState // strategy accounts, keyed by profile ID
 
 	searchIdx         int
 	searchReveal      bool
@@ -224,7 +225,7 @@ type application struct {
 	// skip flags; they are written back only when 确认 keeps the settings.
 	confirmAll, confirmBuy, confirmSell, confirmClose, confirmStop, confirmCancel bool
 	signalHookBefore                                                              bool
-	signalWebhookBefore                                                           string
+	signalWebhookBefore, signalMessageBefore                                      string
 	langBefore                                                                    string
 	lang                                                                          language
 	page                                                                          int
@@ -282,8 +283,24 @@ type application struct {
 
 	// Strategy → live auto trading: see strategy_live.go. The arm flag is
 	// per session only; seen holds the signal ids already mirrored.
-	autoTrade     autoTradeRuntime
-	tradeNotifyOn bool
+	autoTrade         autoTradeRuntime
+	autoRuns          []autoTradeRuntime // additional armed strategies (the primary is autoTrade)
+	autoOrders        []autoOrderLog     // persisted strategy-mirrored orders, newest first
+	autoOrdersLoaded  bool
+	autoOrdersErr     string
+	autoOrdersReadErr bool
+	autoArchiveDate   string         // selected dated archive, empty = active journal
+	autoArchiveOrders []autoOrderLog // rows loaded from the selected archive
+	autoArchiveErr    string         // archive failures warn only; they never block entries
+	autoHooks         []autoHookLog  // persisted webhook pushes, newest first
+	autoHooksLoaded   bool
+	autoHooksErr      string
+	autoHooksReadErr  bool
+	autoHookSeen      map[string]bool // signals already posted, deduped across frame and poll
+	autoTab           int             // active tab of the strategy auto-trade dialog
+	autoAddAccountID  string          // selected API account in the manager's add-strategy pane
+	autoAddInterval   string          // interval filter in that pane, "" = all
+	tradeNotifyOn     bool
 
 	// What leaves the window, main.go's: a desktop notification, text and
 	// a PNG put on the clipboard, and files saved where the user picks, name
@@ -375,6 +392,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	a.symTab = -1
 	a.active, a.maxed = min(max(set.Active, 0), len(a.cells)-1), -1
 	a.cell = a.activeCell()
+	a.restoreAutoRuns()
 	return a
 }
 
@@ -477,6 +495,7 @@ func (a *application) current() settings {
 	}
 	a.set.Active = a.active
 	a.captureTab()
+	a.captureAutoRuns()
 	s := a.set
 	if a.editing {
 		s.Chart = a.before

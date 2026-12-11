@@ -71,7 +71,7 @@ func (a *application) openSettings() {
 	c := a.set.OrderConfirm
 	a.confirmAll, a.confirmBuy, a.confirmSell = !c.SkipAll, !c.SkipBuy, !c.SkipSell
 	a.confirmClose, a.confirmStop, a.confirmCancel = !c.SkipClose, !c.SkipStop, !c.SkipCancel
-	a.signalHookBefore, a.signalWebhookBefore = a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook
+	a.signalHookBefore, a.signalWebhookBefore, a.signalMessageBefore = a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook, a.set.AutoTrade.SignalMessage
 	a.langBefore = a.lang.chosen()
 }
 
@@ -126,7 +126,7 @@ func (a *application) closeSettings(keep bool) {
 		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
 		a.set.LocalAPI, a.set.LocalAPIPort = a.beforeAPI, a.beforeAPIPort
 		a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
-		a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = a.signalHookBefore, a.signalWebhookBefore
+		a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook, a.set.AutoTrade.SignalMessage = a.signalHookBefore, a.signalWebhookBefore, a.signalMessageBefore
 		if a.lang.chosen() != a.langBefore {
 			a.lang.choose(a.langBefore)
 		}
@@ -640,13 +640,19 @@ func (a *application) tradePage(c *ui.Context, t *ui.Theme, k palette) {
 	}
 
 	section(c, t, "策略信号通知")
-	sectionNote(c, t, "启用的策略在新收盘 K 线出现信号时，向指定地址发送一条 TradingView 风格的 JSON 警报。")
+	sectionNote(c, t, "启用的策略在新收盘 K 线出现信号时，按下面的信号内容模板向指定地址发送一条警报。")
 	checkRow(c, &a.set.AutoTrade.SignalHook, "启用策略信号 Webhook", nil)
 	row(c, "信号 Webhook", func() {
 		ui.TextInput(c.Key("signal-webhook"), &a.set.AutoTrade.SignalWebhook).
 			Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).
 			Placeholder("https://").Label(lang.T("信号 Webhook"))
 	})
-	ui.Text(c, lang.T("格式：ticker、action、price、time、strategy 等字段；发送失败不影响下单。")).
-		FontSize(12).TextColor(t.TextMuted).Padding(2, 0, 0, 162)
+	row(c, "信号内容", func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.TextArea(c.Key("signal-message"), &a.set.AutoTrade.SignalMessage).Grow(1).MinWidth(0).Height(78).FontSize(12).Background(k.field).
+				Placeholder(defaultSignalMessage).Label(lang.T("信号内容"))
+			ui.Text(c, lang.F("可用参数：%s", signalPlaceholders)).FontSize(10.5).TextColor(t.TextMuted).MinWidth(0)
+		})
+	})
+	sectionNote(c, t, "发送时按模板自动替换参数；留空则使用默认 JSON。发送失败不影响下单。")
 }

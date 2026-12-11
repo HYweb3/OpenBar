@@ -569,7 +569,10 @@ func (a *application) strategyDialog(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Row(c).FillWidth().Height(54).Shrink(0).Padding(0, 24).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
 				indID := active.ind.ID
 				if ui.PrimaryButton(c.Key("strat-auto"), lang.T("应用到实盘")).Clicked() {
-					a.set.AutoTrade.IndID = indID
+					// Go through the same binding path as the dialog's picker:
+					// changing a live strategy must stop an armed run instead
+					// of swapping signals under a still-running instance.
+					a.chooseStrategy(strategyChoice{indID: indID}, true)
 					a.autoState().Dialog = true
 					a.stratOpen = false
 				}

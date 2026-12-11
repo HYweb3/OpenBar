@@ -83,6 +83,7 @@ func drawSignal(bars []market.Bar, s signalbot.Signal, label, file string) error
 	a.open(id, "5m")
 	a.loading, a.atStart, a.stream = false, true, live
 	a.bars = bars
+	a.markBarsChanged(0)
 	const iv = 5 * 60_000
 	kind := "long"
 	if s.Short {
