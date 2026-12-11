@@ -98,7 +98,7 @@ func readFootprintCache(file string, ivMs int64, step float64) (fpIsland, map[in
 // fpCacheDays UTC days of them.
 func (fp *footprint) cacheable() (from, to int64) {
 	iv := fp.ivMs
-	if fp.cache == "" || iv <= 0 || fp.since == math.MaxInt64 {
+	if iv <= 0 || fp.since == math.MaxInt64 {
 		return 0, 0
 	}
 	to = fp.newest - fp.newest%iv
@@ -125,6 +125,9 @@ var footprintWrites = struct {
 
 // saveFootprint copies closed bars before their owner resumes receiving trades.
 func (a *application) saveFootprint(fp *footprint) {
+	if fp.cache == "" {
+		return
+	}
 	from, to := fp.cacheable()
 	if from >= to || [2]int64{from, to} == fp.saved {
 		return

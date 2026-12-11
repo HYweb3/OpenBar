@@ -70,6 +70,24 @@ func TestFootprintCache(t *testing.T) {
 	}
 }
 
+func TestFootprintSaveWithoutCachePath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const sentinel = "existing temporary file"
+	if err := os.WriteFile(".tmp", []byte(sentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fp := newFootprint(0, 1)
+	fp.ivMs, fp.since, fp.newest = 1000, -1, 2000
+	fp.bars[1000] = &fpBar{rows: map[int64]fpRow{100: {Ask: 1}}}
+	var a application
+	a.saveFootprint(fp)
+	if data, err := os.ReadFile(".tmp"); err != nil || string(data) != sentinel {
+		t.Fatalf("synchronous save touched .tmp: %q, %v", data, err)
+	}
+	a.spawn = func(func()) { t.Fatal("queued a write with an empty cache path") }
+	a.saveFootprint(fp)
+}
+
 func TestFootprintQueuedSaves(t *testing.T) {
 	a := testApp()
 	jobs := make(chan func(), 2)
