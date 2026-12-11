@@ -72,7 +72,7 @@ func TestKrakenFuturesFullFlow(t *testing.T) {
 	const secret = "dGVzdC1zZWNyZXQ=" // base64("test-secret")
 	routes := map[string]func(*http.Request) (int, string){
 		"GET /derivatives/api/v3/accounts": func(r *http.Request) (int, string) {
-			return 200, `{"result":"success","accounts":{"cash":{"type":"cashAccount","balances":{"usd":"1000","usdt":"500"}},"pf_xbtusd":{"type":"marginAccount","currency":"xbt","auxiliary":{"af":"0.5"},"balances":{"xbt":"0.5"}}}}`
+			return 200, `{"result":"success","accounts":{"cash":{"type":"cashAccount","balances":{"usd":"0","usdt":"0"}},"flex":{"type":"multiCollateralMarginAccount","availableMargin":"40.8786","currencies":{"USD":{"available":"20","quantity":"20","value":"20"},"USDT":{"available":"20","quantity":"20","value":"19.98"},"USDC":{"available":"1","quantity":"1"}}},"pf_xbtusd":{"type":"marginAccount","currency":"xbt","auxiliary":{"af":"0.5"},"balances":{"xbt":"0.5"}}}}`
 		},
 		"GET /derivatives/api/v3/openpositions": func(r *http.Request) (int, string) {
 			return 200, `{"result":"success","openPositions":[{"symbol":"PF_XBTUSD","side":"long","size":"1","price":"60000","markPrice":"61000","unrealizedPnl":"1000","leverage":"5"}]}`
@@ -108,14 +108,19 @@ func TestKrakenFuturesFullFlow(t *testing.T) {
 	if e != nil || len(bs) == 0 {
 		t.Fatalf("balances: %v %+v", e, bs)
 	}
-	foundUSD := false
+	foundUSD, foundUSDT, foundXBT := false, false, false
 	for _, b := range bs {
-		if b.Asset == "USD" && b.Free == "1000" {
-			foundUSD = true
+		switch b.Asset {
+		case "USD":
+			foundUSD = b.Free == "20" && b.Total == "20"
+		case "USDT":
+			foundUSDT = b.Free == "20" && b.Total == "20"
+		case "XBT":
+			foundXBT = b.Free == "0.5"
 		}
 	}
-	if !foundUSD {
-		t.Errorf("USD balance missing: %+v", bs)
+	if !foundUSD || !foundUSDT || !foundXBT {
+		t.Errorf("flex/margin balances missing: %+v", bs)
 	}
 
 	ps, e := c.Positions(context.Background(), "PF_XBTUSD")
@@ -359,8 +364,10 @@ func TestDerivativesMarketSupportAndValidation(t *testing.T) {
 	if _, ok := OrderSpec(CoinbaseInt, "BTC_USDC-PERPETUAL"); !ok {
 		t.Error("CoinbaseInt USDC BTC spec missing")
 	}
-	if _, ok := OrderSpec(KrakenFutures, "PF_XBTUSD"); !ok {
+	if sp, ok := OrderSpec(KrakenFutures, "PF_XBTUSD"); !ok {
 		t.Error("KrakenFutures XBT spec missing")
+	} else if sp.Contracts || sp.Step != 0.0001 || sp.MinQty != 0.0001 {
+		t.Errorf("KrakenFutures XBT spec = %+v, want base-unit 0.0001", sp)
 	}
 }
 

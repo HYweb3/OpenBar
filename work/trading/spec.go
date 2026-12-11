@@ -119,14 +119,17 @@ var lotSpecs = map[Exchange]map[string]LotSpec{
 		"XRP":  {Step: 0.1, MinQty: 0.1, MinNotional: 10},
 		"DOGE": {Step: 1, MinQty: 1, MinNotional: 10},
 	},
-	// Kraken Derivatives linear (PF_) perpetuals: size is a contract count;
-	// face is base coins per contract (quanto_multiplier).
+	// Kraken Derivatives PF_ perpetuals are base-coin sized. The public
+	// instrument metadata reports contractSize=1 (one unit of base coin), and
+	// a live 0.0001 XBT order was accepted with ~40 USD free margin while a
+	// 1 XBT order was rejected for insufficient funds. These are base units,
+	// not contract counts with a hidden face value.
 	KrakenFutures: {
-		"XBT":  {Step: 1, MinQty: 1, Face: 0.0001, Contracts: true},
-		"ETH":  {Step: 1, MinQty: 1, Face: 0.01, Contracts: true},
-		"SOL":  {Step: 1, MinQty: 1, Face: 0.1, Contracts: true},
-		"XRP":  {Step: 1, MinQty: 1, Face: 1, Contracts: true},
-		"DOGE": {Step: 1, MinQty: 1, Face: 100, Contracts: true},
+		"XBT":  {Step: 0.0001, MinQty: 0.0001},
+		"ETH":  {Step: 0.01, MinQty: 0.01},
+		"SOL":  {Step: 0.1, MinQty: 0.1},
+		"XRP":  {Step: 1, MinQty: 1},
+		"DOGE": {Step: 100, MinQty: 100},
 	},
 }
 

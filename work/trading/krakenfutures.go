@@ -276,6 +276,36 @@ func (c *Client) krakenFuturesBalances(ctx context.Context) ([]Balance, error) {
 	for i, b := range out {
 		byAsset[b.Asset] = i
 	}
+	// Kraken's current multi-collateral ("flex") wallet holds USD/USDT/USDC
+	// collateral. Older adapters only read cash and single-currency margin
+	// accounts, so a funded flex account looked empty. `available` is the
+	// amount usable as margin; `quantity` is the wallet holding.
+	if flex := obj(accounts["flex"]); len(flex) > 0 {
+		for asset, raw := range obj(flex["currencies"]) {
+			cur := obj(raw)
+			free := str(cur, "available")
+			total := firstText(cur, "quantity", "value")
+			if !number(free) || !nonzero(free) {
+				continue
+			}
+			if !number(total) || !nonzero(total) {
+				total = free
+			}
+			locked := "0"
+			if d, ok := subtractDecimal(total, free); ok && positive(d) {
+				locked = d
+			}
+			asset = strings.ToUpper(asset)
+			if idx, ok := byAsset[asset]; ok {
+				out[idx].Free = free
+				out[idx].Locked = locked
+				out[idx].Total = total
+				continue
+			}
+			byAsset[asset] = len(out)
+			out = append(out, Balance{Asset: asset, Free: free, Locked: locked, Total: total})
+		}
+	}
 	for name, raw := range accounts {
 		acct := obj(raw)
 		if strings.EqualFold(name, "cash") || str(acct, "type") != "marginAccount" {
@@ -283,7 +313,7 @@ func (c *Client) krakenFuturesBalances(ctx context.Context) ([]Balance, error) {
 		}
 		af := str(obj(acct["auxiliary"]), "af")
 		asset := strings.ToUpper(str(acct, "currency"))
-		if asset == "" || !number(af) {
+		if asset == "" || !number(af) || !nonzero(af) {
 			continue
 		}
 		total := af
