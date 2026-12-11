@@ -166,6 +166,7 @@ func (a *application) expireAlerts(now time.Time) bool {
 	for i := range a.set.Alerts {
 		if al := &a.set.Alerts[i]; al.Active && al.expired(now) {
 			al.Active, changed = false, true
+			a.dropIndicatorAlert(al.ID)
 		}
 	}
 	return changed
@@ -364,6 +365,36 @@ func (a *application) changeAlerts(fn func(as []priceAlert) []priceAlert) {
 	}
 }
 
+// Edits and imported settings replace the alerts slice. Runtime events
+// update it in place and retire one-shot and expired IDs when they fire.
+func (a *application) syncIndicatorAlerts() {
+	old, current := a.evaluatedAlerts, a.set.Alerts
+	if len(old) == len(current) && (len(old) == 0 || &old[0] == &current[0]) {
+		return
+	}
+	a.evaluatedAlerts = current
+	if len(a.indAlertSeries) == 0 {
+		return
+	}
+	active := make(map[int64]priceAlert, len(current))
+	for _, al := range current {
+		if al.Active && al.IndKind != "" {
+			active[al.ID] = al
+		}
+	}
+	for _, al := range old {
+		if active[al.ID] != al {
+			a.dropIndicatorAlert(al.ID)
+		}
+	}
+}
+
+func (a *application) dropIndicatorAlert(id int64) {
+	delete(a.indAlertSeries, id)
+	delete(a.indAlertPrev, id)
+	delete(a.indAlertSeen, id)
+}
+
 // addAlert keeps al, watching, and says so.
 func (a *application) addAlert(al priceAlert) {
 	a.alertID++
@@ -385,7 +416,7 @@ func (a *application) canAlertIndicator(kind *indKind) bool {
 	return slices.ContainsFunc(kind.plots, func(pl plotDef) bool { return !pl.hidden })
 }
 
-func (a *application) indEnvFor(sym, ivKey string, bars []market.Bar, closed bool) (pine.Env, string) {
+func (a *application) indEnvFor(sym, ivKey string, closed bool) (pine.Env, string) {
 	iv, _ := intervalOf(ivKey)
 	env := pine.Env{Tick: a.tick(sym), Ticker: sym, IntervalMs: iv.ms, Period: tvPeriod(iv.ms), Loc: time.UTC,
 		DayOf: midnights(time.UTC), LastClosed: closed}
@@ -402,16 +433,25 @@ func (a *application) indEnvFor(sym, ivKey string, bars []market.Bar, closed boo
 }
 
 func (a *application) evalIndAlertSeries(al *priceAlert, kind *indKind, bars []market.Bar, closed bool) *series {
+	a.syncIndicatorAlerts()
 	if a.indAlertSeries == nil {
 		a.indAlertSeries = map[int64]*series{}
 	}
 	s := a.indAlertSeries[al.ID]
+	var params []float64
 	if s == nil {
+		params = decodeIndParams(al.IndParams)
 		s = &series{}
 		a.indAlertSeries[al.ID] = s
+	} else {
+		params = s.params
 	}
-	env, envKey := a.indEnvFor(al.Symbol, cmp.Or(al.Interval, a.interval), bars, closed)
-	s.update(kind, decodeIndParams(al.IndParams), al.IndSource, bars, 1, env, envKey, nil)
+	var env pine.Env
+	var envKey string
+	if kind.script != nil {
+		env, envKey = a.indEnvFor(al.Symbol, cmp.Or(al.Interval, a.interval), closed)
+	}
+	s.update(kind, params, al.IndSource, bars, 1, env, envKey, nil)
 	return s
 }
 
@@ -511,6 +551,7 @@ func (a *application) checkIndicatorAlerts(sym, iv string, bars []market.Bar, cl
 		al.TriggeredAt, al.LastBarT = now.UnixMilli(), barT
 		if al.Once {
 			al.Active = false
+			a.dropIndicatorAlert(al.ID)
 		}
 		saved = true
 		a.fireAlert(*al, bars[last].C, barT, extraMsg, now)

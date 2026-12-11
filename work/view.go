@@ -471,9 +471,8 @@ func (a *application) headline(t *ui.Theme, k palette) {
 // way.
 func (a *application) sessionButtons(t *ui.Theme, k palette) {
 	daily := a.intervalMs() >= 86_400_000
-	ny, _ := time.LoadLocation("America/New_York")
-	open := time.Now().In(ny)
-	open = time.Date(open.Year(), open.Month(), open.Day(), 9, 30, 0, 0, ny)
+	open := time.Now().In(newYork)
+	open = time.Date(open.Year(), open.Month(), open.Day(), 9, 30, 0, 0, newYork)
 	local := func(d time.Duration) string {
 		return open.In(time.Local).Format("15:04") + "–" + open.Add(d).In(time.Local).Format("15:04")
 	}
@@ -735,7 +734,7 @@ func (a *application) chart(t *ui.Theme, k palette) {
 				movePlus(hx, hy, over)
 			}
 			a.findCross(cl, hx, hy, over)
-			for _, other := range a.cells[:a.shownCells()] {
+			for _, other := range a.cells[:min(layoutCells(a.set.Layout), len(a.cells))] {
 				if other != cl && !a.set.Sync.Crosshair || !other.chartEl.Valid() {
 					continue
 				}
@@ -1140,7 +1139,7 @@ func (a *application) chartMenu(m *ui.Menu, price float64) {
 			a.openAlerts(price)
 		})
 	}
-	if a.shownCells() > 1 {
+	if len(a.cells) > 1 && layoutCells(a.set.Layout) > 1 {
 		label := "最大化这个图表"
 		if a.maxed >= 0 {
 			label = "还原布局"

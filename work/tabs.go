@@ -42,12 +42,31 @@ func (a *application) tabLabel(i int) string {
 	return lang.F("标签 %d", i+1)
 }
 
-// layoutCells is how many charts layout shows, one for "" or a name this
-// version does not know.
-func layoutCells(layout string) int {
-	_, n := layoutOf(layout)
-	return n
+// Tab icons and pointer handlers share the immutable layout trees.
+type tabLayout struct {
+	root  *split
+	cells int
 }
+
+var tabLayouts = func() map[string]tabLayout {
+	layouts := make(map[string]tabLayout)
+	for _, kinds := range layoutKinds {
+		for _, kind := range kinds {
+			root, cells := layoutOf(kind.id)
+			layouts[kind.id] = tabLayout{root, cells}
+		}
+	}
+	return layouts
+}()
+
+func tabLayoutOf(id string) tabLayout {
+	if layout, ok := tabLayouts[id]; ok {
+		return layout
+	}
+	return tabLayouts["s"]
+}
+
+func layoutCells(layout string) int { return tabLayoutOf(layout).cells }
 
 // fixTabs fits what a damaged file holds: no tab at all (the one chart area
 // from before the tabs), a name empty or kept twice, charts too few for the
@@ -69,10 +88,10 @@ func fixTabs(s *settings) {
 		for j := range t.Charts {
 			t.Charts[j].fix()
 		}
-		if _, n := layoutOf(t.Layout); n == 1 {
+		n := layoutCells(t.Layout)
+		if n == 1 {
 			t.Layout = "" // one chart, or a name this version does not know
 		}
-		_, n := layoutOf(t.Layout)
 		for len(t.Charts) < n {
 			t.Charts = append(t.Charts, cloneChart(t.Charts[0]))
 		}
@@ -125,6 +144,24 @@ func (a *application) showTab(i int) {
 // showCaptured shows tab i, the one shown kept already.
 func (a *application) showCaptured(i int) {
 	t := a.tabs[i]
+	for _, c := range a.cells {
+		c.dispCache = displayBarCache{}
+		if len(c.textBox) > 0 {
+			c.textBox = make(map[int64]ui.Rect)
+		}
+		for id, pv := range c.paneViews {
+			if !pv.scale.manual {
+				delete(c.paneViews, id)
+			}
+		}
+		for id, s := range c.series {
+			// Shipped studies replay from bars. Keep strategy orders and custom
+			// machines, which may have sampled the wall clock.
+			if s.script == nil || !s.script.IsStrategy && !isScriptKey(s.kind) {
+				delete(c.series, id)
+			}
+		}
+	}
 	a.set.Tab = i
 	a.set.Layout, a.set.Sync, a.active = t.Layout, t.Sync, t.Active
 	a.setSplitsOf(a.layoutID(), t.Splits)
@@ -366,7 +403,7 @@ func (a *application) tabMove(i int) (last, chg float64, ok, moved bool) {
 // one is.
 func (a *application) tabButton(t *ui.Theme, k palette, i int, afterLit *ui.Signal[bool]) *ui.Signal[bool] {
 	label := a.tabLabel(i)
-	root, _ := layoutOf(a.tabs[i].Layout)
+	root := tabLayoutOf(a.tabs[i].Layout).root
 	shown := i == a.set.Tab
 	slot := ui.Box().Key(fmt.Sprintf("tab-%d", i)).Style(mygostyle.Width(tabWidth), mygostyle.MinWidth(96), mygostyle.Shrink(1), mygostyle.Height(tabHeight), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("显示标签 %s", label)).
 		Tooltip(lang.T("点击换品种，拖动调整顺序，中键关闭")).Drag(tabDrag{i})
@@ -538,7 +575,7 @@ func (a *application) tabAddMenu(t *ui.Theme, k palette) {
 			return
 		}
 		for i, w := range a.set.Workspaces {
-			root, _ := layoutOf(w.Layout)
+			root := tabLayoutOf(w.Layout).root
 			row := ui.Row().Key(fmt.Sprintf("tab-ws-%d", i)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 10), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("用布局 %s 新建", w.Name))
 			row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 			row.Children(func() {
@@ -561,7 +598,7 @@ func (a *application) tabStartItem(t *ui.Theme, k palette, key, label, sub, layo
 	row := ui.Row().Key(key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(40), mygostyle.Padding(0, 10), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T(label)).Tooltip(lang.T(sub))
 	row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	row.Children(func() {
-		root, _ := layoutOf(layout)
+		root := tabLayoutOf(layout).root
 		layoutIcon(root, t.TextMuted)
 		ui.Column().Style(mygostyle.Gap(1), mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
 			ui.Text(lang.T(label)).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
@@ -614,7 +651,7 @@ func (a *application) tabsList(t *ui.Theme, k palette) {
 			row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		}
 		row.Children(func() {
-			root, _ := layoutOf(a.tabs[i].Layout)
+			root := tabLayoutOf(a.tabs[i].Layout).root
 			col := t.TextMuted
 			if chosen {
 				col = k.accent

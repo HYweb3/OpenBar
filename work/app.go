@@ -258,17 +258,18 @@ type application struct {
 
 	// 转到日期: open, the date typed, what is wrong with it, and whether
 	// its field takes the focus.
-	gotoOpen       bool
-	gotoText       string
-	gotoErr        string
-	gotoFocus      bool
-	plus           plusState
-	alertPrev      map[string]float64
-	indAlertPrev   map[int64]float64
-	indAlertSeen   map[int64]bool
-	indAlertSeries map[int64]*series
-	alertID        int64
-	webhookHTTP    *http.Client // posts the alerts' webhooks
+	gotoOpen        bool
+	gotoText        string
+	gotoErr         string
+	gotoFocus       bool
+	plus            plusState
+	alertPrev       map[string]float64
+	indAlertPrev    map[int64]float64
+	indAlertSeen    map[int64]bool
+	evaluatedAlerts []priceAlert
+	indAlertSeries  map[int64]*series
+	alertID         int64
+	webhookHTTP     *http.Client // posts the alerts' webhooks
 
 	// Per-symbol chart notes / trade journal: see notes.go.
 	notesOpen  bool
@@ -431,7 +432,19 @@ func (a *application) openTab(t *tab) {
 // shutdown cancels background scans, compare streams, order book polling, and the local API server when the window closes.
 func (a *application) shutdown() {
 	for _, cl := range a.allCells() {
-		a.on(cl, a.stopCompares)
+		a.on(cl, a.park)
+	}
+	for sym, f := range a.books {
+		f.stop()
+		delete(a.books, sym)
+	}
+	for sym, f := range a.liqs {
+		f.stop()
+		delete(a.liqs, sym)
+	}
+	if a.stopWatch != nil {
+		a.stopWatch()
+		a.stopWatch = nil
 	}
 	a.closeScreener()
 	a.stopOrderBook()
@@ -444,14 +457,29 @@ func (a *application) shutdown() {
 // refreshQuoteContext follows the markets whose session opens or extended prices are shown.
 func (a *application) refreshQuoteContext() {
 	sym := a.activeCell().symbol
-	a.askDayOpens(append(append(a.watchedSymbols(), sym), a.tabSymbols()...))
+	syms := append(append(a.watchedSymbols(), sym), a.tabSymbols()...)
+	day := a.dayStart(time.Now())
+	maps.DeleteFunc(a.dayOpens, func(_ string, o dayOpen) bool { return o.day != day })
+	a.askDayOpens(syms)
 	a.askExtended(sym)
+	const extLimit = 128
+	if len(a.ext) > extLimit {
+		keep := make(map[string]bool, len(syms))
+		for _, s := range syms {
+			keep[s] = true
+		}
+		for _, c := range a.allCells() {
+			keep[c.symbol] = true
+		}
+		maps.DeleteFunc(a.ext, func(s string, _ extState) bool { return !keep[s] })
+	}
 }
 
 // save writes the settings, the charts' as they are. While the settings
 // dialog is open the chart is saved as it was: what the dialog shows is
 // 确认's to keep.
 func (a *application) save() {
+	a.syncIndicatorAlerts()
 	if a.chartContext != nil {
 		a.refreshQuoteContext()
 		a.on(a.activeCell(), a.strategySignalHook)
@@ -509,7 +537,6 @@ func (a *application) current() settings {
 // feed another cell has for them, if one does.
 func (a *application) open(sym, iv string) {
 	a.park()
-	a.gen++
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	if sym != a.symbol { // undo stays with the market it was done on
 		a.undo, a.redo, a.lastEdit = nil, nil, ""
@@ -552,11 +579,23 @@ func (a *application) open(sym, iv string) {
 // park stops the cell's requests: what is on its way, and its feed unless
 // another cell takes it. The cell keeps its market, for showing it again.
 func (a *application) park() {
+	a.gen++ // Discard callbacks already posted by the old subscriptions.
 	if a.stop != nil {
 		a.stop()
 		a.stop = nil
 	}
 	a.stopCompares()
+	a.stopLiqMap()
+	a.stopDerivs()
+	if a.fp != nil {
+		a.saveFootprint(a.fp)
+		a.fp.stop()
+		a.fp = nil
+	}
+	if a.sp != nil {
+		a.sp.stop()
+		a.sp = nil
+	}
 	a.leaveFeed()
 }
 
@@ -601,13 +640,14 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		if err != nil && a.feeds[f.key] == f {
 			delete(a.feeds, f.key)
 		}
+		page := &feedPage{bars: slices.Clone(bars)}
 		a.each(f, func() {
 			a.loading = false
 			if err != nil {
 				a.err = shorten(errText(err), 160)
 				return
 			}
-			a.bars, a.atStart = slices.Clone(bars), len(bars) < 1000
+			a.feedPage, a.bars, a.atStart = page, page.bars, len(bars) < 1000
 			a.historyChanged()
 			if a.cell == a.activeCell() {
 				a.strategySignalHook()
@@ -626,10 +666,10 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		feed.Stream(ctx, sym, iv, func(bar market.Bar, closed bool, _ int64) {
 			heard = true
 			a.postStream(sym, nil, func() {
+				a.receiveBars(f, []market.Bar{bar}, false)
 				var liveBars []market.Bar
 				a.each(f, func() {
 					a.stream = live
-					a.addBars([]market.Bar{bar})
 					if a.cell == a.activeCell() {
 						a.strategySignalHook()
 					}
@@ -664,18 +704,53 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		pause = min(pause*2, 30*time.Second)
 		if got, err := feed.Klines(ctx, sym, iv, 0, 1000); err == nil && len(got) > 0 {
 			a.postStream(sym, nil, func() {
-				a.each(f, func() {
-					// Away longer than a page: start over rather than leave a
-					// hole, the replay of the bars before it too.
-					if live := a.live(); len(live) == 0 || got[0].T > live[len(live)-1].T {
-						a.replay, a.glide = replayState{}, glide{}
-						a.bars, a.atStart, a.view.offset = slices.Clone(got), len(got) < 1000, a.home()
-						return
-					}
-					a.addBars(got)
-				})
+				a.receiveBars(f, got, true)
 			})
 		}
+	}
+}
+
+// receiveBars merges each feed-owned page once. A cell that loaded an older
+// page has a different start, and a replay displays its own cut of the page.
+func (a *application) receiveBars(f *sharedFeed, got []market.Bar, refetch bool) {
+	var bricks map[*cell]int
+	if a.set.Chart.Type == "renko" {
+		for _, c := range f.cells {
+			if c.view.offset < 0 && !c.replay.active && (c.feedPage != nil || refetch) {
+				if bricks == nil {
+					bricks = make(map[*cell]int)
+				}
+				a.on(c, func() { before, _ := a.displayBars(); bricks[c] = len(before) })
+			}
+		}
+	}
+	f.revision++
+	for _, c := range f.cells {
+		a.on(c, func() {
+			p := c.feedPage
+			if p == nil && !refetch {
+				a.addBars(got)
+			} else {
+				if p == nil {
+					p = &feedPage{bars: c.live()}
+					c.feedPage = p
+				}
+				p.update(f.revision, got, refetch)
+				switch {
+				case p.reset:
+					c.replay, c.glide = replayState{}, glide{}
+					c.bars, c.atStart, c.view.offset = p.bars, len(got) < 1000, a.home()
+				case c.replay.active:
+					c.replay.full = p.bars
+				default:
+					c.bars = p.bars
+					a.scrollAfterMerge(p.added, bricks[c])
+				}
+			}
+			if a.set.Chart.Type == "renko" && c.view.offset < 0 && !slices.Contains(a.cells, c) {
+				c.dispCache = displayBarCache{}
+			}
+		})
 	}
 }
 
@@ -695,8 +770,12 @@ func (a *application) addBars(got []market.Bar) {
 	}
 	var added int
 	a.bars, added = merge(a.bars, got)
+	a.scrollAfterMerge(added, beforeN)
+}
+
+func (a *application) scrollAfterMerge(added, beforeN int) {
 	if a.view.offset < 0 {
-		if renkoScrolled {
+		if a.set.Chart.Type == "renko" {
 			if beforeN > 0 {
 				afterBars, _ := a.displayBars()
 				added = len(afterBars) - beforeN
@@ -790,6 +869,9 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		}
 	}
 	a.bars = append(got, a.bars...)
+	if a.share != nil {
+		a.feedPage = &feedPage{bars: a.bars}
+	}
 	if pinRenko {
 		if after, _ := a.displayBars(); len(after) > 0 {
 			a.view.offset = indexAt(after, edgeT, a.intervalMs()) - float32(len(after)-1)
