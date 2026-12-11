@@ -809,3 +809,42 @@ func TestStartupShowsShortFirstPageWithoutFill(t *testing.T) {
 		}
 	}
 }
+
+// At startup only the tab on screen is fed. The tabs behind it are staggered
+// so their bars come after the visible chart's first request, and a chart the
+// user reached first is left alone.
+func TestOpenHiddenTabsStaggersBehindTheShownTab(t *testing.T) {
+	before := hiddenTabDelay
+	hiddenTabDelay = 0
+	t.Cleanup(func() { hiddenTabDelay = before })
+
+	a := testApp()
+	// A second tab with its own chart, and the first tab shown. Leave its
+	// chart unfed, as it would be at startup before the staggered load.
+	quickTab(a)
+	a.on(a.activeCell(), func() { a.open("ETHUSDT", "4h") })
+	a.showTab(0)
+	hidden := a.tabs[1].cells[0]
+	hidden.share = nil
+	if hidden.symbol != "ETHUSDT" {
+		t.Fatalf("hidden chart market: %s", hidden.symbol)
+	}
+	var jobs []func()
+	a.spawn = func(fn func()) { jobs = append(jobs, fn) }
+	a.post = func(fn func()) { fn() }
+	a.openHiddenTabs()
+	if len(jobs) != 1 {
+		t.Fatalf("one hidden chart, %d staggered jobs", len(jobs))
+	}
+	jobs[0]()
+	if hidden.share == nil {
+		t.Fatal("the hidden tab's chart was not fed")
+	}
+
+	// Already fed: nothing scheduled for it.
+	jobs = nil
+	a.openHiddenTabs()
+	if len(jobs) != 0 {
+		t.Fatalf("a fed chart was scheduled again: %d jobs", len(jobs))
+	}
+}

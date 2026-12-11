@@ -101,8 +101,6 @@ type application struct {
 	perps      []market.Ticker // every perpetual, for the search
 	perpState  int             // as allState
 	others     []market.Ticker // the other exchanges' markets, for the search
-	funding    market.Funding  // the perpetual on the chart's, once in
-	fundingOf  string          // whose funding is in funding
 	searchKind string          // the watchlist search's section shown whole, empty for every one
 	query      string          // what is typed in the search box
 	qb         searchBox       // the box's caret, selection and composition
@@ -415,11 +413,16 @@ func (a *application) start() {
 			a.lookup(ctx, refresh)
 		})
 	}
-	a.opening = true // the charts ask for their bars: nothing new to keep yet
-	for _, t := range a.tabs {
-		a.openTab(t)
+	// Load the tab on screen first. The other tabs' charts wait until it has
+	// its first bars: opening sixteen charts at once crowds the connection and
+	// holds back the four the user is actually looking at. A tab still loads
+	// the moment it is shown, through keepTabFed.
+	a.opening = true
+	if a.set.Tab >= 0 && a.set.Tab < len(a.tabs) {
+		a.openTab(a.tabs[a.set.Tab])
 	}
 	a.opening = false
+	a.openHiddenTabs()
 	a.watchQuotes()
 	a.loadAll()
 	a.loadPerps()
@@ -444,6 +447,43 @@ func (a *application) openTab(t *tab) {
 			continue
 		}
 		a.on(c, func() { a.open(c.symbol, c.interval) })
+	}
+}
+
+// hiddenTabDelay staggers the startup feeds of the tabs behind the one on
+// screen, letting the visible charts ask for their bars first.
+var hiddenTabDelay = 150 * time.Millisecond
+
+// openHiddenTabs feeds the tabs that were not on screen at startup, a little
+// apart, so their requests do not crowd out the tab the user sees first. Each
+// chart is checked when its turn comes: a tab the user has since switched to
+// is already fed by keepTabFed, and a chart whose market changed is left to
+// whatever the user did with it.
+func (a *application) openHiddenTabs() {
+	shown := a.set.Tab
+	var pending []*cell
+	for i, t := range a.tabs {
+		if i == shown {
+			continue
+		}
+		for _, c := range t.cells[:min(len(t.cells), layoutCells(t.Layout))] {
+			if c.symbol != "" && c.share == nil {
+				pending = append(pending, c)
+			}
+		}
+	}
+	for i, c := range pending {
+		a.spawn(func() {
+			// Stagger by a fraction of a second per chart, after the shown
+			// tab's first request has had time to go out.
+			time.Sleep(time.Duration(i+1) * hiddenTabDelay)
+			a.post(func() {
+				if c.share != nil || c.symbol == "" {
+					return // the user got here first
+				}
+				a.on(c, func() { a.open(c.symbol, c.interval) })
+			})
+		})
 	}
 }
 
