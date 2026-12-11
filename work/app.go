@@ -174,6 +174,7 @@ type application struct {
 	indIdx     int
 	indReveal  bool
 	indFocus   bool
+	indPage    string // the dialog's page: indPageFav, a category…; "" until it opens
 	indDialog  bool
 	indEditing bool
 	indEdit    int64
