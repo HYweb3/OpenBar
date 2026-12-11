@@ -1,0 +1,459 @@
+package trading
+
+// Coinbase International Exchange adapter. This is a separate platform from
+// Coinbase Advanced Trade (spot): a Deribit-style JSON-RPC gateway where a
+// short-lived ES256 JWT is exchanged for a bearer token, and private calls
+// are GETs carrying query parameters. It serves perpetual contracts only.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// coinbaseIntJWT builds the CDP JWT used to authenticate against the gateway.
+// It follows the same ES256/PEM-EC scheme as Advanced Trade but omits the uri
+// claim on the auth call (the gateway derives the audience from iss/sub).
+func coinbaseIntJWT(cfg Config, now time.Time) (string, error) {
+	der, _ := pemDecodeBlock([]byte(cfg.Secret))
+	if der == nil {
+		return "", errors.New("Coinbase International private key must be a PEM EC key")
+	}
+	key, e := parseECKey(der)
+	if e != nil {
+		return "", e
+	}
+	header := map[string]string{"alg": "ES256", "kid": cfg.APIKey, "typ": "JWT"}
+	payload := map[string]any{
+		"sub": cfg.APIKey, "iss": "coinbase-cloud", "aud": "retail_rest_api_proxy",
+		"nbf": now.Add(-30 * time.Second).Unix(), "exp": now.Add(2 * time.Minute).Unix(),
+		"iat": now.Unix(),
+	}
+	h, _ := json.Marshal(header)
+	p, _ := json.Marshal(payload)
+	unsigned := cbB64(h) + "." + cbB64(p)
+	return jwtSign(unsigned, key)
+}
+
+// coinbaseIntAuth exchanges the JWT for a bearer token, caching it until 80%
+// of its lifetime elapses. Writes and reads share the token; a fresh JWT is
+// minted on every refresh.
+func (c *Client) coinbaseIntAuth(ctx context.Context) error {
+	now := c.now()
+	if c.cbIntToken != "" && now.Before(c.cbIntTokenExp) {
+		return nil
+	}
+	token, e := coinbaseIntJWT(c.cfg, now)
+	if e != nil {
+		return e
+	}
+	body := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "public/auth", "params": map[string]any{
+		"grant_type": "coinbase_cdp", "token": token,
+	}}
+	raw, _ := json.Marshal(body)
+	r, e := http.NewRequestWithContext(ctx, "POST", c.host+"/public/auth", bytes.NewReader(raw))
+	if e != nil {
+		return errors.New("Could not construct Coinbase International auth request")
+	}
+	r.Header.Set("Content-Type", "application/json")
+	resp, e := c.http.Do(r)
+	if e != nil {
+		return fmt.Errorf("Coinbase International auth failed: %v", e)
+	}
+	defer resp.Body.Close()
+	b, e := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if e != nil {
+		return errors.New("Invalid Coinbase International auth response")
+	}
+	var out struct {
+		Result struct {
+			AccessToken string `json:"access_token"`
+			ExpiresIn   int64  `json:"expires_in"`
+		} `json:"result"`
+		Error map[string]any `json:"error"`
+	}
+	if json.Unmarshal(b, &out) != nil {
+		return &APIError{Exchange: CoinbaseInt, Code: strconv.Itoa(resp.StatusCode), Message: c.redact(string(b))}
+	}
+	if len(out.Error) > 0 {
+		return &APIError{Exchange: CoinbaseInt, Code: str(out.Error, "code"), Message: c.redact(firstText(out.Error, "message"))}
+	}
+	if out.Result.AccessToken == "" || out.Result.ExpiresIn <= 0 {
+		return errors.New("Coinbase International auth returned no access token")
+	}
+	c.cbIntToken = out.Result.AccessToken
+	// Refresh at 80% of the venue lifetime, with a small floor.
+	lifetime := time.Duration(out.Result.ExpiresIn) * time.Second
+	c.cbIntTokenExp = now.Add(lifetime * 80 / 100)
+	return nil
+}
+
+// coinbaseIntRequest performs a private JSON-RPC GET call with the gateway
+// bearer token. The result object (or list) is returned on success.
+func (c *Client) coinbaseIntRequest(ctx context.Context, method string, q url.Values, id string) (any, error) {
+	if e := c.coinbaseIntAuth(ctx); e != nil {
+		return nil, e
+	}
+	u := c.host + "/private/" + method
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	r, e := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if e != nil {
+		return nil, errors.New("Could not construct Coinbase International request")
+	}
+	r.Header.Set("Authorization", "Bearer "+c.cbIntToken)
+	r.Header.Set("Content-Type", "application/json")
+	resp, e := c.http.Do(r)
+	if e != nil {
+		if method == "buy" || method == "sell" || method == "cancel" {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, fmt.Errorf("Coinbase International request failed: %v", e)
+	}
+	defer resp.Body.Close()
+	b, e := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
+	if e != nil || len(b) > 4*1024*1024 {
+		if method == "buy" || method == "sell" || method == "cancel" {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, errors.New("Invalid Coinbase International response")
+	}
+	var m map[string]any
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	if d.Decode(&m) != nil || len(m) == 0 {
+		if method == "buy" || method == "sell" || method == "cancel" {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, errors.New("Invalid Coinbase International response")
+	}
+	if errObj := obj(m["error"]); len(errObj) > 0 {
+		code := str(errObj, "code")
+		if code == "10004" || code == "10005" { // rate/timeout shaped failures
+			return nil, fmt.Errorf("Coinbase International error %s: %s", code, firstText(errObj, "message"))
+		}
+		return nil, &APIError{Exchange: CoinbaseInt, Code: code, Message: c.redact(firstText(errObj, "message"))}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode >= 500 && (method == "buy" || method == "sell" || method == "cancel") {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, &APIError{Exchange: CoinbaseInt, Code: strconv.Itoa(resp.StatusCode), Message: c.redact(firstText(m, "message"))}
+	}
+	result, ok := m["result"]
+	if !ok {
+		if method == "buy" || method == "sell" || method == "cancel" {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, errors.New("Coinbase International response is missing result")
+	}
+	return result, nil
+}
+
+func coinbaseIntSide(s string) string {
+	if strings.EqualFold(s, "buy") {
+		return "buy"
+	}
+	return "sell"
+}
+
+// coinbaseIntOrder parses a Deribit order object (snapshot / result.order).
+func coinbaseIntOrder(r map[string]any) Order {
+	o := Order{
+		ID:           firstText(r, "order_id", "id"),
+		ClientID:     str(r, "label"),
+		Symbol:       str(r, "instrument_name"),
+		Side:         coinbaseIntSide(str(r, "direction")),
+		Type:         strings.ToLower(firstText(r, "original_order_type", "order_type")),
+		Amount:       firstText(r, "amount", "contracts"),
+		Filled:       str(r, "filled_amount"),
+		Price:        str(r, "price"),
+		AvgPrice:     str(r, "average_price"),
+		Status:       strings.ToLower(firstText(r, "order_state", "status")),
+		TriggerPrice: firstText(r, "trigger_price", "trigger_price_value"),
+		Time:         firstText(r, "creation_timestamp", "last_update_timestamp", "timestamp"),
+		ReduceOnly:   str(r, "reduce_only") == "true",
+	}
+	if o.Filled == "" {
+		o.Filled = "0"
+	}
+	if strings.Contains(str(r, "order_type"), "stop") || strings.Contains(str(r, "original_order_type"), "stop") || o.TriggerPrice != "" {
+		o.Algo = true
+	}
+	return o
+}
+
+func (c *Client) coinbaseIntBalances(ctx context.Context) ([]Balance, error) {
+	v, e := c.coinbaseIntRequest(ctx, "get_account_summaries", url.Values{}, "")
+	if e != nil {
+		return nil, e
+	}
+	// result may be {"summaries":[...]} or a bare list.
+	var summaries []map[string]any
+	switch x := v.(type) {
+	case []any:
+		summaries = rows(x)
+	case map[string]any:
+		summaries = rows(x["summaries"])
+		if len(summaries) == 0 {
+			summaries = rows(x["result"])
+		}
+	}
+	var out []Balance
+	for _, r := range summaries {
+		asset := strings.ToUpper(str(r, "currency"))
+		free := firstText(r, "available_funds")
+		total := firstText(r, "margin_balance", "equity", "balance")
+		if asset == "" || !number(free) || !number(total) {
+			continue
+		}
+		locked := "0"
+		if compare(total, free) > 0 {
+			// Locked is informational for perpetuals; derive it as total - free
+			// only when both are plain non-negative decimals.
+			if f, ok := subtractDecimal(total, free); ok {
+				locked = f
+			}
+		}
+		out = append(out, Balance{Asset: asset, Free: free, Locked: locked, Total: total})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("Coinbase International summaries carried no balances")
+	}
+	return out, nil
+}
+
+func (c *Client) coinbaseIntOrders(ctx context.Context, symbol string, history bool) ([]Order, error) {
+	q := url.Values{}
+	if symbol == "" {
+		return nil, errors.New("Coinbase International requires a symbol to query orders")
+	}
+	q.Set("instrument_name", symbol)
+	method := "get_open_orders_by_instrument"
+	if history {
+		method = "get_order_history_by_instrument"
+	}
+	v, e := c.coinbaseIntRequest(ctx, method, q, "")
+	if e != nil {
+		return nil, e
+	}
+	rs, ok := v.([]any)
+	if !ok {
+		return nil, errors.New("Invalid Coinbase International orders response")
+	}
+	var out []Order
+	seen := map[string]bool{}
+	for _, row := range rs {
+		r, ok := row.(map[string]any)
+		if !ok {
+			continue
+		}
+		o := coinbaseIntOrder(r)
+		if o.ID == "" {
+			continue
+		}
+		key := o.ID + ":" + o.ClientID
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, o)
+	}
+	return out, nil
+}
+
+func (c *Client) coinbaseIntPositions(ctx context.Context, symbol string) ([]Position, error) {
+	q := url.Values{}
+	if symbol != "" {
+		q.Set("instrument_name", symbol)
+	}
+	v, e := c.coinbaseIntRequest(ctx, "get_positions", q, "")
+	if e != nil {
+		return nil, e
+	}
+	rs, ok := v.([]any)
+	if !ok {
+		return nil, errors.New("Invalid Coinbase International positions response")
+	}
+	var out []Position
+	for _, row := range rs {
+		r, ok := row.(map[string]any)
+		if !ok {
+			continue
+		}
+		sym := str(r, "instrument_name")
+		size := firstText(r, "size_currency", "size")
+		if sym == "" || !number(size) || !nonzero(size) {
+			continue
+		}
+		if symbol != "" && !strings.EqualFold(sym, symbol) {
+			continue
+		}
+		side := "long"
+		if strings.EqualFold(str(r, "direction"), "sell") {
+			side = "short"
+		}
+		out = append(out, Position{
+			Symbol:        sym,
+			Side:          side,
+			Amount:        size,
+			EntryPrice:    str(r, "average_price"),
+			MarkPrice:     str(r, "mark_price"),
+			UnrealizedPnL: str(r, "floating_profit_loss"),
+			Leverage:      str(r, "leverage"),
+			PositionSide:  "net",
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) coinbaseIntPlace(ctx context.Context, r OrderRequest) (Order, error) {
+	q := url.Values{}
+	q.Set("instrument_name", r.Symbol)
+	q.Set("amount", r.Amount)
+	q.Set("label", r.ClientID)
+	if r.ReduceOnly {
+		q.Set("reduce_only", "true")
+	}
+	switch r.Type {
+	case "limit":
+		q.Set("type", "limit")
+		q.Set("price", r.Price)
+	default:
+		q.Set("type", "market")
+	}
+	if r.stopLoss != "" {
+		q.Set("type", "stop_market")
+		q.Set("trigger_price", r.stopLoss)
+		q.Set("trigger", "last_price")
+	}
+	if r.takeProfit != "" {
+		q.Set("type", "stop_market")
+		q.Set("trigger_price", r.takeProfit)
+		q.Set("trigger", "last_price")
+	}
+	method := "sell"
+	if r.Side == "buy" {
+		method = "buy"
+	}
+	v, e := c.coinbaseIntRequest(ctx, method, q, r.ClientID)
+	if e != nil {
+		return Order{}, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return Order{}, &UnknownOutcome{ClientID: r.ClientID}
+	}
+	order := obj(m["order"])
+	if len(order) == 0 {
+		return Order{}, &UnknownOutcome{ClientID: r.ClientID}
+	}
+	o := coinbaseIntOrder(order)
+	if o.ClientID != "" && o.ClientID != r.ClientID {
+		return Order{}, &UnknownOutcome{ClientID: r.ClientID}
+	}
+	return completeOrder(o, r), nil
+}
+
+func (c *Client) coinbaseIntCancel(ctx context.Context, o Order) error {
+	id := o.ID
+	if id == "" {
+		// Resolve by label before cancelling; the gateway cancels by order_id.
+		v, e := c.coinbaseIntRequest(ctx, "get_order_state_by_label", url.Values{"label": []string{o.ClientID}}, o.ClientID)
+		if e != nil {
+			return e
+		}
+		id = firstText(obj(v), "order_id", "id")
+	}
+	if id == "" {
+		return errors.New("Coinbase International order id is required to cancel")
+	}
+	v, e := c.coinbaseIntRequest(ctx, "cancel", url.Values{"order_id": []string{id}}, o.ClientID)
+	if e != nil {
+		return e
+	}
+	order := obj(obj(v)["order"])
+	if len(order) == 0 || firstText(order, "order_id", "id") != id {
+		return errors.New("Coinbase International cancel was not acknowledged")
+	}
+	return nil
+}
+
+func (c *Client) coinbaseIntProtect(ctx context.Context, p Position, price, kind, id string) (Order, error) {
+	side := closeSide(p)
+	q := url.Values{}
+	q.Set("instrument_name", p.Symbol)
+	q.Set("amount", p.Amount)
+	q.Set("label", id)
+	q.Set("type", "stop_market")
+	q.Set("trigger_price", price)
+	q.Set("trigger", "last_price")
+	q.Set("reduce_only", "true")
+	method := "sell"
+	if side == "buy" {
+		method = "buy"
+	}
+	v, e := c.coinbaseIntRequest(ctx, method, q, id)
+	if e != nil {
+		return Order{}, e
+	}
+	order := obj(obj(v)["order"])
+	if len(order) == 0 {
+		return Order{}, &UnknownOutcome{ClientID: id}
+	}
+	o := coinbaseIntOrder(order)
+	o.ClientID = id
+	o.Symbol = p.Symbol
+	o.Side = side
+	o.Type = kind
+	o.TriggerPrice = price
+	o.Algo = true
+	o.ReduceOnly = true
+	setExitTrigger(&o)
+	return o, nil
+}
+
+func (c *Client) coinbaseIntLeverages(ctx context.Context, symbol string) ([]LeverageSetting, error) {
+	q := url.Values{}
+	if symbol != "" {
+		q.Set("instrument_name", symbol)
+	}
+	v, e := c.coinbaseIntRequest(ctx, "get_leverage", q, "")
+	if e != nil {
+		return nil, e
+	}
+	// get_leverage returns {"leverage": n} or a list of per-instrument rows.
+	if m, ok := v.(map[string]any); ok {
+		sym := strings.ToUpper(firstText(m, "instrument_name"))
+		if sym == "" {
+			sym = strings.ToUpper(symbol)
+		}
+		if out := appendLeverage(nil, sym, "cross", "net", str(m, "leverage")); len(out) > 0 {
+			return out, nil
+		}
+		return nil, nil
+	}
+	var out []LeverageSetting
+	for _, row := range rows(v) {
+		sym := strings.ToUpper(firstText(row, "instrument_name"))
+		if sym == "" || symbol != "" && sym != strings.ToUpper(symbol) {
+			continue
+		}
+		out = appendLeverage(out, sym, "cross", "net", str(row, "leverage"))
+	}
+	return out, nil
+}
+
+func (c *Client) coinbaseIntPositionMode(ctx context.Context) (string, error) {
+	// The Deribit gateway is one-way only; no account setting is exposed.
+	return "net", nil
+}

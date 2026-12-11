@@ -224,6 +224,10 @@ func (a *application) selectTradingProfile(cfg trading.Config) {
 		s.Symbol = "BTC-USD"
 	} else if cfg.Exchange == trading.Kraken {
 		s.Symbol = "XBTUSD"
+	} else if cfg.Exchange == trading.CoinbaseInt {
+		s.Symbol = "BTC-USD-PERP"
+	} else if cfg.Exchange == trading.KrakenFutures {
+		s.Symbol = "PF_XBTUSD"
 	} else {
 		s.Symbol = "BTCUSDT"
 	}
@@ -368,6 +372,10 @@ func brokerName(e trading.Exchange) string {
 		return "Coinbase"
 	case trading.Kraken:
 		return "Kraken"
+	case trading.CoinbaseInt:
+		return "Coinbase Int"
+	case trading.KrakenFutures:
+		return "Kraken Futures"
 	}
 	return string(e)
 }
@@ -640,7 +648,7 @@ func (a *application) tradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 			// The exchange, the account it is on, and the pages.
 			ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 0, 24).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					exchanges := []tradeOption{{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)}, {string(trading.Bybit), brokerName(trading.Bybit)}, {string(trading.Gate), brokerName(trading.Gate)}, {string(trading.Hyperliquid), brokerName(trading.Hyperliquid)}, {string(trading.Coinbase), brokerName(trading.Coinbase)}, {string(trading.Kraken), brokerName(trading.Kraken)}}
+					exchanges := []tradeOption{{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)}, {string(trading.Bybit), brokerName(trading.Bybit)}, {string(trading.Gate), brokerName(trading.Gate)}, {string(trading.Hyperliquid), brokerName(trading.Hyperliquid)}, {string(trading.Coinbase), brokerName(trading.Coinbase)}, {string(trading.Kraken), brokerName(trading.Kraken)}, {string(trading.CoinbaseInt), brokerName(trading.CoinbaseInt)}, {string(trading.KrakenFutures), brokerName(trading.KrakenFutures)}}
 					if ex, ok := tradeSegments(c, t, k, "trade-exchange", exchanges, string(s.Config.Exchange), s.Busy); ok {
 						a.chooseTradingProfile(trading.Exchange(ex), s.Config.Market, s.Config.Demo)
 					}
@@ -877,6 +885,10 @@ func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
 			})
 			if s.Config.Exchange == trading.Hyperliquid {
 				ui.Text(c, lang.T("Hyperliquid 使用钱包地址与私钥：API Key 填 0x 地址，API Secret 填私钥；无 Passphrase。")).FontSize(12).TextColor(t.TextMuted).Grow(1)
+			} else if s.Config.Exchange == trading.CoinbaseInt {
+				ui.Text(c, lang.T("Coinbase International 使用 API Key 名称与 PEM EC 私钥：API Secret 填 PEM 私钥全文；无 Passphrase。")).FontSize(12).TextColor(t.TextMuted).Grow(1)
+			} else if s.Config.Exchange == trading.KrakenFutures {
+				ui.Text(c, lang.T("Kraken Futures 使用 API Key 与 Base64 密钥：API Secret 填 base64 密钥；无 Passphrase。")).FontSize(12).TextColor(t.TextMuted).Grow(1)
 			} else if s.Config.Exchange != trading.Binance && s.Config.Exchange != trading.Bybit && s.Config.Exchange != trading.Gate {
 				tradeField(c, t, "API Passphrase", func() {
 					tradeTextInput(c, k, "trade-passphrase", "API Passphrase", &s.Config.Passphrase, true, s.Busy).Grow(1).MinWidth(0)
@@ -939,6 +951,10 @@ func (a *application) tradeSymbolInput(c *ui.Context, t *ui.Theme, k palette) {
 		example = "BTC-USD"
 	} else if s.Config.Exchange == trading.Kraken {
 		example = "XBTUSD"
+	} else if s.Config.Exchange == trading.CoinbaseInt {
+		example = "BTC-USD-PERP"
+	} else if s.Config.Exchange == trading.KrakenFutures {
+		example = "PF_XBTUSD"
 	}
 	tradeTextInput(c, k, "trade-symbol", "交易所原生品种代码", &s.Symbol, false, s.Busy).Width(200).Placeholder(example)
 	ui.Text(c, lang.F("代码示例：%s", example)).FontSize(12).TextColor(t.TextMuted).SingleLine()

@@ -90,6 +90,12 @@ func coinbaseJWT(cfg Config, method, host, path string, now time.Time) (string, 
 	h, _ := json.Marshal(header)
 	p, _ := json.Marshal(payload)
 	unsigned := cbB64(h) + "." + cbB64(p)
+	return jwtSign(unsigned, key)
+}
+
+// jwtSign signs a pre-built ES256 JWT with a P-256 key, producing a 64-byte
+// raw R||S signature. Both Coinbase adapters share it.
+func jwtSign(unsigned string, key *ecdsa.PrivateKey) (string, error) {
 	digest := sha256.Sum256([]byte(unsigned))
 	r, s, e := ecdsa.Sign(rand.Reader, key, digest[:])
 	if e != nil {

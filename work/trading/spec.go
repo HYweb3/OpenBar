@@ -21,6 +21,15 @@ type LotSpec struct {
 // BTC-USDT-SWAP -> BTC.
 func BaseSymbol(symbol string) string {
 	s := strings.ToUpper(strings.TrimSpace(symbol))
+	// Coinbase International instruments: BTC-USD-PERP -> BTC.
+	if i := strings.Index(s, "-USD-PERP"); i > 0 {
+		return s[:i]
+	}
+	// Kraken Derivatives symbols: PF_XBTUSD / PI_XBTUSD -> XBT.
+	if strings.HasPrefix(s, "PF_") || strings.HasPrefix(s, "PI_") {
+		s = strings.TrimPrefix(strings.TrimPrefix(s, "PF_"), "PI_")
+		return strings.TrimSuffix(s, "USD")
+	}
 	s = strings.TrimSuffix(s, "-USDT-SWAP")
 	s = strings.TrimSuffix(s, "-USDT")
 	s = strings.TrimSuffix(s, "USDT")
@@ -87,6 +96,24 @@ var lotSpecs = map[Exchange]map[string]LotSpec{
 		"BTC": {Step: 0.00001, MinQty: 0.00001, MinNotional: 10},
 		"ETH": {Step: 0.0001, MinQty: 0.0001, MinNotional: 10},
 		"SOL": {Step: 0.01, MinQty: 0.01, MinNotional: 10},
+	},
+	// Coinbase International (Deribit gateway): linear perpetuals quote in
+	// USD; amount is in base coins. Rules verified from the instrument meta.
+	CoinbaseInt: {
+		"BTC":  {Step: 0.0001, MinQty: 0.0001, MinNotional: 10},
+		"ETH":  {Step: 0.001, MinQty: 0.001, MinNotional: 10},
+		"SOL":  {Step: 0.01, MinQty: 0.01, MinNotional: 10},
+		"XRP":  {Step: 0.1, MinQty: 0.1, MinNotional: 10},
+		"DOGE": {Step: 1, MinQty: 1, MinNotional: 10},
+	},
+	// Kraken Derivatives linear (PF_) perpetuals: size is a contract count;
+	// face is base coins per contract (quanto_multiplier).
+	KrakenFutures: {
+		"XBT":  {Step: 1, MinQty: 1, Face: 0.0001, Contracts: true},
+		"ETH":  {Step: 1, MinQty: 1, Face: 0.01, Contracts: true},
+		"SOL":  {Step: 1, MinQty: 1, Face: 0.1, Contracts: true},
+		"XRP":  {Step: 1, MinQty: 1, Face: 1, Contracts: true},
+		"DOGE": {Step: 1, MinQty: 1, Face: 100, Contracts: true},
 	},
 }
 

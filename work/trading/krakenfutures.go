@@ -1,0 +1,507 @@
+package trading
+
+// Kraken Derivatives (Futures) adapter. It is a separate platform from the
+// Kraken Pro spot API: different host, base64-encoded secret and a
+// form-urlencoded body signed with HMAC-SHA512. Only perpetual contracts are
+// served here; spot accounts stay on the Kraken adapter.
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// krakenFuturesRetryDelay backs off briefly between read-only retries.
+func krakenFuturesRetryDelay(attempt int) *time.Timer {
+	return time.NewTimer(time.Duration(attempt) * 150 * time.Millisecond)
+}
+
+// krakenFuturesRequest signs a private Kraken Futures call. The signature
+// preimage is SHA256(postData + "/api/" + endpoint), HMAC-SHA512 keyed by the
+// base64-decoded secret, then base64 encoded. GET parameters travel in the
+// query string; POST parameters are form-encoded in the body. Each retry
+// rebuilds the signature so a transient failure never reuses a stale stamp.
+func (c *Client) krakenFuturesRequest(ctx context.Context, method, endpoint string, q url.Values, body url.Values, id string) (any, error) {
+	if body == nil {
+		body = url.Values{}
+	}
+	if q == nil {
+		q = url.Values{}
+	}
+	secret, e := base64.StdEncoding.DecodeString(strings.TrimSpace(c.cfg.Secret))
+	if e != nil {
+		return nil, errors.New("Kraken Futures secret must be base64 encoded")
+	}
+	postData := body.Encode()
+	attempts := 1
+	if method == "GET" {
+		attempts = 3
+		postData = q.Encode()
+	}
+	var networkErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		preimage := postData + "/api/" + endpoint
+		digest := sha256.Sum256([]byte(preimage))
+		h := hmac.New(sha512.New, secret)
+		_, _ = h.Write(digest[:])
+		auth := base64.StdEncoding.EncodeToString(h.Sum(nil))
+
+		u := c.host + "/" + endpoint
+		var reader io.Reader
+		if method == "GET" {
+			if postData != "" {
+				u += "?" + postData
+			}
+		} else {
+			reader = bytes.NewReader([]byte(postData))
+		}
+		r, e := http.NewRequestWithContext(ctx, method, u, reader)
+		if e != nil {
+			return nil, errors.New("Could not construct Kraken Futures request")
+		}
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Accept", "application/json")
+		r.Header.Set("APIKey", c.cfg.APIKey)
+		r.Header.Set("Authent", auth)
+		resp, e := c.http.Do(r)
+		if e != nil {
+			if method != "GET" {
+				return nil, &UnknownOutcome{ClientID: id}
+			}
+			networkErr = e
+			if attempt+1 < attempts && ctx.Err() == nil {
+				timer := krakenFuturesRetryDelay(attempt + 1)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return nil, fmt.Errorf("Kraken Futures request cancelled: %v", ctx.Err())
+				case <-timer.C:
+				}
+				continue
+			}
+			break
+		}
+		parsed, e := parseKrakenFuturesResponse(resp, method, id)
+		if e == nil {
+			return parsed, nil
+		}
+		// Retry read-only calls on transport-shaped failures (an APIError means
+		// the venue answered and must not be retried).
+		if method == "GET" && attempt+1 < attempts && ctx.Err() == nil {
+			if _, apiErr := e.(*APIError); apiErr {
+				return nil, e
+			}
+			if _, unknown := e.(*UnknownOutcome); unknown {
+				return nil, e
+			}
+			networkErr = e
+			timer := krakenFuturesRetryDelay(attempt + 1)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, fmt.Errorf("Kraken Futures request cancelled: %v", ctx.Err())
+			case <-timer.C:
+			}
+			continue
+		}
+		return nil, e
+	}
+	if networkErr != nil {
+		return nil, fmt.Errorf("Kraken Futures request failed: %s; check connection, proxy and API permissions", c.redact(networkErr.Error()))
+	}
+	return nil, errors.New("Kraken Futures request failed")
+}
+
+func parseKrakenFuturesResponse(resp *http.Response, method, id string) (any, error) {
+	defer resp.Body.Close()
+	b, e := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
+	if e != nil || len(b) > 4*1024*1024 {
+		if method != "GET" {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, errors.New("Invalid Kraken Futures response")
+	}
+	var m map[string]any
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	if d.Decode(&m) != nil || len(m) == 0 {
+		if method != "GET" {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, errors.New("Invalid Kraken Futures response")
+	}
+	if result := strings.ToLower(str(m, "result")); result != "" && result != "success" {
+		// A 5xx or a missing/ambiguous result on a write may have reached the
+		// venue; an explicit error with a message is a definitive rejection.
+		if method != "GET" && resp.StatusCode >= 500 && firstText(m, "error") == "" {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, &APIError{Exchange: KrakenFutures, Code: result, Message: firstText(m, "error")}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if method != "GET" && resp.StatusCode >= 500 {
+			return nil, &UnknownOutcome{ClientID: id}
+		}
+		return nil, &APIError{Exchange: KrakenFutures, Code: strconv.Itoa(resp.StatusCode), Message: firstText(m, "error", "message")}
+	}
+	return m, nil
+}
+
+func krakenFuturesRows(m map[string]any, keys ...string) []map[string]any {
+	for _, k := range keys {
+		if v, ok := m[k].([]any); ok {
+			return rows(v)
+		}
+	}
+	return nil
+}
+
+func krakenFuturesSide(s string) string {
+	if strings.EqualFold(s, "buy") {
+		return "buy"
+	}
+	return "sell"
+}
+
+func krakenFuturesDirection(side string) string {
+	if side == "buy" {
+		return "buy"
+	}
+	return "sell"
+}
+
+func krakenFuturesOrderType(t string) string {
+	switch strings.ToLower(t) {
+	case "lmt", "post", "ioc":
+		return "limit"
+	case "stp", "take_profit", "trigger":
+		return "stop"
+	default:
+		return "market"
+	}
+}
+
+// krakenFuturesOrder parses the wire shapes returned by sendStatus, openOrders
+// and the orders/status history. The nested order fields are flattened so a
+// stop-loss/take-profit and a regular limit look the same to OpenBar.
+func krakenFuturesOrder(r map[string]any) Order {
+	o := Order{
+		ID:           firstText(r, "order_id", "orderId", "uid"),
+		ClientID:     str(r, "cliOrdId"),
+		Symbol:       firstText(r, "symbol", "tradeable"),
+		Side:         krakenFuturesSide(firstText(r, "side", "direction")),
+		Type:         krakenFuturesOrderType(firstText(r, "orderType", "type")),
+		Amount:       firstText(r, "quantity", "size", "amount"),
+		Filled:       firstText(r, "filled", "filledSize"),
+		Price:        firstText(r, "limitPrice", "price"),
+		TriggerPrice: firstText(r, "stopPrice", "triggerPrice"),
+		Status:       strings.ToLower(str(r, "status")),
+		Time:         firstText(r, "timestamp", "receivedTime", "fillTime", "lastUpdateTimestamp"),
+		ReduceOnly:   str(r, "reduceOnly") == "true",
+	}
+	if o.Filled == "" {
+		o.Filled = "0"
+	}
+	if o.TriggerPrice != "" {
+		o.Algo = true
+	}
+	return o
+}
+
+// flattenKrakenFuturesOrder digs the order body out of an execution event,
+// where Kraken nests it as orderPriorExecution / order.
+func flattenKrakenFuturesOrder(r map[string]any) map[string]any {
+	for _, ev := range rows(r["orderEvents"]) {
+		for _, k := range []string{"order", "orderPriorExecution", "makerOrder", "takerOrder"} {
+			if nested := obj(ev[k]); len(nested) > 0 {
+				out := map[string]any{}
+				for key, v := range nested {
+					out[key] = v
+				}
+				if trigger := obj(ev["orderTrigger"]); len(trigger) > 0 {
+					out["stopPrice"] = trigger["triggerPrice"]
+					out["triggerPrice"] = trigger["triggerPrice"]
+				}
+				if id := firstText(r, "order_id", "orderId"); id != "" {
+					out["order_id"] = id
+				}
+				if status := str(r, "status"); status != "" {
+					out["status"] = status
+				}
+				return out
+			}
+		}
+	}
+	return r
+}
+
+func (c *Client) krakenFuturesBalances(ctx context.Context) ([]Balance, error) {
+	v, e := c.krakenFuturesRequest(ctx, "GET", "v3/accounts", nil, nil, "")
+	if e != nil {
+		return nil, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("Invalid Kraken Futures accounts response")
+	}
+	accounts := obj(m["accounts"])
+	var out []Balance
+	// Cash account holds the settled balances (usd/usdt/...). Values are
+	// decimal strings on the wire, so use str which accepts string or number.
+	if cash := obj(accounts["cash"]); len(cash) > 0 {
+		for asset, raw := range obj(cash["balances"]) {
+			val := str(map[string]any{"v": raw}, "v")
+			if !number(val) || !nonzero(val) {
+				continue
+			}
+			out = append(out, Balance{Asset: strings.ToUpper(asset), Free: val, Locked: "0", Total: val})
+		}
+	}
+	// Margin accounts report available funds in auxiliary.af; the currency
+	// is the margining asset. Merge into a cash row of the same asset if there
+	// is one, otherwise append a separate row.
+	byAsset := map[string]int{}
+	for i, b := range out {
+		byAsset[b.Asset] = i
+	}
+	for name, raw := range accounts {
+		acct := obj(raw)
+		if strings.EqualFold(name, "cash") || str(acct, "type") != "marginAccount" {
+			continue
+		}
+		af := str(obj(acct["auxiliary"]), "af")
+		asset := strings.ToUpper(str(acct, "currency"))
+		if asset == "" || !number(af) {
+			continue
+		}
+		total := af
+		if bal := obj(acct["balances"])[strings.ToLower(asset)]; bal != nil {
+			if v := str(map[string]any{"v": bal}, "v"); v != "" {
+				total = v
+			}
+		}
+		if idx, ok := byAsset[asset]; ok {
+			out[idx].Free = af
+			out[idx].Total = total
+			continue
+		}
+		byAsset[asset] = len(out)
+		out = append(out, Balance{Asset: asset, Free: af, Locked: "0", Total: total})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("Kraken Futures accounts carried no balances")
+	}
+	return out, nil
+}
+
+func (c *Client) krakenFuturesOrders(ctx context.Context, symbol string, history bool) ([]Order, error) {
+	endpoint := "v3/openorders"
+	key := "openOrders"
+	if history {
+		endpoint = "v3/orders/status"
+		key = "orders"
+	}
+	q := url.Values{}
+	if symbol != "" {
+		q.Set("symbol", symbol)
+	}
+	v, e := c.krakenFuturesRequest(ctx, "GET", endpoint, q, nil, "")
+	if e != nil {
+		return nil, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("Invalid Kraken Futures orders response")
+	}
+	var out []Order
+	for _, r := range krakenFuturesRows(m, key) {
+		if firstText(r, "order_id", "orderId", "uid") == "" {
+			continue
+		}
+		o := krakenFuturesOrder(flattenKrakenFuturesOrder(r))
+		if o.ID == "" {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out, nil
+}
+
+func (c *Client) krakenFuturesPositions(ctx context.Context, symbol string) ([]Position, error) {
+	v, e := c.krakenFuturesRequest(ctx, "GET", "v3/openpositions", nil, nil, "")
+	if e != nil {
+		return nil, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("Invalid Kraken Futures positions response")
+	}
+	var out []Position
+	for _, r := range krakenFuturesRows(m, "openPositions") {
+		sym := firstText(r, "symbol", "tradeable")
+		size := firstText(r, "size", "quantity")
+		if sym == "" || !number(size) || !nonzero(size) {
+			continue
+		}
+		if symbol != "" && !strings.EqualFold(sym, symbol) {
+			continue
+		}
+		out = append(out, Position{
+			Symbol:        sym,
+			Side:          strings.ToLower(str(r, "side")),
+			Amount:        size,
+			EntryPrice:    firstText(r, "price", "avgPrice"),
+			MarkPrice:     firstText(r, "markPrice"),
+			UnrealizedPnL: firstText(r, "unrealizedPnl", "unrealisedPnl"),
+			Leverage:      str(r, "leverage"),
+			PositionSide:  "net",
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) krakenFuturesPlace(ctx context.Context, r OrderRequest) (Order, error) {
+	body := url.Values{}
+	body.Set("symbol", r.Symbol)
+	body.Set("side", krakenFuturesDirection(r.Side))
+	body.Set("size", r.Amount)
+	body.Set("cliOrdId", r.ClientID)
+	switch r.Type {
+	case "limit":
+		body.Set("orderType", "lmt")
+		body.Set("limitPrice", r.Price)
+	default:
+		body.Set("orderType", "mkt")
+	}
+	if r.ReduceOnly {
+		body.Set("reduceOnly", "true")
+	}
+	if r.stopLoss != "" {
+		body.Set("orderType", "stp")
+		body.Set("stopPrice", r.stopLoss)
+		body.Set("triggerSignal", "last")
+	}
+	if r.takeProfit != "" {
+		body.Set("orderType", "take_profit")
+		body.Set("stopPrice", r.takeProfit)
+		body.Set("triggerSignal", "last")
+	}
+	v, e := c.krakenFuturesRequest(ctx, "POST", "v3/sendorder", nil, body, r.ClientID)
+	if e != nil {
+		return Order{}, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return Order{}, &UnknownOutcome{ClientID: r.ClientID}
+	}
+	send := obj(m["sendStatus"])
+	if len(send) == 0 {
+		return Order{}, &UnknownOutcome{ClientID: r.ClientID}
+	}
+	flat := flattenKrakenFuturesOrder(send)
+	o := krakenFuturesOrder(flat)
+	if o.ClientID != "" && o.ClientID != r.ClientID {
+		return Order{}, &UnknownOutcome{ClientID: r.ClientID}
+	}
+	o.ClientID = r.ClientID
+	if o.Symbol == "" {
+		o.Symbol = r.Symbol
+	}
+	if o.Side == "" {
+		o.Side = r.Side
+	}
+	return completeOrder(o, r), nil
+}
+
+func (c *Client) krakenFuturesCancel(ctx context.Context, o Order) error {
+	body := url.Values{}
+	if o.ID != "" {
+		body.Set("order_id", o.ID)
+	} else {
+		body.Set("cliOrdId", o.ClientID)
+	}
+	v, e := c.krakenFuturesRequest(ctx, "POST", "v3/cancelorder", nil, body, o.ClientID)
+	if e != nil {
+		return e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return errors.New("Invalid Kraken Futures cancel response")
+	}
+	status := obj(m["cancelStatus"])
+	if len(status) == 0 || strings.ToLower(str(status, "status")) == "" {
+		return errors.New("Kraken Futures cancel was not acknowledged")
+	}
+	return nil
+}
+
+func (c *Client) krakenFuturesProtect(ctx context.Context, p Position, price, kind, id string) (Order, error) {
+	side := closeSide(p)
+	orderType := "stp"
+	if kind == "take_profit" {
+		orderType = "take_profit"
+	}
+	body := url.Values{}
+	body.Set("symbol", p.Symbol)
+	body.Set("side", krakenFuturesDirection(side))
+	body.Set("size", p.Amount)
+	body.Set("cliOrdId", id)
+	body.Set("orderType", orderType)
+	body.Set("stopPrice", price)
+	body.Set("triggerSignal", "last")
+	body.Set("reduceOnly", "true")
+	v, e := c.krakenFuturesRequest(ctx, "POST", "v3/sendorder", nil, body, id)
+	if e != nil {
+		return Order{}, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return Order{}, &UnknownOutcome{ClientID: id}
+	}
+	send := obj(m["sendStatus"])
+	if len(send) == 0 {
+		return Order{}, &UnknownOutcome{ClientID: id}
+	}
+	o := krakenFuturesOrder(flattenKrakenFuturesOrder(send))
+	o.ClientID = id
+	o.Symbol = p.Symbol
+	o.Side = side
+	o.Type = kind
+	o.TriggerPrice = price
+	o.Algo = true
+	o.ReduceOnly = true
+	setExitTrigger(&o)
+	return o, nil
+}
+
+func (c *Client) krakenFuturesLeverages(ctx context.Context, symbol string) ([]LeverageSetting, error) {
+	v, e := c.krakenFuturesRequest(ctx, "GET", "v3/leveragepreferences", nil, nil, "")
+	if e != nil {
+		return nil, e
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("Invalid Kraken Futures leverage response")
+	}
+	var out []LeverageSetting
+	for _, r := range rows(m["leveragePreferences"]) {
+		sym := strings.ToUpper(firstText(r, "symbol", "instrument"))
+		if sym == "" || symbol != "" && sym != strings.ToUpper(symbol) {
+			continue
+		}
+		out = appendLeverage(out, sym, "cross", "net", firstText(r, "leverage", "maxLeverage"))
+	}
+	return out, nil
+}

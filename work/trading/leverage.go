@@ -44,6 +44,10 @@ func (c *Client) AccountLeverages(ctx context.Context, symbol string) ([]Leverag
 		return c.coinbaseLeverages(ctx, symbol)
 	case Kraken:
 		return c.krakenLeverages(ctx, symbol)
+	case CoinbaseInt:
+		return c.coinbaseIntLeverages(ctx, symbol)
+	case KrakenFutures:
+		return c.krakenFuturesLeverages(ctx, symbol)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaLeverages(ctx, symbol)

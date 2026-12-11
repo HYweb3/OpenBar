@@ -1,0 +1,339 @@
+package trading
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Independent implementation of the Kraken Futures MAC for the signature vector.
+func krakenFuturesVectorMAC(secret []byte, preimage string) string {
+	h := sha256.Sum256([]byte(preimage))
+	m := hmac.New(sha512.New, secret)
+	_, _ = m.Write(h[:])
+	return base64.StdEncoding.EncodeToString(m.Sum(nil))
+}
+
+// Kraken Futures signs a form body with HMAC-SHA512 over
+// SHA256(postData + "/api/" + endpoint), using the base64-decoded secret.
+// The vector below reproduces that algorithm independently of the adapter.
+func TestKrakenFuturesSignaturePreimage(t *testing.T) {
+	const secretRaw = "kraken-futures-test-secret-0123456789"
+	secret := base64.StdEncoding.EncodeToString([]byte(secretRaw))
+	const endpoint = "v3/sendorder"
+
+	var capturedAuth, capturedAPIKey, capturedBody string
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /derivatives/api/v3/sendorder": func(r *http.Request) (int, string) {
+			capturedAuth = r.Header.Get("Authent")
+			capturedAPIKey = r.Header.Get("APIKey")
+			b, _ := io.ReadAll(r.Body)
+			capturedBody = string(b)
+			return 200, `{"result":"success","sendStatus":{"order_id":"oid-1","status":"placed","orderEvents":[{"order":{"orderId":"oid-1","cliOrdId":"ob1","type":"lmt","symbol":"PF_XBTUSD","side":"buy","quantity":"1","filled":"0","limitPrice":"60000","reduceOnly":false}}]}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: KrakenFutures, Market: Perpetual, APIKey: "api-key", Secret: secret}, routes)
+	_, e := c.Place(context.Background(), OrderRequest{Symbol: "PF_XBTUSD", Side: "buy", Type: "limit", Amount: "1", Price: "60000", ClientID: "ob1"})
+	if e != nil {
+		t.Fatalf("place: %v", e)
+	}
+	if capturedAPIKey != "api-key" {
+		t.Errorf("APIKey = %q", capturedAPIKey)
+	}
+	// Recompute the expected signature from the exact body the adapter sent,
+	// using an algorithm independent of the adapter code.
+	expected := krakenFuturesSignatureVector(secret, endpoint, capturedBody)
+	if capturedAuth != expected {
+		t.Errorf("Authent = %q, want %q (body %q)", capturedAuth, expected, capturedBody)
+	}
+	if !strings.Contains(capturedBody, "symbol=PF_XBTUSD") || !strings.Contains(capturedBody, "orderType=lmt") {
+		t.Errorf("body = %q", capturedBody)
+	}
+}
+
+// Independent implementation of Kraken Futures signing (not shared with the adapter).
+func krakenFuturesSignatureVector(secretB64, endpoint, postData string) string {
+	secret, _ := base64.StdEncoding.DecodeString(secretB64)
+	preimage := postData + "/api/" + endpoint
+	return krakenFuturesVectorMAC(secret, preimage)
+}
+
+func TestKrakenFuturesFullFlow(t *testing.T) {
+	const secret = "dGVzdC1zZWNyZXQ=" // base64("test-secret")
+	routes := map[string]func(*http.Request) (int, string){
+		"GET /derivatives/api/v3/accounts": func(r *http.Request) (int, string) {
+			return 200, `{"result":"success","accounts":{"cash":{"type":"cashAccount","balances":{"usd":"1000","usdt":"500"}},"pf_xbtusd":{"type":"marginAccount","currency":"xbt","auxiliary":{"af":"0.5"},"balances":{"xbt":"0.5"}}}}`
+		},
+		"GET /derivatives/api/v3/openpositions": func(r *http.Request) (int, string) {
+			return 200, `{"result":"success","openPositions":[{"symbol":"PF_XBTUSD","side":"long","size":"1","price":"60000","markPrice":"61000","unrealizedPnl":"1000","leverage":"5"}]}`
+		},
+		"GET /derivatives/api/v3/openorders": func(r *http.Request) (int, string) {
+			return 200, `{"result":"success","openOrders":[{"order_id":"o1","cliOrdId":"ob1","symbol":"PF_XBTUSD","direction":"Buy","quantity":"1","filled":"0","limitPrice":"60000","orderType":"lmt","status":"placed","timestamp":"1700000000000","reduceOnly":false}]}`
+		},
+		"GET /derivatives/api/v3/orders/status": func(r *http.Request) (int, string) {
+			return 200, `{"result":"success","orders":[{"order_id":"o1","cliOrdId":"ob1","symbol":"PF_XBTUSD","direction":"Buy","quantity":"1","filled":"1","limitPrice":"60000","orderType":"lmt","status":"filled","timestamp":"1700000000000"}]}`
+		},
+		"GET /derivatives/api/v3/leveragepreferences": func(r *http.Request) (int, string) {
+			return 200, `{"result":"success","leveragePreferences":[{"symbol":"PF_XBTUSD","leverage":5}]}`
+		},
+		"POST /derivatives/api/v3/sendorder": func(r *http.Request) (int, string) {
+			b, _ := io.ReadAll(r.Body)
+			if !strings.Contains(string(b), "orderType=mkt") && !strings.Contains(string(b), "orderType=stp") {
+				t.Errorf("sendorder body missing order type: %q", string(b))
+			}
+			return 200, `{"result":"success","sendStatus":{"order_id":"oid-2","status":"placed","orderEvents":[{"order":{"orderId":"oid-2","type":"mkt","symbol":"PF_XBTUSD","side":"buy","quantity":"1","filled":"0"}}]}}`
+		},
+		"POST /derivatives/api/v3/cancelorder": func(r *http.Request) (int, string) {
+			return 200, `{"result":"success","cancelStatus":{"order_id":"o1","status":"cancelled"}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: KrakenFutures, Market: Perpetual, APIKey: "api-key", Secret: secret}, routes)
+
+	bs, e := c.Balances(context.Background())
+	if e != nil || len(bs) == 0 {
+		t.Fatalf("balances: %v %+v", e, bs)
+	}
+	foundUSD := false
+	for _, b := range bs {
+		if b.Asset == "USD" && b.Free == "1000" {
+			foundUSD = true
+		}
+	}
+	if !foundUSD {
+		t.Errorf("USD balance missing: %+v", bs)
+	}
+
+	ps, e := c.Positions(context.Background(), "PF_XBTUSD")
+	if e != nil || len(ps) != 1 || ps[0].Side != "long" || ps[0].Amount != "1" {
+		t.Fatalf("positions: %v %+v", e, ps)
+	}
+
+	os, e := c.Orders(context.Background(), "PF_XBTUSD", false)
+	if e != nil || len(os) != 1 || os[0].ID != "o1" {
+		t.Fatalf("orders: %v %+v", e, os)
+	}
+	hs, e := c.Orders(context.Background(), "PF_XBTUSD", true)
+	if e != nil || len(hs) != 1 || hs[0].Filled != "1" {
+		t.Fatalf("history: %v %+v", e, hs)
+	}
+
+	o, e := c.Place(context.Background(), OrderRequest{Symbol: "PF_XBTUSD", Side: "buy", Type: "market", Amount: "1", ClientID: "ob2"})
+	if e != nil || o.ID != "oid-2" {
+		t.Fatalf("place: %v %+v", e, o)
+	}
+	if e = c.Cancel(context.Background(), o); e != nil {
+		t.Fatalf("cancel: %v", e)
+	}
+
+	lv, e := c.AccountLeverages(context.Background(), "PF_XBTUSD")
+	if e != nil || len(lv) != 1 || lv[0].Value != 5 {
+		t.Fatalf("leverage: %v %+v", e, lv)
+	}
+
+	// Protect needs a mark price on the position; the mock position has one.
+	prot, e := c.Protect(context.Background(), ps[0], "55000", "")
+	if e != nil || len(prot) != 1 || !prot[0].Algo {
+		t.Fatalf("protect: %v %+v", e, prot)
+	}
+}
+
+// The auth exchange is mocked with a fixed JWT check; private calls reuse the
+// cached bearer token. Both auth and private routes are exercised.
+func TestCoinbaseIntAuthAndFullFlow(t *testing.T) {
+	authCalls := 0
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /api/v2/public/auth": func(r *http.Request) (int, string) {
+			authCalls++
+			b, _ := io.ReadAll(r.Body)
+			var m map[string]any
+			_ = json.Unmarshal(b, &m)
+			if str(m, "method") != "public/auth" {
+				t.Errorf("auth method = %q", str(m, "method"))
+			}
+			params := obj(m["params"])
+			if str(params, "grant_type") != "coinbase_cdp" || !strings.HasPrefix(str(params, "token"), "ey") {
+				t.Errorf("auth params = %+v", params)
+			}
+			return 200, `{"jsonrpc":"2.0","result":{"access_token":"gateway-token","expires_in":900}}`
+		},
+		"GET /api/v2/private/get_account_summaries": func(r *http.Request) (int, string) {
+			if r.Header.Get("Authorization") != "Bearer gateway-token" {
+				t.Errorf("bearer token missing")
+			}
+			return 200, `{"jsonrpc":"2.0","result":{"summaries":[{"currency":"USD","available_funds":"1000","margin_balance":"1100"},{"currency":"BTC","available_funds":"0.5","equity":"0.5"}]}}`
+		},
+		"GET /api/v2/private/get_positions": func(r *http.Request) (int, string) {
+			return 200, `{"jsonrpc":"2.0","result":[{"instrument_name":"BTC-USD-PERP","direction":"buy","size":"0.5","size_currency":"0.5","average_price":"60000","mark_price":"61000","floating_profit_loss":"500","leverage":5}]}`
+		},
+		"GET /api/v2/private/get_open_orders_by_instrument": func(r *http.Request) (int, string) {
+			return 200, `{"jsonrpc":"2.0","result":[{"order_id":"o1","label":"ob1","instrument_name":"BTC-USD-PERP","direction":"buy","order_type":"limit","amount":"0.1","filled_amount":"0","price":"60000","order_state":"open","creation_timestamp":1700000000000}]}`
+		},
+		"GET /api/v2/private/get_order_history_by_instrument": func(r *http.Request) (int, string) {
+			return 200, `{"jsonrpc":"2.0","result":[{"order_id":"o1","label":"ob1","instrument_name":"BTC-USD-PERP","direction":"buy","order_type":"limit","amount":"0.1","filled_amount":"0.1","price":"60000","order_state":"filled","creation_timestamp":1700000000000}]}`
+		},
+		"GET /api/v2/private/get_leverage": func(r *http.Request) (int, string) {
+			return 200, `{"jsonrpc":"2.0","result":{"instrument_name":"BTC-USD-PERP","leverage":5}}`
+		},
+		"GET /api/v2/private/buy": func(r *http.Request) (int, string) {
+			q := r.URL.Query()
+			if q.Get("instrument_name") != "BTC-USD-PERP" || q.Get("label") == "" {
+				t.Errorf("buy params = %v", q)
+			}
+			label := q.Get("label")
+			return 200, `{"jsonrpc":"2.0","result":{"order":{"order_id":"o2","label":"` + label + `","instrument_name":"BTC-USD-PERP","direction":"buy","order_type":"market","amount":"0.1","filled_amount":"0","order_state":"open","creation_timestamp":1700000000000},"trades":[]}}`
+		},
+		"GET /api/v2/private/sell": func(r *http.Request) (int, string) {
+			label := r.URL.Query().Get("label")
+			return 200, `{"jsonrpc":"2.0","result":{"order":{"order_id":"o3","label":"` + label + `","instrument_name":"BTC-USD-PERP","direction":"sell","order_type":"stop_market","amount":"0.1","filled_amount":"0","trigger_price":"55000","order_state":"open","creation_timestamp":1700000000000},"trades":[]}}`
+		},
+		"GET /api/v2/private/get_order_state_by_label": func(r *http.Request) (int, string) {
+			return 200, `{"jsonrpc":"2.0","result":{"order_id":"o2","label":"ob2","instrument_name":"BTC-USD-PERP","direction":"buy","order_type":"market","amount":"0.1","order_state":"open"}}`
+		},
+		"GET /api/v2/private/cancel": func(r *http.Request) (int, string) {
+			if r.URL.Query().Get("order_id") != "o2" {
+				t.Errorf("cancel order_id = %q", r.URL.Query().Get("order_id"))
+			}
+			return 200, `{"jsonrpc":"2.0","result":{"order":{"order_id":"o2","order_state":"cancelled"}}}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: CoinbaseInt, Market: Perpetual, APIKey: "key-name", Secret: testPEMKey}, routes)
+
+	bs, e := c.Balances(context.Background())
+	if e != nil || len(bs) != 2 {
+		t.Fatalf("balances: %v %+v", e, bs)
+	}
+	ps, e := c.Positions(context.Background(), "BTC-USD-PERP")
+	if e != nil || len(ps) != 1 || ps[0].Side != "long" || ps[0].Leverage != "5" {
+		t.Fatalf("positions: %v %+v", e, ps)
+	}
+	os, e := c.Orders(context.Background(), "BTC-USD-PERP", false)
+	if e != nil || len(os) != 1 || os[0].ID != "o1" {
+		t.Fatalf("orders: %v %+v", e, os)
+	}
+	hs, e := c.Orders(context.Background(), "BTC-USD-PERP", true)
+	if e != nil || len(hs) != 1 || hs[0].Filled != "0.1" {
+		t.Fatalf("history: %v %+v", e, hs)
+	}
+	lv, e := c.AccountLeverages(context.Background(), "BTC-USD-PERP")
+	if e != nil || len(lv) != 1 || lv[0].Value != 5 {
+		t.Fatalf("leverage: %v %+v", e, lv)
+	}
+	o, e := c.Place(context.Background(), OrderRequest{Symbol: "BTC-USD-PERP", Side: "buy", Type: "market", Amount: "0.1", ClientID: "ob2"})
+	if e != nil || o.ID != "o2" {
+		t.Fatalf("place: %v %+v", e, o)
+	}
+	if e = c.Cancel(context.Background(), o); e != nil {
+		t.Fatalf("cancel: %v", e)
+	}
+	prot, e := c.Protect(context.Background(), ps[0], "55000", "")
+	if e != nil || len(prot) != 1 || !prot[0].Algo || prot[0].TriggerPrice != "55000" {
+		t.Fatalf("protect: %v %+v", e, prot)
+	}
+	if authCalls != 1 {
+		t.Errorf("auth called %d times, want 1 (token should be cached)", authCalls)
+	}
+}
+
+func TestKrakenFuturesErrorClassification(t *testing.T) {
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /derivatives/api/v3/sendorder": func(r *http.Request) (int, string) {
+			return 200, `{"result":"error","error":"insufficient funds"}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: KrakenFutures, Market: Perpetual, APIKey: "k", Secret: "dGVzdA=="}, routes)
+	_, e := c.Place(context.Background(), OrderRequest{Symbol: "PF_XBTUSD", Side: "buy", Type: "market", Amount: "1", ClientID: "ob1"})
+	var apiErr *APIError
+	if !errors.As(e, &apiErr) {
+		t.Fatalf("definitive rejection should be APIError, got %T: %v", e, e)
+	}
+	if apiErr.Code != "error" {
+		t.Errorf("code = %q", apiErr.Code)
+	}
+}
+
+func TestCoinbaseIntTokenRefresh(t *testing.T) {
+	authCalls := 0
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /api/v2/public/auth": func(r *http.Request) (int, string) {
+			authCalls++
+			return 200, `{"jsonrpc":"2.0","result":{"access_token":"token-` + strconv.Itoa(authCalls) + `","expires_in":900}}`
+		},
+		"GET /api/v2/private/get_positions": func(r *http.Request) (int, string) {
+			return 200, `{"jsonrpc":"2.0","result":[]}`
+		},
+	}
+	c := newRoutedClient(t, Config{Exchange: CoinbaseInt, Market: Perpetual, APIKey: "k", Secret: testPEMKey}, routes)
+	if _, e := c.Positions(context.Background(), ""); e != nil {
+		t.Fatalf("first positions: %v", e)
+	}
+	if _, e := c.Positions(context.Background(), ""); e != nil {
+		t.Fatalf("second positions: %v", e)
+	}
+	if authCalls != 1 {
+		t.Errorf("auth calls = %d, want 1 (token cached)", authCalls)
+	}
+	// Force expiry; the next call must re-authenticate.
+	c.cbIntTokenExp = c.now().Add(-time.Second)
+	if _, e := c.Positions(context.Background(), ""); e != nil {
+		t.Fatalf("after expiry: %v", e)
+	}
+	if authCalls != 2 {
+		t.Errorf("auth calls after expiry = %d, want 2", authCalls)
+	}
+}
+
+func TestDerivativesMarketSupportAndValidation(t *testing.T) {
+	// Coinbase Int and Kraken Futures are perpetual-only.
+	for _, ex := range []Exchange{CoinbaseInt, KrakenFutures} {
+		mk := SupportedMarkets(ex)
+		if len(mk) != 1 || mk[0] != Perpetual {
+			t.Errorf("%s markets = %v", ex, mk)
+		}
+		spot := Config{Exchange: ex, Market: Spot, APIKey: "k", Secret: "s"}
+		if e := spot.Validate(); e == nil {
+			t.Errorf("%s spot should be rejected", ex)
+		}
+	}
+	// Kraken Futures needs a base64 secret.
+	if e := (Config{Exchange: KrakenFutures, Market: Perpetual, APIKey: "k", Secret: "not-base64!!!"}).Validate(); e == nil {
+		t.Error("Kraken Futures invalid base64 secret should be rejected")
+	}
+	// Symbol validation.
+	c1, _ := NewClient(Config{Exchange: CoinbaseInt, Market: Perpetual, APIKey: "k", Secret: testPEMKey}, nil)
+	if e := c1.validateSymbol("BTC-USD-PERP"); e != nil {
+		t.Errorf("CoinbaseInt symbol: %v", e)
+	}
+	if e := c1.validateSymbol("BTCUSDT"); e == nil {
+		t.Error("CoinbaseInt should reject BTCUSDT")
+	}
+	c2, _ := NewClient(Config{Exchange: KrakenFutures, Market: Perpetual, APIKey: "k", Secret: "dGVzdA=="}, nil)
+	if e := c2.validateSymbol("PF_XBTUSD"); e != nil {
+		t.Errorf("KrakenFutures symbol: %v", e)
+	}
+	if e := c2.validateSymbol("XBTUSD"); e == nil {
+		t.Error("KrakenFutures should reject XBTUSD without prefix")
+	}
+	// BaseSymbol normalization for lot specs.
+	if b := BaseSymbol("BTC-USD-PERP"); b != "BTC" {
+		t.Errorf("BaseSymbol CoinbaseInt = %q", b)
+	}
+	if b := BaseSymbol("PF_XBTUSD"); b != "XBT" {
+		t.Errorf("BaseSymbol KrakenFutures = %q", b)
+	}
+	if _, ok := OrderSpec(CoinbaseInt, "BTC-USD-PERP"); !ok {
+		t.Error("CoinbaseInt BTC spec missing")
+	}
+	if _, ok := OrderSpec(KrakenFutures, "PF_XBTUSD"); !ok {
+		t.Error("KrakenFutures XBT spec missing")
+	}
+}

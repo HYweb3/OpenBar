@@ -4,6 +4,7 @@ package trading
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,16 +17,18 @@ type Exchange string
 type Market string
 
 const (
-	Binance     Exchange = "binance"
-	OKX         Exchange = "okx"
-	Bitget      Exchange = "bitget"
-	Bybit       Exchange = "bybit"
-	Gate        Exchange = "gate"
-	Hyperliquid Exchange = "hyperliquid"
-	Coinbase    Exchange = "coinbase"
-	Kraken      Exchange = "kraken"
-	Spot        Market   = "spot"
-	Perpetual   Market   = "perpetual"
+	Binance       Exchange = "binance"
+	OKX           Exchange = "okx"
+	Bitget        Exchange = "bitget"
+	Bybit         Exchange = "bybit"
+	Gate          Exchange = "gate"
+	Hyperliquid   Exchange = "hyperliquid"
+	Coinbase      Exchange = "coinbase"
+	Kraken        Exchange = "kraken"
+	CoinbaseInt   Exchange = "coinbaseint"   // Coinbase International Exchange (Deribit gateway), perpetuals only
+	KrakenFutures Exchange = "krakenfutures" // Kraken Derivatives (Futures), contracts only
+	Spot          Market   = "spot"
+	Perpetual     Market   = "perpetual"
 )
 
 // Credentials are excluded from ordinary JSON snapshots. SaveConfigs is the disk boundary.
@@ -140,6 +143,27 @@ func add(a, b string) string {
 	}
 	return x.Add(x, y).FloatString(scale)
 }
+
+// subtractDecimal returns a - b as a plain decimal, or false if either input
+// is not a number. Used only for informational locked-balance derivation.
+func subtractDecimal(a, b string) (string, bool) {
+	x, ok := new(big.Rat).SetString(a)
+	if !ok {
+		return "", false
+	}
+	y, ok := new(big.Rat).SetString(b)
+	if !ok {
+		return "", false
+	}
+	scale := 0
+	for _, s := range []string{a, b} {
+		if _, v, ok := strings.Cut(s, "."); ok && len(v) > scale {
+			scale = len(v)
+		}
+	}
+	return x.Sub(x, y).FloatString(scale), true
+}
+
 func clientID() (string, error) {
 	b := make([]byte, 12)
 	if _, e := rand.Read(b); e != nil {
@@ -156,7 +180,7 @@ func SupportedMarkets(ex Exchange) []Market {
 	switch ex {
 	case Coinbase, Kraken:
 		return []Market{Spot}
-	case Hyperliquid:
+	case Hyperliquid, CoinbaseInt, KrakenFutures:
 		return []Market{Perpetual}
 	case Binance, OKX, Bitget, Bybit, Gate:
 		return []Market{Spot, Perpetual}
@@ -204,6 +228,9 @@ func (c Config) Validate() error {
 		if c.Exchange == Hyperliquid {
 			return errors.New("Hyperliquid supports perpetual accounts only")
 		}
+		if c.Exchange == CoinbaseInt || c.Exchange == KrakenFutures {
+			return errors.New("This exchange supports perpetual accounts only")
+		}
 		if c.Exchange == Coinbase || c.Exchange == Kraken {
 			return errors.New("Coinbase and Kraken support spot accounts only")
 		}
@@ -213,10 +240,10 @@ func (c Config) Validate() error {
 		return errors.New("API key and secret are required")
 	}
 	// Binance and OKX/Bitget need a passphrase in addition to key/secret.
-	// Bybit V5 uses key+secret only. Gate uses key+secret only. Hyperliquid is
-	// a wallet-signing DEX: APIKey carries the wallet address and Secret the
-	// private key; neither uses a passphrase.
-	if c.Exchange != Binance && c.Exchange != Bybit && c.Exchange != Gate && c.Exchange != Hyperliquid && c.Exchange != Coinbase && c.Exchange != Kraken && strings.TrimSpace(c.Passphrase) == "" {
+	// Bybit/Gate/Kraken/Coinbase/CoinbaseInt/KrakenFutures use key+secret only.
+	// Hyperliquid is a wallet-signing DEX: APIKey carries the wallet address
+	// and Secret the private key; none of these uses a passphrase.
+	if c.Exchange != Binance && c.Exchange != Bybit && c.Exchange != Gate && c.Exchange != Hyperliquid && c.Exchange != Coinbase && c.Exchange != Kraken && c.Exchange != CoinbaseInt && c.Exchange != KrakenFutures && strings.TrimSpace(c.Passphrase) == "" {
 		return errors.New("Passphrase is required")
 	}
 	if c.Exchange == Hyperliquid {
@@ -231,8 +258,15 @@ func (c Config) Validate() error {
 			return errors.New("Hyperliquid private key must be 32-byte hex")
 		}
 	}
+	if c.Exchange == KrakenFutures {
+		// Kraken Derivatives secret is a base64-encoded key; require valid base64.
+		key := strings.TrimSpace(c.Secret)
+		if _, e := base64.StdEncoding.DecodeString(key); e != nil {
+			return errors.New("Kraken Futures secret must be base64 encoded")
+		}
+	}
 	for _, s := range []string{c.APIKey, c.Secret, c.Passphrase} {
-		if c.Exchange == Coinbase && strings.Contains(s, "-----BEGIN") {
+		if (c.Exchange == Coinbase || c.Exchange == CoinbaseInt) && strings.Contains(s, "-----BEGIN") {
 			continue // Coinbase stores a multi-line PEM private key
 		}
 		if strings.ContainsAny(s, "\r\n") {
@@ -258,9 +292,20 @@ func (c *Client) validateSymbol(symbol string) error {
 		if strings.Count(symbol, "-") != 1 || !strings.HasSuffix(symbol, "-USD") {
 			return errors.New("Use a Coinbase symbol such as BTC-USD")
 		}
+	case CoinbaseInt:
+		// Deribit-style instrument names: BTC-USD-PERP, ETH-USD-PERP.
+		if strings.Count(symbol, "-") != 2 || !strings.HasSuffix(symbol, "-PERP") {
+			return errors.New("Use a Coinbase International instrument such as BTC-USD-PERP")
+		}
 	case Kraken:
 		if strings.ContainsAny(symbol, "-_") || len(symbol) < 6 {
 			return errors.New("Use a Kraken pair such as XBTUSD")
+		}
+	case KrakenFutures:
+		// Kraken Derivatives futures symbols: PF_XBTUSD (linear) or PI_XBTUSD
+		// (inverse); must carry the PF_/PI_ prefix and an underscore.
+		if !strings.Contains(symbol, "_") || (!strings.HasPrefix(symbol, "PF_") && !strings.HasPrefix(symbol, "PI_")) {
+			return errors.New("Use a Kraken Futures symbol such as PF_XBTUSD")
 		}
 	case Gate:
 		// Gate native symbols use BTC_USDT; internal normalized symbols use BTCUSDT.
@@ -348,6 +393,10 @@ func (c *Client) Place(ctx context.Context, r OrderRequest) (Order, error) {
 		return c.coinbasePlace(ctx, r)
 	case Kraken:
 		return c.krakenPlace(ctx, r)
+	case CoinbaseInt:
+		return c.coinbaseIntPlace(ctx, r)
+	case KrakenFutures:
+		return c.krakenFuturesPlace(ctx, r)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaPlace(ctx, r)
@@ -457,6 +506,10 @@ func (c *Client) ProtectWithClientIDs(ctx context.Context, p Position, stopLoss,
 			o, e = c.coinbaseProtect(ctx, p, v.price, v.kind, id)
 		case Kraken:
 			o, e = c.krakenProtect(ctx, p, v.price, v.kind, id)
+		case CoinbaseInt:
+			o, e = c.coinbaseIntProtect(ctx, p, v.price, v.kind, id)
+		case KrakenFutures:
+			o, e = c.krakenFuturesProtect(ctx, p, v.price, v.kind, id)
 		default:
 			if c.cfg.AccountMode == "unified" {
 				o, e = c.utaProtect(ctx, p, v.price, v.kind, id)

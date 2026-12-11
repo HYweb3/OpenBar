@@ -17,7 +17,9 @@ func init() {
 		"Coinbase 使用 Advanced Trade 的 API Key Name 与 PEM 格式 EC 私钥；仅支持现货，无 Passphrase。": "Coinbase uses the Advanced Trade API Key Name and a PEM EC private key; spot only, no Passphrase.",
 		"Kraken 使用 API Key 与 Base64 API Secret；仅支持现货，无 Passphrase。":                    "Kraken uses an API Key and base64 API Secret; spot only, no Passphrase.",
 
-		"Hyperliquid 使用钱包地址与私钥：API Key 填 0x 地址，API Secret 填私钥；无 Passphrase。": "Hyperliquid uses a wallet address and private key: put the 0x address in API Key and the private key in API Secret; no Passphrase.",
+		"Hyperliquid 使用钱包地址与私钥：API Key 填 0x 地址，API Secret 填私钥；无 Passphrase。":                  "Hyperliquid uses a wallet address and private key: put the 0x address in API Key and the private key in API Secret; no Passphrase.",
+		"Coinbase International 使用 API Key 名称与 PEM EC 私钥：API Secret 填 PEM 私钥全文；无 Passphrase。": "Coinbase International uses an API Key Name and a PEM EC private key: put the full PEM private key in API Secret; no Passphrase.",
+		"Kraken Futures 使用 API Key 与 Base64 密钥：API Secret 填 base64 密钥；无 Passphrase。":          "Kraken Futures uses an API Key and a base64 secret: put the base64 secret in API Secret; no Passphrase.",
 
 		"已配置多个账户，请选择一个默认账户用于图表真实交易": "Choose a default account for chart trading when multiple accounts are saved",
 		"先保存账户，再设为默认交易账户":           "Save this account before making it the default",
