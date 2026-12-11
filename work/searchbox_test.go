@@ -20,6 +20,21 @@ import (
 
 const searchLabel = "搜索交易对、期货、美股"
 
+func TestSearchGlyphCacheTracksFontAndText(t *testing.T) {
+	var b searchBox
+	for _, tc := range []struct {
+		text string
+		size float32
+	}{{"NVDA", 14}, {"NVDA", 24}, {"英伟达", 24}, {"", 24}} {
+		font := ui.Font{Size: tc.size}
+		got := b.lay(tc.text, font)
+		want := ui.Shape(tc.text, font)
+		if !slices.Equal(got, want) || len(b.xs) != len([]rune(tc.text))+1 {
+			t.Fatalf("wrong glyphs or caret stops for %q at %g", tc.text, tc.size)
+		}
+	}
+}
+
 func TestSymbolSearchVenueFilters(t *testing.T) {
 	a := testApp()
 	a.perps = []market.Ticker{{Symbol: "BTCUSDT.P", QuoteVolume: 10}}

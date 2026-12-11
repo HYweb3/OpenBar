@@ -78,6 +78,55 @@ func TestEMAMatchesStockCharts(t *testing.T) {
 	same(t, "EMA10", values(t, "ema", b, 10)[0], want, 0.005)
 }
 
+func TestRollingWindowsRecoverFromNaN(t *testing.T) {
+	const n = 17
+	bars := fakeBars(400, 60_000)
+	for i := range bars {
+		bars[i].C = 1e9 + float64(i%13)/1024
+	}
+	bars[51].C, bars[117].H, bars[201].L = nan, nan, nan
+	src := source(bars, "close")
+	ma, bands, kdj := values(t, "ma", bars, n)[0], values(t, "boll", bars, n, 2), values(t, "kdj", bars, n, 1, 1)[0]
+	for i := n - 1; i < len(bars); i++ {
+		mid := sma(src, i, n)
+		var ss float64
+		hh, ll := bars[i].H, bars[i].L
+		for j := i - n + 1; j <= i; j++ {
+			d := bars[j].C - mid
+			ss += d * d
+			hh, ll = max(hh, bars[j].H), min(ll, bars[j].L)
+		}
+		rsv := 50.0
+		if hh > ll {
+			rsv = 100 * (bars[i].C - ll) / (hh - ll)
+		}
+		dev := math.Sqrt(ss / n)
+		same(t, "rolling window", []float64{ma[i], bands[1][i], bands[2][i], kdj[i]}, []float64{mid, mid + 2*dev, mid - 2*dev, rsv}, 1e-7)
+	}
+}
+
+func TestOBIUpdatesDirtySeconds(t *testing.T) {
+	a := testApp()
+	bars := a.bars
+	n := len(bars)
+	f := &bookFeed{obi: make([]obiPoint, 0, 4)}
+	a.books[a.symbol] = f
+	k, _ := kindOf("obi")
+	var s series
+	update := func() { f.rev++; s.update(k, nil, "", bars, 1, pine.Env{}, "", a) }
+	f.add([]obiPoint{{t: bars[n-3].T, v: 1}, {t: bars[n-2].T, v: 2}})
+	update()
+	f.add([]obiPoint{{t: bars[n-2].T, v: 3}, {t: bars[n-1].T, v: 4}})
+	update()
+	if s.from != n-2 {
+		t.Fatalf("tail update started at %d", s.from)
+	}
+	same(t, "tail", s.out[0][n-3:], []float64{1, 3, 4}, 0)
+	f.obi = slices.Delete(f.obi, 0, 1)
+	update()
+	same(t, "trimmed book", s.out[0][n-3:], []float64{nan, 3, 4}, 0)
+}
+
 // Small enough to work out by hand.
 func TestSmallCases(t *testing.T) {
 	b := barsOfCloses(10, 11, 12, 11, 13, 14)

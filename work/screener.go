@@ -257,6 +257,8 @@ func (a *application) openScreener() {
 func (a *application) closeScreener() {
 	defer a.publishUI()
 	a.scr.Open = false
+	a.scr.Rows = nil
+	a.scr.revision++
 	a.scr.Gen++
 	if a.scr.stop != nil {
 		a.scr.stop()

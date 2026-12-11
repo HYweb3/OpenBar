@@ -41,6 +41,8 @@ type searchBox struct {
 	// again.
 	seed   string
 	seeded time.Time
+
+	queryRun, placeholderRun searchGlyphRun
 }
 
 // A searchEdit is the query as it was, for Undo.
@@ -229,8 +231,6 @@ type searchClient struct {
 	clipboard ui.Clipboard
 	font      ui.Font
 	metrics   ui.FontMetrics
-	shaped    string
-	glyphs    []ui.Glyph
 }
 
 func (c *searchClient) changed() {
@@ -479,19 +479,35 @@ func (a *searchClient) searchKey(ev ui.KeyEvent) bool {
 // shown is the text the box shows, the composition at the caret, and where
 // in it the caret and the selection are.
 func (b *searchBox) shown(q string) (text string, caret, lo, hi int) {
-	r := []rune(q)
-	at := min(b.caret, len(r))
 	lo, hi = b.sel()
 	if b.compose == "" {
-		return q, at, lo, hi
+		return q, min(b.caret, utf8.RuneCountInString(q)), lo, hi
 	}
+	r := []rune(q)
+	at := min(b.caret, len(r))
 	n := utf8.RuneCountInString(b.compose)
 	return string(r[:at]) + b.compose + string(r[at:]), at + min(b.composeCaret, n), at, at
 }
 
+type searchGlyphRun struct {
+	text   string
+	font   ui.Font
+	glyphs []ui.Glyph
+}
+
+func (r *searchGlyphRun) shape(text string, font ui.Font) []ui.Glyph {
+	if r.text != text || r.font != font {
+		r.text, r.font, r.glyphs = text, font, ui.Shape(text, font)
+	}
+	return r.glyphs
+}
+
 // lay finds where each rune of text begins, and its end, in font.
 func (b *searchBox) lay(text string, font ui.Font) []ui.Glyph {
-	g := ui.Shape(text, font)
+	if b.xs != nil && b.queryRun.text == text && b.queryRun.font == font {
+		return b.queryRun.glyphs
+	}
+	g := b.queryRun.shape(text, font)
 	n := utf8.RuneCountInString(text)
 	xs := make([]float32, n+1)
 	set := make([]bool, n+1)
@@ -533,10 +549,7 @@ func (c *searchClient) layout(r ui.Rect) (caretBox ui.Rect, lo, hi int) {
 	b := &c.qb
 	b.sync(c.query)
 	text, caret, lo, hi := b.shown(c.query)
-	if c.shaped != text || len(b.xs) == 0 {
-		c.glyphs = b.lay(text, c.font)
-		c.shaped = text
-	}
+	b.lay(text, c.font)
 	cx := b.xs[caret]
 	if r.W > 0 {
 		end := b.xs[len(b.xs)-1]
@@ -556,7 +569,6 @@ func (c *searchClient) TextInputState() ui.TextInputState {
 func (a *application) searchField(t *ui.Theme, k palette, font ui.Font) ui.Element {
 	b := &a.qb
 	b.sync(a.query)
-	b.xs = nil
 	el := ui.Box().Key("query").Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(mygostyle.Fill), mygostyle.Cursor(mygostyle.CursorText)).FocusRing(false).
 		Role(ui.RoleTextField).Label(lang.T("搜索交易对、期货、美股"))
 	client := &searchClient{application: a, el: el, clipboard: ui.Current().Clipboard(), font: font, metrics: font.Metrics()}
@@ -578,19 +590,19 @@ func (a *application) searchField(t *ui.Theme, k palette, font ui.Font) ui.Eleme
 		el.Value(a.query)
 		el.Repaint()
 	})
-	place := ui.Shape(lang.T("代码、拼音或中文：PEPE、NQ、英伟达"), font)
+	place := b.placeholderRun.shape(lang.T("代码、拼音或中文：PEPE、NQ、英伟达"), font)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		caret, lo, hi := client.layout(r)
 		base := caret.Y + client.metrics.Ascent
 		p.Clip(r, 0, func() {
 			x0 := r.X - b.scroll
-			if client.shaped == "" {
+			if b.queryRun.text == "" {
 				p.Glyphs(place, r.X, base, t.TextMuted)
 			}
 			if b.focused && lo < hi {
 				p.Fill(ui.Rect{X: x0 + b.xs[lo], Y: caret.Y, W: b.xs[hi] - b.xs[lo], H: caret.H}, k.accent.Alpha(0.3), 0)
 			}
-			p.Glyphs(client.glyphs, x0, base, t.Text)
+			p.Glyphs(b.queryRun.glyphs, x0, base, t.Text)
 			if n := utf8.RuneCountInString(b.compose); n > 0 {
 				p.Fill(ui.Rect{X: x0 + b.xs[lo], Y: base + 2, W: b.xs[lo+n] - b.xs[lo], H: 1}, t.Text, 0)
 			}

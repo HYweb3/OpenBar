@@ -417,7 +417,7 @@ func TestScreenerParallelAndStaleGen(t *testing.T) {
 		t.Fatal("worker did not start fetchFn")
 	}
 	a.shutdown()
-	if a.scr.Open || a.scr.stop != nil {
+	if a.scr.Open || a.scr.stop != nil || a.scr.Rows != nil {
 		t.Fatalf("shutdown did not close screener: open=%v stop=%v", a.scr.Open, a.scr.stop != nil)
 	}
 	select {
@@ -618,7 +618,13 @@ func TestScreenerUI(t *testing.T) {
 	if !a.scr.Open || !a.modalOpen() {
 		t.Fatal("Alt+S did not reopen Screener")
 	}
+	if len(a.scr.Rows) == 0 {
+		t.Fatal("reopened screener did not populate rows")
+	}
 	click(t, tt, "关闭扫描器")
+	if a.scr.Rows != nil {
+		t.Fatal("closed screener retained rows")
+	}
 	if a.scr.Open || a.modalOpen() {
 		t.Fatal("关闭扫描器 did not close Screener")
 	}

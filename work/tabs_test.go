@@ -2,6 +2,7 @@ package main
 
 import (
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,69 @@ import (
 	"candle/lang"
 	"candle/market"
 )
+
+func TestHiddenTabRebuildsDerivedSeries(t *testing.T) {
+	a := testApp()
+	a.set.Chart.Type = "heikin"
+	k, _ := kindOf("kc")
+	a.addIndicator(k)
+	tt := newTester(a, true)
+	c := a.cell
+	ind := &c.indicators[len(c.indicators)-1]
+	last := len(c.bars) - 1
+	want := a.seriesFor(ind).at(1, last)
+	if math.IsNaN(want) || len(c.dispCache.bars) == 0 || c.series[ind.ID].vm == nil {
+		t.Fatal("chart did not compute the requested overlays")
+	}
+	quickTab(a)
+	tt.Frame()
+	if len(c.dispCache.bars) != 0 || c.series[ind.ID] != nil {
+		t.Fatal("hidden chart retained derived arrays")
+	}
+	a.showTab(0)
+	tt.Frame()
+	if got := a.seriesFor(ind).at(1, last); got != want {
+		t.Fatalf("restored band %v, want %v", got, want)
+	}
+}
+
+func TestCloseTabStopsDerivativeWorkers(t *testing.T) {
+	a := testApp()
+	quickTab(a)
+	a.open("BTCUSDT.P", "1h")
+	a.bars = fakeBars(10, 3_600_000)
+	a.indicators = []indicator{{Kind: "liqmap"}}
+	a.derivsOf = func(string) (derivSource, bool) { return market.Perp{HTTP: offlineHTTP}, true }
+	a.postModel = func(func()) {}
+	var workers []chan struct{}
+	spawn := a.spawn
+	a.spawn = func(fn func()) {
+		done := make(chan struct{})
+		workers = append(workers, done)
+		go func() { defer close(done); fn() }()
+	}
+	(liqMapKind{}).rev(a)
+	a.derivsFor()
+	a.spawn = spawn
+	c := a.cell
+	if c.lmap == nil || c.deriv == nil || len(workers) == 0 {
+		t.Fatal("derivative feeds did not start")
+	}
+	t.Cleanup(c.lmap.stop)
+	t.Cleanup(c.deriv.stop)
+	a.showTab(0)
+	a.closeTab(1)
+	if c.lmap != nil || c.deriv != nil {
+		t.Fatal("closed tab retained derivative subscriptions")
+	}
+	for _, done := range workers {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("closed tab still has a derivative worker")
+		}
+	}
+}
 
 // TestTabsFromTheMenu adds a tab from the layout menu: the strip on the
 // window's top takes it, read by the market it shows, not by a number. The tab
