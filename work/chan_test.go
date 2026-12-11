@@ -112,6 +112,39 @@ func TestChanStrokeEndsAtItsExtreme(t *testing.T) {
 	for i := 1; i <= 8; i++ {
 		bars = append(bars, makeBar(len(bars), 143-2*float64(i), 143.5-2*float64(i), 140-2*float64(i), 141-2*float64(i)))
 	}
+	assertStrokesSpanTheirBars(t, bars)
+}
+
+// A top past where the last stroke began, too near its bottom for a stroke
+// of its own, breaks that stroke (笔破坏, #73): the stroke before it runs on
+// to the new top, and the fall after starts there.
+func TestChanStrokeBroken(t *testing.T) {
+	bars := chanPath(120, 100, 130)
+	for _, b := range [][4]float64{
+		{130, 131, 128, 129}, // the top
+		{129, 129.5, 126, 127},
+		{127, 127.5, 124, 125},
+		{125, 125.5, 122, 123},
+		{123, 123.5, 120, 121}, // a bottom four bars on: a stroke
+		{121, 124, 120.5, 123},
+		{123, 133, 122, 132}, // past the top, two bars on
+		{132, 132.5, 128, 129},
+	} {
+		bars = append(bars, makeBar(len(bars), b[0], b[1], b[2], b[3]))
+	}
+	for i := 1; i <= 8; i++ {
+		bars = append(bars, makeBar(len(bars), 129-3*float64(i), 129.5-3*float64(i), 126-3*float64(i), 126.5-3*float64(i)))
+	}
+	for i := 1; i <= 6; i++ {
+		bars = append(bars, makeBar(len(bars), 103+2*float64(i), 105.5+2*float64(i), 102.5+2*float64(i), 105+2*float64(i)))
+	}
+	assertStrokesSpanTheirBars(t, bars)
+}
+
+// assertStrokesSpanTheirBars fails when a stroke has a bar between its ends
+// reaching past them.
+func assertStrokesSpanTheirBars(t *testing.T, bars []market.Bar) {
+	t.Helper()
 	_, m := runShippedScript(t, "chan", bars, nil)
 	strokes := 0
 	for _, l := range m.Lines() {
@@ -119,13 +152,10 @@ func TestChanStrokeEndsAtItsExtreme(t *testing.T) {
 			continue
 		}
 		strokes++
-		hi, lo := l.Y1, l.Y2
-		if hi < lo {
-			hi, lo = lo, hi
-		}
-		for i := int(l.X1); i <= int(l.X2); i++ {
+		hi, lo := max(l.Y1, l.Y2), min(l.Y1, l.Y2)
+		for i := l.X1; i <= l.X2; i++ {
 			if bars[i].H > hi || bars[i].L < lo {
-				t.Fatalf("stroke %.2f→%.2f over bars %d–%d, but bar %d reaches %.2f–%.2f", l.Y1, l.Y2, int(l.X1), int(l.X2), i, bars[i].L, bars[i].H)
+				t.Fatalf("stroke %.2f→%.2f over bars %d–%d, but bar %d reaches %.2f–%.2f", l.Y1, l.Y2, l.X1, l.X2, i, bars[i].L, bars[i].H)
 			}
 		}
 	}

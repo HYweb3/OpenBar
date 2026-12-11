@@ -85,13 +85,16 @@ if showFx and fxType != 0
 // 3. 笔：顶底分型交替，相隔够远才成笔；同向出现更高的顶或更低的底时，笔延伸过去。
 // 一笔从这段的最高点走到最低点：上一个端点和这个分型之间，合并后的 K 线有更低的
 // 低点（向下笔）或更高的高点，这个分型就还不能成笔。midH、midL 是这之间的最高、最低。
+// 笔破坏：分型越过了最后一笔的起点、又不够成新笔时，最后一笔作废，前一笔延伸到这个
+// 分型。作废只退一笔，biFixed 之前的端点已经被线段和中枢用过，不再动。
 var float midH = na
 var float midL = na
 var array<int> bT = array.new<int>()
 var array<float> bP = array.new<float>()
 var array<int> bB = array.new<int>()
 var array<int> bM = array.new<int>()
-var line biLine = na
+var array<line> bL = array.new<line>()
+var int biFixed = -1
 bool biNew = false
 bool biUp = false
 
@@ -111,16 +114,29 @@ if fxType != 0
                 bB.set(n - 1, fxBar)
                 bM.set(n - 1, fxM)
                 if showBi and n > 1
-                    biLine.set_xy2(fxBar, fxPrice)
+                    bL.last().set_xy2(fxBar, fxPrice)
         else if further and fxM - bM.last() >= biGap and (na(midH) or (fxType == 1 ? midH <= fxPrice and midL >= lp : midL >= fxPrice and midH <= lp))
             if showBi
-                biLine := line.new(bB.last(), lp, fxBar, fxPrice, color = biColor, width = 1)
+                bL.push(line.new(bB.last(), lp, fxBar, fxPrice, color = biColor, width = 1))
             bT.push(fxType)
             bP.push(fxPrice)
             bB.push(fxBar)
             bM.push(fxM)
             biNew := true
             biUp := fxType == 1
+            biFixed := n - 2
+        else if n >= 2 and n - 2 > biFixed and (fxType == 1 ? fxPrice > bP.get(n - 2) : fxPrice < bP.get(n - 2)) and (n == 2 or (fxType == 1 ? lp >= bP.get(n - 3) : lp <= bP.get(n - 3)))
+            bT.pop()
+            bP.pop()
+            bB.pop()
+            bM.pop()
+            bP.set(n - 2, fxPrice)
+            bB.set(n - 2, fxBar)
+            bM.set(n - 2, fxM)
+            if showBi
+                bL.pop().delete()
+                if n > 2
+                    bL.last().set_xy2(fxBar, fxPrice)
 
 if shifted and bP.size() > 0
     if bM.last() == mCount - 1
@@ -130,7 +146,7 @@ if shifted and bP.size() > 0
         midH := na(midH) ? preH : math.max(midH, preH)
         midL := na(midL) ? preL : math.min(midL, preL)
 
-// 新的一笔成立时，它的起点就不会再动了：线段和中枢只看这些定下来的笔。
+// 新的一笔成立时，倒数第三个端点就不会再动了：线段和中枢只看到它为止的笔。
 nb = bP.size()
 
 // 4. 线段（简化的特征序列）：定下来的笔端点里，一个顶比前后两个顶都高（底同理）
@@ -142,8 +158,8 @@ var line segLine = na
 bool segUp = false
 bool segDown = false
 
-if biNew and nb >= 6
-    i = nb - 4
+if biNew and nb >= 7
+    i = nb - 5
     t = bT.get(i)
     p = bP.get(i)
     turn = t == 1 ? p > bP.get(i - 2) and p > bP.get(i + 2) : p < bP.get(i - 2) and p < bP.get(i + 2)
@@ -181,8 +197,8 @@ bool zsNew = false
 bool buy3 = false
 bool sell3 = false
 
-if biNew and nb >= 3
-    j = nb - 3
+if biNew and nb >= 4
+    j = nb - 4
     hi = math.max(bP.get(j), bP.get(j + 1))
     lo = math.min(bP.get(j), bP.get(j + 1))
     if zsOn
