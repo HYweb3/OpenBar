@@ -417,6 +417,9 @@ func TestListedNamesWhole(t *testing.T) {
 	tt := newTester(a, false)
 	for _, sym := range []string{"CME:MES", "CME:MNQ", "SSE:000001", "SSE:600795", "HKEX:HSI", "CME:MGC"} {
 		name := a.after(sym)[1:]
+		a.reveal = sym // rows below the list's fold scroll up
+		tt.Frame()
+		tt.Frame()
 		r, ok := tt.Find(name)
 		var w float32
 		for _, g := range ui.Shape(name, ui.Font{Size: 11}) {

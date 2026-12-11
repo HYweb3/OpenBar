@@ -37,7 +37,7 @@ const (
 )
 
 // The watchlist's columns of numbers.
-const priceColW, amountColW, pctColW = 92, 70, 64
+const priceColW, amountColW, pctColW = 84, 72, 56
 const watchRemovePad = 22
 
 // panel is one of the panels under the toolbar: rounded at its top on the
@@ -45,6 +45,9 @@ const watchRemovePad = 22
 func panel(e ui.Element, k palette) ui.Element {
 	return e.Background(k.bg).Radius(panelRound, panelRound, 0, 0)
 }
+
+// quoteRowH is a market's row, in the watchlist and in the search.
+const quoteRowH = 44
 
 func svg(body string) *ui.SVG {
 	return ui.MustParseSVG([]byte("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'>" + body + "</svg>"))
@@ -1080,7 +1083,7 @@ func (a *application) watchlist(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	w := a.watchWidth()
 	panel(ui.Column(c.Key("watch-column")), k).Width(w).FillHeight().Shrink(0).Children(func() {
-		ui.Box(c).FillWidth().Shrink(0).Padding(12, 12, 4, 12).Children(func() { a.columnSearch(c, t, k) })
+		ui.Box(c).FillWidth().Shrink(0).Padding(12, 12, 6, 12).Children(func() { a.columnSearch(c, t, k) })
 		a.watchBar(c, t, k)
 		if a.searchQuery() != "" && !a.symSearch {
 			a.results(c, t, k)
@@ -1295,7 +1298,7 @@ func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title
 	if sortable {
 		padRight, gap = watchRemovePad, 0 // colGrip in each gap
 	}
-	head := ui.Row(c.Key("columns-"+title)).FillWidth().Height(28).Shrink(0).Padding(0, padRight, 0, 12).Gap(gap).AlignItems(ui.Center)
+	head := ui.Row(c.Key("columns-"+title)).FillWidth().Height(26).Shrink(0).Padding(0, padRight, 0, 16).Gap(gap).AlignItems(ui.Center)
 	if sortable {
 		head.ContextMenu(a.watchColsMenu)
 	}
@@ -1309,13 +1312,16 @@ func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title
 				b.Grow(1).MinWidth(0)
 			}
 			on := sortable && a.set.WatchSort.Col == key
-			fg := t.TextMuted
+			fg := t.TextMuted.Alpha(0.7)
 			if sortable {
 				b.Cursor(ui.CursorPointer).Label(lang.F("按%s排序", label))
 				if on || b.Hovered() {
 					fg = t.Text
 				}
 			}
+			// The watchlist's name column: its bar already names the list, so the
+			// header says nothing there until it is hovered or sorts.
+			quiet := sortable && key == "sym" && !on && !b.Hovered()
 			b.Children(func() {
 				chevron := func() {
 					if on {
@@ -1325,7 +1331,9 @@ func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title
 				if w > 0 { // the numbers right-aligned under their names
 					chevron()
 				}
-				ui.Text(c, label).FontSize(12).TextColor(fg).SingleLine().MinWidth(0)
+				if !quiet {
+					ui.Text(c, label).FontSize(11.5).TextColor(fg).SingleLine().MinWidth(0)
+				}
 				if w == 0 {
 					chevron()
 				}
@@ -1345,16 +1353,6 @@ func (a *application) columnsHeader(c *ui.Context, t *ui.Theme, k palette, title
 		if !sortable && a.symSearch { // over the rows' button that watches
 			ui.Box(c).Width(26).Shrink(0)
 		}
-		if sortable {
-			b := ui.ButtonBase(c.Key("watch-columns")).Absolute().Right(2).Top(5).Size(18, 18).Center().Radius(4).Cursor(ui.CursorPointer).
-				Label(lang.T("自选列表的列")).Tooltip(lang.T("选择显示的列"))
-			ink := t.TextMuted
-			if b.Hovered() {
-				b.Background(k.hover)
-				ink = t.Text
-			}
-			b.Children(func() { ui.Icon(c, columnsIcon).Size(13, 13).TextColor(ink) }).Menu(a.watchColsMenu)
-		}
 	})
 }
 
@@ -1370,7 +1368,7 @@ func (a *application) columnSearch(c *ui.Context, t *ui.Theme, k palette) {
 		a.searchBox(c, t, k)
 		return
 	}
-	ui.Row(c.Key("search-idle")).FillWidth().Height(32).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Radius(6).Background(k.field).Children(func() {
+	ui.Row(c.Key("search-idle")).FillWidth().Height(34).Padding(0, 8, 0, 11).Gap(8).AlignItems(ui.Center).Radius(8).Background(k.field).Children(func() {
 		ui.Icon(c, searchIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 	})
 }
@@ -1378,10 +1376,14 @@ func (a *application) columnSearch(c *ui.Context, t *ui.Theme, k palette) {
 // searchBox is the search: its icon, the field, which it returns, and a
 // button clearing it.
 func (a *application) searchBox(c *ui.Context, t *ui.Theme, k palette) (field ui.Element) {
-	ui.Row(c.Key("search")).FillWidth().Height(32).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Radius(6).Background(k.field).Children(func() {
+	ui.Row(c.Key("search")).FillWidth().Height(34).Padding(0, 6, 0, 11).Gap(8).AlignItems(ui.Center).Radius(8).Background(k.field).Children(func() {
 		ui.Icon(c, searchIcon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 		field = a.searchField(c, t, k, searchFont)
 		if a.query == "" && a.qb.compose == "" {
+			if !a.symSearch { // the watchlist's box: the key that opens the search
+				ui.Text(c, cmdKey+"K").FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(0).
+					Padding(1, 5).Radius(5).BorderWidth(1).BorderColor(k.line).Background(k.bg)
+			}
 			return
 		}
 		x := ui.ButtonBase(c.Key("clear")).Size(24, 24).Shrink(0).Center().Radius(4).Label(lang.T("清空搜索")).Cursor(ui.CursorPointer)
@@ -1589,7 +1591,7 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 		head, sub = "", strings.TrimSpace(a.after(sym))
 	}
 	in, _ := market.InstrumentOf(sym)
-	row := ui.Row(c.Key("row-"+sym)).FillWidth().Height(38).Shrink(0).Padding(0, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
+	row := ui.Row(c.Key("row-"+sym)).FillWidth().Height(quoteRowH).Shrink(0).Padding(0, 16).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
 	hovered := row.Hovered()
 	selected := kind != rowWatched && len(a.visibleSearchHits) > a.searchIdx && a.visibleSearchHits[a.searchIdx].Symbol == sym
 	switch {
@@ -1600,12 +1602,12 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 			a.searchReveal = false
 		}
 	case sym == a.symbol:
-		row.Background(k.chosen)
+		row.Background(k.sel)
 	case hovered:
-		row.Background(k.hover)
+		row.Background(k.sel.Alpha(0.55)) // lighter than the row shown
 	}
 	if kind == rowWatched {
-		row.Padding(0, watchRemovePad, 0, 12).ContextMenu(func(m *ui.Menu) { a.rowMenu(m, sym) })
+		row.Padding(0, watchRemovePad, 0, 16).ContextMenu(func(m *ui.Menu) { a.rowMenu(m, sym) })
 		if sym == a.reveal { // stepped to by the keys
 			row.ScrollIntoView()
 			a.reveal = ""
@@ -1613,8 +1615,8 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 	}
 	flagged := false
 	row.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			a.symIcon(c, sym, 22)
+		ui.Row(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
+			a.symIcon(c, sym, 24)
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).FillWidth().Gap(2).AlignItems(ui.Start).Children(func() {
 					ui.RichText(c, ui.Span{Text: base, Size: 14, Weight: 600, Color: k.text}, ui.Span{Text: head, Size: 12, Color: t.TextMuted}).
@@ -1653,7 +1655,7 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 			case "chg":
 				cell(move, 13, col)
 			case "pct":
-				cell(pct, 13, col)
+				cell(pct, 13, col).FontWeight(500)
 			case "vol":
 				cell(vol, 13, t.TextMuted)
 			}
@@ -1661,7 +1663,7 @@ func (a *application) quoteRow(c *ui.Context, t *ui.Theme, k palette, sym string
 		if kind == rowWatched {
 			flagged = a.flagRibbon(c, k, sym, hovered)
 			if hovered {
-				remove := ui.ButtonBase(c.Key("watch-del-"+sym)).Absolute().Right(2).Top(9).Size(18, 20).Center().Radius(4).
+				remove := ui.ButtonBase(c.Key("watch-del-"+sym)).Absolute().Right(2).Top((quoteRowH-20)/2).Size(18, 20).Center().Radius(4).
 					Cursor(ui.CursorPointer).Label(lang.F("移出自选 %s", base)).Tooltip(lang.T("移出自选"))
 				ink := t.TextMuted
 				if remove.Hovered() {
@@ -1688,7 +1690,7 @@ func (a *application) flagRibbon(c *ui.Context, k palette, sym string, hovered b
 	if flagged {
 		label, col, key = lang.F("清除%s", lang.T(f.label)), f.color, ""
 	}
-	b := ui.ButtonBase(c.Key("flag-"+sym)).Absolute().Left(0).Top(9).Size(14, 20).Center().Cursor(ui.CursorPointer).Label(label).Tooltip(label)
+	b := ui.ButtonBase(c.Key("flag-"+sym)).Absolute().Left(0).Top((quoteRowH-20)/2).Size(14, 20).Center().Cursor(ui.CursorPointer).Label(label).Tooltip(label)
 	if !flagged && b.Hovered() {
 		col = flagColors[0].color.Alpha(0.75)
 	}
