@@ -130,6 +130,31 @@ func TestEnglishShowsNoChinese(t *testing.T) {
 	look("auto trading")
 }
 
+// The exchange API dialog has six query pages. The global sweep above only
+// opens its default tab, so walk every page with real rows on it: the tables,
+// their headers and the export button must all stay in English.
+func TestEnglishTradingQueryTabsShowNoChinese(t *testing.T) {
+	lang.Set("en")
+	defer lang.Set("")
+	a, f := tradingTestApp()
+	f.balances = []trading.Balance{{Asset: "USDT", Free: "900", Total: "1000"}}
+	f.orders = []trading.Order{{ID: "o1", ClientID: "c1", Symbol: "BTCUSDT", Side: "buy", Type: "limit", Amount: "0.01", Filled: "0", Price: "46067", TriggerPrice: "38899", Status: "new", Time: "1700000200000", PositionSide: "net"}}
+	f.positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.01", EntryPrice: "46000", MarkPrice: "46800", UnrealizedPnL: "8", Leverage: "5", MarginMode: "cross", PositionSide: "net", LiquidationPrice: "40000"}}
+	f.positionMode = "oneway"
+	tt := newTester(a, true)
+	tt.SetSize(1320, 900)
+	for _, tab := range []string{"config", "balances", "orders", "openorders", "positions", "place"} {
+		a.trading.Tab = tab
+		tt.Frame()
+		tt.Frame()
+		for _, s := range tt.Texts() {
+			if han(s) {
+				t.Errorf("exchange API › %s: %q", tab, s)
+			}
+		}
+	}
+}
+
 func han(s string) bool {
 	for _, r := range s {
 		if unicode.Is(unicode.Han, r) {

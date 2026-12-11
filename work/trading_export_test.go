@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -273,5 +274,36 @@ func TestExchangeAPIOrderSheetPnLAndBlanks(t *testing.T) {
 	}
 	if rows[0].Rows[1][12] != "" {
 		t.Fatalf("open order got a PnL: %+v", rows[0].Rows[1])
+	}
+}
+
+// Nothing in an exported workbook may be left in Chinese when the UI is in
+// English: sheet names, headers and every translated cell value. Exchange
+// native codes (status, position side) stay as the exchange sent them.
+func TestExchangeAPIOrderExportIsEnglishInEnglishMode(t *testing.T) {
+	lang.Set("en")
+	defer lang.Set("")
+	orders := []trading.Order{
+		{ID: "o1", Symbol: "BTCUSDT", Side: "buy", Type: "limit", Amount: "0.01", Filled: "0", Price: "46067", Status: "new", Time: "1700000200000", PositionSide: "net"},
+		{ID: "o2", Symbol: "BTCUSDT", Side: "sell", Type: "market", Amount: "0.01", Filled: "0.01", AvgPrice: "46859", Status: "filled", Time: "1700000100000", TakeProfit: "48000", StopLoss: "45000"},
+		{ID: "o3", Symbol: "BTCUSDT", Side: "buy", Algo: true, Amount: "0.001", TriggerPrice: "38899", Time: "1700000300000", PositionSide: "long"},
+	}
+	sheets := exchangeAPIOrderSheets(orders, map[string]float64{}, "BTCUSDT · Live")
+	han := regexp.MustCompile(`[\p{Han}]`)
+	for _, sh := range sheets {
+		if loc := han.FindString(sh.Name); loc != "" {
+			t.Errorf("sheet name %q has Chinese %q", sh.Name, loc)
+		}
+		for ri, row := range sh.Rows {
+			for ci, cell := range row {
+				s, ok := cell.(string)
+				if !ok {
+					continue
+				}
+				if loc := han.FindString(s); loc != "" {
+					t.Errorf("sheet %q row %d col %d: %q has Chinese %q", sh.Name, ri+1, ci+1, s, loc)
+				}
+			}
+		}
 	}
 }
