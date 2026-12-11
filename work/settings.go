@@ -68,6 +68,8 @@ type settings struct {
 	TextTool     string  `json:",omitempty"`
 	BrushTool    string  `json:",omitempty"`
 	FibTool      string  `json:",omitempty"`
+	LineTool     string  `json:",omitempty"`
+	ProjTool     string  `json:",omitempty"`
 	OrderBook    bool    `json:",omitempty"`
 	GEX          bool    `json:",omitempty"` // the options gamma panel open
 	NotesAll     bool    `json:",omitempty"`

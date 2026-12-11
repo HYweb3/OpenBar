@@ -161,6 +161,7 @@ type application struct {
 	clipSym string
 	// The column's text tools under 文字: their menu.
 	textMenu           bool
+	lineMenu, projMenu bool
 	brushMenu, fibMenu bool // and those under 画笔 and 斐波那契回撤
 	// The object tree: open.
 	treeOpen bool

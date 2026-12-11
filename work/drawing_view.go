@@ -45,6 +45,8 @@ type toolGroup struct {
 
 func (a *application) toolGroups() []toolGroup {
 	return []toolGroup{
+		{"line", "更多线条工具", "趋势线、射线、水平线和垂直线", []string{"trend", "ray", "hline", "hray", "vline"}, &a.set.LineTool, &a.lineMenu},
+		{"proj", "更多预测和测量工具", "盈亏比、价格区间和锚定 VWAP", []string{"long", "short", "range", "avwap"}, &a.set.ProjTool, &a.projMenu},
 		{"brush", "更多画笔工具", "画笔和路径", []string{"brush", "path"}, &a.set.BrushTool, &a.brushMenu},
 		{"fib", "更多斐波那契工具", "斐波那契回撤、通道和江恩箱", []string{"fib", "fib_channel", "gann_box"}, &a.set.FibTool, &a.fibMenu},
 		{"text", "更多文字工具", "文字、标注和箭头", []string{"text", "callout", "arrow_up", "arrow_down"}, &a.set.TextTool, &a.textMenu},
@@ -63,7 +65,7 @@ func (a *application) groupOf(kind string) (toolGroup, bool) {
 
 const (
 	toolsW    = 52  // the column of tools on the left
-	toolBtn   = 29  // a button in it, the column whole in the window as it first opens
+	toolBtn   = 38  // a button in it, the column whole in the window as it first opens
 	undoLimit = 100 // steps back the drawings remember
 )
 
@@ -534,9 +536,9 @@ func (a *application) toolsColumn(c *ui.Context, t *ui.Theme, k palette) {
 					a.pickTool("")
 				}
 				for _, group := range [][]string{
-					{"trend", "ray", "hline", "hray", "vline", "channel"},
+					{"trend", "channel"},
 					{"rect", "brush"},
-					{"fib", "avwap", "range", "long", "short"},
+					{"fib", "long"},
 					{"text"},
 				} {
 					toolSeparator(c, k)
@@ -704,7 +706,7 @@ func toolButton(c *ui.Context, t *ui.Theme, k palette, key, tip string, icon *ui
 	case b.Hovered():
 		b.Background(k.hover)
 	}
-	return b.Children(func() { ui.Icon(c, icon).Size(18, 18).TextColor(col) })
+	return b.Children(func() { ui.Icon(c, fine(icon)).Size(24, 24).TextColor(col) })
 }
 
 // barButton is an icon button of the drawing bar, named label, explained by tip.

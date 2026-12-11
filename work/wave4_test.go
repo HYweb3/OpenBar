@@ -262,7 +262,7 @@ func TestStayInDrawingMode(t *testing.T) {
 	a := savedApp(t)
 	tt := newTester(a, false)
 	click(t, tt, "保持绘图模式")
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	clickPlot(tt, a, 300, 300)
 	if n := len(drawings(a)); n != 2 || a.tool != "hline" {
@@ -276,7 +276,7 @@ func TestStayInDrawingMode(t *testing.T) {
 		t.Fatal("not kept")
 	}
 	click(t, tt, "保持绘图模式")
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 400)
 	if a.tool != "" || loadSettings(a.file).StayDrawing {
 		t.Fatalf("off: tool %q after a line", a.tool)
@@ -289,9 +289,9 @@ func TestLockAllDrawings(t *testing.T) {
 	a := savedApp(t)
 	a.set.Magnet = false
 	tt := newTester(a, false)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 400)
 	a.set.Drawings["BTCUSDT"][1].Locked = true
 	free, locked := drawings(a)[0].Pts[0].P, drawings(a)[1].Pts[0].P
@@ -329,7 +329,7 @@ func TestObjectTree(t *testing.T) {
 	ma, _ := kindOf("ma")
 	a.addIndicator(ma)
 	tt := newTester(a, false)
-	click(t, tt, "水平线")
+	clickTool(t, tt, "水平线")
 	clickPlot(tt, a, 300, 200)
 	click(t, tt, "文字")
 	clickPlot(tt, a, 300, 400)
@@ -667,7 +667,7 @@ func TestWave4TopBarFits(t *testing.T) {
 func TestToolColumnFits(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, false)
-	for _, label := range []string{"光标", "趋势线", "画笔", "斐波那契回撤", "空头盈亏比", "文字", "测量", "常用工具栏", "磁吸", "保持绘图模式", "锁定全部画线", "隐藏画线", "对象树", "删除全部画线"} {
+	for _, label := range []string{"光标", "趋势线", "画笔", "斐波那契回撤", "多头盈亏比", "文字", "测量", "常用工具栏", "磁吸", "保持绘图模式", "锁定全部画线", "隐藏画线", "对象树", "删除全部画线"} {
 		if r, ok := tt.Find(label); !ok || r.H < toolBtn || r.Y+r.H > 820 || r.X > toolsW { // a box clipped by the column is short
 			t.Errorf("%s at %+v", label, r)
 		}
