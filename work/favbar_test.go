@@ -205,3 +205,111 @@ func TestFavBarIgnoresHiddenCellLegend(t *testing.T) {
 		t.Fatalf("stale hidden cell legend shifted favBar Y to %v, want 0", y)
 	}
 }
+
+// The paper trading and the replay bars dock over the bottom pane; dragged
+// by their grips, they leave it, stay on the chart however far they are
+// pulled, and are where they were dropped after a restart.
+func TestMoveTheTradingBars(t *testing.T) {
+	for _, tc := range []struct{ grip, bar string }{
+		{"拖动模拟交易工具栏", "模拟交易"},
+		{"拖动回放控制栏", "回放控制"},
+	} {
+		a := testApp()
+		a.file = filepath.Join(t.TempDir(), "settings.json")
+		tt := newTester(a, true)
+		if tc.bar == "模拟交易" {
+			a.set.Paper.On = true
+		} else {
+			click(t, tt, "回放")
+			tt.ClickAt(barX(a, len(a.bars)-60), chartTop(a)+200)
+		}
+		tt.Frame()
+		bar, ok := tt.Find(tc.bar)
+		if !ok {
+			t.Fatalf("no %s bar", tc.bar)
+		}
+		if got := bar.Y + bar.H; abs32(got-(chartBottom(a)-timeH-12)) > 1 {
+			t.Fatalf("%s docks with its bottom at %v, want %v", tc.bar, got, chartBottom(a)-timeH-12)
+		}
+		drag := func(dx, dy float32) {
+			g, ok := tt.Find(tc.grip)
+			if !ok {
+				t.Fatalf("no %q", tc.grip)
+			}
+			x0, y0 := center(g)
+			tt.Move(x0, y0)
+			tt.Frame()
+			tt.Press(x0, y0)
+			tt.Frame()
+			for s := float32(1); s <= 10; s++ {
+				tt.Move(x0+dx*s/10, y0+dy*s/10)
+				tt.Frame()
+			}
+			tt.Release(x0+dx, y0+dy)
+			tt.Frame()
+			tt.Frame()
+		}
+		drag(-20, -250)
+		moved, _ := tt.Find(tc.bar)
+		if dx, dy := moved.X-bar.X, moved.Y-bar.Y; abs32(dx+20) > 2 || abs32(dy+250) > 2 {
+			t.Fatalf("%s moved by %v, %v, want -20, -250", tc.bar, dx, dy)
+		}
+		s := loadSettings(a.file)
+		x, y := s.PaperBarX, s.PaperBarY
+		if tc.bar == "回放控制" {
+			x, y = s.ReplayBarX, s.ReplayBarY
+		}
+		if x >= 0.5 || y >= 1 || y <= 0 {
+			t.Fatalf("%s saved at %v, %v", tc.bar, x, y)
+		}
+		drag(-3000, -3000)
+		corner, _ := tt.Find(tc.bar)
+		if abs32(corner.X-chartLeft(a)) > 1 || abs32(corner.Y-chartTop(a)) > 1 {
+			t.Fatalf("%s pulled past the corner is at %v, %v, want %v, %v", tc.bar, corner.X, corner.Y, chartLeft(a), chartTop(a))
+		}
+	}
+}
+
+// The grip's menu pins the bar to the top bar: its tools sit there, still
+// draw, and stay there after a restart; a tool's menu floats it back.
+func TestPinTheBarToTheTopBar(t *testing.T) {
+	a, tt := drawApp(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	grip, ok := tt.Find("拖动常用工具栏")
+	if !ok {
+		t.Fatal("no grip")
+	}
+	tt.RightClickAt(center(grip))
+	if err := tt.ChooseMenuItem("固定到顶栏"); err != nil {
+		t.Fatalf("%v; menu %v", err, tt.Menu())
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "favbar-top")
+	if _, ok := tt.Find("拖动常用工具栏"); ok || a.favRect() != (ui.Rect{}) {
+		t.Fatal("the bar still floats over the chart")
+	}
+	tool, ok := tt.Find("常用 水平线")
+	if !ok || tool.Y+tool.H > titleBarHeight*2 {
+		t.Fatalf("常用 水平线 at %+v, %v: not in the top bar", tool, ok)
+	}
+	if !loadSettings(a.file).FavTop {
+		t.Fatal("not saved")
+	}
+	click(t, tt, "常用 水平线")
+	clickPlot(tt, a, 300, 300)
+	if ds := drawings(a); len(ds) != 1 || ds[0].Kind != "hline" {
+		t.Fatalf("drew %+v", ds)
+	}
+
+	tool, _ = tt.Find("常用 矩形")
+	tt.RightClickAt(center(tool))
+	if err := tt.ChooseMenuItem("改为浮在图表上"); err != nil {
+		t.Fatalf("%v; menu %v", err, tt.Menu())
+	}
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("拖动常用工具栏"); !ok || a.set.FavTop {
+		t.Fatal("the bar did not float back")
+	}
+}

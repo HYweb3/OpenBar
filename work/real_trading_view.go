@@ -317,13 +317,7 @@ func (a *application) realBarAt() (float32, float32) {
 func (a *application) moveRealBar(dx, dy float32) {
 	rw, rh := a.realBarRoom()
 	x, y := a.realBarAt()
-	x, y = min(max(x+dx, 0), rw), min(max(y+dy, 0), rh)
-	if rw > 0 {
-		a.set.RealBarX = float64(x / rw)
-	}
-	if rh > 0 {
-		a.set.RealBarY = float64(y / rh)
-	}
+	dropAt(&a.set.RealBarX, &a.set.RealBarY, x, y, dx, dy, rw, rh)
 }
 
 func (a *application) realBalance() (float64, float64, float64) {
@@ -389,20 +383,7 @@ func (a *application) realTradingBar(c *ui.Context, t *ui.Theme, k palette) {
 	ui.Column(c.Key("real-trading-bar")).Absolute().Left(x).Top(y).MaxWidth(max(float32(320), a.plotW-20)).Padding(0, 6).Radius(8).Background(k.field).Border(1, k.accent.Alpha(0.6)).
 		Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.25)).Label(lang.T("真实交易工具栏")).Children(func() {
 		ui.Row(c).Height(40).Gap(2).AlignItems(ui.Center).Children(func() {
-			// The grip drags the whole bar and saves its new place.
-			grip := ui.Box(c.Key("real-bar-grip")).Width(14).Height(30).Shrink(0).Center().Radius(4).Cursor(ui.CursorGrab).
-				Label(lang.T("拖动真实交易工具栏")).Tooltip(lang.T("按住拖动工具栏"))
-			if grip.Hovered() || grip.Dragging() {
-				grip.Background(k.hover)
-			}
-			grip.Children(func() { ui.Icon(c, gripIcon).Size(13, 13).TextColor(t.TextMuted) })
-			if dx, dy, ok := grip.Dragged(); ok && (dx != 0 || dy != 0) {
-				a.moveRealBar(dx, dy)
-				c.Invalidate()
-			}
-			if _, _, ended := grip.DragEnded(); ended {
-				a.save()
-			}
+			a.dragGrip(c, t, k, "real-bar-grip", lang.T("拖动真实交易工具栏"), lang.T("按住拖动工具栏"), 14, 30, 13, a.moveRealBar)
 
 			a.realAccountPill(c, t, k, compact)
 			replayDivider(c, k, compact)

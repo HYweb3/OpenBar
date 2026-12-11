@@ -82,7 +82,7 @@ func testAppFrom(set settings) *application {
 
 // chartLeft is where the chart starts in a test window 1320 wide: right of
 // the drawing tools.
-func chartLeft(a *application) float32 { return 1320 - watchW - axisW - a.plotW }
+func chartLeft(a *application) float32 { return 1320 - watchW - panelGap - axisW - a.plotW }
 
 func newTester(a *application, dark bool) *ui.Tester {
 	tt := ui.NewTester(a.render, 1320, 820)

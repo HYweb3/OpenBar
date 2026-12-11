@@ -104,3 +104,64 @@ func onBarName(name string) string { return lang.F("顶栏周期 %s", name) }
 
 // onBar is onBarName of iv.
 func onBar(iv interval) string { return onBarName(iv.name()) }
+
+// TestIntervalRowHoldsStill: picking another bar size on the top bar's row
+// moves none of them, and the one shown is told by its ink alone, no band
+// under it.
+func TestIntervalRowHoldsStill(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, false)
+	names := []string{"1分", "5分", "15分", "1小时", "4小时", "日线", "周线"}
+	where := func() []ui.Rect {
+		var out []ui.Rect
+		for _, n := range names {
+			r, ok := tt.Find(onBarName(n))
+			if !ok {
+				t.Fatalf("the row has no %s", n)
+			}
+			out = append(out, r)
+		}
+		return out
+	}
+	before := where()
+	click(t, tt, onBarName("5分"))
+	if a.interval != "5m" {
+		t.Fatalf("the bar size is %s after a click on 5分", a.interval)
+	}
+	for i, r := range where() {
+		if r != before[i] {
+			t.Errorf("%s went from %+v to %+v", names[i], before[i], r)
+		}
+	}
+	tt.Move(10, 400) // no hover on the row
+	tt.Frame()
+	r, _ := tt.Find(onBarName("5分"))
+	if got, want := tt.Image().RGBAAt(int(r.X)+2, int(r.Y)+2), paletteFor(false).bg; !near8(got, want, 6) {
+		t.Errorf("the bar size shown sits on %v, not the bar's %v", got, want)
+	}
+}
+
+// TestToolbarHoldsAcrossTabs: going from tab to tab, the names of their
+// markets long and short, moves nothing on the bar after the name.
+func TestToolbarHoldsAcrossTabs(t *testing.T) {
+	a := testApp()
+	for _, s := range []string{"1000PEPEUSDT", "SOLUSDT"} {
+		a.addTab(tabSettings{Charts: []chartSettings{{Symbol: s, Interval: "1h"}}})
+	}
+	tt := newTester(a, false)
+	var first ui.Rect
+	for i := range 3 {
+		a.showTab(i)
+		tt.Frame()
+		tt.Frame()
+		r, ok := tt.Find(onBarName("1分"))
+		if !ok {
+			t.Fatalf("tab %d has no 1分 on the bar", i)
+		}
+		if i == 0 {
+			first = r
+		} else if r != first {
+			t.Errorf("on %s 1分 is at %+v, on the first tab at %+v", a.symbol, r, first)
+		}
+	}
+}

@@ -15,6 +15,8 @@ import (
 // palette is the window's colors, after TradingView's.
 type palette struct {
 	bg, line, grid, field, chip, hover, chosen ui.Color
+	sel                                        ui.Color // the market shown, in the watchlist: a grey, not the accent
+	strip                                      ui.Color // the tabs' strip, the tab shown cut out of it in bg
 	text, muted, accent                        ui.Color
 	up, down, amber                            ui.Color
 	upInk, downInk                             ui.Color // up and down for text and lines, set by withInk
@@ -30,7 +32,7 @@ func paletteFor(dark bool) palette {
 func themePalette(dark bool) palette {
 	if dark {
 		return palette{
-			bg: ui.Hex("#131722"), line: ui.Hex("#2a2e39"), grid: ui.RGBA(255, 255, 255, 0.045),
+			bg: ui.Hex("#131722"), sel: ui.Hex("#1e222d"), strip: ui.Hex("#0b0e14"), line: ui.Hex("#2a2e39"), grid: ui.RGBA(255, 255, 255, 0.045),
 			field: ui.Hex("#1e222d"), chip: ui.Hex("#2a2e39"), hover: ui.RGBA(255, 255, 255, 0.05), chosen: ui.RGBA(41, 98, 255, 0.2),
 			text: ui.Hex("#d1d4dc"), muted: ui.Hex("#787b86"), accent: ui.Hex("#2962ff"),
 			up: ui.Hex("#26a69a"), down: ui.Hex("#ef5350"), amber: ui.Hex("#f0b90b"),
@@ -38,7 +40,7 @@ func themePalette(dark bool) palette {
 		}
 	}
 	return palette{
-		bg: ui.Hex("#ffffff"), line: ui.Hex("#e0e3eb"), grid: ui.RGBA(0, 0, 0, 0.05),
+		bg: ui.Hex("#ffffff"), sel: ui.Hex("#f0f1f4"), strip: ui.Hex("#e9ecf2"), line: ui.Hex("#e0e3eb"), grid: ui.RGBA(0, 0, 0, 0.05),
 		field: ui.Hex("#f0f3fa"), chip: ui.Hex("#f0f3fa"), hover: ui.RGBA(0, 0, 0, 0.04), chosen: ui.RGBA(41, 98, 255, 0.1),
 		text: ui.Hex("#131722"), muted: ui.Hex("#787b86"), accent: ui.Hex("#2962ff"),
 		up: ui.Hex("#089981"), down: ui.Hex("#f23645"), amber: ui.Hex("#d39e00"),
@@ -473,6 +475,7 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		sc.lo, sc.hi = priceRange(bars[from : to+1])
 		sc.lo, sc.hi = a.overlayRange(from, to, sc.lo, sc.hi, ax.log)
 		sc.lo, sc.hi = compareRange(cmps, from, to, sc.lo, sc.hi, ax.log)
+		sc.lo, sc.hi = a.intradayScale(bars, from, to, sc.lo, sc.hi)
 	}
 	a.shown = sc
 	dm := mapper{v: v, w: plot.W, h: plot.H, bars: bars, iv: a.intervalMs(), sc: sc, ax: ax}
@@ -665,7 +668,9 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		a.drawGEXBands(p, plot, y, k)
 		a.drawUnderlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true})
 		a.drawLiqMap(p, plot, bars, xAt, v.spacing, y)
-		a.drawBars(p, plot, k, bars, v, from, to, y, basePrice, bw, px, mid, snap)
+		if !a.drawIntraday(p, plot, bars, v, from, to, y, k) {
+			a.drawBars(p, plot, k, bars, v, from, to, y, basePrice, bw, px, mid, snap)
+		}
 		a.drawOverlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true,
 			hx: r.X + hx, hy: r.Y + hy, over: over})
 		a.drawLiqBubbles(p, plot, bars, from, to, xAt, y, k)

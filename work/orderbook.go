@@ -228,8 +228,8 @@ func (a *application) orderBookPanel(c *ui.Context, t *ui.Theme, k palette) {
 	if a.ob.Symbol != a.symbol {
 		a.syncOrderBook()
 	}
-	ui.Column(c.Key("orderbook-panel")).Width(orderBookWidth).FillHeight().Shrink(0).
-		Background(k.bg).BorderWidth(0, 0, 0, 1).BorderColor(k.line).Label(lang.T("盘口深度")).Children(func() {
+	panel(ui.Column(c.Key("orderbook-panel")), k).Width(orderBookWidth).FillHeight().Shrink(0).
+		Label(lang.T("盘口深度")).Children(func() {
 		a.orderBookHeader(c, t, k)
 
 		if !market.SupportsDepth(a.symbol) {

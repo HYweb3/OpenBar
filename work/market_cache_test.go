@@ -112,12 +112,14 @@ func TestSearchShowsNoCachedPrice(t *testing.T) {
 			a.loadAll()
 			a.spawn = func(func()) {}
 
+			// The watchlist's search, whose rows show the move; the symbol
+			// search's show none.
 			tt := newTester(a, true)
-			click(t, tt, "切换品种")
+			click(t, tt, searchLabel)
 			tt.Type("near")
 			tt.Frame()
-			if !symbolRowShown(t, a, tt, "NEARUSDT") {
-				t.Fatal("the cached list did not make NEAR searchable")
+			if _, ok := tt.Find("NEAR/USDT"); !ok {
+				t.Fatalf("the cached list did not make NEAR searchable: %v", tt.Texts())
 			}
 			texts := strings.Join(tt.Texts(), "\n")
 			if strings.Contains(texts, "+25.00%") {

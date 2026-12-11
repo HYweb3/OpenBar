@@ -19,7 +19,7 @@
 
 </div>
 
-> **OpenBar** (formerly Candle through v0.6.1) is a free, open-source native desktop alternative to TradingView for Windows 10/11 and macOS 12+ (Apple Silicon). Compiled directly in Go + MyGo with no Electron or WebView shell, no login wall, no subscription, and no exchange API key requirement for public charting, OpenBar ships 8 chart types (including Heikin Ashi, Renko, and Baseline), 36 built-in indicators and strategies (including VPVR, SMC, Candlestick Patterns, RSI Divergence, and Linear Regression Channel), Pine Script v5/v6 indicators and `strategy()` backtesting, 17 drawing tools (including Anchored VWAP and risk/reward sizing), multi-symbol percentage compare, all 41 multi-chart layouts, background desktop price alerts, Bar Replay with paper trading, a watchlist technical screener, live crypto L2 order book depth, chart notes, CSV export, and an opt-in loopback HTTP API for local AI agents inside a single lightweight binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP).
+> **OpenBar** (formerly Candle through v0.6.1) is a free, open-source native desktop alternative to TradingView for Windows 10/11 and macOS 12+ (Apple Silicon). Compiled directly in Go + MyGo with no Electron or WebView shell, no login wall, no subscription, and no exchange API key requirement for public charting, OpenBar ships 8 chart types (including Heikin Ashi, Renko, and Baseline), 38 built-in indicators and strategies (including VPVR, SMC, Candlestick Patterns, RSI Divergence, and Linear Regression Channel), Pine Script v5/v6 indicators and `strategy()` backtesting, 17 drawing tools (including Anchored VWAP and risk/reward sizing), multi-symbol percentage compare, all 41 multi-chart layouts, background desktop price alerts, Bar Replay with paper trading, a watchlist technical screener, live crypto L2 order book depth, chart notes, CSV export, and an opt-in loopback HTTP API for local AI agents inside a single lightweight binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP).
 
 ## Contents
 
@@ -42,7 +42,7 @@
 
 Most "TradingView alternatives" either wrap a heavy browser tab in Electron, lock basic features (multi-chart layouts, >2 indicators, intraday bar replay, multiple alerts) behind monthly subscriptions, or drop Pine Script compatibility altogether. **OpenBar** solves all three directly at the native desktop level:
 
-- **No paywalls on core charting**: All 41 multi-chart layouts (2 to 8 panes), 8 chart types (Candles, Hollow candles, Heikin Ashi, Renko, Bars, Line, Area, Baseline), unlimited simultaneous indicators (36 built-ins including VPVR and strategies), all 12 timeframes (`1m` to `1M`) plus custom intervals (`6m`, `90m`, `2D`…), multi-symbol normalized compare, full-history Bar Replay with paper trading, Pine `strategy()` backtesting, technical screener, live L2 order book, and background desktop price alerts are MIT-licensed and free.
+- **No paywalls on core charting**: All 41 multi-chart layouts (2 to 8 panes), 8 chart types (Candles, Hollow candles, Heikin Ashi, Renko, Bars, Line, Area, Baseline), unlimited simultaneous indicators (38 built-ins including VPVR and strategies), all 12 timeframes (`1m` to `1M`) plus custom intervals (`6m`, `90m`, `2D`…), multi-symbol normalized compare, full-history Bar Replay with paper trading, Pine `strategy()` backtesting, technical screener, live L2 order book, and background desktop price alerts are MIT-licensed and free.
 - **Native desktop speed**: Compiled in Go + MyGo with no Chromium or WebView runtime. In headless benchmarks across 3,000 bars with 28 built-in indicators enabled simultaneously, full recomputation takes ~9 ms and each live tick updates incrementally in ~5 µs.
 - **Pine Script v5/v6 + TradingView controls**: Pan, wheel zoom, crosshair sync, Anchored VWAP, risk/reward position sizing, 5-color watchlist flags, custom watchlists, global <kbd>⌘K</kbd> search, Shift-drag measure ruler, and Object Tree match TradingView controls. You can paste TradingView Pine Script indicators and strategies from the clipboard or run local scripts via the `indicators/` folder.
 - **Small, private, local-first**: 5.5 MB macOS Apple Silicon DMG and 7.2 MB Windows x64 ZIP, no accounts, no exchange API keys, no telemetry, Ed25519-signed delta updates (~1.3 to 1.6 MB per release), and an opt-in `127.0.0.1` loopback HTTP API for local scripts and AI agents.
@@ -97,8 +97,8 @@ OpenBar combines **10 global asset classes** in one instant symbol search (<kbd>
 - **Watchlist technical screener** (<kbd>Alt+S</kbd> or Tools menu): Scans every symbol in the active watchlist in parallel on the chosen timeframe, computing Wilder RSI(14), MACD(12,26,9) histogram and recent crossover, EMA(20/50) trend, relative volume (RVOL), Bollinger(20,2) %B, and a composite Buy/Sell rating, with filtering, column sorting, and one-click chart switching.
 - **Live crypto L2 order book** (<kbd>Alt+D</kbd> or Tools menu): Opens a real-time L2 depth sidebar and cumulative depth curve for Binance Spot, Binance USD-M Perpetuals, Bybit Spot, and Bybit Linear Perpetuals. Shows spread, bid/ask imbalance ratio, and creates a price alert when you click any book price level.
 
-### 3. 36 Built-in Indicators & Strategies, Pine Script v5/v6 & Strategy Backtesting
-- **36 built-ins aligned to TradingView formulas**: 8 native Go indicators (MA, EMA, BOLL, MACD, RSI, KDJ, VOL, and Visible Range Volume Profile **VPVR** with POC, 70% Value Area VAH/VAL, up/down volume split, and price-axis tags) plus 28 embedded Pine scripts covering moving averages, channels, trend, oscillators, volatility, volume, patterns (**Smart Money Concepts SMC**, **Candlestick Patterns**, **RSI Divergence**, **Linear Regression Channel** with R²), and 2 built-in strategies. Stack multiple instances and save or append reusable templates.
+### 3. 38 Built-in Indicators & Strategies, Pine Script v5/v6 & Strategy Backtesting
+- **38 built-ins aligned to TradingView formulas**: 8 native Go indicators (MA, EMA, BOLL, MACD, RSI, KDJ, VOL, and Visible Range Volume Profile **VPVR** with POC, 70% Value Area VAH/VAL, up/down volume split, and price-axis tags) plus 30 embedded Pine scripts covering moving averages, channels, trend, oscillators, volatility, volume, patterns (**Smart Money Concepts SMC**, **Candlestick Patterns**, **RSI Divergence**, **Linear Regression Channel** with R²), and 3 built-in strategies. Stack multiple instances and save or append reusable templates.
 - **Hot-reloading Pine Script v5/v6 & `strategy()` backtesting**: Paste indicators or strategies via "Import from clipboard", write in the syntax-highlighted editor, or drop `.pine` files into your local `indicators/` folder for 1.5-second hot reload. Open the **Strategy Tester** (<kbd>Alt+B</kbd>) for no-lookahead next-bar-open backtests, O(1) incremental live-tick snapshots, per-entry-ID pyramiding lots, dual-pane equity and drawdown curves, clickable trade rows that jump straight to the bar, and built-in Dual EMA Crossover and SuperTrend strategies.
 
 ### 4. 17 Drawing Tools, Anchored VWAP, Measure Ruler & Object Tree
@@ -137,11 +137,11 @@ The exchange validates tick size, quantity precision, minimum notional, permissi
 
 ## OpenBar vs. TradingView Desktop
 
-| Criterion | OpenBar (v0.17.0) | TradingView Desktop (Free tier) |
+| Criterion | OpenBar (v0.17.2) | TradingView Desktop (Free tier) |
 |---|---|---|
 | **Runtime & package size** | Native Go + MyGo binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP) | Electron / Chromium wrapper with larger footprint |
 | **Account & pricing** | MIT open-source, free, no login or API key for charting, no ads | Account required; paid plans unlock core charting limits |
-| **Multi-chart & indicators** | All 41 layouts (up to 8 panes), 36 built-ins, and unlimited indicators locally | Free plan caps charts per tab and indicators per chart |
+| **Multi-chart & indicators** | All 41 layouts (up to 8 panes), 38 built-ins, and unlimited indicators locally | Free plan caps charts per tab and indicators per chart |
 | **Chart types, VPVR & compare** | 8 chart types (incl. Heikin Ashi, Renko, Baseline), VPVR (POC/VAH/VAL), Anchored VWAP, multi-symbol % compare | Renko, Volume Profile (VPVR), and extended compare features require paid plans |
 | **Pine Script & backtesting** | Pine v5/v6 indicators and `strategy()` backtesting (`Alt+B`) with local folder hot-reload | Full official Pine runtime, cross-symbol `request.security`, and community library |
 | **Bar Replay, Paper Trading & Alerts** | All-timeframe replay with simulated paper trading and background desktop notifications | Intraday replay and multiple server alerts require paid tiers |
@@ -169,10 +169,10 @@ The exchange validates tick size, quantity precision, minimum notional, permissi
 
 ## Download & Quick Start
 
-Download `v0.17.0` from [GitHub Releases](https://github.com/margbug01/OpenBar/releases/latest):
+Download `v0.17.2` from [GitHub Releases](https://github.com/margbug01/OpenBar/releases/latest):
 
-- **macOS 12+ (Apple Silicon)**: Download `OpenBar-v0.17.0-macos-arm64.dmg` and drag `OpenBar.app` into **Applications** before opening.
-- **Windows 10 / 11 (x64)**: Download `OpenBar-v0.17.0-windows-x64.zip`, extract to a user-writable folder (avoid `Program Files` so in-app updates can replace the binary), and launch `OpenBar.exe`.
+- **macOS 12+ (Apple Silicon)**: Download `OpenBar-v0.17.2-macos-arm64.dmg` and drag `OpenBar.app` into **Applications** before opening.
+- **Windows 10 / 11 (x64)**: Download `OpenBar-v0.17.2-windows-x64.zip`, extract to a user-writable folder (avoid `Program Files` so in-app updates can replace the binary), and launch `OpenBar.exe`.
 - **Language & self-updates**: Follows OS locale automatically (English or Simplified Chinese; switchable under **Settings › Canvas › Language**). Checks GitHub on startup and every 12 hours, applying Ed25519-verified binary delta patches via **Settings › About**.
 
 ### Build from Source
@@ -216,7 +216,7 @@ go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -skip-dmg
 ## Built-in Indicators & Pine Script
 
 <details>
-<summary>Expand all 36 built-in indicators and strategies (formulas and default parameters)</summary>
+<summary>Expand all 38 built-in indicators and strategies (formulas and default parameters)</summary>
 
 8 indicators are implemented natively in Go:
 
@@ -231,14 +231,14 @@ go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -skip-dmg
 | VOL | 20 | Volume bars with 20-bar moving average |
 | VPVR | 24 rows, 70% VA, 30% width | Visible range volume profile across price buckets with up/down split, POC, and VAH/VAL value area |
 
-The remaining 28 built-ins (26 indicators and 2 strategies) are written in Pine Script (`work/indicators`) with TradingView default parameters:
+The remaining 30 built-ins (27 indicators and 3 strategies) are written in Pine Script (`work/indicators`) with TradingView default parameters:
 - **Moving averages**: WMA (9), HMA (9), VWMA (20)
 - **Channels**: Keltner Channels KC (20, 2, ATR 10), Donchian Channels DC (20), Linear Regression Channel LinReg (100, 2σ, with R² readout)
 - **Trend**: Ichimoku Cloud (9, 26, 52, 26), Parabolic SAR (0.02, 0.02, 0.2), SuperTrend (10, 3), DMI (14, 14), Aroon (14), Pivots HL (10, 10)
 - **Oscillators**: StochRSI (3, 3, 14, 14), CCI (20), Williams %R (14), ROC (9), TRIX (18), BIAS (6, 12, 24), RSI Divergence (14, 5/5 pivots, regular and optional hidden)
 - **Volatility**: ATR (14, RMA)
 - **Volume**: Session VWAP (optional std-dev bands), OBV, MFI (14), CMF (20)
-- **Patterns**: Smart Money Concepts SMC (swing 5, BOS/CHoCH, FVG, Order Blocks), Candlestick Patterns (Engulfing, Hammer/Shooting Star, Morning/Evening Star, Doji)
+- **Patterns**: Smart Money Concepts SMC (swing 5, BOS/CHoCH, FVG, Order Blocks), Candlestick Patterns (Engulfing, Hammer/Shooting Star, Morning/Evening Star, Doji), Chan Theory 缠论 (bar inclusion, fractals, strokes ≥4 merged bars, simplified segments, pivot zones, type-3 buy/sell points, 7 alert conditions)
 - **Strategies**: Dual EMA Crossover Strategy (9/21), SuperTrend Strategy (10, 3)
 
 </details>

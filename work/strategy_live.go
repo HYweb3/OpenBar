@@ -300,8 +300,7 @@ func (a *application) closedBarTimes() (closed, prev int64, ok bool) {
 	if n == 0 {
 		return 0, 0, false
 	}
-	iv, _ := market.ParseInterval(a.interval)
-	if time.Now().UnixMilli()+a.clock < bars[n-1].T+iv.Ms() {
+	if time.Now().UnixMilli()+a.clock < bars[n-1].T+a.intervalMs() {
 		n--
 	}
 	if n == 0 {

@@ -93,19 +93,78 @@ func (a *application) favAt() (float32, float32) {
 func (a *application) moveFav(dx, dy float32) {
 	rw, rh := a.favRoom()
 	x, y := a.favAt()
+	dropAt(&a.set.FavX, &a.set.FavY, x, y, dx, dy, rw, rh)
+}
+
+// dropAt moves a dragged bar's top left x, y by dx, dy, keeping it in the
+// room rw × rh it may travel, and keeps it in fx, fy as fractions of that
+// room: the bar holds its place as the window resizes.
+func dropAt(fx, fy *float64, x, y, dx, dy, rw, rh float32) {
 	x, y = min(max(x+dx, 0), rw), min(max(y+dy, 0), rh)
 	if rw > 0 {
-		a.set.FavX = float64(x / rw)
+		*fx = float64(x / rw)
 	}
 	if rh > 0 {
-		a.set.FavY = float64(y / rh)
+		*fy = float64(y / rh)
 	}
 }
 
-// favShown is whether the bar shows: switched on, with tools, over the
-// active chart's bars.
+// dragGrip is the handle a bar floating over the charts is dragged by: move
+// takes each step of the drag, and the drop is saved.
+func (a *application) dragGrip(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, w, h, icon float32, move func(dx, dy float32)) ui.Element {
+	grip := ui.Box(c.Key(key)).Width(w).Height(h).Shrink(0).Center().Radius(4).Cursor(ui.CursorGrab).Label(label).Tooltip(tip)
+	if grip.Hovered() || grip.Dragging() {
+		grip.Background(k.hover)
+	}
+	grip.Children(func() { ui.Icon(c, gripIcon).Size(icon, icon).TextColor(t.TextMuted) })
+	if dx, dy, ok := grip.Dragged(); ok && (dx != 0 || dy != 0) {
+		move(dx, dy)
+		c.Invalidate()
+	}
+	if _, _, ended := grip.DragEnded(); ended {
+		a.save()
+	}
+	return grip
+}
+
+// floatingBar lays out a toolbar over the chart, sized to its controls,
+// where it was dragged: fx, fy are fractions of the room it leaves in the
+// chart, off the price axis and clear of the time axis, the default (0.5, 1)
+// docking it bottom-centre. Spacers growing fx : 1-fx and fy : 1-fy place it,
+// so it keeps its spot as its controls come and go; what they took is the
+// room a drag moves it in. bar lays the bar out, putting grip, its handle
+// labelled label, first.
+func (a *application) floatingBar(c *ui.Context, t *ui.Theme, k palette, key string, fx, fy *float64, label string, bar func(grip func())) {
+	var dx, dy float32
+	grip := func() {
+		a.dragGrip(c, t, k, key+"-grip", label, lang.T("按住拖动工具栏"), 14, 30, 13, func(x, y float32) { dx, dy = x, y })
+	}
+	var left, right, top, bottom ui.Element
+	ui.Column(c.Key(key + "-lane")).Absolute().Left(0).Top(0).Right(axisW).Bottom(timeH + 12).PassThrough().Children(func() {
+		top = ui.Box(c.Key(key + "-top")).Grow(float32(*fy)).PassThrough()
+		ui.Row(c.Key(key + "-row")).PassThrough().Children(func() {
+			left = ui.Box(c.Key(key + "-left")).Grow(float32(*fx)).PassThrough()
+			bar(grip)
+			right = ui.Box(c.Key(key + "-right")).Grow(float32(1 - *fx)).PassThrough()
+		})
+		bottom = ui.Box(c.Key(key + "-bottom")).Grow(float32(1 - *fy)).PassThrough()
+	})
+	if dx != 0 || dy != 0 {
+		l, r, tp, b := left.Bounds(), right.Bounds(), top.Bounds(), bottom.Bounds()
+		dropAt(fx, fy, l.W, tp.H, dx, dy, l.W+r.W, tp.H+b.H)
+	}
+}
+
+// favOn is whether the bar shows, wherever it sits: switched on, with tools,
+// the drawings not hidden.
+func (a *application) favOn() bool {
+	return a.set.FavBar && len(a.set.FavTools) > 0 && !a.set.HideDrawings
+}
+
+// favShown is whether the bar floats over the charts: on, not kept in the
+// top bar, over the active chart's bars.
 func (a *application) favShown() bool {
-	return a.set.FavBar && len(a.set.FavTools) > 0 && a.area.W > axisW && !a.set.HideDrawings && len(a.activeCell().bars) > 0
+	return a.favOn() && !a.set.FavTop && a.area.W > axisW && len(a.activeCell().bars) > 0
 }
 
 // favRect is the bar in the window, as the last frame laid the charts out;
@@ -129,64 +188,87 @@ func (a *application) favBar(c *ui.Context, t *ui.Theme, k palette) {
 	bar := ui.Row(c.Key("fav-bar")).Absolute().Left(x).Top(y).Height(favButton+8).Padding(0, 4).Gap(2).AlignItems(ui.Center).
 		Radius(7).Background(k.field).Border(1, k.line).Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.22)).Label(lang.T("常用工具栏"))
 	bar.Children(func() {
-		grip := ui.Box(c.Key("fav-grip")).Width(favGrip).Height(favButton).Center().Radius(4).Cursor(ui.CursorGrab).
-			Label(lang.T("拖动常用工具栏")).Tooltip(lang.T("按住拖动"))
-		if grip.Hovered() || grip.Dragging() {
-			grip.Background(k.hover)
-		}
-		grip.Children(func() { ui.Icon(c, gripIcon).Size(17, 17).TextColor(t.TextMuted) })
-		if dx, dy, ok := grip.Dragged(); ok && (dx != 0 || dy != 0) {
-			a.moveFav(dx, dy)
-			c.Invalidate()
-		}
-		if _, _, ended := grip.DragEnded(); ended {
-			a.save()
-		}
-		for _, kind := range a.set.FavTools {
-			tl, ok := toolOf(kind)
-			if !ok {
-				continue
-			}
-			b := ui.ButtonBase(c.Key("fav-"+kind)).Size(favButton, favButton).Shrink(0).Center().Radius(5).Cursor(ui.CursorPointer).
-				Label(lang.F("常用 %s", lang.T(tl.label))).Tooltip(lang.T(tl.label))
-			col := t.Text
-			switch {
-			case a.tool == kind:
-				b.Background(k.chosen)
-				col = k.accent
-			case b.Hovered():
-				b.Background(k.hover)
-			}
-			b.Children(func() { ui.Icon(c, tl.icon).Size(21, 21).TextColor(col) })
-			b.ContextMenu(func(m *ui.Menu) {
-				if m.Item(lang.T("从常用工具栏移除")).Chosen() {
-					a.later = append(a.later, func() { a.toggleFav(kind) })
-				}
-			})
-			if b.Clicked() {
-				a.pickTool(kind)
-			}
-		}
-		// The trading shortcut sits after the last drawing tool (the
-		// 空头盈亏比 button in the default layout), on the same floating bar.
-		trade := ui.ButtonBase(c.Key("fav-real-trade")).Width(favTradeW).Height(favButton).Shrink(0).Center().Radius(5).
-			Cursor(ui.CursorPointer).Label(lang.T("交易")).Tooltip(lang.T("显示真实交易工具栏"))
-		ink := t.Text
-		switch {
-		case a.realTrade.On:
-			trade.Background(k.chosen)
-			ink = k.accent
-		case trade.Hovered():
-			trade.Background(k.hover)
-		}
-		trade.Children(func() {
-			ui.Icon(c, liveTradeIcon).Size(17, 17).TextColor(ink)
-			ui.Text(c, lang.T("交易")).FontSize(10).FontWeight(600).TextColor(ink).SingleLine()
-		})
-		if trade.Clicked() {
-			a.showRealTradingToolbar()
-		}
+		a.dragGrip(c, t, k, "fav-grip", lang.T("拖动常用工具栏"), lang.T("按住拖动，右键可固定到顶栏"), favGrip, favButton, 17, a.moveFav).
+			ContextMenu(a.favPlaceMenu)
+		a.favButtons(c, t, k, favButton, 21, favTradeW)
 	})
+}
+
+// favTopBar is the bar kept in the top bar, after the drawings' undo and
+// redo, while FavTop says so.
+func (a *application) favTopBar(c *ui.Context, t *ui.Theme, k palette) {
+	if !a.favOn() || !a.set.FavTop {
+		return
+	}
+	divider(c, k)
+	ui.Row(c.Key("fav-top")).Shrink(0).Gap(2).Margin(0, 6).AlignItems(ui.Center).Label(lang.T("常用工具栏")).Children(func() {
+		a.favButtons(c, t, k, 28, 17, 46)
+	})
+}
+
+// favPlaceMenu moves the bar between the charts and the top bar.
+func (a *application) favPlaceMenu(m *ui.Menu) {
+	label := "固定到顶栏"
+	if a.set.FavTop {
+		label = "改为浮在图表上"
+	}
+	if m.Item(lang.T(label)).Chosen() {
+		a.later = append(a.later, func() {
+			a.set.FavTop = !a.set.FavTop
+			a.save()
+		})
+	}
+}
+
+// favButtons are the bar's tools, size wide and high, and the trading
+// shortcut after them, tradeW wide.
+func (a *application) favButtons(c *ui.Context, t *ui.Theme, k palette, size, icon, tradeW float32) {
+	for _, kind := range a.set.FavTools {
+		tl, ok := toolOf(kind)
+		if !ok {
+			continue
+		}
+		b := ui.ButtonBase(c.Key("fav-"+kind)).Size(size, size).Shrink(0).Center().Radius(5).Cursor(ui.CursorPointer).
+			Label(lang.F("常用 %s", lang.T(tl.label))).Tooltip(lang.T(tl.label))
+		col := t.Text
+		switch {
+		case a.tool == kind:
+			b.Background(k.chosen)
+			col = k.accent
+		case b.Hovered():
+			b.Background(k.hover)
+		}
+		b.Children(func() { ui.Icon(c, tl.icon).Size(icon, icon).TextColor(col) })
+		b.ContextMenu(func(m *ui.Menu) {
+			if m.Item(lang.T("从常用工具栏移除")).Chosen() {
+				a.later = append(a.later, func() { a.toggleFav(kind) })
+			}
+			a.favPlaceMenu(m)
+		})
+		if b.Clicked() {
+			a.pickTool(kind)
+		}
+	}
+	// The trading shortcut sits after the last drawing tool (the
+	// 空头盈亏比 button in the default layout), on the same bar.
+	trade := ui.ButtonBase(c.Key("fav-real-trade")).Width(tradeW).Height(size).Shrink(0).Center().Radius(5).
+		Cursor(ui.CursorPointer).Label(lang.T("交易")).Tooltip(lang.T("显示真实交易工具栏"))
+	ink := t.Text
+	switch {
+	case a.realTrade.On:
+		trade.Background(k.chosen)
+		ink = k.accent
+	case trade.Hovered():
+		trade.Background(k.hover)
+	}
+	trade.Children(func() {
+		ui.Icon(c, liveTradeIcon).Size(icon-4, icon-4).TextColor(ink)
+		ui.Text(c, lang.T("交易")).FontSize(10).FontWeight(600).TextColor(ink).SingleLine()
+	})
+	trade.ContextMenu(a.favPlaceMenu)
+	if trade.Clicked() {
+		a.showRealTradingToolbar()
+	}
 }
 
 // toolWithStar is a tool's button in the column, with, while the pointer

@@ -19,7 +19,7 @@
 
 </div>
 
-> **OpenBar**（0.6.1 及以前曾叫 Candle）是面向 Windows 10/11 与 macOS 12+（Apple 芯片）的开源原生桌面看图软件，采用 Go + MyGo 直接编译。无需 Electron / WebView 网页壳、免登录账号、免付费订阅，公开行情免交易所 API Key，在单个轻量安装包（macOS DMG 5.5 MB / Windows ZIP 7.2 MB）里提供 8 种图表类型（含平均 K 线、砖形图与基线图）、36 个内置指标与策略（含 VPVR、SMC、K 线形态、RSI 背离与线性回归通道）、Pine Script v5/v6 指标与 `strategy()` 策略回测、17 种画线工具（含锚定 VWAP 与盈亏比）、多品种百分比对比叠加、41 种多图布局、后台桌面价格警报、支持模拟下单的 K 线回放、自选技术扫描器、加密货币实时 L2 盘口深度、交易笔记、一键导出 CSV 与按需开启的本机 AI/Agent HTTP 接口。
+> **OpenBar**（0.6.1 及以前曾叫 Candle）是面向 Windows 10/11 与 macOS 12+（Apple 芯片）的开源原生桌面看图软件，采用 Go + MyGo 直接编译。无需 Electron / WebView 网页壳、免登录账号、免付费订阅，公开行情免交易所 API Key，在单个轻量安装包（macOS DMG 5.5 MB / Windows ZIP 7.2 MB）里提供 8 种图表类型（含平均 K 线、砖形图与基线图）、38 个内置指标与策略（含 VPVR、SMC、K 线形态、RSI 背离与线性回归通道）、Pine Script v5/v6 指标与 `strategy()` 策略回测、17 种画线工具（含锚定 VWAP 与盈亏比）、多品种百分比对比叠加、41 种多图布局、后台桌面价格警报、支持模拟下单的 K 线回放、自选技术扫描器、加密货币实时 L2 盘口深度、交易笔记、一键导出 CSV 与按需开启的本机 AI/Agent HTTP 接口。
 
 ## 目录
 
@@ -42,7 +42,7 @@
 
 市面上多数所谓 TradingView 替代工具，要么用 Electron 套一层笨重的网页，要么把多图布局、多指标、日内回放、多条警报锁进按月收费墙，要么完全不支持 Pine Script。**OpenBar** 直接在原生桌面层把这些痛点一次解决：
 
-- **核心看图能力零付费墙**：41 种多图布局（2–8 图）、8 种图表类型（K 线、空心 K 线、平均 K 线、砖形图、美国线、折线、面积、基线）、无限同屏指标（36 个内置指标与策略，含 VPVR）、12 个完整周期（`1m` 到 `1M`）外加任意自定义周期（`6m`、`90m`、`2D`…）、多品种百分比对比叠加、带模拟下单的 K 线回放、Pine `strategy()` 回测、技术扫描器、实时 L2 盘口深度与后台桌面价格警报全部按 MIT 协议开源免费。
+- **核心看图能力零付费墙**：41 种多图布局（2–8 图）、8 种图表类型（K 线、空心 K 线、平均 K 线、砖形图、美国线、折线、面积、基线）、无限同屏指标（38 个内置指标与策略，含 VPVR）、12 个完整周期（`1m` 到 `1M`）外加任意自定义周期（`6m`、`90m`、`2D`…）、多品种百分比对比叠加、带模拟下单的 K 线回放、Pine `strategy()` 回测、技术扫描器、实时 L2 盘口深度与后台桌面价格警报全部按 MIT 协议开源免费。
 - **真正原生编译的速度**：Go + MyGo 直接渲染，无浏览器内存占用。离屏基准测试中，3000 根 K 线同时开启 28 个内置指标，全量计算约 9 毫秒，实时行情推送增量重算约 5 微秒。
 - **TradingView 操作习惯 + Pine Script v5/v6**：平移缩放、多图十字线同步、锚定 VWAP、多空盈亏比算仓、五色彩旗自选、自定义清单、<kbd>⌘K</kbd> 全局搜索、Shift 拖拽测量尺与对象树对标 TradingView，并支持从剪贴板直接导入 TradingView 的 Pine Script 指标与策略。
 - **轻量、安静、数据完全本地**：macOS DMG 5.5 MB，Windows ZIP 7.2 MB，免账号、免交易所 API Key、无遥测，支持 Ed25519 签名校验的二进制增量更新（每次升级约 1.3–1.6 MB），并内置按需开启的 `127.0.0.1` 本机回环 HTTP 接口供本地脚本与 AI 助手调用。
@@ -98,8 +98,8 @@ OpenBar 在同一个全局搜索框（<kbd>⌘K</kbd> 或直接打字）和自�
 - **自选列表技术扫描器**（<kbd>Alt+S</kbd> 或「工具」菜单）：在选定周期上并行计算当前自选全部品种的 Wilder RSI(14)、MACD(12,26,9) 柱与交叉、EMA(20/50) 趋势、相对放量（RVOL）、布林带(20,2) %B 与综合评级，支持筛选、列排序与点击切图。
 - **加密货币实时 L2 盘口深度**（<kbd>Alt+D</kbd> 或「工具」菜单）：支持 Binance 现货/永续与 Bybit 现货/永续，侧栏实时展示十档盘口、买卖盘差、买卖失衡比例与累计深度曲线，点击任意挂单价可一键创建价格警报。
 
-### 3. 36 个内置指标与策略、Pine Script v5/v6 与策略回测
-- **36 个按 TradingView 口径校验的内置项**：包含 8 个原生 Go 指标（MA、EMA、BOLL、MACD、RSI、KDJ、VOL 与可视范围成交量分布 **VPVR**，标出 POC、70% 价值区 VAH/VAL、涨跌量拆分与价格轴标签）和 28 个内置 Pine 脚本（覆盖均线、通道、趋势、震荡、波动、成交量，新增**聪明钱结构 SMC**、**K 线形态识别**、**RSI 背离**、**线性回归通道**含 R² 读数，以及 2 个内置策略）。支持叠加多个同类型指标与模板保存/追加。
+### 3. 38 个内置指标与策略、Pine Script v5/v6 与策略回测
+- **38 个按 TradingView 口径校验的内置项**：包含 8 个原生 Go 指标（MA、EMA、BOLL、MACD、RSI、KDJ、VOL 与可视范围成交量分布 **VPVR**，标出 POC、70% 价值区 VAH/VAL、涨跌量拆分与价格轴标签）和 30 个内置 Pine 脚本（覆盖均线、通道、趋势、震荡、波动、成交量，新增**聪明钱结构 SMC**、**K 线形态识别**、**RSI 背离**、**线性回归通道**含 R² 读数，以及 3 个内置策略）。支持叠加多个同类型指标与模板保存/追加。
 - **Pine Script v5/v6 与 `strategy()` 回测引擎**：支持从剪贴板导入、在自带高亮编辑器中编写，或将 `.pine` 文件放入本机 `indicators/` 文件夹实现每 1.5 秒热重载。按 <kbd>Alt+B</kbd> 打开**策略回测报告**：无未来函数（下根开盘成交）、O(1) 增量实时 tick 快照、按加仓 ID 独立平仓、双区权益与回撤曲线、点击成交明细跳转对应 K 线，内置双均线交叉策略与超级趋势策略。
 
 ### 4. 17 种画线工具、锚定 VWAP、测量尺与对象树
@@ -138,11 +138,11 @@ Binance 永续入场单的保护单在成交后另行提交。待保护记录保
 
 ## OpenBar 与 TradingView 桌面版对比
 
-| 对比维度 | OpenBar（v0.17.0） | TradingView 桌面版（免费档） |
+| 对比维度 | OpenBar（v0.17.2） | TradingView 桌面版（免费档） |
 |---|---|---|
 | **底层架构与体积** | Go + MyGo 原生编译（DMG 5.5 MB / ZIP 7.2 MB） | Electron / Chromium 封装，体积与内存占用较大 |
 | **账号与订阅费用** | MIT 开源免费，看图免登录、免 API Key、无广告 | 需注册账号，多项核心功能需按月付费订阅 |
-| **多图布局与同屏指标** | 41 种布局（最多 8 图）、36 个内置项与指标数无付费限制 | 免费档限制单图与同屏指标数量 |
+| **多图布局与同屏指标** | 41 种布局（最多 8 图）、38 个内置项与指标数无付费限制 | 免费档限制单图与同屏指标数量 |
 | **图表类型、VPVR 与对比** | 8 种图表（含平均 K 线、砖形图、基线）、VPVR（POC/VAH/VAL）、锚定 VWAP 与多品种百分比对比 | 砖形图、成交量分布（VPVR）等高级功能需付费档位 |
 | **Pine Script 与策略回测** | 支持 Pine v5/v6 指标与 `strategy()` 回测（`Alt+B`），本机文件夹热加载 | 完整官方 Pine Script、跨品种 `request.security` 与云端社区脚本库 |
 | **K 线回放、模拟下单与警报** | 全周期免费本地回放、回放模拟下单与后台桌面通知警报 | 日内回放与多条云端警报需付费档位 |
@@ -170,10 +170,10 @@ Binance 永续入场单的保护单在成交后另行提交。待保护记录保
 
 ## 下载安装与快速开始
 
-到 [GitHub Releases](https://github.com/margbug01/OpenBar/releases/latest) 下载最新版本（`v0.17.0`）：
+到 [GitHub Releases](https://github.com/margbug01/OpenBar/releases/latest) 下载最新版本（`v0.17.2`）：
 
-- **macOS 12 及以上（Apple 芯片）**：下载 `OpenBar-v0.17.0-macos-arm64.dmg`，将 `OpenBar.app` 拖进「应用程序」再打开。
-- **Windows 10 / 11（x64）**：下载 `OpenBar-v0.17.0-windows-x64.zip`，解压到有写入权限的文件夹（如桌面或 `D:\OpenBar`，勿放 `Program Files` 以免影响自动更新），双击 `OpenBar.exe` 即可运行。
+- **macOS 12 及以上（Apple 芯片）**：下载 `OpenBar-v0.17.2-macos-arm64.dmg`，将 `OpenBar.app` 拖进「应用程序」再打开。
+- **Windows 10 / 11（x64）**：下载 `OpenBar-v0.17.2-windows-x64.zip`，解压到有写入权限的文件夹（如桌面或 `D:\OpenBar`，勿放 `Program Files` 以免影响自动更新），双击 `OpenBar.exe` 即可运行。
 - **界面语言与自动更新**：默认随系统语言自动切换简体中文或 English（「设置 › 版面 › 语言」可手动改）。软件启动及每 12 小时自动检查 GitHub 新版，支持在「设置 › 关于」一键校验签名并增量更新重启。
 
 ### 从源码编译
@@ -219,7 +219,7 @@ macOS 去掉 `-skip-dmg` 会一并打包 DMG；未配 Apple 开发者证书时�
 ## 内置指标公式与 Pine Script 支持
 
 <details>
-<summary>展开查看 36 个内置指标与策略的默认参数与算法口径</summary>
+<summary>展开查看 38 个内置指标与策略的默认参数与算法口径</summary>
 
 其中 8 个指标以 Go 原生实现：
 
@@ -234,7 +234,7 @@ macOS 去掉 `-skip-dmg` 会一并打包 DMG；未配 Apple 开发者证书时�
 | VOL | 20 | 成交量和它的 20 根均量 |
 | VPVR | 24 行、70% 价值区、30% 宽 | 可视范围成交量分布：按价位分桶统计涨跌量，标出 POC 与 VAH/VAL 价值区 |
 
-MA、EMA、BOLL、MACD、RSI 支持换源（开、高、低、收、hl2、hlc3、ohlc4），MA、EMA、BOLL 支持偏移。其余 28 个内置项（26 个指标与 2 个策略）以 Pine Script 实现（源码位于 `work/indicators`），默认值与 TradingView 一致：
+MA、EMA、BOLL、MACD、RSI 支持换源（开、高、低、收、hl2、hlc3、ohlc4），MA、EMA、BOLL 支持偏移。其余 30 个内置项（27 个指标与 3 个策略）以 Pine Script 实现（源码位于 `work/indicators`），默认值与 TradingView 一致：
 
 | 分组 | 指标 / 策略 |
 |---|---|
@@ -244,7 +244,7 @@ MA、EMA、BOLL、MACD、RSI 支持换源（开、高、低、收、hl2、hlc3�
 | 震荡 | StochRSI（3, 3, 14, 14）、CCI（20）、WR（14）、ROC（9）、TRIX（18）、BIAS（6, 12, 24）、RSI 背离（14, 5/5 枢轴，常规与可选隐藏背离） |
 | 波动 | ATR（14，RMA） |
 | 成交量 | VWAP（按交易日重算，可开标准差带）、OBV、MFI（14）、CMF（20） |
-| 形态 | 聪明钱结构 SMC（摆动 5，BOS/CHoCH、FVG、订单块 OB）、K 线形态识别（吞没、锤子/流星、启明星/黄昏星、十字星） |
+| 形态 | 聪明钱结构 SMC（摆动 5，BOS/CHoCH、FVG、订单块 OB）、K 线形态识别（吞没、锤子/流星、启明星/黄昏星、十字星）、缠论（K 线包含处理、分型、笔（合并后至少隔 4 根）、简化线段、中枢、三类买卖点，7 个警报条件） |
 | 策略 | 双均线交叉策略（9/21）、超级趋势策略（10, 3） |
 
 VWAP、`timeframe.change("D")` 等按交易日计算的规则：加密货币按 UTC 0 点切日（与 TradingView 一致），美股/A 股/港股按开盘时间，CME 期货按纽约 18:00。
@@ -355,9 +355,9 @@ CME 实时行情需要交易所付费授权，公开免费源（Yahoo、TradingV
 图标母版位于 [docs/icon.svg](docs/icon.svg) 与 [docs/icon-macos.svg](docs/icon-macos.svg)。改版本或图标后重新生成两份 `.syso`：
 
 ```powershell
-go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon assets/icon.png --manifest gui --product-name OpenBar --file-description "OpenBar K 线图" --product-version 0.17.0 --file-version 0.17.0 --original-filename OpenBar.exe
+go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon assets/icon.png --manifest gui --product-name OpenBar --file-description "OpenBar K 线图" --product-version 0.17.2 --file-version 0.17.2 --original-filename OpenBar.exe
 cd cmd/candleshim
-go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon ../../assets/icon.png --manifest gui --product-name OpenBar --file-description "OpenBar（原 Candle）" --product-version 0.17.0 --file-version 0.17.0 --original-filename Candle.exe
+go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon ../../assets/icon.png --manifest gui --product-name OpenBar --file-description "OpenBar（原 Candle）" --product-version 0.17.2 --file-version 0.17.2 --original-filename Candle.exe
 ```
 
 重新生成 macOS 图标：
@@ -380,18 +380,18 @@ go run tools/macicon.go docs/icon-macos.svg work/assets/icon-macos.png
 3. 生成或编辑 [`CHANGELOG.md`](CHANGELOG.md) 顶部的 `## <版本>` 说明：
 
    ```sh
-   openbar-release changelog 0.17.0
+   openbar-release changelog 0.17.2
    ```
 
 4. 一键测试、改版本号、提交打 tag 并发布：
 
    ```sh
    # 本机全并行签名构建 + 并发上传（私钥不出本机）
-   openbar-release cut 0.17.0 -mode local
+   openbar-release cut 0.17.2 -mode local
 
    # 或仅推送 tag，由 GitHub Actions (.github/workflows/release.yml) 双端并行构建发布
    # （需先在仓库 Secrets 配置 MYGO_UPDATER_PRIVATE_KEY）
-   openbar-release cut 0.17.0 -mode tag
+   openbar-release cut 0.17.2 -mode tag
    ```
 
 分步调用同样支持：`openbar-release bump <版本>`、`openbar-release build`、`openbar-release upload -publish`。私钥默认读取 `$HOME/Library/Application Support/mygo/update-keys/Candle/mygo-update.key`（权限 600，绝不提交到仓库），也可通过 `MYGO_UPDATER_PRIVATE_KEY` 传入；公钥配置在 `work/mygo.json` 的 `updates.publicKey`。

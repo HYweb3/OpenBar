@@ -441,3 +441,34 @@ func TestWatchColumnsPickedAndDragged(t *testing.T) {
 		t.Fatalf("reset left %+v", b.set.WatchCols)
 	}
 }
+
+// TestWatchlistLook: the market shown is a grey row, not the accent; the
+// header leaves the name column unnamed, its bar naming the list; the
+// columns' menu is on that bar; and the search shows the key opening it.
+func TestWatchlistLook(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		a := testApp()
+		tt := newTester(a, dark)
+		k := paletteFor(dark)
+		r, ok := tt.Find(rowLabel(a, a.symbol))
+		if !ok || r.H != quoteRowH {
+			t.Fatalf("the row shown is at %+v", r)
+		}
+		tt.Move(10, 10) // no hover on the row
+		tt.Frame()
+		if got := tt.Image().RGBAAt(int(r.X+r.W-30), int(r.Y+2)); !near8(got, k.sel, 6) {
+			t.Errorf("dark %v: the row shown is %v, want %v", dark, got, k.sel)
+		}
+		if slices.Contains(tt.Texts(), "自选") {
+			t.Errorf("dark %v: the header still names the column 自选", dark)
+		}
+		bar, _ := tt.Find("切换自选列表")
+		if cols, ok := tt.Find("自选列表的列"); !ok || cols.Y != bar.Y+(bar.H-cols.H)/2 {
+			t.Errorf("dark %v: the columns' menu at %+v, the bar's list at %+v", dark, cols, bar)
+		}
+		if !tt.HasText(cmdKey + "K") {
+			t.Errorf("dark %v: the search shows %q", dark, tt.Texts())
+		}
+		shot(t, tt, "watchlist-look-"+map[bool]string{false: "light", true: "dark"}[dark])
+	}
+}

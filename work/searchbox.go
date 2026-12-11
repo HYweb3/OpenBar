@@ -51,6 +51,9 @@ const searchFontSize = 13
 
 var searchFont = ui.Font{Size: searchFontSize}
 
+// pickFont is the symbol search's field, large as TradingView's.
+var pickFont = ui.Font{Size: 20}
+
 // The keys that move by a word and to an end of the line: Option and
 // Command on macOS, Ctrl and Home or End elsewhere.
 var wordMod, lineMod = func() (ui.Modifiers, ui.Modifiers) {
@@ -414,9 +417,9 @@ func (b *searchBox) shown(q string) (text string, caret, lo, hi int) {
 	return string(r[:at]) + b.compose + string(r[at:]), at + min(b.composeCaret, n), at, at
 }
 
-// lay finds where each rune of text begins, and its end.
-func (b *searchBox) lay(text string) []ui.Glyph {
-	g := ui.Shape(text, searchFont)
+// lay finds where each rune of text begins, and its end, in font.
+func (b *searchBox) lay(text string, font ui.Font) []ui.Glyph {
+	g := ui.Shape(text, font)
 	n := utf8.RuneCountInString(text)
 	xs := make([]float32, n+1)
 	set := make([]bool, n+1)
@@ -454,8 +457,8 @@ func (b *searchBox) indexAt(x float32) int {
 }
 
 // searchField builds the box: the text, the composition underlined, the
-// selection, the caret, and the placeholder while empty.
-func (a *application) searchField(c *ui.Context, t *ui.Theme, k palette) ui.Element {
+// selection, the caret, and the placeholder while empty, in font.
+func (a *application) searchField(c *ui.Context, t *ui.Theme, k palette, font ui.Font) ui.Element {
 	b := &a.qb
 	b.sync(a.query)
 	b.svc = c.Services()
@@ -467,13 +470,13 @@ func (a *application) searchField(c *ui.Context, t *ui.Theme, k palette) ui.Elem
 		b.compose, b.dragging = "", false
 	}
 	text, caret, lo, hi := b.shown(a.query)
-	glyphs := b.lay(text)
+	glyphs := b.lay(text, font)
 	box := el.Bounds()
 	w, h := box.W, box.H
 	if h <= 0 {
 		h = 32
 	}
-	m := searchFont.Metrics()
+	m := font.Metrics()
 	lineH := m.Ascent + m.Descent
 	top := (h - lineH) / 2
 	// Scroll so the caret shows, and no further than the text needs.
@@ -491,7 +494,13 @@ func (a *application) searchField(c *ui.Context, t *ui.Theme, k palette) ui.Elem
 	el.TextCaret(ui.Rect{X: cx - b.scroll, Y: top, W: 1, H: lineH})
 	focused, scroll, composed := b.focused, b.scroll, utf8.RuneCountInString(b.compose)
 	xs := b.xs
-	place := ui.Shape(lang.T("代码、拼音或中文：PEPE、NQ、英伟达"), searchFont)
+	// The symbol search spells out what it takes; the watchlist's box, short,
+	// leaves the room to the key that opens it.
+	hint := "搜索品种"
+	if a.symSearch {
+		hint = "代码、拼音或中文：PEPE、NQ、英伟达"
+	}
+	place := ui.Shape(lang.T(hint), font)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		base := r.Y + top + m.Ascent
 		p.Clip(r, 0, func() {

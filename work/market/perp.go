@@ -154,10 +154,12 @@ func parsePerpSymbols(body []byte) ([]Symbol, error) {
 			continue
 		}
 		sym := Symbol{Name: s.Symbol + ".P", Base: s.BaseAsset, Quote: s.QuoteAsset}
-		switch s.Underlying {
-		case "EQUITY":
+		// EQUITY is a US stock; KR_EQUITY, HK_EQUITY, TW_EQUITY and
+		// CN_EQUITY (SKHYNIX, TENCENT) the others.
+		switch {
+		case strings.HasSuffix(s.Underlying, "EQUITY"):
 			sym.Desc = "股票永续"
-		case "COMMODITY":
+		case s.Underlying == "COMMODITY":
 			sym.Desc = "商品永续"
 		}
 		for _, f := range s.Filters {

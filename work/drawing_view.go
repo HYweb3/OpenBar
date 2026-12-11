@@ -63,7 +63,7 @@ func (a *application) groupOf(kind string) (toolGroup, bool) {
 
 const (
 	toolsW    = 52  // the column of tools on the left
-	toolBtn   = 30  // a button in it, the column whole in the window as it first opens
+	toolBtn   = 29  // a button in it, the column whole in the window as it first opens
 	undoLimit = 100 // steps back the drawings remember
 )
 
@@ -527,8 +527,8 @@ func (a *application) toolsToggle(c *ui.Context, t *ui.Theme, k palette) ui.Elem
 
 // toolsColumn is the column of drawing tools on the left of the chart.
 func (a *application) toolsColumn(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Column(c.Key("tools-rail")).Width(toolsW).FillHeight().Shrink(0).Children(func() {
-		ui.Scroll(c.Key("tools")).FillWidth().Grow(1).MinHeight(0).BorderWidth(0, 1, 0, 0).BorderColor(k.line).Children(func() {
+	panel(ui.Column(c.Key("tools-rail")), k).Width(toolsW).FillHeight().Shrink(0).Children(func() {
+		ui.Scroll(c.Key("tools")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Padding(6, 0).AlignItems(ui.Center).Children(func() {
 				if toolButton(c, t, k, "tool-cursor", "光标", cursorIcon, a.tool == "" && a.creating == nil).Clicked() {
 					a.pickTool("")
@@ -558,7 +558,9 @@ func (a *application) toolsColumn(c *ui.Context, t *ui.Theme, k palette) {
 				if a.set.FavBar {
 					favTip = "常用工具栏：隐藏"
 				}
-				if toolButton(c, t, k, "tool-favbar", "常用工具栏", starIcon, a.set.FavBar).Tooltip(lang.T(favTip)).Clicked() {
+				fb := toolButton(c, t, k, "tool-favbar", "常用工具栏", starIcon, a.set.FavBar).Tooltip(lang.T(favTip) + "\n" + lang.T("右键可固定到顶栏"))
+				fb.ContextMenu(a.favPlaceMenu)
+				if fb.Clicked() {
 					a.set.FavBar = !a.set.FavBar
 					a.save()
 				}

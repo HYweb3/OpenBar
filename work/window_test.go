@@ -38,7 +38,7 @@ func TestDrawToolsFoldAway(t *testing.T) {
 	}
 
 	click(t, tt, "画图工具栏：展开")
-	if _, ok := tt.Find("趋势线"); !ok || !a.set.DrawTools || chartLeft(a) != toolsW {
+	if _, ok := tt.Find("趋势线"); !ok || !a.set.DrawTools || chartLeft(a) != toolsW+panelGap {
 		t.Fatalf("画图 did not show the column: kept %v, the chart from x %v", a.set.DrawTools, chartLeft(a))
 	}
 	tt.SetDark(true)
@@ -131,5 +131,32 @@ func TestWatchlistGoesWhereChosen(t *testing.T) {
 	place("放在图表右边", "")
 	if _, ok := tt.Find("ETH/USDT"); !ok {
 		t.Fatal("the watchlist did not come back")
+	}
+}
+
+// TestPanelsOnTheStrip: under the toolbar the panels stand on the strip's
+// grey, a gap of it between the toolbar and them and between two of them, no
+// line; in both themes.
+func TestPanelsOnTheStrip(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		a := testApp()
+		tt := newTester(a, dark)
+		k := paletteFor(dark)
+		img := tt.Image()
+		x0 := int(chartLeft(a)) // the chart's left edge, past the tools' column
+		for _, p := range []struct {
+			what string
+			x, y int
+			want ui.Color
+		}{
+			{"the gap under the toolbar", 600, topChrome - panelGap/2 - 1, k.strip},
+			{"the gap after the tools' column", x0 - panelGap/2 - 1, 400, k.strip},
+			{"the gap before the watchlist", 1320 - watchW - panelGap/2 - 1, 400, k.strip},
+			{"the toolbar", 600, tabBarHeight + titleBarHeight - 2, k.bg},
+		} {
+			if got := img.RGBAAt(p.x, p.y); !near8(got, p.want, 12) {
+				t.Errorf("dark %v: %s at %d,%d is %v, want %v", dark, p.what, p.x, p.y, got, p.want)
+			}
+		}
 	}
 }

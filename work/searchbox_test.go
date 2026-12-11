@@ -28,14 +28,14 @@ func TestSymbolSearchVenueFilters(t *testing.T) {
 	visible := func(sym string) bool { return symbolRowShown(t, a, tt, sym) }
 	t.Run("browse futures", func(t *testing.T) {
 		click(t, tt, "期货")
-		click(t, tt, "上期所")
+		pickExchange(t, tt, "上期所")
 		if !visible("SHFE:au") || visible("CME:NQ") {
 			t.Fatal("empty query did not show Shanghai futures alone")
 		}
 	})
 	t.Run("browse and search perpetuals", func(t *testing.T) {
 		click(t, tt, "永续合约")
-		click(t, tt, "Bybit")
+		pickExchange(t, tt, "Bybit")
 		if !visible("BYBIT:BTCUSDT.P") || !visible("BYBIT:ETHUSDT.P") || visible("BTCUSDT.P") || visible("MEXC:BTCUSDT.P") {
 			t.Fatal("empty query did not show Bybit perpetuals alone")
 		}
@@ -49,6 +49,17 @@ func TestSymbolSearchVenueFilters(t *testing.T) {
 			t.Fatalf("Enter opened %s, search open = %v", a.symbol, a.symSearch)
 		}
 	})
+}
+
+// pickExchange picks the exchange labeled label from the symbol search's
+// 交易所 menu, which closes.
+func pickExchange(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	click(t, tt, lang.T("选择交易所"))
+	click(t, tt, lang.F("交易所：%s", label))
+	if _, open := tt.Find(lang.T("全部交易所")); open {
+		t.Fatalf("the exchange menu stayed open after %s", label)
+	}
 }
 
 // symbolRowShown is whether the symbol search shows sym's row.
@@ -80,7 +91,7 @@ func TestSymbolSearchKeepsFilters(t *testing.T) {
 	tt := newTester(a, true)
 	click(t, tt, "切换品种")
 	click(t, tt, "期货")
-	click(t, tt, "上期所")
+	pickExchange(t, tt, "上期所")
 	press(tt, 0, ui.KeyEnter)
 	if a.symSearch || !strings.HasPrefix(a.symbol, "SHFE:") {
 		t.Fatalf("Enter opened %s, search open = %v", a.symbol, a.symSearch)
@@ -158,7 +169,8 @@ func TestSymbolSearchEnglishFilters(t *testing.T) {
 	t.Cleanup(func() { lang.Set("") })
 	tt := newTester(testApp(), true)
 	click(t, tt, "Change symbol")
-	for _, label := range []string{"All exchanges", "CME", "SHFE", "SSE", "HKEX"} {
+	click(t, tt, "Choose exchange")
+	for _, label := range []string{"All exchanges", "Exchange: CME", "Exchange: SHFE", "Exchange: SSE", "Exchange: HKEX"} {
 		if r := findBounds(t, tt, label); r.W <= 0 || r.H <= 0 {
 			t.Errorf("exchange filter %q is clipped", label)
 		}
@@ -453,7 +465,7 @@ func TestSearchLeavesDrawingKeys(t *testing.T) {
 	if a.query != "" || a.sel == 0 {
 		t.Fatalf("Escape: query %q, selected %d", a.query, a.sel)
 	}
-	click(t, tt, "自选")
+	click(t, tt, "按自选排序")
 	press(tt, 0, ui.KeyDelete)
 	if len(drawings(a)) != 0 {
 		t.Fatal("Delete outside the box left the line")
@@ -566,5 +578,53 @@ func TestSearchAsksEastmoney(t *testing.T) {
 	until("asking again", func() bool { return len(asks()) == 4 && a.zhAsking == "" })
 	if got := asks(); got[3] != "坏了" {
 		t.Fatalf("asked %q", got)
+	}
+}
+
+// TestSymbolSearchLook: the symbol search is large as TradingView's, its rows
+// roomy and without prices; picking a category moves none of the pills.
+func TestSymbolSearchLook(t *testing.T) {
+	a := testApp()
+	a.all = []market.Ticker{{Symbol: "ZZZUSDT", Open: 76000, Last: 80000, QuoteVolume: 1e9}}
+	a.set.Chart.WatchFolded = true // its sections are named as the pills
+	tt := newTester(a, false)
+	click(t, tt, "切换品种")
+	panel := findBounds(t, tt, "搜索品种")
+	if panel.W != 860 || panel.H != 760 {
+		t.Errorf("the search is %vx%v, want 860x760", panel.W, panel.H)
+	}
+	if tt.HasText("全部交易所") {
+		t.Error("the exchanges show as a row of their own, not in the menu")
+	}
+	tt.Type("zzz") // a market the watchlist behind has not
+	tt.Frame()
+	row, ok := tt.Find("ZZZ/USDT")
+	if !ok {
+		t.Fatalf("no ZZZ/USDT row in %v", tt.Texts())
+	}
+	if row.H != pickRowH {
+		t.Errorf("a row is %v tall, want %d", row.H, pickRowH)
+	}
+	if tt.HasText("80,000") || tt.HasText("+5.26%") {
+		t.Error("the search shows prices")
+	}
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	cats := []string{"全部", "永续合约", "期货", "美股"}
+	where := func() []ui.Rect {
+		var out []ui.Rect
+		for _, n := range cats {
+			out = append(out, findBounds(t, tt, n))
+		}
+		return out
+	}
+	before := where()
+	click(t, tt, "期货")
+	for i, r := range where() {
+		if r != before[i] {
+			t.Errorf("%s went from %+v to %+v", cats[i], before[i], r)
+		}
 	}
 }

@@ -213,20 +213,22 @@ func (a *application) resetPaper() {
 	a.save()
 }
 
-// paperBar floats over the chart's bottom while live paper trading is on:
-// the account, its leverage and money, the order to make, and the open
+// paperBar floats over the chart while live paper trading is on: the
+// account, its leverage and money, the order to make, and the open
 // position's close, reverse and stops. There is one account and one form,
-// so one bar, on the active chart, which its orders trade.
+// so one bar, on the active chart, which its orders trade. It docks at the
+// bottom and can be dragged by its grip off the panes it would hide.
 func (a *application) paperBar(c *ui.Context, t *ui.Theme, k palette) {
 	if !a.set.Paper.On || a.cell != a.activeCell() || a.replay.active || a.replay.picking {
 		return
 	}
 	acct, f := &a.set.Paper.Acct, &a.paper
 	compact := a.plotW > 0 && a.plotW < 820
-	ui.Row(c.Key("paper-lane")).Absolute().Left(0).Right(axisW).Bottom(timeH + 12).Justify(ui.Center).PassThrough().Children(func() {
+	a.floatingBar(c, t, k, "paper", &a.set.PaperBarX, &a.set.PaperBarY, lang.T("拖动模拟交易工具栏"), func(grip func()) {
 		ui.Column(c.Key("paper-bar")).Padding(0, 6).Radius(8).Background(k.field).Border(1, k.line).
 			Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.25)).Label(lang.T("模拟交易")).Children(func() {
 			ui.Row(c).Height(40).Gap(2).AlignItems(ui.Center).Children(func() {
+				grip()
 				a.paperAccountPill(c, t, k, compact)
 				replayDivider(c, k, compact)
 				a.paperMenuButton(c, t, k, "paper-lev", leverageText(acct.Leverage), lang.T("杠杆与初始资金"), &f.lev, func() {
