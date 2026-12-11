@@ -531,7 +531,7 @@ func TestScreenerUI(t *testing.T) {
 	}
 
 	// Save dark screenshot for visual inspection.
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "screener-dark")
@@ -647,7 +647,7 @@ func TestScreenerUI(t *testing.T) {
 			t.Errorf("English Screener missing %q in %v", want, ttEn.Texts())
 		}
 	}
-	ttEn.Move(1319, 819)
+	ttEn.MoveTo(testPoint(1319, 819))
 	ttEn.Frame()
 	ttEn.Frame()
 	shot(t, ttEn, "screener-light-en")

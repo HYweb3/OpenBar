@@ -205,10 +205,11 @@ type notice struct {
 }
 
 func (a *application) notify(text, edit string) {
-	a.notices = append(a.notices, notice{text: text, edit: edit, at: time.Now()})
+	a.notices = append(a.notices, notice{text: text, edit: edit, at: a.chartTime()})
 	if len(a.notices) > 3 {
 		a.notices = a.notices[len(a.notices)-3:]
 	}
+	a.publishUI()
 }
 
 // saveScript writes src to the script keyed key, or a new file named after

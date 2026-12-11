@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -18,6 +19,9 @@ import (
 // it is; between frames that is the active one, which the toolbar, the
 // watchlist and the keys act on.
 type cell struct {
+	chartEl                      ui.Element
+	hoveredBar                   *ui.Signal[int]
+	dataRevision, legendRevision *ui.Signal[uint64]
 	// The chart. gen counts the symbol and interval switches: an answer for
 	// an earlier one arrives with an older gen and is dropped.
 	symbol, interval string
@@ -114,7 +118,7 @@ func newCell(cs chartSettings, st style) *cell {
 	for i, sp := range cs.Compares {
 		col := sp.Color
 		if !col.set() {
-			col = hexColor(ui.Hex(compareColors[i%len(compareColors)]))
+			col = hexColor(s.Hex(compareColors[i%len(compareColors)]))
 		}
 		compares = append(compares, &compareSeries{
 			Symbol: sp.Symbol,
@@ -177,10 +181,49 @@ func (a *application) onCell(c *cell, fn func() bool) (ok bool) {
 	return ok
 }
 
-// afterBuild runs fn on the cell being built once the frame is built.
-func (a *application) afterBuild(fn func()) {
-	c := a.cell
-	a.later = append(a.later, func() { a.on(c, fn) })
+// Sync chart subscriptions after a range, type, or indicator edit.
+func (a *application) historyChanged() {
+	if a.chartEl.Valid() {
+		a.seekPending()
+		a.syncChart()
+	}
+}
+
+func (a *application) syncChart() {
+	a.loadOlder()
+	a.syncFootprint()
+	a.syncDerivs()
+	a.syncLiqMap()
+	a.syncSpotPerp()
+}
+
+func (cl *cell) repaintData() {
+	if cl.chartEl.Valid() {
+		cl.chartEl.Repaint()
+		cl.dataRevision.Set(cl.dataRevision.Peek() + 1)
+	}
+}
+
+// postStream records every sample, including those received by hidden tabs.
+// The visible chart elements alone request paint after the main-thread write.
+func (a *application) postStream(sym string, owner *cell, record func()) {
+	dispatch := a.postModel
+	if dispatch == nil {
+		dispatch = a.post
+	}
+	dispatch(func() {
+		record()
+		visible := false
+		for _, cl := range a.cells {
+			if (owner == cl || owner == nil && cl.symbol == sym) && cl.chartEl.Valid() {
+				cl.repaintData()
+				visible = true
+			}
+		}
+		if visible {
+			a.publishUI()
+		}
+	})
 }
 
 // activeCell is the chart the toolbar, the watchlist and the keys act on.

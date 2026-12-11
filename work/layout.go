@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -128,67 +129,52 @@ func (a *application) shownCells() int {
 // charts builds the layout's charts, or the one maximized. The pointer
 // going down on one, on the chart, its legend or its buttons, makes it
 // active: down outside every chart but one, it went down on that one.
-func (a *application) charts(c *ui.Context, t *ui.Theme, k palette, area ui.Element) {
+func (a *application) charts(t *ui.Theme, k palette, area ui.Element) {
 	root, n := layoutOf(a.set.Layout)
 	n = min(n, len(a.cells))
-	a.findCross(area, n)
-	inside, pressed := -1, 0
-	leaf := func(i int, box ui.Element) {
-		if a.cellBox(c, t, k, i, box) {
-			pressed++
-		} else {
-			inside = i
-		}
-	}
+	ui.Watch(area.Size().Get, func(_, _ ui.Size) {
+		a.area = area.Bounds()
+		a.publishUI()
+	})
+	leaf := func(i int, box ui.Element) { a.cellBox(t, k, i, box) }
 	if a.maxed >= 0 && a.maxed < n {
-		leaf(a.maxed, splitBox(c, &split{chart: a.maxed}).FillWidth().FillHeight())
+		leaf(a.maxed, splitBox(&split{chart: a.maxed}).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)))
 		return
 	}
 	a.maxed = -1
-	a.splitView(c, k, root, nil, leaf)
-	if n > 1 && pressed == n-1 {
-		a.setActive(inside)
-	}
+	a.splitView(k, root, nil, leaf)
 }
 
 // findCross finds the chart under the pointer, and the bar and the price
 // there, as the last frame laid the charts out, before any is built: they
 // all show it, built before it or after.
-func (a *application) findCross(area ui.Element, n int) {
-	a.cross = crossPoint{}
-	px, py, over := area.PointerPosition()
-	if !over || !a.onCharts {
+func (a *application) findCross(c *cell, hx, hy float32, over bool) {
+	if !over && a.cross.from != c {
 		return
 	}
-	b := area.Bounds()
-	x, y := b.X+px, b.Y+py
-	for _, c := range a.cells[:n] {
-		r := c.bounds
-		if a.maxed >= 0 && c != a.cells[a.maxed] || x < r.X || y < r.Y || x >= r.X+r.W || y >= r.Y+r.H {
-			continue
-		}
-		a.on(c, func() {
-			hx, hy := x-r.X, y-r.Y
-			bars, _ := a.displayBars()
-			if len(bars) == 0 || hx >= a.plotW || hy >= a.boxH-timeH {
-				return
-			}
-			price := math.NaN()
-			if hy < a.plotH {
-				// At the middle of the pixel the chart draws its crosshair's
-				// line at: the price it reads there, not the one under the
-				// pointer a half pixel either way, is what the other charts
-				// draw and read out.
-				py := hy
-				if a.dpi > 0 {
-					py = midPixel(r.Y+hy, a.dpi) - r.Y
-				}
-				price = a.shown.at(py, a.axis)
-			}
-			_, t := a.hoverSlot(hx)
-			a.cross = crossPoint{from: c, t: t, price: price}
-		})
+	a.cross = crossPoint{}
+	if !over {
+		return
 	}
+	r := c.bounds
+	bars, _ := a.displayBars()
+	if len(bars) == 0 || hx >= a.plotW || hy >= a.boxH-timeH {
+		return
+	}
+	price := math.NaN()
+	if hy < a.plotH {
+		// At the middle of the pixel the chart draws its crosshair's
+		// line at: the price it reads there, not the one under the
+		// pointer a half pixel either way, is what the other charts
+		// draw and read out.
+		py := hy
+		if a.dpi > 0 {
+			py = midPixel(r.Y+hy, a.dpi) - r.Y
+		}
+		price = a.shown.at(py, a.axis)
+	}
+	_, t := a.hoverSlot(hx)
+	a.cross = crossPoint{from: c, t: t, price: price}
 }
 
 // syncedSlot is the bar slot on this chart at the time of the crosshair on
@@ -302,9 +288,9 @@ func (a *application) syncTime() {
 
 // splitView builds sp, a part of the layout, in box (nil for the whole
 // area): its charts by leaf, and the lines between them, which drag.
-func (a *application) splitView(c *ui.Context, k palette, sp *split, box *ui.Element, leaf func(int, ui.Element)) {
+func (a *application) splitView(k palette, sp *split, box *ui.Element, leaf func(int, ui.Element)) {
 	if box == nil {
-		el := splitBox(c, sp).FillWidth().FillHeight()
+		el := splitBox(sp).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill))
 		box = &el
 	}
 	if len(sp.kids) == 0 {
@@ -312,39 +298,41 @@ func (a *application) splitView(c *ui.Context, k palette, sp *split, box *ui.Ele
 		return
 	}
 	el := *box
-	size := el.Bounds()
-	room := size.H
-	if sp.across {
-		room = size.W
+	room := func() float32 {
+		size := el.Bounds()
+		length := size.H
+		if sp.across {
+			length = size.W
+		}
+		return length - float32(len(sp.kids)-1)*splitGap
 	}
-	room -= float32(len(sp.kids)-1) * splitGap
 	el.Children(func() {
-		w := a.splitSizes(sp)
 		for i, kid := range sp.kids {
 			if i > 0 {
-				a.splitter(c, k, sp, i-1, room)
+				a.splitter(k, sp, i-1, room)
 			}
-			kb := splitBox(c, kid).Basis(0).Grow(float32(w[i])).MinWidth(0).MinHeight(0)
+			share := modelValue(a, func() float32 { return float32(a.splitSizes(sp)[i]) })
+			kb := splitBox(kid).Style(mygostyle.Basis(0), mygostyle.Grow(share.Get), mygostyle.MinWidth(0), mygostyle.MinHeight(0))
 			if sp.across {
-				kb.FillHeight()
+				kb.Style(mygostyle.Height(mygostyle.Fill))
 			} else {
-				kb.FillWidth()
+				kb.Style(mygostyle.Width(mygostyle.Fill))
 			}
-			a.splitView(c, k, kid, &kb, leaf)
+			a.splitView(k, kid, &kb, leaf)
 		}
 	})
 }
 
 // splitBox is the box sp is built in: a row of charts side by side, a
 // column of them stacked, or a chart's.
-func splitBox(c *ui.Context, sp *split) ui.Element {
+func splitBox(sp *split) ui.Element {
 	switch {
 	case len(sp.kids) > 0 && sp.across:
-		return ui.Row(c.Key("split-" + strconv.Itoa(sp.node)))
+		return ui.Row().Key("split-" + strconv.Itoa(sp.node))
 	case len(sp.kids) > 0:
-		return ui.Column(c.Key("split-" + strconv.Itoa(sp.node)))
+		return ui.Column().Key("split-" + strconv.Itoa(sp.node))
 	}
-	return ui.Box(c.Key("cell-" + strconv.Itoa(sp.chart)))
+	return ui.Box().Key("cell-" + strconv.Itoa(sp.chart))
 }
 
 // splitSizes are the shares sp's parts take, as dragged, else alike.
@@ -374,18 +362,18 @@ func layoutIDOf(id string) string {
 // together: dragged, it moves, the two parts giving and taking the room,
 // each keeping minCellW (or minCellH) at least; double clicked, sp's parts
 // share alike again.
-func (a *application) splitter(c *ui.Context, k palette, sp *split, i int, room float32) {
+func (a *application) splitter(k palette, sp *split, i int, available func() float32) {
 	key := "splitter-" + strconv.Itoa(sp.node) + "-" + strconv.Itoa(i)
-	b := ui.Box(c.Key(key)).Shrink(0)
+	b := ui.Box().Key(key).Style(mygostyle.NoShrink(true))
 	if sp.across {
-		b.Width(splitGap).FillHeight().Cursor(ui.CursorResizeColumn)
+		b.Style(mygostyle.Width(splitGap), mygostyle.Height(mygostyle.Fill), mygostyle.Cursor(mygostyle.CursorResizeColumn))
 	} else {
-		b.Height(splitGap).FillWidth().Cursor(ui.CursorResizeRow)
+		b.Style(mygostyle.Height(splitGap), mygostyle.Width(mygostyle.Fill), mygostyle.Cursor(mygostyle.CursorResizeRow))
 	}
-	hot := b.Hovered() || b.Pressed()
+
 	across := sp.across
 	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		if hot {
+		if p.Hovered() || p.Pressed() {
 			p.Fill(r, k.accent.Alpha(0.6), 0)
 			return
 		}
@@ -398,40 +386,32 @@ func (a *application) splitter(c *ui.Context, k palette, sp *split, i int, room 
 			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: px}, k.line, 0)
 		}
 	})
-	if b.DoubleClicked() {
-		a.setSplit(sp, nil)
-		a.save()
-		return
-	}
-	dx, dy, ok := b.Dragged()
-	d := dy
-	if across {
-		d = dx
-	}
-	if ok && d != 0 && room > 0 {
-		w := slices.Clone(a.splitSizes(sp))
-		sum := 0.0
-		for _, v := range w {
-			sum += v
-		}
-		least := float64(minCellH)
-		if across {
-			least = minCellW
-		}
-		least = min(least/float64(room)*sum, (w[i]+w[i+1])/2) // a short window: halves at least
-		move := float64(d) / float64(room) * sum
-		move = min(max(move, least-w[i]), w[i+1]-least)
-		w[i] += move
-		w[i+1] -= move
-		a.setSplit(sp, w)
-	}
-	switch {
-	case b.Pressed():
+	onHandleDrag(b, func(dx, dy float32) {
 		a.splitHeld = key
-	case a.splitHeld == key: // let go: kept for the next time
-		a.splitHeld = ""
-		a.save()
-	}
+		d := dy
+		if across {
+			d = dx
+		}
+		room := available()
+		if d != 0 && room > 0 {
+			w := slices.Clone(a.splitSizes(sp))
+			sum := 0.0
+			for _, v := range w {
+				sum += v
+			}
+			least := float64(minCellH)
+			if across {
+				least = minCellW
+			}
+			least = min(least/float64(room)*sum, (w[i]+w[i+1])/2) // a short window: halves at least
+			move := float64(d) / float64(room) * sum
+			move = min(max(move, least-w[i]), w[i+1]-least)
+			w[i] += move
+			w[i+1] -= move
+			a.setSplit(sp, w)
+			a.publishUI()
+		}
+	}, func() { a.splitHeld = ""; a.save() }, func() { a.setSplit(sp, nil); a.save() })
 }
 
 // setSplit keeps the shares of sp's parts, nil for alike.
@@ -527,37 +507,41 @@ var (
 // cellFrame is, over chart i of a layout with more than one, the line
 // around the active one and, while the pointer is on the chart, the button
 // maximizing it, or with it maximized, bringing back the layout.
-func (a *application) cellFrame(c *ui.Context, k palette, i int, hovered bool) {
+func (a *application) cellFrame(k palette, i int, hovered *ui.Signal[bool]) {
 	if a.shownCells() < 2 {
 		return
 	}
-	if i == a.active && a.maxed < 0 {
-		ui.Box(c.Key("active-frame")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Border(1, k.accent).PassThrough()
-	}
-	if !hovered && a.maxed < 0 {
-		return
-	}
+	ui.Show(modelValue(a, func() bool { return i == a.active && a.maxed < 0 }), func() {
+		ui.Box().Key("active-frame").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent)).PassThrough(true)
+	})
+
 	label, icon := lang.T("最大化这个图表"), maximizeIcon
 	if a.maxed >= 0 {
 		label, icon = lang.T("还原布局"), restoreIcon
 	}
-	top := float32(6) // under the bar of favorite tools when that is here
-	at := ui.Rect{X: a.bounds.X + a.bounds.W - axisW - 30, Y: a.bounds.Y + top, W: 24, H: 24}
-	if f := a.favRect(); meets(at, f) {
-		top = f.Y + f.H + 6 - a.bounds.Y
+	chart := a.cells[i].chartEl
+	favorites := modelValue(a, a.favRect)
+	top := func() float32 {
+		chart.Size().Get()
+		r := chart.Bounds()
+		at := ui.Rect{X: r.X + r.W - axisW - 30, Y: r.Y + 6, W: 24, H: 24}
+		if f := favorites.Get(); meets(at, f) {
+			return f.Y + f.H + 6 - r.Y
+		}
+		return 6
 	}
-	b := ui.ButtonBase(c.Key("maximize")).Absolute().Top(top).Right(axisW+6).Size(24, 24).Center().Radius(4).
-		Cursor(ui.CursorPointer).Label(label).Tooltip(label)
-	if b.Hovered() {
-		b.Background(k.hover)
-	}
-	if b.Children(func() { ui.Icon(c, icon).Size(14, 14).TextColor(k.muted) }).Clicked() {
+	b := ui.ButtonBase().Hidden(func() bool { return a.maxed < 0 && !hovered.Get() }).Key("maximize").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(top), mygostyle.Right(axisW+6), mygostyle.Width(24), mygostyle.Height(24), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(label)
+	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+	b.Children(func() {
+		ui.Icon(icon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(k.muted))
+	}).OnClick(func() {
 		a.maximize(i)
-	}
+	})
 }
 
 // maximize shows chart i alone, or with it maximized, the layout again.
 func (a *application) maximize(i int) {
+	defer a.publishUI()
 	if a.maxed >= 0 {
 		a.maxed = -1
 		return
@@ -568,67 +552,65 @@ func (a *application) maximize(i int) {
 
 // layoutButton, in the top bar, shows the layout and opens the menu of
 // them, with what the charts sync.
-func (a *application) layoutButton(c *ui.Context, t *ui.Theme, k palette) {
-	root, n := layoutOf(a.set.Layout)
-	b := ui.ButtonBase(c.Key("layouts")).Height(28).Padding(0, 8).Margin(0, 6, 0, 0).Center().Radius(4).
-		Cursor(ui.CursorPointer).Label(lang.T("选择布局")).Tooltip(lang.T("选择布局：一个窗口看多个图表"))
-	switch {
-	case a.layoutMenu:
-		b.Background(k.chosen)
-	case b.Hovered():
-		b.Background(k.hover)
-	}
+func (a *application) layoutButton(t *ui.Theme, k palette) {
+	layout := modelValue(a, a.layoutID)
+	open := a.popup(&a.layoutMenu)
+	b := ui.ButtonBase().Key("layouts").Style(mygostyle.Height(28), mygostyle.Padding(0, 8), mygostyle.Margin(0, 6, 0, 0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("选择布局")).Tooltip(lang.T("选择布局：一个窗口看多个图表"))
+	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)), mygostyle.When(open, mygostyle.Background(k.chosen)))
 	b.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			layoutIcon(c, root, t.Text)
-			if n > 1 {
-				ui.Text(c, strconv.Itoa(n)).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-			}
+		ui.DynamicOn(layout.Get, func(id string) {
+			root, n := layoutOf(id)
+			ui.Row().Style(mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+				layoutIcon(root, t.Text)
+				if n > 1 {
+					ui.Text(strconv.Itoa(n)).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+				}
+			})
 		})
 	})
-	if b.Clicked() {
-		a.layoutMenu = !a.layoutMenu
+	b.OnClick(func() {
+		a.setPopup(&a.layoutMenu, !a.layoutMenu)
 		a.tabsSub = false // the ways a new tab starts are asked for again
-	}
-	ui.Popover(c, b, &a.layoutMenu, func() { a.layoutChoices(c, t, k) })
+	})
+	ui.Popover(b, open, func(panel ui.Element) { a.layoutChoices(t, k) })
 }
 
 // layoutChoices are the layout menu: TradingView's layouts by how many
 // charts they show, and what the charts sync.
-func (a *application) layoutChoices(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) layoutChoices(t *ui.Theme, k palette) {
 	id := a.layoutID()
-	ui.Column(c).Padding(6, 4).Gap(2).Children(func() {
+	ui.Column().Style(mygostyle.Padding(6, 4), mygostyle.Gap(2)).Children(func() {
 		for n, kinds := range layoutKinds {
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, strconv.Itoa(n+1)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).Width(18).TextAlign(ui.Center)
+			ui.Row().Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
+				ui.Text(strconv.Itoa(n+1)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(18), mygostyle.TextAlign(mygostyle.Center))
 				for _, lk := range kinds {
 					root, _ := layoutOf(lk.id)
 					chosen := lk.id == id
-					b := ui.ButtonBase(c.Key("layout-"+lk.id)).Size(34, 28).Center().Radius(4).Cursor(ui.CursorPointer).
+					b := ui.ButtonBase().Key("layout-"+lk.id).Style(mygostyle.Width(34), mygostyle.Height(28), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).
 						Label(lang.F("布局 %s", lk.id))
 					switch {
 					case chosen:
-						b.Background(k.chosen)
-					case b.Hovered():
-						b.Background(k.hover)
+						b.Style(mygostyle.Background(k.chosen))
+					default:
+						b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 					}
 					col := t.TextMuted
 					if chosen {
 						col = k.accent
 					}
-					b.Children(func() { layoutIcon(c, root, col) })
-					if b.Clicked() {
-						a.layoutMenu = false
+					b.Children(func() { layoutIcon(root, col) })
+					b.OnClick(func() {
+						a.setPopup(&a.layoutMenu, false)
 						if !chosen {
-							a.afterBuild(func() { a.setLayout(lk.id) })
+							a.setLayout(lk.id)
 						}
-					}
+					})
 				}
 			})
 		}
-		ui.Box(c).FillWidth().Height(1).Margin(6, 0).Background(k.line)
-		ui.Text(c, lang.T("同步（其他图表跟着当前图表）")).FontSize(12).TextColor(t.TextMuted).Padding(0, 6, 4, 6)
-		ui.Grid(c).Columns(2).Gap(6).Padding(0, 6, 4, 6).Children(func() {
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Margin(6, 0), mygostyle.Background(k.line))
+		ui.Text(lang.T("同步（其他图表跟着当前图表）")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 6, 4, 6))
+		ui.Box().Style(mygostyle.Columns(mygostyle.Repeat(2, mygostyle.Fr(1))), mygostyle.Gap(6), mygostyle.Padding(0, 6, 4, 6)).Children(func() {
 			sync := &a.set.Sync
 			for _, o := range []struct {
 				on        *bool
@@ -640,30 +622,32 @@ func (a *application) layoutChoices(c *ui.Context, t *ui.Theme, k palette) {
 				{&sync.Interval, "周期|同步", "换周期时所有图表一起换", func() { a.syncCharts(false, true) }},
 				{&sync.Time, "时间", "拖动或缩放一个图表，其他图表跟着到同一时间", func() { a.on(a.activeCell(), a.syncTime) }},
 			} {
-				cb := ui.Checkbox(c.Key("sync-"+o.name), o.on, lang.T(o.name)).Tooltip(lang.T(o.tip))
-				if cb.Changed() {
+				onValue := ui.NewSignal(*o.on)
+				ui.Checkbox(onValue, lang.T(o.name)).OnChange(func() {
+					*o.on = onValue.Peek()
+
 					a.save()
 					if *o.on && o.then != nil {
-						a.afterBuild(o.then)
+						o.then()
 					}
-				}
+				}).Key("sync-" + o.name).Tooltip(lang.T(o.tip))
 			}
 		})
-		a.tabsMenu(c, t, k)
-		a.workspaces(c, t, k)
+		a.tabsMenu(t, k)
+		a.workspaces(t, k)
 	})
 }
 
 // layoutIcon is a layout drawn small, each chart a block.
-func layoutIcon(c *ui.Context, root *split, col ui.Color) {
-	ui.Box(c).Size(24, 18).Shrink(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+func layoutIcon(root *split, col mygostyle.Color) {
+	ui.Box().Style(mygostyle.Width(24), mygostyle.Height(18), mygostyle.NoShrink(true)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 		drawSplit(p, r, root, col)
 	})
 }
 
-func drawSplit(p *ui.Painter, r ui.Rect, sp *split, col ui.Color) {
+func drawSplit(p *ui.Painter, r ui.Rect, sp *split, col mygostyle.Color) {
 	if len(sp.kids) == 0 {
-		p.Stroke(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, col, 1.5, 1)
+		p.Border(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, col, 1, 1.5)
 		return
 	}
 	const gap = 1.5
@@ -683,10 +667,14 @@ func drawSplit(p *ui.Painter, r ui.Rect, sp *split, col ui.Color) {
 // fitLegend keeps a legend on a chart of a layout of more off the price
 // axis: what does not fit is cut off at it.
 func (a *application) fitLegend(el ui.Element) ui.Element {
-	if (a.shownCells() > 1 || a.set.OrderBook || a.set.GEX) && a.plotW > 20 {
-		el.MaxWidth(a.plotW - 14).ClipX()
-	}
-	return el
+	chart := a.cell.chartEl
+	constrained := modelValue(a, func() bool { return a.shownCells() > 1 || a.set.OrderBook || a.set.GEX })
+	return el.Style(mygostyle.Dynamic(func() mygostyle.Attr {
+		if constrained.Get() {
+			return mygostyle.Of(mygostyle.MaxWidth(max(0, chart.Size().Get().Width-axisW-14)), mygostyle.Overflow(mygostyle.ClipX))
+		}
+		return mygostyle.Attr{}
+	}))
 }
 
 // meets is whether two rectangles overlap.

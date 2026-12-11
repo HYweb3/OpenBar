@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -86,7 +87,7 @@ type heatmap struct {
 	built   int64 // the newest column painted
 	checked int   // the columns painted since the scale was checked
 	tiles   map[int64]*heatTile
-	lut     [256]ui.Color
+	lut     [256]mygostyle.Color
 }
 
 // heatTile is a tile's pixels, two buffers taking turns: a bitmap is
@@ -107,7 +108,7 @@ var (
 		{0.65, 70, 108, 170, 0.7}, {0.88, 32, 58, 110, 0.88}, {1, 14, 26, 56, 1}}
 )
 
-func heatLUT(stops [][5]float64) (lut [256]ui.Color) {
+func heatLUT(stops [][5]float64) (lut [256]mygostyle.Color) {
 	for i := range lut {
 		t := float64(i) / 255
 		k := 1
@@ -118,7 +119,7 @@ func heatLUT(stops [][5]float64) (lut [256]ui.Color) {
 		f := (t - s0[0]) / (s1[0] - s0[0])
 		at := func(j int) uint8 { return uint8(math.Round(s0[j] + (s1[j]-s0[j])*f)) }
 		a := s0[4] + (s1[4]-s0[4])*f
-		lut[i] = ui.Color{R: at(1), G: at(2), B: at(3), A: uint8(math.Round(a * 255))}
+		lut[i] = mygostyle.RGBA(at(1), at(2), at(3), float32(a))
 	}
 	return lut
 }
@@ -282,7 +283,7 @@ func paintHeatmap(a *application, cv canvas, _ *indicator, _ *indKind, _ *series
 	top := cv.y((float64(h.hi) + 0.5) * f.step)
 	bottom := cv.y((float64(h.lo) - 0.5) * f.step)
 	rows := float32(h.hi - h.lo + 1)
-	tint := ui.ImageOptions{Tint: ui.RGBA(255, 255, 255, heatAlpha)}
+	tint := ui.ImageOptions{Tint: mygostyle.RGBA(255, 255, 255, heatAlpha)}
 	for k, t := range h.tiles {
 		start := k * heatTileW * 1000
 		a0, a1 := max(start, t0), min(start+heatTileW*1000, t1)

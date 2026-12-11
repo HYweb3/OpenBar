@@ -302,7 +302,7 @@ func paintBigTrades(a *application, cv canvas, ind *indicator, k *indKind, s *se
 			r := 3 + 9*float32(math.Sqrt(worth/most))
 			x, y := cv.x(i), cv.y(price)
 			cv.p.Fill(ui.Rect{X: x - r, Y: y - r, W: 2 * r, H: 2 * r}, c.Alpha(0.35), r)
-			cv.p.Stroke(ui.Rect{X: x - r, Y: y - r, W: 2 * r, H: 2 * r}, c, r, cv.px)
+			cv.p.Border(ui.Rect{X: x - r, Y: y - r, W: 2 * r, H: 2 * r}, c, cv.px, r)
 		}
 	}
 }

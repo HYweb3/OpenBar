@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -43,8 +44,8 @@ type compareSeries struct {
 	stop        context.CancelFunc
 }
 
-func (cs *compareSeries) color() ui.Color {
-	return cs.Color.or(ui.Hex(compareColors[0]))
+func (cs *compareSeries) color() s.Color {
+	return cs.Color.or(s.Hex(compareColors[0]))
 }
 
 // fixCompares drops invalid, self-referential, or duplicate entries and gives
@@ -61,7 +62,7 @@ func fixCompares(list []compareSpec, mainSym string) []compareSpec {
 		}
 		seen[sp.Symbol] = true
 		if !sp.Color.set() {
-			sp.Color = hexColor(ui.Hex(compareColors[len(out)%len(compareColors)]))
+			sp.Color = hexColor(s.Hex(compareColors[len(out)%len(compareColors)]))
 		}
 		out = append(out, sp)
 	}
@@ -160,16 +161,17 @@ func (a *application) nextCompareColor() hexColor {
 		used[cs.Color] = true
 	}
 	for _, hex := range compareColors {
-		c := hexColor(ui.Hex(hex))
+		c := hexColor(s.Hex(hex))
 		if !used[c] {
 			return c
 		}
 	}
-	return hexColor(ui.Hex(compareColors[len(a.compares)%len(compareColors)]))
+	return hexColor(s.Hex(compareColors[len(a.compares)%len(compareColors)]))
 }
 
 // openCompareSearch opens the symbol search dialog in compare mode.
 func (a *application) openCompareSearch() {
+	defer a.publishUI()
 	if a.symSearch {
 		a.symSearchCompare = true
 		return
@@ -321,11 +323,14 @@ func (a *application) fetchCompare(cs *compareSeries) {
 		if ctx.Err() != nil {
 			return
 		}
-		a.post(func() {
+		a.postStream("", c, func() {
 			if !alive() {
 				return
 			}
 			cs.Loading = false
+			if c.chartEl.Valid() {
+				c.legendRevision.Update(func(v uint64) uint64 { return v + 1 })
+			}
 			if err != nil {
 				cs.Err = shorten(errText(err), 120)
 				stop()
@@ -352,7 +357,7 @@ func (a *application) fetchCompare(cs *compareSeries) {
 			heard := false
 			_ = feed.Stream(ctx, sym, iv, func(bar market.Bar, _ bool, _ int64) {
 				heard = true
-				a.post(func() {
+				a.postStream("", c, func() {
 					if !alive() {
 						return
 					}
@@ -375,7 +380,7 @@ func (a *application) fetchCompare(cs *compareSeries) {
 				if ctx.Err() != nil {
 					return
 				}
-				a.post(func() {
+				a.postStream("", c, func() {
 					if !alive() {
 						return
 					}
@@ -423,7 +428,7 @@ func (a *application) loadOlderCompares() {
 			if ctx.Err() != nil {
 				return
 			}
-			a.post(func() {
+			a.postStream("", c, func() {
 				if !alive() {
 					return
 				}
@@ -536,72 +541,74 @@ func compareTags(cmps []projectedCompare, from, to int, y func(float64) float32,
 
 // compareLegendRow renders a comparison series' row in the main chart legend,
 // with its color dot, display name, hover eye/trash actions, and percentage return.
-func (a *application) compareLegendRow(c *ui.Context, t *ui.Theme, k palette, cs *compareSeries, i int) {
+func (a *application) compareLegendRow(t *ui.Theme, k palette, cs *compareSeries, i int) {
+	owner := a.cell
 	sym := cs.Symbol
 	name := a.compareDisplayName(sym)
-	row := ui.Row(c.Key("cmp-"+sym)).Height(22).Padding(0, 4).Gap(4).AlignItems(ui.Center).Radius(4).
+	row := ui.Row().Key("cmp-"+sym).Style(s.Height(22), s.Padding(0, 4), s.Gap(4), s.Align(s.Center), s.Radius(4)).
 		Label(lang.F("对比 %s", name))
 	if cs.Err != "" {
 		row.Tooltip(cs.Err)
 	}
-	hovered := row.Hovered()
-	if hovered {
-		row.Background(a.set.Chart.Background.or(k.bg)).Border(1, k.line)
-	}
+	hovered := ui.NewSignal(false)
+	row.OnHover(hovered.Set)
+	row.Style(s.Hover(s.Background(a.set.Chart.Background.or(k.bg)), s.BorderWidth(1), s.BorderColor(k.line)))
 	row.Children(func() {
 		col := cs.color()
 		dotCol, nameCol := col, t.Text
 		if cs.Hidden {
 			dotCol, nameCol = col.Alpha(0.35), t.TextMuted.Alpha(0.6)
 		}
-		ui.Box(c).Size(8, 8).Radius(4).Shrink(0).Background(dotCol)
-		fixedText(c, ui.Span{Text: name, Size: 12, Weight: 500, Color: nameCol}).Margin(0, 2, 0, 0)
-		if hovered || cs.Hidden {
+		ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true), s.Background(dotCol))
+		fixedText(ui.Span{Text: name, Style: s.Of(s.FontSize(12), s.FontWeight(500), s.TextColor(nameCol))}).Style(s.Margin(0, 2, 0, 0))
+		ui.Show(func() bool { return hovered.Get() || cs.Hidden }, func() {
 			if cs.Hidden {
-				if legendButton(c, t, k, "cmp-eye-"+sym, "显示对比", eyeOffIcon).Clicked() {
-					a.afterBuild(func() { a.toggleCompare(sym) })
-				}
+				legendButton(t, k, "cmp-eye-"+sym, "显示对比", eyeOffIcon).OnClick(func() {
+					a.on(owner, func() { a.toggleCompare(sym) })
+				})
 			} else {
-				if legendButton(c, t, k, "cmp-eye-"+sym, "隐藏对比", eyeIcon).Clicked() {
-					a.afterBuild(func() { a.toggleCompare(sym) })
-				}
+				legendButton(t, k, "cmp-eye-"+sym, "隐藏对比", eyeIcon).OnClick(func() {
+					a.on(owner, func() { a.toggleCompare(sym) })
+				})
 			}
-		}
-		if hovered {
-			if legendButton(c, t, k, "cmp-del-"+sym, "移除对比", trashIcon).Clicked() {
-				a.afterBuild(func() { a.removeCompare(sym) })
-			}
-		}
+		})
+		ui.Show(hovered, func() {
+			legendButton(t, k, "cmp-del-"+sym, "移除对比", trashIcon).OnClick(func() {
+				a.on(owner, func() { a.removeCompare(sym) })
+			})
+		})
 		if cs.Hidden {
 			return
 		}
 		switch {
 		case cs.Loading:
-			fixedText(c, span(lang.T("加载中…"), 12, t.TextMuted, 0)).Margin(0, 4)
+			fixedText(span(lang.T("加载中…"), 12, t.TextMuted, 0)).Style(s.Margin(0, 4))
 		case cs.Err != "":
-			fixedText(c, span(lang.T("对比没加载上"), 12, k.down, 0)).Margin(0, 4)
+			fixedText(span(lang.T("对比没加载上"), 12, k.down, 0)).Style(s.Margin(0, 4))
 		default:
-			valText, valCol := "—", t.TextMuted
-			bars, _ := a.displayBars()
-			if from, to, ok := a.visibleSpan(); ok && len(bars) > 0 && len(cs.Bars) > 0 {
-				pct := a.set.Chart.Scale == "percent" && from >= 0 && from < len(bars) && bars[from].C > 0
-				if _, pctVals, _, ok := projectCompare(bars, cs.Bars, from, to, pct); ok {
-					idx := min(max(i, 0), len(pctVals)-1)
-					v := pctVals[idx]
-					if math.IsNaN(v) {
-						for j := min(to, len(pctVals)-1); j >= max(from, 0); j-- {
-							if !math.IsNaN(pctVals[j]) {
-								v = pctVals[j]
-								break
+			a.legendReadout(func(i int) []ui.Span {
+				valText, valCol := "—", t.TextMuted
+				bars, _ := a.displayBars()
+				if from, to, ok := a.visibleSpan(); ok && len(bars) > 0 && len(cs.Bars) > 0 {
+					pct := a.set.Chart.Scale == "percent" && from >= 0 && from < len(bars) && bars[from].C > 0
+					if _, pctVals, _, ok := projectCompare(bars, cs.Bars, from, to, pct); ok {
+						idx := min(max(i, 0), len(pctVals)-1)
+						v := pctVals[idx]
+						if math.IsNaN(v) {
+							for j := min(to, len(pctVals)-1); j >= max(from, 0); j-- {
+								if !math.IsNaN(pctVals[j]) {
+									v = pctVals[j]
+									break
+								}
 							}
 						}
-					}
-					if !math.IsNaN(v) {
-						valText, valCol = pctText(v, 2), col
+						if !math.IsNaN(v) {
+							valText, valCol = pctText(v, 2), col
+						}
 					}
 				}
-			}
-			fixedText(c, span(valText, 12, valCol, 600)).Margin(0, 4)
+				return []ui.Span{span(valText, 12, valCol, 600)}
+			}).Style(s.Margin(0, 4))
 		}
 	})
 }

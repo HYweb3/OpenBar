@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,10 +17,10 @@ func dragHandle(tt *ui.Tester, a *application, i int, dy float32) {
 	tt.Advance(time.Second) // not a double click on what was just clicked
 	x, y := a.mapper().xy(drawings(a)[0].Pts[i])
 	wx, wy := win(a, x, y)
-	tt.Press(wx, wy)
-	tt.Move(wx, wy+dy/2)
-	tt.Move(wx, wy+dy)
-	tt.Release(wx, wy+dy)
+	tt.Press(testPoint(wx, wy), 0)
+	tt.MoveTo(testPoint(wx, wy+dy/2))
+	tt.MoveTo(testPoint(wx, wy+dy))
+	tt.Release(testPoint(wx, wy+dy))
 	tt.Frame()
 	tt.Frame()
 }
@@ -141,11 +142,11 @@ func TestPositionAccount(t *testing.T) {
 	a, tt := drawApp(t)
 	clickTool(t, tt, "多头盈亏比")
 	clickPlot(tt, a, 300, 300)
-	r, ok := tt.Find("账户金额")
-	if !ok || a.accountPick.v != defaultAccount {
-		t.Fatal("no account in the bar")
+	field, ok := tt.AccessByRole(ui.RoleTextField, "账户金额")
+	if !ok || field.Now != defaultAccount {
+		t.Fatalf("account field shows %v, want %v", field.Now, defaultAccount)
 	}
-	tt.ClickAt(r.X+30, r.Y+r.H/2)
+	tt.ClickAt(field.Bounds.Center())
 	tt.Frame()
 	press(tt, ui.Cmd, ui.KeyA)
 	for _, ch := range "2500" {
@@ -168,7 +169,7 @@ func whiteCandlesApp() (*application, *ui.Tester) {
 	a := testApp()
 	a.set.Magnet = false
 	st := &a.set.Chart
-	st.Up, st.Down, st.BorderUp, st.Background, st.Volume = hexColor(ui.Hex("#ffffff")), hexColor(ui.Hex("#000000")), hexColor(ui.Hex("#000000")), hexColor(ui.Hex("#ffffff")), false
+	st.Up, st.Down, st.BorderUp, st.Background, st.Volume = hexColor(mygostyle.Hex("#ffffff")), hexColor(mygostyle.Hex("#000000")), hexColor(mygostyle.Hex("#000000")), hexColor(mygostyle.Hex("#ffffff")), false
 	return a, newTester(a, false)
 }
 
@@ -181,15 +182,15 @@ func TestPositionColorsShowWhateverTheCandles(t *testing.T) {
 	clickPlot(tt, a, 700, 60) // unselected, so the bar is not in the way
 	img := tt.Image()
 	plot := ui.Rect{X: chartLeft(a), Y: chartTop(a), W: a.plotW, H: a.plotH}
-	white := ui.Hex("#ffffff")
-	up, down := ui.Hex(barUp), ui.Hex(barDown)
-	blend := func(c ui.Color, alpha float32) ui.Color { return white.Mix(c, alpha) }
-	count := func(want ui.Color, tol int) int {
+	white := mygostyle.Hex("#ffffff")
+	up, down := mygostyle.Hex(barUp), mygostyle.Hex(barDown)
+	blend := func(c mygostyle.Color, alpha float32) mygostyle.Color { return white.Mix(c, alpha) }
+	count := func(want mygostyle.Color, tol int) int {
 		return countPixels(img, plot, func(c color.RGBA) bool { return near8(c, want, tol) })
 	}
 	for _, f := range []struct {
 		what string
-		c    ui.Color
+		c    mygostyle.Color
 		tol  int
 	}{{"the profit's zone", blend(up, 0.2), 12}, {"the loss's zone", blend(down, 0.2), 12}, {"the take-profit's label", up, 30}, {"the stop-loss's label", down, 30}} {
 		if n := count(f.c, f.tol); n < 300 {
@@ -201,10 +202,10 @@ func TestPositionColorsShowWhateverTheCandles(t *testing.T) {
 	clickTool(t, tt, "价格区间")
 	x0, y0 := win(a, 200, 350)
 	x1, y1 := win(a, 320, 200)
-	tt.Press(x0, y0)
-	tt.Move((x0+x1)/2, (y0+y1)/2)
-	tt.Move(x1, y1)
-	tt.Release(x1, y1)
+	tt.Press(testPoint(x0, y0), 0)
+	tt.MoveTo(testPoint((x0+x1)/2, (y0+y1)/2))
+	tt.MoveTo(testPoint(x1, y1))
+	tt.Release(testPoint(x1, y1))
 	tt.Frame()
 	clickPlot(tt, a, 700, 60)
 	img = tt.Image()

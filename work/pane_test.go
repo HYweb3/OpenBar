@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,7 +39,7 @@ func red(c color.RGBA) bool {
 	return r-g > 25 && r-b > 25 && iabs(g-b) < 30
 }
 
-func near8(c color.RGBA, want ui.Color, tol int) bool {
+func near8(c color.RGBA, want mygostyle.Color, tol int) bool {
 	return iabs(int(c.R)-int(want.R))+iabs(int(c.G)-int(want.G))+iabs(int(c.B)-int(want.B)) < tol
 }
 
@@ -48,7 +49,7 @@ func near8(c color.RGBA, want ui.Color, tol int) bool {
 func TestBarsShowWhateverTheCandles(t *testing.T) {
 	a := withIndicators("macd", "vol")
 	st := &a.set.Chart
-	st.Up, st.Down, st.BorderUp, st.Background = hexColor(ui.Hex("#ffffff")), hexColor(ui.Hex("#000000")), hexColor(ui.Hex("#000000")), hexColor(ui.Hex("#ffffff"))
+	st.Up, st.Down, st.BorderUp, st.Background = hexColor(mygostyle.Hex("#ffffff")), hexColor(mygostyle.Hex("#000000")), hexColor(mygostyle.Hex("#000000")), hexColor(mygostyle.Hex("#ffffff"))
 	tt := newTester(a, false)
 	img := tt.Image()
 	_, panes := a.layout(a.boxH - timeH)
@@ -77,7 +78,7 @@ func TestPaneLinesOverTheirBars(t *testing.T) {
 	top, bottom := int(chartTop(a)+panes[0].y)+1, int(chartTop(a)+panes[0].y+panes[0].h)-1
 	n := len(a.bars)
 	right := int(chartLeft(a) + a.view.x(n-1, a.plotW, n))
-	dif := ui.Hex("#2962ff")
+	dif := mygostyle.Hex("#2962ff")
 	var missing []int
 	for x := int(chartLeft(a)) + 300; x < right; x++ { // right of the legend, which is DIF's color too
 		found := false
@@ -121,7 +122,7 @@ func TestLinesShowInACrowdedChart(t *testing.T) {
 		for x := int((chartLeft(a) + 320) * sc); x < int((chartLeft(a)+a.plotW-10)*sc); x++ {
 			found := false
 			for y := top; y < bottom && !found; y++ {
-				found = near8(img.RGBAAt(x, y), ui.Hex(c), 60)
+				found = near8(img.RGBAAt(x, y), mygostyle.Hex(c), 60)
 			}
 			if !found {
 				missing++
@@ -136,9 +137,9 @@ func TestLinesShowInACrowdedChart(t *testing.T) {
 // A fill drawn in pieces shows no seam where they meet: in an opaque one,
 // every pixel inside is its color.
 func TestFillPiecesShowNoSeam(t *testing.T) {
-	c := ui.Hex("#2962ff")
-	tt := ui.NewTester(func(cx *ui.Context) {
-		ui.Box(cx).Size(600, 200).Draw(func(p *ui.Painter, r ui.Rect) {
+	c := mygostyle.Hex("#2962ff")
+	tt := ui.NewTester(func() {
+		ui.Box().Style(mygostyle.Width(600), mygostyle.Height(200)).Draw(func(p *ui.Painter, r ui.Rect) {
 			x := func(i int) float32 { return r.X + 10.3 + float32(i)*2.7 }
 			fillPieces(p, x, func(i int) float32 { return r.Y + 20 + float32(i%7) }, func(int) float32 { return r.Y + 180 }, 0, 200, c)
 		})
@@ -164,14 +165,14 @@ func TestPaneAxisScalesItsPane(t *testing.T) {
 	_, panes := a.layout(a.boxH - timeH)
 	macd, rsi := a.indicators[0].ID, a.indicators[1].ID
 	ax, y := chartLeft(a)+a.plotW+30, chartTop(a)+panes[0].y+panes[0].h/2
-	tt.Move(ax, y)
+	tt.MoveTo(testPoint(ax, y))
 	tt.Frame()
-	if tt.Cursor() != ui.CursorResizeNS {
+	if tt.Cursor() != mygostyle.CursorResizeNS {
 		t.Fatalf("on MACD's axis the cursor is %v", tt.Cursor())
 	}
 	shown, spacing := a.paneViews[macd].shown, a.view.spacing
 	at := shown.at(y-chartTop(a)-panes[0].y, a.paneViews[macd].ax)
-	tt.Scroll(ax, y, 0, notch)
+	tt.Scroll(testPoint(ax, y), 0, notch)
 	tt.Frame()
 	pv := a.paneViews[macd]
 	if !pv.scale.manual || !rel(pv.scale.hi-pv.scale.lo, (shown.hi-shown.lo)*zoomPerNotch) {
@@ -189,10 +190,10 @@ func TestPaneAxisScalesItsPane(t *testing.T) {
 
 	span := pv.scale.hi - pv.scale.lo
 	tt.Advance(time.Second)
-	tt.Press(ax, y)
-	tt.Move(ax, y+30)
-	tt.Move(ax, y+60)
-	tt.Release(ax, y+60)
+	tt.Press(testPoint(ax, y), 0)
+	tt.MoveTo(testPoint(ax, y+30))
+	tt.MoveTo(testPoint(ax, y+60))
+	tt.Release(testPoint(ax, y+60))
 	tt.Frame()
 	if got := pv.scale.hi - pv.scale.lo; !rel(got, span*math.Exp(60.0/axisDrag)) || a.drag != dragNone {
 		t.Fatalf("dragging MACD's axis 60 down: span %v, want %v", got, span*math.Exp(60.0/axisDrag))
@@ -201,28 +202,28 @@ func TestPaneAxisScalesItsPane(t *testing.T) {
 	lo, off := pv.scale.lo, a.view.offset
 	x := chartLeft(a) + 400
 	tt.Advance(time.Second)
-	tt.Press(x, y)
-	tt.Move(x, y+20)
-	tt.Move(x, y+40)
-	tt.Release(x, y+40)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x, y+20))
+	tt.MoveTo(testPoint(x, y+40))
+	tt.Release(testPoint(x, y+40))
 	tt.Frame()
 	if pv.scale.lo <= lo || a.scale.manual || a.view.offset != off {
 		t.Fatalf("dragging the pane 40 down: lo %v (was %v), candles by hand %v", pv.scale.lo, lo, a.scale.manual)
 	}
 
 	tt.Advance(time.Second)
-	tt.ClickAt(ax, y)
-	tt.ClickAt(ax, y)
+	tt.ClickAt(testPoint(ax, y))
+	tt.ClickCount(testPoint(ax, y), 2)
 	tt.Frame()
 	if pv.scale.manual {
 		t.Fatal("a double click on MACD's axis left its prices by hand")
 	}
 	tt.Advance(time.Second)
-	tt.Scroll(ax, y, 0, notch)
+	tt.Scroll(testPoint(ax, y), 0, notch)
 	tt.Frame()
 	tt.Advance(time.Second)
-	tt.ClickAt(x, y)
-	tt.ClickAt(x, y)
+	tt.ClickAt(testPoint(x, y))
+	tt.ClickCount(testPoint(x, y), 2)
 	tt.Frame()
 	if a.paneViews[macd].scale.manual {
 		t.Fatal("a double click in the pane left its prices by hand")
@@ -258,6 +259,7 @@ func TestValueTags(t *testing.T) {
 	}
 	check(true)
 	a.set.Chart.IndValues = false
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	check(false)
@@ -309,7 +311,7 @@ func TestIndicatorSourceAndOffsetSettings(t *testing.T) {
 	click(t, tt, "MA 源")
 	click(t, tt, "最高价")
 	r, _ := tt.Find("MA 偏移")
-	tt.ClickAt(r.X+30, r.Y+r.H/2)
+	tt.ClickAt(testPoint(r.X+30, r.Y+r.H/2))
 	tt.Frame()
 	press(tt, ui.Cmd, ui.KeyA)
 	tt.Type("3")
@@ -337,7 +339,7 @@ func TestPaneShots(t *testing.T) {
 	a := withIndicators("ema", "ema", "macd")
 	a.indicators = a.indicators[1:]
 	st := &a.set.Chart
-	st.Up, st.Down, st.BorderUp, st.Background, st.Volume = hexColor(ui.Hex("#ffffff")), hexColor(ui.Hex("#000000")), hexColor(ui.Hex("#000000")), hexColor(ui.Hex("#ffffff")), false
+	st.Up, st.Down, st.BorderUp, st.Background, st.Volume = hexColor(mygostyle.Hex("#ffffff")), hexColor(mygostyle.Hex("#000000")), hexColor(mygostyle.Hex("#000000")), hexColor(mygostyle.Hex("#ffffff")), false
 	tt := newTester(a, false)
 	shot(t, tt, "white-candles-light")
 
@@ -346,9 +348,9 @@ func TestPaneShots(t *testing.T) {
 	tt = newTester(a, true)
 	_, panes := a.layout(a.boxH - timeH)
 	ax, y := chartLeft(a)+a.plotW+30, chartTop(a)+panes[0].y+panes[0].h/2
-	tt.Scroll(ax, y, 0, -2*notch)
+	tt.Scroll(testPoint(ax, y), 0, -2*notch)
 	tt.Frame()
-	tt.Move(chartLeft(a)+500, y)
+	tt.MoveTo(testPoint(chartLeft(a)+500, y))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "pane-scaled-dark")
@@ -426,7 +428,7 @@ func TestIndicatorLabelClearsTheLastPrice(t *testing.T) {
 	a.addIndicator(k)
 	ind := &a.indicators[len(a.indicators)-1]
 	ind.Params = []float64{1}
-	ind.Colors = []hexColor{hexColor(ui.Hex("#ff00ff"))}
+	ind.Colors = []hexColor{hexColor(mygostyle.Hex("#ff00ff"))}
 	tt := newTester(a, true)
 	axisX := int(chartLeft(a) + a.plotW)
 	img := tt.Image()
@@ -444,7 +446,7 @@ func TestWheelZoomOutShowsThousandsOfBarsAndBackfills(t *testing.T) {
 	tt := newTester(a, true)
 	cx, cy := chartLeft(a)+a.plotW/2, chartTop(a)+120
 	for range 40 {
-		tt.Scroll(cx, cy, 0, notch)
+		tt.Scroll(testPoint(cx, cy), 0, notch)
 	}
 	tt.Frame()
 	from, to := a.view.span(a.plotW, len(a.bars))
@@ -453,6 +455,7 @@ func TestWheelZoomOutShowsThousandsOfBarsAndBackfills(t *testing.T) {
 	}
 	a.bars = fakeBars(1000, 3_600_000)
 	a.older = false
+	a.historyChanged()
 	tt.Frame()
 	if !a.older {
 		t.Fatal("zoomed-out chart with 1000 bars did not trigger loadOlder backfill")
@@ -460,10 +463,10 @@ func TestWheelZoomOutShowsThousandsOfBarsAndBackfills(t *testing.T) {
 }
 
 func TestCrossingFillAndZoomedOutGradientShowNoGaps(t *testing.T) {
-	c := ui.Hex("#00e676")
-	tt := ui.NewTester(func(cx *ui.Context) {
-		ui.Box(cx).Size(200, 120).Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(r, ui.Hex("#000000"), 0)
+	c := mygostyle.Hex("#00e676")
+	tt := ui.NewTester(func() {
+		ui.Box().Style(mygostyle.Width(200), mygostyle.Height(120)).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, mygostyle.Hex("#000000"), 0)
 			x := func(i int) float32 { return r.X + 20 + float32(i)*160 }
 			top := func(i int) float32 {
 				if i == 0 {

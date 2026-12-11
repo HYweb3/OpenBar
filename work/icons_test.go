@@ -236,6 +236,7 @@ func TestIconsShow(t *testing.T) {
 	shot(t, tt, "icons")
 
 	a.set.Chart.Logo = false
+	a.publishUI()
 	tt.Frame()
 	if n := count(tt.Image(), legend, magenta); n != 0 {
 		t.Fatalf("the legend's icon turned off: %d of its pixels", n)

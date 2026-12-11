@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	mygostyle "github.com/egoist/mygo/style"
 
 	"candle/lang"
 	"candle/market"
@@ -493,7 +493,7 @@ func newIndicator(k *indKind, id int64, list []indicator) indicator {
 		}
 	}
 	if len(k.presets) > 0 {
-		ind.Colors[0] = hexColor(ui.Hex(lineColors[same%len(lineColors)]))
+		ind.Colors[0] = hexColor(mygostyle.Hex(lineColors[same%len(lineColors)]))
 	}
 	return ind
 }

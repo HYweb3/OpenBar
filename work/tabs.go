@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -289,21 +290,19 @@ var closeIcon = svg("<path d='M4 4l8 8M12 4l-8 8'/>")
 // tabBar is the strip on the window's top, over the toolbar: a click shows a
 // tab, × closes it, and + adds one. It stays clear of the window's buttons,
 // and drags the window past its tabs.
-func (a *application) tabBar(c *ui.Context, t *ui.Theme, k palette) {
-	bar := c.TitleBar()
+func (a *application) tabBar(t *ui.Theme, k palette, bar ui.TitleBar) {
 	left := float32(tabRound + 2) // room for the first tab's foot to curve
 	if bar.Left > 0 {             // past the traffic lights by the room between two of them
 		left = bar.Left + 10
 	}
-	ui.Row(c.Key("tab-bar")).FillWidth().Height(max(bar.Height, tabBarHeight)).Shrink(0).
-		Padding(0, bar.Right, 0, left).AlignItems(ui.End).Background(k.strip).Children(func() {
-		lit := false // the tab before is shown or hovered: no line between
+	ui.Row().Key("tab-bar").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(max(bar.Height, tabBarHeight)), mygostyle.NoShrink(true), mygostyle.Padding(0, bar.Right, 0, left), mygostyle.Align(mygostyle.End), mygostyle.Background(k.strip)).Children(func() {
+		lit := ui.NewSignal(false) // the tab before is shown or hovered: no line between
 		for i := range a.tabs {
-			lit = a.tabButton(c, t, k, i, lit)
+			lit = a.tabButton(t, k, i, lit)
 		}
-		a.tabAddButton(c, t, k)
+		a.tabAddButton(t, k)
 		// Left over: the room to drag the window by.
-		ui.Box(c).Grow(1).FillHeight().DragWindow()
+		ui.Box().Style(mygostyle.Grow(1), mygostyle.Height(mygostyle.Fill)).DragWindow()
 	})
 }
 
@@ -311,6 +310,9 @@ func (a *application) tabBar(c *ui.Context, t *ui.Theme, k palette) {
 func (a *application) tabSymbol(i int) string {
 	if i < 0 || i >= len(a.tabs) {
 		return ""
+	}
+	if i == a.set.Tab && a.active >= 0 && a.active < len(a.cells) {
+		return a.activeCell().symbol
 	}
 	cs := a.tabs[i].Charts
 	if len(cs) == 0 {
@@ -362,31 +364,29 @@ func (a *application) tabMove(i int) (last, chg float64, ok, moved bool) {
 // move it shows, faded where they run out of room, never change its width.
 // afterLit says the tab before is shown or hovered; it returns whether this
 // one is.
-func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int, afterLit bool) bool {
+func (a *application) tabButton(t *ui.Theme, k palette, i int, afterLit *ui.Signal[bool]) *ui.Signal[bool] {
 	label := a.tabLabel(i)
 	root, _ := layoutOf(a.tabs[i].Layout)
 	shown := i == a.set.Tab
-	slot := ui.Box(c.Key(fmt.Sprintf("tab-%d", i))).Width(tabWidth).MinWidth(96).Shrink(1).Height(tabHeight).
-		Cursor(ui.CursorPointer).Label(lang.F("显示标签 %s", label)).
+	slot := ui.Box().Key(fmt.Sprintf("tab-%d", i)).Style(mygostyle.Width(tabWidth), mygostyle.MinWidth(96), mygostyle.Shrink(1), mygostyle.Height(tabHeight), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("显示标签 %s", label)).
 		Tooltip(lang.T("点击换品种，拖动调整顺序，中键关闭")).Drag(tabDrag{i})
-	if got, ok := ui.Drop[tabDrag](slot); ok {
-		a.afterBuild(func() { a.moveTab(got.i, i) })
-	}
-	hovered := slot.Hovered()
+	slot.OnDrop(func(got tabDrag, _ ui.Point) { a.moveTab(got.i, i) })
+	lit := ui.NewSignal(shown)
+	slot.Group().OnHover(func(over bool) { lit.Set(shown || over) })
 	if shown {
-		slot.Background(k.bg).Radius(tabRound, tabRound, 0, 0).ZIndex(1)
+		slot.Style(mygostyle.Background(k.bg), mygostyle.Radius(tabRound, tabRound, 0, 0), mygostyle.ZIndex(1))
 	}
 	sym := a.tabSymbol(i)
-	closed := false
+
 	slot.Children(func() {
 		if shown {
-			tabFoot(c, k, true)
-			tabFoot(c, k, false)
+			tabFoot(k, true)
+			tabFoot(k, false)
 		}
-		if i > 0 && !shown && !hovered && !afterLit {
-			ui.Box(c).Absolute().Left(0).Top((tabHeight-4-16)/2).Size(1, 16).Background(k.muted.Alpha(0.35))
+		if i > 0 && !shown {
+			ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top((tabHeight-4-16)/2), mygostyle.Width(1), mygostyle.Height(16), mygostyle.Background(k.muted.Alpha(0.35)), mygostyle.Invisible(func() bool { return lit.Get() || afterLit.Get() }))
 		}
-		if hovered && !shown {
+		if !shown {
 			// Clear of the tab shown's foot, where it curves into this one.
 			l, r := float32(2), float32(2)
 			if i == a.set.Tab+1 {
@@ -395,155 +395,161 @@ func (a *application) tabButton(c *ui.Context, t *ui.Theme, k palette, i int, af
 			if i == a.set.Tab-1 {
 				r = tabRound
 			}
-			ui.Box(c).Absolute().Left(l).Right(r).Top(0).Bottom(4).Radius(6).Background(k.hover)
+			ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(l), mygostyle.Right(r), mygostyle.Top(0), mygostyle.Bottom(4), mygostyle.Radius(6), mygostyle.GroupHover(mygostyle.Background(k.hover)))
 		}
 		// The tab's room above the foot the tab shown gives the toolbar: the
 		// same for every tab, so the text does not move as it is shown.
-		ui.Row(c).FillWidth().Height(tabHeight-4).Padding(0, 4, 0, 12).Gap(8).
-			AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(tabHeight-4), mygostyle.Padding(0, 4, 0, 12), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 			if sym == "" {
-				layoutIcon(c, root, t.TextMuted)
+				layoutIcon(root, t.TextMuted)
 			} else {
-				a.symIcon(c, sym, 18)
+				a.symIcon(sym, 18)
 			}
-			a.tabText(c, t, k, i, sym)
+			a.tabText(t, k, i, sym)
 			if len(a.tabs) > 1 {
-				if legendButton(c, t, k, fmt.Sprintf("tab-close-%d", i), lang.F("关闭标签 %s", label), closeIcon).Clicked() {
-					closed = true
-					a.afterBuild(func() { a.closeTab(i) })
-				}
+				legendButton(t, k, fmt.Sprintf("tab-close-%d", i), lang.F("关闭标签 %s", label), closeIcon).OnClick(func() {
+					a.closeTab(i)
+				})
 			}
 		})
 	})
-	lit := shown || hovered
-	if closed { // the × closed it: the tab does not take the click too
-		return lit
-	}
-	// The middle button closes it, as a browser's tab: let go over it, as a
-	// click is.
-	if b, ok := slot.PressedButton(); ok && b == 2 {
-		a.tabMiddle = i + 1
-	} else if a.tabMiddle == i+1 {
-		a.tabMiddle = 0
-		if hovered {
-			a.afterBuild(func() { a.closeTab(i) })
-			return lit
+	slot.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 2 {
+			return
 		}
-	}
-	if !slot.Clicked() {
-		return lit
-	}
-	// The tab shown asks for another market; one not shown comes up, and its
-	// own market is what a second click changes.
-	if shown {
-		a.afterBuild(func() { a.openSymbolForTab(i) })
-		return lit
-	}
-	a.afterBuild(func() { a.showTab(i) })
+		switch ev.Kind {
+		case ui.PointerPress:
+			a.tabMiddle = i + 1
+		case ui.PointerCancel:
+			a.tabMiddle = 0
+		case ui.PointerRelease:
+			held := a.tabMiddle == i+1
+			a.tabMiddle = 0
+			r := slot.Bounds()
+			if held && ev.X >= 0 && ev.Y >= 0 && ev.X < r.W && ev.Y < r.H {
+				a.closeTab(i)
+			}
+		}
+	})
+	slot.OnClick(func() {
+		if shown {
+			a.openSymbolForTab(i)
+		} else {
+			a.showTab(i)
+		}
+	})
 	return lit
 }
 
 // tabFoot is the curve on the left or right of the tab shown's foot, where
 // the strip turns into the toolbar under it.
-func tabFoot(c *ui.Context, k palette, left bool) {
-	foot := ui.Box(c).Absolute().Bottom(0).Size(tabRound, tabRound).Background(k.bg)
+func tabFoot(k palette, left bool) {
+	foot := ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(0), mygostyle.Width(tabRound), mygostyle.Height(tabRound), mygostyle.Background(k.bg))
 	corner := [4]float32{0, 0, 0, tabRound} // the strip's, rounded off over the toolbar's
 	if left {
-		foot.Left(-tabRound)
+		foot.Style(mygostyle.Left(-tabRound))
 		corner = [4]float32{0, 0, tabRound, 0}
 	} else {
-		foot.Right(-tabRound)
+		foot.Style(mygostyle.Right(-tabRound))
 	}
 	foot.Children(func() {
-		ui.Box(c).Size(tabRound, tabRound).Background(k.strip).Radius(corner[:]...)
+		ui.Box().Style(mygostyle.Width(tabRound), mygostyle.Height(tabRound), mygostyle.Background(k.strip), mygostyle.Radius(corner[0], corner[1], corner[2], corner[3]))
 	})
 }
 
 // tabText is what tab i reads: the market's name, then its price and move
 // in the move's colour, cut at the × and faded there.
-func (a *application) tabText(c *ui.Context, t *ui.Theme, k palette, i int, sym string) {
-	box := ui.Row(c.Key(fmt.Sprintf("tab-text-%d", i))).Grow(1).MinWidth(0).ClipX().Gap(6).AlignItems(ui.Center)
-	if w := box.Bounds().W; w > tabFade {
-		box.MaskLinearGradient(ui.LinearGradient{Angle: 90, From: ui.Hex("#000000"), To: ui.Transparent,
-			Start: 1 - tabFade/w, End: 1})
-	}
+func (a *application) tabText(t *ui.Theme, k palette, i int, sym string) {
+	box := ui.Row().Key(fmt.Sprintf("tab-text-%d", i)).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.ClipX), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center))
+	ui.Watch(func() float32 { return box.Size().Get().Width }, func(w, _ float32) {
+		if w <= tabFade {
+			box.Mask()
+			return
+		}
+		box.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 90, From: mygostyle.Hex("#000000"), To: mygostyle.Transparent,
+			Start: 1 - tabFade/w, End: 1}})
+	})
 	box.Children(func() {
 		base, _ := a.names(sym)
 		if sym == "" {
 			base = a.tabLabel(i)
 		}
-		fixedText(c, ui.Span{Text: base, Size: 13, Weight: 600, Color: t.Text})
-		last, chg, ok, moved := a.tabMove(i)
-		if !ok {
-			return
+		fixedText(ui.Span{Text: base, Style: mygostyle.Of(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))})
+		type prices struct {
+			last, change string
+			tint         mygostyle.Color
 		}
-		tint := t.Text
-		if moved {
-			tint = k.move(chg)
+		quote := modelValue(a, func() prices {
+			last, chg, ok, moved := a.tabMove(i)
+			if !ok {
+				return prices{}
+			}
+			value := prices{last: a.commaPrice(sym, last), tint: t.Text}
+			if moved {
+				value.change = fmt.Sprintf("%+.2f%%", chg*100)
+				value.tint = k.move(chg)
+			}
+			return value
+		})
+		show := func(get func() string) {
+			ui.Show(func() bool { return get() != "" }, func() {
+				ui.Text(get).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.TextColor(func() mygostyle.Color { return quote.Get().tint }))
+			})
 		}
-		fixedText(c, ui.Span{Text: a.commaPrice(sym, last), Size: 13, Color: tint})
-		if moved {
-			fixedText(c, ui.Span{Text: fmt.Sprintf("%+.2f%%", chg*100), Size: 13, Color: tint})
-		}
+		show(func() string { return quote.Get().last })
+		show(func() string { return quote.Get().change })
 	})
 }
 
 // tabAddButton is the + beside the last tab: it asks what the new tab starts
 // as, 全新图表 at once or one of the saved layouts, and the market comes
 // after that answer.
-func (a *application) tabAddButton(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) tabAddButton(t *ui.Theme, k palette) {
 	// Level with the tabs' text, on the room above the tab shown's foot.
-	b := ui.ButtonBase(c.Key("tab-add")).Size(28, 28).Shrink(0).Center().Radius(6).
-		Margin(0, 0, 4+(tabHeight-4-28)/2, 6).Cursor(ui.CursorPointer).Label(lang.T("新建标签")).Tooltip(lang.T("新建标签"))
-	switch {
-	case a.tabMenu:
-		b.Background(k.chosen)
-	case b.Hovered():
-		b.Background(k.hover)
-	}
-	b.Children(func() { ui.Icon(c, plusIcon).Size(14, 14).TextColor(t.TextMuted) })
-	if b.Clicked() {
-		a.tabMenu = !a.tabMenu
-	}
-	ui.Popover(c, b, &a.tabMenu, func() { a.tabAddMenu(c, t, k) })
+	b := ui.ButtonBase().Key("tab-add").Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Margin(0, 0, 4+(tabHeight-4-28)/2, 6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("新建标签")).Tooltip(lang.T("新建标签"))
+	open := a.popup(&a.tabMenu)
+	b.Style(popupButtonStyle(k, open.Get))
+	b.Children(func() {
+		ui.Icon(plusIcon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(t.TextMuted))
+	})
+	b.OnClick(func() {
+		a.setPopup(&a.tabMenu, !a.tabMenu)
+	})
+	ui.Popover(b, open, func(panel ui.Element) { a.tabAddMenu(t, k) })
 }
 
 // tabAddMenu asks what a new tab starts as: a blank chart in the default
 // layout, 快速创建 with the tab shown's layout and charts, or the layout and
 // charts of one the user saved. The market is asked next, either way.
-func (a *application) tabAddMenu(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Column(c).Width(286).Padding(4).Gap(2).Children(func() {
-		a.tabStartItem(c, t, k, "tab-blank", "全新空白图表", "默认空白图表，随后选品种", "", func() {
-			a.tabMenu = false
-			a.afterBuild(a.tabAddBlank)
+func (a *application) tabAddMenu(t *ui.Theme, k palette) {
+	ui.Column().Style(mygostyle.Width(286), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
+		a.tabStartItem(t, k, "tab-blank", "全新空白图表", "默认空白图表，随后选品种", "", func() {
+			a.setPopup(&a.tabMenu, false)
+			a.tabAddBlank()
 		})
-		a.tabStartItem(c, t, k, "tab-quick", "快速创建", "沿用当前标签的布局和图表", a.set.Layout, func() {
-			a.tabMenu = false
-			a.afterBuild(a.tabAdd)
+		a.tabStartItem(t, k, "tab-quick", "快速创建", "沿用当前标签的布局和图表", a.set.Layout, func() {
+			a.setPopup(&a.tabMenu, false)
+			a.tabAdd()
 		})
-		ui.Box(c).FillWidth().Height(1).Margin(6, 0).Background(k.line)
-		ui.Text(c, lang.T("用保存的布局新建")).FontSize(12).TextColor(t.TextMuted).Padding(0, 6, 4, 6)
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Margin(6, 0), mygostyle.Background(k.line))
+		ui.Text(lang.T("用保存的布局新建")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 6, 4, 6))
 		if len(a.set.Workspaces) == 0 {
-			ui.Text(c, lang.T("还没有保存的布局")).FontSize(11).TextColor(t.TextMuted).
-				Padding(0, 6, 6, 6).MaxWidth(260)
+			ui.Text(lang.T("还没有保存的布局")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 6, 6, 6), mygostyle.MaxWidth(260))
 			return
 		}
 		for i, w := range a.set.Workspaces {
 			root, _ := layoutOf(w.Layout)
-			row := ui.Row(c.Key(fmt.Sprintf("tab-ws-%d", i))).FillWidth().Height(32).Padding(0, 10).Gap(10).
-				AlignItems(ui.Center).Radius(4).Cursor(ui.CursorPointer).Label(lang.F("用布局 %s 新建", w.Name))
-			if row.Hovered() {
-				row.Background(k.hover)
-			}
+			row := ui.Row().Key(fmt.Sprintf("tab-ws-%d", i)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 10), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("用布局 %s 新建", w.Name))
+			row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 			row.Children(func() {
-				layoutIcon(c, root, t.TextMuted)
-				ui.Text(c, w.Name).FontSize(13).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
+				layoutIcon(root, t.TextMuted)
+				ui.Text(w.Name).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 			})
-			if row.Clicked() {
-				a.tabMenu = false
+			row.OnClick(func() {
+				a.setPopup(&a.tabMenu, false)
 				saved := w
-				a.afterBuild(func() { a.tabAddAs(saved) })
-			}
+				a.tabAddAs(saved)
+			})
 		}
 	})
 }
@@ -551,63 +557,61 @@ func (a *application) tabAddMenu(c *ui.Context, t *ui.Theme, k palette) {
 // tabStartItem is one way a new tab starts, in the strip's + and in the
 // layout menu's 新标签页: the layout drawn small, its name and what it brings.
 // click does the adding and closes the menu it came from.
-func (a *application) tabStartItem(c *ui.Context, t *ui.Theme, k palette, key, label, sub, layout string, click func()) {
-	row := ui.Row(c.Key(key)).FillWidth().Height(40).Padding(0, 10).Gap(10).AlignItems(ui.Center).
-		Radius(4).Cursor(ui.CursorPointer).Label(lang.T(label)).Tooltip(lang.T(sub))
-	if row.Hovered() {
-		row.Background(k.hover)
-	}
+func (a *application) tabStartItem(t *ui.Theme, k palette, key, label, sub, layout string, click func()) {
+	row := ui.Row().Key(key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(40), mygostyle.Padding(0, 10), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T(label)).Tooltip(lang.T(sub))
+	row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	row.Children(func() {
 		root, _ := layoutOf(layout)
-		layoutIcon(c, root, t.TextMuted)
-		ui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, lang.T(label)).FontSize(13).TextColor(t.Text).SingleLine()
-			ui.Text(c, lang.T(sub)).FontSize(11).TextColor(t.TextMuted).SingleLine()
+		layoutIcon(root, t.TextMuted)
+		ui.Column().Style(mygostyle.Gap(1), mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
+			ui.Text(lang.T(label)).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
+			ui.Text(lang.T(sub)).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 		})
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		click()
-	}
+	})
 }
 
 // tabsMenu is the layout menu's tabs, under the sync: 新标签页 asks first how
 // the tab starts, as the strip's + does, and the tabs under it switch. With
 // the one tab it is all that adds a second, the strip coming with it.
-func (a *application) tabsMenu(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Box(c).FillWidth().Height(1).Margin(6, 0).Background(k.line)
-	ui.Row(c).FillWidth().Padding(0, 6, 4, 6).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, lang.T("标签页")).FontSize(12).TextColor(t.TextMuted).Grow(1)
-		if ui.Button(c, lang.T("新标签页")).Label(lang.T("点开选空白或沿用当前标签")).Clicked() {
+func (a *application) tabsMenu(t *ui.Theme, k palette) {
+	expanded := ui.NewSignal(a.tabsSub)
+	ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Margin(6, 0), mygostyle.Background(k.line))
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 6, 4, 6), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+		ui.Text(lang.T("标签页")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1))
+		ui.Button(lang.T("新标签页")).Label(lang.T("点开选空白或沿用当前标签")).OnClick(func() {
 			a.tabsSub = !a.tabsSub
-		}
+			expanded.Set(a.tabsSub)
+		})
 	})
-	if a.tabsSub {
-		ui.Column(c).Padding(0, 10, 2, 10).Gap(2).Children(func() {
-			a.tabStartItem(c, t, k, "menu-tab-blank", "全新空白图表", "默认空白图表，随后选品种", "", func() {
+	ui.Show(expanded, func() {
+		ui.Column().Style(mygostyle.Padding(0, 10, 2, 10), mygostyle.Gap(2)).Children(func() {
+			a.tabStartItem(t, k, "menu-tab-blank", "全新空白图表", "默认空白图表，随后选品种", "", func() {
 				a.tabsSub, a.layoutMenu = false, false
-				a.afterBuild(a.tabAddBlank)
+				a.tabAddBlank()
 			})
-			a.tabStartItem(c, t, k, "menu-tab-quick", "快速创建", "沿用当前标签的布局和图表", a.set.Layout, func() {
+			a.tabStartItem(t, k, "menu-tab-quick", "快速创建", "沿用当前标签的布局和图表", a.set.Layout, func() {
 				a.tabsSub, a.layoutMenu = false, false
-				a.afterBuild(a.tabAdd)
+				a.tabAdd()
 			})
 		})
-	}
-	a.tabsList(c, t, k)
+	})
+	a.tabsList(t, k)
 }
 
 // tabsList is the layout menu's line for each tab, the one shown marked.
-func (a *application) tabsList(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) tabsList(t *ui.Theme, k palette) {
 	for i := range a.tabs {
 		name := a.tabLabel(i)
 		chosen := i == a.set.Tab
-		row := ui.Row(c.Key(fmt.Sprintf("menu-tab-%d", i))).FillWidth().Height(30).Padding(0, 6).Gap(8).
-			AlignItems(ui.Center).Radius(4).Cursor(ui.CursorPointer).Label(lang.F("显示标签 %s", name))
+		row := ui.Row().Key(fmt.Sprintf("menu-tab-%d", i)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.Padding(0, 6), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("显示标签 %s", name))
 		switch {
 		case chosen:
-			row.Background(k.chosen)
-		case row.Hovered():
-			row.Background(k.hover)
+			row.Style(mygostyle.Background(k.chosen))
+		default:
+			row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		}
 		row.Children(func() {
 			root, _ := layoutOf(a.tabs[i].Layout)
@@ -615,12 +619,14 @@ func (a *application) tabsList(c *ui.Context, t *ui.Theme, k palette) {
 			if chosen {
 				col = k.accent
 			}
-			layoutIcon(c, root, col)
-			fixedText(c, ui.Span{Text: name, Size: 13, Color: t.Text})
+			layoutIcon(root, col)
+			fixedText(ui.Span{Text: name, Style: mygostyle.Of(mygostyle.FontSize(13), mygostyle.TextColor(t.Text))})
 		})
-		if row.Clicked() && !chosen {
-			a.layoutMenu = false
-			a.afterBuild(func() { a.showTab(i) })
-		}
+		row.OnClick(func() {
+			if !chosen {
+				a.setPopup(&a.layoutMenu, false)
+				a.showTab(i)
+			}
+		})
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -82,7 +83,7 @@ func TestListedOnTheChart(t *testing.T) {
 	}
 	// Its name reads as a stock's does, after the code, small and muted, not
 	// as a pair's quote asset.
-	if title, _ := a.legendSpans(paletteFor(true), len(a.bars)-1); title[1].Text != " 国电电力" || title[1].Size != 12 || title[1].Weight != 0 {
+	if title, _ := a.legendSpans(paletteFor(true), len(a.bars)-1); title[1].Text != " 国电电力" || s.Resolve(title[1].Style).FontSize() != 12 || s.Resolve(title[1].Style).FontWeight() != 0 {
 		t.Fatalf("legend: %+v", title[:2])
 	}
 	sh, _ := time.LoadLocation("Asia/Shanghai")
@@ -187,6 +188,8 @@ func TestForexOnTheChart(t *testing.T) {
 		b.O, b.H, b.L, b.C, b.V = b.O/72000, b.H/72000, b.L/72000, b.C/72000, 0
 	}
 	a.loading, a.bars, a.atStart, a.stream = false, bars, true, live
+	a.cell.repaintData()
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	for _, want := range []string{"外汇", " 欧元/美元", "  ·  1小时  ·  外汇", "实时"} {

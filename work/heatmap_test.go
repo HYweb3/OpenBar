@@ -33,6 +33,7 @@ func TestHeatmapColumns(t *testing.T) {
 		t.Fatal("the legend does not say the book is recorded from now")
 	}
 	ind.Hidden = true
+	a.save()
 	tt.Frame()
 	if a.books["BTCUSDT"] != nil {
 		t.Fatal("the book streams on with the heatmap hidden")
@@ -61,6 +62,10 @@ func TestHeatmapDraws(t *testing.T) {
 	a, tt, _ := bookApp(t)
 	a.interval = "1m"
 	a.bars = fakeBars(600, 60_000)
+	shift := time.Now().Truncate(time.Minute).UnixMilli() - a.bars[len(a.bars)-1].T
+	for i := range a.bars {
+		a.bars[i].T += shift
+	}
 	a.gen++
 	ind := addKind(t, tt, a, "heatmap")
 	f := a.books["BTCUSDT"]
@@ -86,6 +91,7 @@ func TestHeatmapDraws(t *testing.T) {
 		t0 := time.Now()
 		const n = 20
 		for range n {
+			a.chartEl.Repaint()
 			tt.Frame()
 		}
 		return time.Since(t0) / n
@@ -94,6 +100,7 @@ func TestHeatmapDraws(t *testing.T) {
 	shot(t, tt, "heatmap")
 	shown := tt.Image()
 	ind.Hidden = true
+	a.save()
 	tt.Frame()
 	without := frame()
 	t.Logf("2h of columns, %d rows: built in %v, a column more in %v; a frame %v with the heatmap, %v without",

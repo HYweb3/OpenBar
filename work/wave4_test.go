@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -23,7 +24,7 @@ func pickTextTool(t *testing.T, tt *ui.Tester, label string) {
 }
 
 // inkIn counts the pixels near c in r of the window.
-func inkIn(tt *ui.Tester, r ui.Rect, c ui.Color) int {
+func inkIn(tt *ui.Tester, r ui.Rect, c mygostyle.Color) int {
 	return countPixels(tt.Image(), r, func(p color.RGBA) bool { return near8(p, c, 60) })
 }
 
@@ -46,7 +47,7 @@ func TestArrowMarkers(t *testing.T) {
 	if _, ok := tt.Find("向下箭头"); !ok || a.set.TextTool != "arrow_down" {
 		t.Fatalf("文字 shows %q", a.set.TextTool)
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	x0, y0 := win(a, 300, 200)
 	if n := inkIn(tt, ui.Rect{X: x0 - 8, Y: y0, W: 16, H: 18}, k.up); n < 60 {
@@ -102,7 +103,7 @@ func TestCallout(t *testing.T) {
 		}
 	}
 	// Its leader runs slanted from the dot toward the bubble.
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	lx, ly := win(a, 300+(460-300)/4, 260+(140-260)/4)
 	if n := inkIn(tt, ui.Rect{X: lx - 3, Y: ly - 3, W: 6, H: 6}, paletteFor(false).accent); n == 0 {
@@ -127,18 +128,18 @@ func TestBrush(t *testing.T) {
 	a := savedApp(t)
 	tt := newTester(a, false)
 	click(t, tt, "画笔")
-	tt.ClickAt(win(a, 200, 200))
+	tt.ClickAt(testPoint(win(a, 200, 200)))
 	tt.Frame()
 	if len(drawings(a)) != 0 || a.creating != nil || a.tool != "brush" {
 		t.Fatalf("a tap drew %+v, the brush in hand %v", drawings(a), a.tool == "brush")
 	}
 	x, y := win(a, 200, 300)
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	for i := 1; i <= 30; i++ {
 		f := float32(i)
-		tt.Move(x+f*8, y-float32(math.Sin(float64(f)/5))*60)
+		tt.MoveTo(testPoint(x+f*8, y-float32(math.Sin(float64(f)/5))*60))
 	}
-	tt.Release(x+240, y-float32(math.Sin(6))*60)
+	tt.Release(testPoint(x+240, y-float32(math.Sin(6))*60))
 	tt.Frame()
 	ds := drawings(a)
 	if len(ds) != 1 || ds[0].Kind != "brush" || len(ds[0].Pts) < 25 || a.tool != "" {
@@ -152,7 +153,7 @@ func TestBrush(t *testing.T) {
 	if hit, _ := a.hitDrawing(m, px, py+40); hit != nil {
 		t.Fatal("a click well off the stroke took it")
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	if n := inkIn(tt, ui.Rect{X: x, Y: y - 70, W: 240, H: 140}, paletteFor(false).accent); n < 150 {
 		t.Fatalf("%d accent pixels along the stroke", n)
@@ -193,7 +194,7 @@ func TestMeasureRuler(t *testing.T) {
 	tt := newTester(a, false)
 	click(t, tt, "测量")
 	clickPlot(tt, a, 300, 320)
-	tt.Move(win(a, 520, 160))
+	tt.MoveTo(testPoint(win(a, 520, 160)))
 	tt.Frame()
 	if a.ruler.state != rulerFollows {
 		t.Fatalf("after the first click: %+v", a.ruler)
@@ -210,7 +211,7 @@ func TestMeasureRuler(t *testing.T) {
 		!strings.HasPrefix(lines[1], lang.F("%d 根K线", bars)) || !strings.HasPrefix(lines[2], "成交量 ") {
 		t.Fatalf("reads %q", lines)
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	x0, y0 := win(a, 300, 160)
 	if n := inkIn(tt, ui.Rect{X: x0, Y: y0, W: 220, H: 160}, paletteFor(false).accent); n < 200 {
@@ -228,14 +229,11 @@ func TestMeasureRuler(t *testing.T) {
 func TestShiftMeasures(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, false)
-	feed := func(ev ui.InputEvent) {
-		a.onCell(a.activeCell(), func() bool { return a.chartInput(ev) })
-		tt.Frame()
-	}
-	feed(ui.InputEvent{Kind: ui.InputPointerDown, X: 300, Y: 300, Mods: ui.Shift, Clicks: 1})
-	feed(ui.InputEvent{Kind: ui.InputPointerMove, X: 400, Y: 250})
-	feed(ui.InputEvent{Kind: ui.InputPointerMove, X: 480, Y: 200})
-	feed(ui.InputEvent{Kind: ui.InputPointerUp, X: 480, Y: 200})
+	tt.Press(testPoint(win(a, 300, 300)), ui.Shift)
+	tt.MoveTo(testPoint(win(a, 400, 250)))
+	tt.MoveTo(testPoint(win(a, 480, 200)))
+	tt.Release(testPoint(win(a, 480, 200)))
+	tt.HoldModifiers(0)
 	if a.ruler.state != rulerPinned || a.ruler.to.P <= a.ruler.from.P || a.tool != "" || a.drag != dragNone {
 		t.Fatalf("Shift and a drag: %+v, tool %q, drag %d", a.ruler, a.tool, a.drag)
 	}
@@ -244,7 +242,7 @@ func TestShiftMeasures(t *testing.T) {
 		t.Fatal("Escape left the measure")
 	}
 	sx, sy := win(a, 300, 300)
-	tt.ClickAtWith(ui.Shift, sx, sy)
+	clickAtWith(tt, ui.Shift, sx, sy)
 	tt.Frame()
 	clickPlot(tt, a, 450, 350)
 	if a.ruler.state != rulerPinned || a.ruler.to.P >= a.ruler.from.P {
@@ -405,9 +403,8 @@ func TestObjectTree(t *testing.T) {
 		}
 	}
 	// From the chart's menu too.
-	a.treeOpen = false
-	tt.Frame()
-	tt.RightClickAt(win(a, 400, 300))
+	click(t, tt, "关闭对象树")
+	tt.RightClickAt(testPoint(win(a, 400, 300)))
 	if err := tt.ChooseMenuItem("对象树…"); err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +448,7 @@ func TestBarReplay(t *testing.T) {
 	a.addAlert(priceAlert{Symbol: "BTCUSDT", Price: a.bars[len(a.bars)-70].C, Cond: "cross"})
 	tt := newTester(a, false)
 	n := len(a.bars)
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	if h := lastLabelHeight(tt, a); h < 30 {
 		t.Fatalf("live, the last price's label is %d tall: no countdown", h)
@@ -466,7 +463,7 @@ func TestBarReplay(t *testing.T) {
 	}
 	at := n - 80 // in sight, as the chart first shows
 	x, y := barX(a, at), chartTop(a)+200
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
 	tt.Frame()
 	k := paletteFor(false)
@@ -474,7 +471,7 @@ func TestBarReplay(t *testing.T) {
 	if cutLine < int(a.plotH)/2 {
 		t.Fatalf("%d accent pixels down the cut", cutLine)
 	}
-	tt.ClickAt(x, y)
+	tt.ClickAt(testPoint(x, y))
 	tt.Frame()
 	tt.Frame()
 	r := &a.replay
@@ -537,9 +534,9 @@ func TestBarReplay(t *testing.T) {
 		t.Fatalf("切到此处: picking %v with %d bars", r.picking, len(a.bars))
 	}
 	again := at - 30
-	tt.Move(barX(a, again), y)
+	tt.MoveTo(testPoint(barX(a, again), y))
 	tt.Frame()
-	tt.ClickAt(barX(a, again), y)
+	tt.ClickAt(testPoint(barX(a, again), y))
 	tt.Frame()
 	tt.Frame()
 	if r.cut != again || len(a.bars) != again+1 || math.Abs(maNow()-smaOf(a, period)) > 1e-6 {
@@ -563,7 +560,7 @@ func TestBarReplay(t *testing.T) {
 	if r.playing || r.cut != len(r.full)-1 || !noticeHas(a, "已回放到最新 K 线") {
 		t.Fatalf("played to the end: %d of %d, playing %v", r.cut, len(r.full), r.playing)
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	if h := lastLabelHeight(tt, a); h > 24 {
 		t.Fatalf("in the replay the last price's label is %d tall: a countdown", h)
@@ -579,9 +576,9 @@ func TestBarReplay(t *testing.T) {
 
 	// Another bar size ends a replay.
 	click(t, tt, "回放")
-	tt.Move(barX(a, n-50), y)
+	tt.MoveTo(testPoint(barX(a, n-50), y))
 	tt.Frame()
-	tt.ClickAt(barX(a, n-50), y)
+	tt.ClickAt(testPoint(barX(a, n-50), y))
 	tt.Frame()
 	if !r.active {
 		t.Fatal("no replay to end")
@@ -603,7 +600,7 @@ func TestReplayPickingEscapeAndMarket(t *testing.T) {
 		t.Fatalf("Escape: %+v", a.replay.picking)
 	}
 	click(t, tt, "回放")
-	tt.ClickAt(barX(a, n-40), chartTop(a)+100)
+	tt.ClickAt(testPoint(barX(a, n-40), chartTop(a)+100))
 	tt.Frame()
 	if !a.replay.active {
 		t.Fatal("no replay")
@@ -623,11 +620,11 @@ func TestWave4TopBarFits(t *testing.T) {
 	for _, replaying := range []bool{false, true} {
 		if replaying {
 			click(t, tt, "回放")
-			tt.ClickAt(barX(a, len(a.bars)-40), chartTop(a)+100)
+			tt.ClickAt(testPoint(barX(a, len(a.bars)-40), chartTop(a)+100))
 			tt.Frame()
 		}
 		for _, width := range []int{1600, 1320, 1080, 960} {
-			tt.SetSize(width, 820)
+			tt.Resize(float32(width), 820)
 			tt.Frame()
 			tt.Frame()
 			var row []ui.Rect
@@ -658,7 +655,7 @@ func TestWave4TopBarFits(t *testing.T) {
 				t.Errorf("%d wide: 回放 without its word", width)
 			}
 		}
-		tt.SetSize(1320, 820)
+		tt.Resize(1320, 820)
 		tt.Frame()
 	}
 }
@@ -726,12 +723,12 @@ func drawWave4(t *testing.T, tt *ui.Tester, a *application) {
 	tt.Frame()
 	click(t, tt, "画笔")
 	bx, by := win(a, 120, a.plotH*0.72)
-	tt.Press(bx, by)
+	tt.Press(testPoint(bx, by), 0)
 	for i := 1; i <= 24; i++ {
 		f := float32(i)
-		tt.Move(bx+f*7, by-float32(math.Sin(float64(f)/4))*36)
+		tt.MoveTo(testPoint(bx+f*7, by-float32(math.Sin(float64(f)/4))*36))
 	}
-	tt.Release(bx+170, by-float32(math.Sin(6))*36)
+	tt.Release(testPoint(bx+170, by-float32(math.Sin(6))*36))
 	tt.Frame()
 	a.sel = 0
 	click(t, tt, "测量")
@@ -750,7 +747,7 @@ func TestWave4Shots(t *testing.T) {
 		a := wave4App()
 		tt := newTester(a, dark)
 		drawWave4(t, tt, a)
-		tt.Move(1319, 819)
+		tt.MoveTo(testPoint(1319, 819))
 		tt.Frame()
 		tt.Frame()
 		shot(t, tt, "drawings-"+name)
@@ -763,21 +760,21 @@ func TestWave4Shots(t *testing.T) {
 
 		click(t, tt, "回放")
 		if !dark {
-			tt.Move(barX(a, len(a.bars)-35), chartTop(a)+180)
+			tt.MoveTo(testPoint(barX(a, len(a.bars)-35), chartTop(a)+180))
 			tt.Frame()
 			tt.Frame()
 			shot(t, tt, "replay-pick-light")
 		}
-		tt.ClickAt(barX(a, len(a.bars)-35), chartTop(a)+180)
+		tt.ClickAt(testPoint(barX(a, len(a.bars)-35), chartTop(a)+180))
 		tt.Frame()
 		click(t, tt, "步进")
 		click(t, tt, "步进")
-		tt.Move(1319, 819)
+		tt.MoveTo(testPoint(1319, 819))
 		tt.Frame()
 		tt.Frame()
 		shot(t, tt, "replay-active-"+name)
 		if !dark {
-			tt.SetSize(960, 820)
+			tt.Resize(960, 820)
 			tt.Frame()
 			tt.Frame()
 			shot(t, tt, "main-960-light")
@@ -820,8 +817,10 @@ func TestWave4English(t *testing.T) {
 		a.add(d)
 		look("drawing bar " + kind)
 		a.openDrawing(d.ID)
+		tt.Frame()
+		tt.Frame()
 		for tab := range drawTabs(kind) {
-			a.drawTab = tab
+			click(t, tt, lang.T(drawTabs(kind)[tab]))
 			look("drawing " + kind + " tab " + lang.T(drawTabs(kind)[tab]))
 		}
 		a.closeDrawing(false)
@@ -832,17 +831,16 @@ func TestWave4English(t *testing.T) {
 	clickPlot(tt, a, 300, 300)
 	clickPlot(tt, a, 500, 200)
 	look("measure")
-	tt.RightClickAt(win(a, 400, 250))
+	tt.RightClickAt(testPoint(win(a, 400, 250)))
 	look("chart menu")
 	tt.CloseMenu()
 	a.clearRuler()
 	click(t, tt, "Object tree")
 	look("object tree")
-	a.treeOpen = false
-	tt.Frame()
+	click(t, tt, "Close object tree")
 	click(t, tt, "Replay")
 	look("replay picking")
-	tt.ClickAt(barX(a, len(a.bars)-40), chartTop(a)+100)
+	tt.ClickAt(testPoint(barX(a, len(a.bars)-40), chartTop(a)+100))
 	look("replaying")
 	click(t, tt, "Replay speed")
 	look("replay speeds")
@@ -865,7 +863,7 @@ func TestReplayPickingPassesThroughLegend(t *testing.T) {
 	if !a.replay.picking {
 		t.Fatal("not picking after clicking 回放")
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(testPoint(r.X+r.W/2, r.Y+r.H/2))
 	tt.Frame()
 	tt.Frame()
 	if !a.replay.active || a.replay.picking {

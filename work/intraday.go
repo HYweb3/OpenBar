@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -18,6 +19,7 @@ import (
 // few in a row. PageUp and PageDown go a day back and on, the wheel shows
 // more days or fewer.
 type intraday struct {
+	revision  *ui.Signal[int]
 	sym, name string
 	days      []market.Bar // the chart's days as the dialog opened
 	last      int          // the newest day shown, an index of days
@@ -58,6 +60,7 @@ const maxIntraDays = 10
 // click beside the dialog does not close it, for a dialog a single click
 // opens.
 func (a *application) openIntraday(x, y float32, keep time.Time) bool {
+	defer a.publishUI()
 	n := len(a.bars)
 	if a.interval != "1d" || y >= a.plotH || x >= a.plotW || !a.mapReady() {
 		return false
@@ -72,7 +75,7 @@ func (a *application) openIntraday(x, y float32, keep time.Time) bool {
 	base, _ := a.names(a.symbol)
 	ctx, stop := context.WithCancel(context.Background())
 	a.intra = &intraday{
-		sym: a.symbol, name: base + a.after(a.symbol), days: a.bars, last: i, span: 1,
+		revision: ui.NewSignal(0), sym: a.symbol, name: base + a.after(a.symbol), days: a.bars, last: i, span: 1,
 		decimals: a.chartDecimals(a.bars[i].C), volume: hasVolume(a.symbol), feed: a.barFeed(a.symbol),
 		got: map[int64]*dayMinutes{}, ctx: ctx, stop: stop, keep: keep,
 	}
@@ -81,10 +84,17 @@ func (a *application) openIntraday(x, y float32, keep time.Time) bool {
 	return true
 }
 
+func (d *intraday) refresh() {
+	if d.revision != nil {
+		d.revision.Set(d.revision.Peek() + 1)
+	}
+}
+
 // loadIntraday asks for the minutes of the days shown not asked for yet,
 // each day on its own: those in come back when the days shown move.
 func (a *application) loadIntraday() {
 	d := a.intra
+	defer d.refresh()
 	for i := d.first(); i <= d.last; i++ {
 		t := d.days[i].T
 		if d.got[t] != nil {
@@ -98,6 +108,7 @@ func (a *application) loadIntraday() {
 		a.spawn(func() {
 			bars, iv, err := dayBars(ctx, feed, sym, from, open, to)
 			a.post(func() {
+				defer d.refresh()
 				m.in, m.bars, m.iv = true, bars, iv
 				if err != nil {
 					m.err = shorten(errText(err), 160)
@@ -124,9 +135,9 @@ func (a *application) spanIntraday(by int) {
 
 // intradayWheel shows a day more for a notch of the wheel up, a day fewer
 // for one down; a touchpad's scrolling, every half notch.
-func (a *application) intradayWheel(ev ui.InputEvent) bool {
+func (a *application) intradayWheel(ev ui.ScrollEvent) bool {
 	d := a.intra
-	if d == nil || ev.Kind != ui.InputScroll {
+	if d == nil {
 		return false
 	}
 	dy := ev.DY
@@ -174,6 +185,7 @@ func dayWindow(sym string, t int64) (from, open, to int64, minutes int) {
 }
 
 func (a *application) closeIntraday() {
+	defer a.publishUI()
 	if a.intra != nil {
 		a.intra.stop()
 		a.intra = nil
@@ -271,80 +283,84 @@ func (d *intraday) title(loc *time.Location) string {
 	return lang.F("%s 分时 · %s 至 %s，%d 天", d.name, at(d.first()).Format("2006-01-02"), at(d.last).Format("2006-01-02"), d.span)
 }
 
-func (a *application) intradayDialog(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) intradayDialog(t *ui.Theme, k palette) {
+	c := ui.Current()
 	d := a.intra
 	if d == nil {
 		return
 	}
-	open, closed := true, false
-	ww, wh := c.Size()
+	open := true
+	size := c.Size()
 	loc := a.set.Chart.loc()
-	title := d.title(loc)
-	dialogBase(c.Key("intraday"), &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(min(880, ww-60)).Height(min(580, wh-40)).Radius(10).Background(k.bg).Border(1, k.line).
-			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(title)
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			for _, s := range []struct {
-				key ui.Key
-				by  int
-			}{{ui.KeyPageUp, -1}, {ui.KeyLeft, -1}, {ui.KeyPageDown, 1}, {ui.KeyRight, 1}} {
-				c.OnWindowShortcut(0, s.key, func() { a.shiftIntraday(s.by) })
-			}
-			dialogHeader(c, t, k, title, "关闭分时", func() { closed = true })
-			ui.RichText(c, d.summary(k)...).SingleLine().Padding(0, 24, 10, 24)
-			box := ui.Box(c.Key("intraday-chart")).FillWidth().Grow(1).MinHeight(0).Margin(0, 16, 0, 16)
-			hx, hy, over := box.PointerPosition()
-			box.HandleInput(a.intradayWheel).
-				Draw(func(p *ui.Painter, r ui.Rect) { d.draw(p, r, k, loc, hx, hy, over) })
-			days, waiting, none, failed, err := d.shown()
-			msg, detail := "", ""
-			switch {
-			case len(days) > 0: // they draw
-			case waiting > 0:
-				msg = lang.T("正在加载分时…")
-			case failed > 0:
-				msg, detail = lang.T("分时没加载上"), err
-			case d.span == 1:
-				msg, detail = lang.T("这一天的分时拿不到"), lang.T("数据源只留最近一段时间的分钟线（东方财富约一个半月、Yahoo 两个月），更早的日子没有")
-			default:
-				msg, detail = lang.T("这几天的分时都拿不到"), lang.T("数据源只留最近一段时间的分钟线（东方财富约一个半月、Yahoo 两个月），更早的日子没有")
-			}
-			if msg != "" {
-				box.Children(func() {
-					ui.Column(c).FillWidth().FillHeight().AlignItems(ui.Center).Justify(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, msg).FontSize(14).FontWeight(600)
-						if detail != "" {
-							ui.Text(c, detail).FontSize(12).TextColor(t.TextMuted).MaxWidth(520).TextAlign(ui.Center)
-						}
+
+	dialogBase(&open, func(backdrop, panel ui.Element) {
+		ui.DynamicOn(d.revision.Get, func(int) {
+			title := d.title(loc)
+			backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
+
+			panel.Style(mygostyle.Width(func() float32 { return min(880, size.Get().Width-60) })).Style(mygostyle.Height(func() float32 { return min(580, size.Get().Height-40) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(title)
+			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
+				for _, s := range []struct {
+					key ui.Key
+					by  int
+				}{{ui.KeyPageUp, -1}, {ui.KeyLeft, -1}, {ui.KeyPageDown, 1}, {ui.KeyRight, 1}} {
+					ui.Shortcut(0, s.key, func() { a.shiftIntraday(s.by) })
+				}
+				dialogHeader(t, k, title, "关闭分时", a.closeIntraday)
+				ui.Spans(d.summary(k)).Style(mygostyle.SingleLine(true), mygostyle.Padding(0, 24, 10, 24))
+				box := ui.Box().Key("intraday-chart").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Margin(0, 16, 0, 16))
+				var hx, hy float32
+				box.OnPointerMove(func(x, y float32) { hx, hy = x, y; box.Repaint() }).OnScroll(a.intradayWheel).Draw(func(p *ui.Painter, r ui.Rect) { d.draw(p, r, k, loc, hx, hy, p.Hovered()) })
+				days, waiting, none, failed, err := d.shown()
+				msg, detail := "", ""
+				switch {
+				case len(days) > 0: // they draw
+				case waiting > 0:
+					msg = lang.T("正在加载分时…")
+				case failed > 0:
+					msg, detail = lang.T("分时没加载上"), err
+				case d.span == 1:
+					msg, detail = lang.T("这一天的分时拿不到"), lang.T("数据源只留最近一段时间的分钟线（东方财富约一个半月、Yahoo 两个月），更早的日子没有")
+				default:
+					msg, detail = lang.T("这几天的分时都拿不到"), lang.T("数据源只留最近一段时间的分钟线（东方财富约一个半月、Yahoo 两个月），更早的日子没有")
+				}
+				if msg != "" {
+					box.Children(func() {
+						ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Gap(8)).Children(func() {
+							ui.Text(msg).Style(mygostyle.FontSize(14), mygostyle.FontWeight(600))
+							if detail != "" {
+								ui.Text(detail).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(520), mygostyle.TextAlign(mygostyle.Center))
+							}
+						})
 					})
+				}
+				// Under the minutes: the days not drawn among those that are,
+				// and the keys.
+				var notes []string
+				if len(days) > 0 {
+					if waiting > 0 {
+						notes = append(notes, lang.F("还有 %d 天在加载", waiting))
+					}
+					if none > 0 {
+						notes = append(notes, lang.F("%d 天的分时数据源已经不给了，没有画", none))
+					}
+					if failed > 0 {
+						notes = append(notes, lang.F("%d 天没加载上：%s", failed, err))
+					}
+				}
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(34), mygostyle.NoShrink(true), mygostyle.Padding(0, 24), mygostyle.Gap(16), mygostyle.Align(mygostyle.Center)).Children(func() {
+					ui.Text(strings.Join(notes, lang.T("；"))).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+					ui.Text(lang.T("PageUp/PageDown 切换日期 · 滚轮增减天数")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 				})
-			}
-			// Under the minutes: the days not drawn among those that are,
-			// and the keys.
-			var notes []string
-			if len(days) > 0 {
-				if waiting > 0 {
-					notes = append(notes, lang.F("还有 %d 天在加载", waiting))
-				}
-				if none > 0 {
-					notes = append(notes, lang.F("%d 天的分时数据源已经不给了，没有画", none))
-				}
-				if failed > 0 {
-					notes = append(notes, lang.F("%d 天没加载上：%s", failed, err))
-				}
-			}
-			ui.Row(c).FillWidth().Height(34).Shrink(0).Padding(0, 24).Gap(16).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, strings.Join(notes, lang.T("；"))).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, lang.T("PageUp/PageDown 切换日期 · 滚轮增减天数")).FontSize(12).TextColor(t.TextMuted).Shrink(0).SingleLine()
 			})
 		})
+	}, func() {
+		if !c.Now().Before(d.keep) {
+			open = false
+			a.closeIntraday()
+		}
 	})
-	// The close button, Escape or a click beside it; but the second click of
-	// the double click whose first opened it closes nothing.
-	if closed || !open && !c.Now().Before(d.keep) {
-		a.closeIntraday()
-	}
+
 }
 
 // summary is the days' candle read out, as one, and the size of the bars
@@ -533,13 +549,14 @@ func (d *intraday) draw(p *ui.Painter, r ui.Rect, k palette, loc *time.Location,
 			when = time.UnixMilli(m.b.T).In(loc).Format("01-02 15:04")
 		}
 		ts = span(when, 11, k.onLabel, 400)
-		tw, _ = p.MeasureText(0, ts)
+
+		tw, _ = paintTextSize(p, 0, ts)
 		tw += 12
 		tx = min(max(mid(m.x)-tw/2, plot.X), plot.X+plot.W-tw)
 	}
 	axisLabel := func(x float32, text string, a align) {
 		sp := span(text, 11, k.muted, 400)
-		w, _ := p.MeasureText(0, sp)
+		w, _ := paintTextSize(p, 0, sp)
 		x0 := x
 		switch a {
 		case alignCenter:
@@ -567,7 +584,7 @@ func (d *intraday) draw(p *ui.Painter, r ui.Rect, k palette, loc *time.Location,
 		}
 	} else {
 		date := func(sd shownDay) string { return time.UnixMilli(sd.day.T).In(loc).Format("01-02") }
-		w, _ := p.MeasureText(0, span(date(days[0]), 11, k.muted, 400))
+		w, _ := paintTextSize(p, 0, span(date(days[0]), 11, k.muted, 400))
 		step := max(1, int(math.Ceil(float64((w+12)/segW))))
 		for j := 0; j < len(days); j += step {
 			axisLabel(plot.X+(float32(j)+0.5)*segW, date(days[j]), alignCenter)
@@ -613,8 +630,8 @@ func (d *intraday) draw(p *ui.Painter, r ui.Rect, k palette, loc *time.Location,
 	}
 	var lw, vw float32
 	for _, row := range rows {
-		w0, _ := p.MeasureText(0, row[0])
-		w1, _ := p.MeasureText(0, row[1])
+		w0, _ := paintTextSize(p, 0, row[0])
+		w1, _ := paintTextSize(p, 0, row[1])
 		lw, vw = max(lw, w0), max(vw, w1)
 	}
 	const rowH, pad = 17, 7

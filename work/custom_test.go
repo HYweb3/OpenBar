@@ -267,7 +267,7 @@ if barstate.islast
 		t.Fatal("channel indicator was not imported")
 	}
 	tt.Key(0, ui.KeyEscape)
-	tt.Move(1100, 500)
+	tt.MoveTo(testPoint(1100, 500))
 	tt.Frame()
 	tt.Frame()
 	m := a.mapper()
@@ -449,7 +449,7 @@ bgcolor(#0000ff, display = d)
 	if got := ind.paramText(); got != "" {
 		t.Fatalf("legend lists %q, display.none inputs included", got)
 	}
-	tt.Move(1319, 819) // no crosshair over the sampled pixel
+	tt.MoveTo(testPoint(1319, 819)) // no crosshair over the sampled pixel
 	check := func(shown bool) {
 		t.Helper()
 		tt.Frame()
@@ -465,6 +465,7 @@ bgcolor(#0000ff, display = d)
 	}
 	check(false)
 	ind.Params[0] = 1
+	a.cell.repaintData()
 	check(true)
 }
 
@@ -627,7 +628,7 @@ bgcolor(bar_index == last_bar_index - 10 ? #0000ff : na, offset = 3)
 	click(t, tt, "我的脚本")
 	click(t, tt, "从剪贴板导入")
 	tt.Key(0, ui.KeyEscape)
-	tt.Move(1319, 819) // no crosshair over the sampled pixels
+	tt.MoveTo(testPoint(1319, 819)) // no crosshair over the sampled pixels
 	tt.Frame()
 	tt.Frame()
 	if findInd(a, "pine:Show Last Test") == nil {
@@ -921,7 +922,7 @@ plot(showD ? ta.sma(close, len * 2) : na, "D")
 		t.Fatal("the switches show before they are pinned")
 	}
 	row := findBounds(t, tt, "Layers 14")
-	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.MoveTo(testPoint(row.X+row.W/2, row.Y+row.H/2))
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "开关：在图例下展开")
@@ -941,7 +942,7 @@ plot(showD ? ta.sma(close, len * 2) : na, "D")
 	if ind := findInd(a, "pine:Layers"); ind.Params[1] != 0 || plotted() || a.indDialog {
 		t.Fatalf("1W after a click: param %v, still drawn %v, settings open %v", ind.Params[1], plotted(), a.indDialog)
 	}
-	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.MoveTo(testPoint(row.X+row.W/2, row.Y+row.H/2))
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "开关：收起")

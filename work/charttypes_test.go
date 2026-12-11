@@ -233,11 +233,11 @@ func TestNewChartTypesUI(t *testing.T) {
 		t.Fatalf("renko legend title %q lacks %q", rt.String(), "砖形图 "+wantBrick)
 	}
 	// Hover crosshair in Renko mode works without panic.
-	tt.Move(chartLeft(a)+420, chartTop(a)+260)
+	tt.MoveTo(testPoint(chartLeft(a)+420, chartTop(a)+260))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "charttype-renko-dark")
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 
 	// 3. Switch to Baseline via top-bar Chart Type dropdown.
@@ -298,13 +298,14 @@ func TestNewChartTypesUI(t *testing.T) {
 		{"baseline", 0},
 	} {
 		a.set.Chart.Type, a.set.Chart.RenkoBox = tc.typ, tc.box
-		tt.Move(chartLeft(a)+350, chartTop(a)+220)
+		tt.MoveTo(testPoint(chartLeft(a)+350, chartTop(a)+220))
 		tt.Frame()
 		tt.Frame()
 	}
 
 	// 7. English mode shows zero Chinese in chart type popover, Renko legend, and Settings › Symbol.
 	lang.Set("en")
+	a.publishUI()
 	t.Cleanup(func() { lang.Set("") })
 	a.set.Chart.Type, a.set.Chart.RenkoBox = "renko", 0
 	tt.Frame()
@@ -376,11 +377,11 @@ func TestRenkoVolumeAndTimestamps(t *testing.T) {
 	const iv int64 = 60_000
 	raw := []market.Bar{
 		{T: base + 0*iv, O: 100, H: 100, L: 100, C: 100, V: 100},
-		{T: base + 1*iv, O: 100, H: 105, L: 98, C: 104, V: 25},   // 0-brick stall
-		{T: base + 2*iv, O: 104, H: 108, L: 101, C: 107, V: 35},  // 0-brick stall
-		{T: base + 3*iv, O: 107, H: 155, L: 107, C: 152, V: 90},  // 5 up bricks: accVol=250 -> 50 each
-		{T: base + 4*iv, O: 152, H: 154, L: 141, C: 142, V: 40},  // 0-brick stall
-		{T: base + 5*iv, O: 142, H: 142, L: 118, C: 119, V: 60},  // 2 down bricks [140->130], [130->120]: accVol=100 -> 50 each
+		{T: base + 1*iv, O: 100, H: 105, L: 98, C: 104, V: 25},    // 0-brick stall
+		{T: base + 2*iv, O: 104, H: 108, L: 101, C: 107, V: 35},   // 0-brick stall
+		{T: base + 3*iv, O: 107, H: 155, L: 107, C: 152, V: 90},   // 5 up bricks: accVol=250 -> 50 each
+		{T: base + 4*iv, O: 152, H: 154, L: 141, C: 142, V: 40},   // 0-brick stall
+		{T: base + 5*iv, O: 142, H: 142, L: 118, C: 119, V: 60},   // 2 down bricks [140->130], [130->120]: accVol=100 -> 50 each
 		{T: base + 6*iv, O: 119, H: 125, L: 118, C: 123, V: 17.5}, // trailing 0-brick bar
 		{T: base + 7*iv, O: 123, H: 126, L: 120, C: 124, V: 22.5}, // trailing 0-brick bar -> +40 onto last brick
 	}

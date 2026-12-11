@@ -69,7 +69,7 @@ func TestSummarizeSpotPerp(t *testing.T) {
 func TestSpotPerpKind(t *testing.T) {
 	a, tt, tape, drain := footprintApp(t)
 	a.tradesOf = func(sym string) (tradeFeed, bool) { return tape, sym == "BTCUSDT" || sym == "BTCUSDT.P" }
-	ind := addKind(t, tt, a, "spcvd")
+	ind := addKind(t, tt.Tester, a, "spcvd")
 	drain(func() bool {
 		return a.sp != nil && len(a.sp.bars) > 0 && a.sp.bars[0].spotVol > 0 && a.sp.bars[0].perpVol > 0
 	})
@@ -94,7 +94,7 @@ func TestSpotPerpKind(t *testing.T) {
 	if !tt.HasText(lang.F("近 5 分钟%s · %s · 记录自 %s", lang.T("现货领先"), lang.T("同向"), timeOf(a.sp.since))) {
 		t.Fatal("the legend does not say spot leads")
 	}
-	shot(t, tt, "spot-perp")
+	shot(t, tt.Tester, "spot-perp")
 	a.indicators = nil
 	tt.Frame()
 	if a.sp != nil {

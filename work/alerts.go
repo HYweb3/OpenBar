@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/deriv"
@@ -549,31 +550,31 @@ var (
 
 // alertsButton, beside 指标, opens the alerts: a bell and 警报, and the
 // number watching.
-func (a *application) alertsButton(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) alertsButton(t *ui.Theme, k palette) {
 	pad := float32(10)
 	if a.bar.fold >= foldWords {
 		pad = 7
 	}
-	b := ui.Row(c.Key("alerts")).Height(28).Padding(0, pad).Gap(6).Shrink(0).AlignItems(ui.Center).Radius(4).Cursor(ui.CursorPointer).
+	b := ui.Row().Key("alerts").Style(mygostyle.Height(28), mygostyle.Padding(0, pad), mygostyle.Gap(6), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).
 		Label(lang.T("警报")).Tooltip(lang.T("价格警报（Alt+A）"))
 	switch {
 	case a.alertsOpen:
-		b.Background(k.chosen)
-	case b.Hovered():
-		b.Background(k.hover)
+		b.Style(mygostyle.Background(k.chosen))
+	default:
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
 	b.Children(func() {
-		ui.Icon(c, alarmIcon).Size(18, 18).TextColor(t.Text)
+		ui.Icon(alarmIcon).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.TextColor(t.Text))
 		if a.bar.fold < foldWords {
-			fixedText(c, ui.Span{Text: lang.T("警报"), Size: 13.5, Weight: 500, Color: t.Text})
+			fixedText(ui.Span{Text: lang.T("警报"), Style: mygostyle.Of(mygostyle.FontSize(13.5), mygostyle.FontWeight(500), mygostyle.TextColor(t.Text))})
 		}
 		if n := a.activeAlertCount(); n > 0 {
-			pill(c, strconv.Itoa(n), k.amber, 16)
+			pill(strconv.Itoa(n), k.amber, 16)
 		}
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
 		a.openAlerts(0)
-	}
+	})
 }
 
 // alertForm is the alerts dialog's form for a new one, or for alert
@@ -622,6 +623,7 @@ func (f *alertForm) fill(al *priceAlert, now time.Time) bool {
 // openAlerts opens the alerts, the form for one on the chart's market at
 // price, or at its last price for 0.
 func (a *application) openAlerts(price float64) {
+	defer a.publishUI()
 	if price <= 0 && len(a.bars) > 0 {
 		price = a.bars[len(a.bars)-1].C
 	}
@@ -637,6 +639,7 @@ func (a *application) openAlerts(price float64) {
 
 // editAlert opens the alerts with al in the form, to change.
 func (a *application) editAlert(al priceAlert) {
+	defer a.publishUI()
 	f := a.af
 	a.af = alertForm{symbol: al.Symbol, target: "price", cond: cmp.Or(al.Cond, "cross"), repeat: !al.Once, note: al.Note,
 		noToast: al.NoToast, noDesktop: al.NoDesktop, hook: al.Webhook != "", webhook: cmp.Or(al.Webhook, f.webhook),
@@ -668,6 +671,7 @@ func (a *application) editedAlert() (priceAlert, bool) {
 }
 
 func (a *application) openIndicatorAlert(indID int64) {
+	defer a.publishUI()
 	a.openAlerts(0)
 	prefixCond := fmt.Sprintf("cond:%d:", indID)
 	prefixCall := fmt.Sprintf("call:%d", indID)
@@ -712,6 +716,7 @@ func (a *application) alertTargets(sym string) []option {
 }
 
 func (a *application) pickAlertTarget(target string) {
+	defer a.publishUI()
 	f := &a.af
 	f.target, f.err = target, ""
 	if target == "liq" {
@@ -763,43 +768,62 @@ func idIDOrZero(s string) string {
 }
 
 // alertsDialog is the alerts: the form for a new one over the list of them.
-func (a *application) alertsDialog(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) alertsDialog(t *ui.Theme, k palette) {
+	c := ui.Current()
 	if !a.alertsOpen {
 		return
 	}
-	_, wh := c.Size()
+	size := c.Size()
 	f := &a.af
-	dialogBase(c.Key("alerts-dialog"), &a.alertsOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(660).Height(min(720, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
-			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("价格警报"))
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "价格警报", "关闭警报", func() { a.alertsOpen = false })
-			a.alertFormView(c, t, k, f)
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
-			a.alertList(c, t, k, f)
+	dialogBase(&a.alertsOpen, func(backdrop, panel ui.Element) {
+		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
+
+		panel.Style(mygostyle.Width(660), mygostyle.Height(func() float32 { return min(720, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("价格警报"))
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
+			dialogHeader(t, k, "价格警报", "关闭警报", func() { a.alertsOpen = false; a.publishUI() })
+			type formMode struct {
+				id             int64
+				symbol, target string
+			}
+			mode := modelValue(a, func() formMode { return formMode{f.editID, f.symbol, f.target} })
+			ui.DynamicOn(mode.Get, func(formMode) { a.alertFormView(t, k, f) })
+			ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.NoShrink(true), mygostyle.Background(k.line))
+			type listState struct {
+				first         *priceAlert
+				count, active int
+				all           bool
+				symbol        string
+			}
+			state := modelValue(a, func() listState {
+				var first *priceAlert
+				if len(a.set.Alerts) > 0 {
+					first = &a.set.Alerts[0]
+				}
+				return listState{first, len(a.set.Alerts), a.activeAlertCount(), a.set.AlertsEvery, f.symbol}
+			})
+			ui.DynamicOn(state.Get, func(listState) { a.alertList(t, k, f) })
 		})
-	})
+	}, func() { a.alertsOpen = false; a.publishUI() })
 }
 
 // pill is a short text on a tint of its color, h high: a count, a state.
-func pill(c *ui.Context, text string, col ui.Color, h float32) {
-	ui.Row(c).Height(h).PaddingX(h/2 - 2).Radius(h / 2).Shrink(0).AlignItems(ui.Center).Background(col.Alpha(0.14)).Children(func() {
-		ui.Text(c, text).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(col).SingleLine()
+func pill(text string, col mygostyle.Color, h float32) {
+	ui.Row().Style(mygostyle.Height(h), mygostyle.Padding(0, h/2-2, 0, h/2-2), mygostyle.Radius(h/2), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Background(col.Alpha(0.14))).Children(func() {
+		ui.Text(text).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(col), mygostyle.SingleLine(true))
 	})
 }
 
 // formLabel is the name before a field of a dialog's form, the names one
 // width so the fields line up.
-func formLabel(c *ui.Context, t *ui.Theme, text string) {
+func formLabel(t *ui.Theme, text string) {
 	w := float32(32)
 	if lang.English() {
 		w = 64
 	}
-	ui.Text(c, lang.T(text)).FontSize(12).TextColor(t.TextMuted).Width(w).Shrink(0).SingleLine()
+	ui.Text(lang.T(text)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Width(w), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 }
 
-func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *alertForm) {
+func (a *application) alertFormView(t *ui.Theme, k palette, f *alertForm) {
 	editing, editingOK := a.editedAlert()
 	if f.editID != 0 && !editingOK {
 		f.editID = 0
@@ -816,115 +840,132 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 		threshold = editing.IndKind != "" || editing.Cond == "liq"
 		liq = editing.Cond == "liq"
 	}
-	ui.Column(c).FillWidth().Shrink(0).Padding(4, 20, 16, 20).Gap(10).Children(func() {
-		ui.Row(c).FillWidth().Height(32).Gap(10).AlignItems(ui.Center).Children(func() {
-			formLabel(c, t, "品种")
-			a.symIcon(c, f.symbol, 20)
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(4, 20, 16, 20), mygostyle.Gap(10)).Children(func() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
+			formLabel(t, "品种")
+			a.symIcon(f.symbol, 20)
 			base, _ := a.names(f.symbol)
-			ui.RichText(c, ui.Span{Text: base, Size: 14, Weight: 600}, ui.Span{Text: a.after(f.symbol), Size: 12, Color: t.TextMuted}).SingleLine().MinWidth(0).Shrink(1)
-			ui.Box(c).Grow(1)
+			ui.RichText(func() {
+				ui.Text(base).Style(mygostyle.FontSize(14), mygostyle.FontWeight(600))
+				ui.Text(a.after(f.symbol)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+			}).Style(mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Shrink(1))
+			ui.Box().Style(mygostyle.Grow(1))
 			if editingOK {
-				formLabel(c, t, "监控")
+				formLabel(t, "监控")
 				what := cmp.Or(editing.IndLabel, lang.T("最新价"))
 				if liq {
 					what = lang.T("大额爆仓")
 				}
-				ui.Text(c, what).FontSize(13).TextColor(t.Text).SingleLine().MinWidth(0).Shrink(1).Width(210)
+				ui.Text(what).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Shrink(1), mygostyle.Width(210))
 			} else if len(targets) > 1 {
-				formLabel(c, t, "监控")
-				a.dropdown(c, "alert-target", targets, f.target, func(v string) { a.pickAlertTarget(v) }).Width(210).MinWidth(160).Label(lang.T("监控对象"))
+				formLabel(t, "监控")
+				a.dropdown("alert-target", targets, f.target, func(v string) { a.pickAlertTarget(v) }).Style(mygostyle.Width(210), mygostyle.MinWidth(160)).Label(lang.T("监控对象"))
 			} else if q, ok := a.quotes[f.symbol]; ok {
-				ui.Text(c, lang.F("现价 %s", a.commaPrice(f.symbol, q.Last))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().Shrink(0)
+				ui.Text(lang.F("现价 %s", a.commaPrice(f.symbol, q.Last))).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
 			}
 		})
-		ui.Row(c).FillWidth().Height(32).Gap(10).AlignItems(ui.Center).Children(func() {
-			formLabel(c, t, "条件")
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
+			formLabel(t, "条件")
 			switch {
 			case isCond:
-				ui.Text(c, lang.T("满足警报条件")).FontSize(13).TextColor(t.Text).Shrink(0)
-				ui.Box(c).Grow(1)
+				ui.Text(lang.T("满足警报条件")).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.NoShrink(true))
+				ui.Box().Style(mygostyle.Grow(1))
 			case liq:
-				ui.Text(c, lang.T("单笔爆仓金额不小于阈值（币安每秒只推一笔）")).FontSize(13).TextColor(t.Text).Shrink(1).MinWidth(0)
-				ui.Box(c).Grow(1)
+				ui.Text(lang.T("单笔爆仓金额不小于阈值（币安每秒只推一笔）")).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.Shrink(1), mygostyle.MinWidth(0))
+				ui.Box().Style(mygostyle.Grow(1))
 			default:
 				conds := []tradeOption{{"cross", lang.T("穿过")}, {"up", lang.T("上穿")}, {"down", lang.T("下穿")}}
-				if picked, ok := tradeSegments(c, t, k, "alert-cond", conds, f.cond, false); ok {
+				tradeSegments(t, k, "alert-cond", conds, f.cond, false, func(picked string) {
 					f.cond = picked
-				}
-				ui.Box(c).Width(8)
+				})
+				ui.Box().Style(mygostyle.Width(8))
 			}
-			formLabel(c, t, "触发")
+			formLabel(t, "触发")
 			curMode := "once"
 			if f.repeat {
 				curMode = "every"
 			}
-			if picked, ok := tradeSegments(c, t, k, "alert-mode", []tradeOption{{"once", lang.T("仅一次")}, {"every", lang.T("每次")}}, curMode, false); ok {
+			tradeSegments(t, k, "alert-mode", []tradeOption{{"once", lang.T("仅一次")}, {"every", lang.T("每次")}}, curMode, false, func(picked string) {
 				f.repeat = picked == "every"
-			}
+			})
 		})
-		ui.Row(c).FillWidth().Height(32).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
 			if !isCond {
 				lbl := "价格"
 				switch {
 				case threshold:
 					lbl = "阈值"
 				}
-				formLabel(c, t, lbl)
-				in := ui.TextInput(c.Key("alert-price"), &f.price).Width(150).Height(32).FontSize(13).FontFeatures("tnum").Background(k.field).Label(lang.T(lbl))
+				formLabel(t, lbl)
+
+				priceValue := ui.NewSignal(f.price)
+				in := ui.TextInput(priceValue).OnChange(func() { f.price = priceValue.Peek() })
+				in.Key("alert-price").Style(mygostyle.Width(150), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.field)).Label(lang.T(lbl))
 				if f.focus {
 					in.Focus()
 					f.focus = false
 				}
-				if in.Submitted() {
-					a.later = append(a.later, func() { a.submitAlert() })
-				}
+				in.OnSubmit(func() {
+					a.submitAlert()
+				})
 			}
-			ui.Box(c).Grow(1)
-			formLabel(c, t, "过期")
+			ui.Box().Style(mygostyle.Grow(1))
+			formLabel(t, "过期")
 			expiries := alertExpiries
 			if f.expiry == "keep" && editingOK {
 				expiries = append(slices.Clone(alertExpiries), option{"keep", lang.F("到 %s 为止", a.alertTime(editing.ExpiresAt))})
 			}
-			a.dropdown(c, "alert-expiry", expiries, f.expiry, func(v string) { f.expiry = v }).Width(180).Label(lang.T("过期时间"))
+			a.dropdown("alert-expiry", expiries, f.expiry, func(v string) { f.expiry = v }).Style(mygostyle.Width(180)).Label(lang.T("过期时间"))
 		})
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
-			ui.Box(c).Padding(7, 0, 0, 0).Shrink(0).Children(func() { formLabel(c, t, "消息") })
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				msg := ui.TextArea(c.Key("alert-note"), &f.note).FillWidth().Height(56).FontSize(13).Background(k.field).
-					Placeholder(lang.T("留空则用默认的警报文字")).Label(lang.T("消息"))
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(10), mygostyle.Align(mygostyle.Start)).Children(func() {
+			ui.Box().Style(mygostyle.Padding(7, 0, 0, 0), mygostyle.NoShrink(true)).Children(func() { formLabel(t, "消息") })
+			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
+				noteValue := ui.NewSignal(f.note)
+				msg := ui.TextArea(noteValue).OnChange(func() { f.note = noteValue.Peek() }).
+					Placeholder(lang.T("留空则用默认的警报文字")).Key("alert-note").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(56), mygostyle.FontSize(13), mygostyle.Background(k.field)).
+					Label(lang.T("消息"))
 				if isCond && f.focus {
 					msg.Focus()
 					f.focus = false
 				}
-				ui.Text(c, lang.F("可用占位符：%s", alertPlaceholders)).FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+				ui.Text(lang.F("可用占位符：%s", alertPlaceholders)).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.MinWidth(0))
 			})
 		})
-		ui.Row(c).FillWidth().Height(32).Gap(12).AlignItems(ui.Center).Children(func() {
-			formLabel(c, t, "通知")
-			toast, desktop := !f.noToast, !f.noDesktop
-			ui.Checkbox(c.Key("alert-toast"), &toast, lang.T("弹出提示")).Shrink(0)
-			ui.Checkbox(c.Key("alert-desktop"), &desktop, lang.T("桌面通知")).Shrink(0)
-			f.noToast, f.noDesktop = !toast, !desktop
-			ui.Checkbox(c.Key("alert-hook"), &f.hook, "Webhook").Shrink(0)
-			if f.hook {
-				ui.TextInput(c.Key("alert-webhook"), &f.webhook).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).
-					Placeholder("https://").Label(lang.T("Webhook 地址"))
-			}
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
+			formLabel(t, "通知")
+
+			toastValue := ui.NewSignal(!f.noToast)
+			ui.Checkbox(toastValue, lang.T("弹出提示")).OnChange(func() { f.noToast = !toastValue.Peek() }).Key("alert-toast").Style(mygostyle.NoShrink(true))
+
+			desktopValue := ui.NewSignal(!f.noDesktop)
+			ui.Checkbox(desktopValue, lang.T("桌面通知")).OnChange(func() { f.noDesktop = !desktopValue.Peek() }).Key("alert-desktop").Style(mygostyle.NoShrink(true))
+
+			hookValue := ui.NewSignal(f.hook)
+			ui.Checkbox(hookValue, "Webhook").OnChange(func() { f.hook = hookValue.Peek() }).Key("alert-hook").Style(mygostyle.NoShrink(true))
+			ui.Show(hookValue, func() {
+				webhookValue := ui.NewSignal(f.webhook)
+				ui.TextInput(webhookValue).OnChange(func() { f.webhook = webhookValue.Peek() }).
+					Placeholder("https://").Key("alert-webhook").Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.Background(k.field)).
+					Label(lang.T("Webhook 地址"))
+			})
 		})
-		ui.Row(c).FillWidth().Height(32).Gap(10).AlignItems(ui.Center).Children(func() {
-			if f.err != "" {
-				ui.Text(c, f.err).FontSize(12).TextColor(k.down).SingleLine().MinWidth(0).Shrink(1)
-			}
-			ui.Box(c).Grow(1)
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
+			message := modelValue(a, func() string { return f.err })
+			ui.Show(func() bool { return message.Get() != "" }, func() {
+				ui.Text(message).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.down), mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Shrink(1))
+			})
+			ui.Box().Style(mygostyle.Grow(1))
 			if editingOK {
-				if ui.Button(c.Key("alert-edit-cancel"), lang.T("取消编辑")).Clicked() {
-					a.later = append(a.later, func() { a.openAlerts(0) })
-				}
-				if ui.PrimaryButton(c.Key("alert-save"), lang.T("保存警报")).Label(lang.T("保存警报")).Clicked() {
-					a.later = append(a.later, func() { a.submitAlert() })
-				}
-			} else if ui.PrimaryButton(c.Key("alert-create"), lang.T("创建警报")).Label(lang.T("创建警报")).Clicked() {
-				a.later = append(a.later, func() { a.submitAlert() })
+				ui.Button(lang.T("取消编辑")).Key("alert-edit-cancel").OnClick(func() {
+					a.openAlerts(0)
+				})
+				ui.PrimaryButton(lang.T("保存警报")).Key("alert-save").Label(lang.T("保存警报")).OnClick(func() {
+					a.submitAlert()
+				})
+			} else {
+				ui.PrimaryButton(lang.T("创建警报")).Key("alert-create").Label(lang.T("创建警报")).OnClick(func() {
+					a.submitAlert()
+				})
 			}
 		})
 	})
@@ -932,6 +973,7 @@ func (a *application) alertFormView(c *ui.Context, t *ui.Theme, k palette, f *al
 
 // submitAlert keeps the alert the form says, or says what is wrong with it.
 func (a *application) submitAlert() {
+	defer a.publishUI()
 	f := &a.af
 	if f.editID != 0 {
 		a.saveEditedAlert()
@@ -1048,32 +1090,32 @@ func (a *application) saveEditedAlert() {
 
 // alertList is the alerts kept, the chart's market's or every market's,
 // the newest first.
-func (a *application) alertList(c *ui.Context, t *ui.Theme, k palette, f *alertForm) {
+func (a *application) alertList(t *ui.Theme, k palette, f *alertForm) {
 	var shown []priceAlert
 	for _, al := range slices.Backward(a.set.Alerts) {
 		if a.set.AlertsEvery || al.Symbol == f.symbol {
 			shown = append(shown, al)
 		}
 	}
-	ui.Row(c).FillWidth().Height(44).Shrink(0).Padding(0, 20).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(44), mygostyle.NoShrink(true), mygostyle.Padding(0, 20), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
 		curFilter := "here"
 		if a.set.AlertsEvery {
 			curFilter = "all"
 		}
-		if picked, ok := tradeSegments(c, t, k, "alert-filter", []tradeOption{{"here", lang.T("当前品种")}, {"all", lang.T("全部")}}, curFilter, false); ok {
+		tradeSegments(t, k, "alert-filter", []tradeOption{{"here", lang.T("当前品种")}, {"all", lang.T("全部")}}, curFilter, false, func(picked string) {
 			a.set.AlertsEvery = picked == "all"
 			a.save()
-		}
-		ui.Box(c).Grow(1)
-		ui.Text(c, lang.F("%d 个监控中", a.activeAlertCount())).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		})
+		ui.Box().Style(mygostyle.Grow(1))
+		ui.Text(lang.F("%d 个监控中", a.activeAlertCount())).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 	})
 	if len(shown) == 0 {
-		ui.Text(c, lang.T("还没有警报。在价格轴上点 ⊕，或在上面填好价格创建一个")).FontSize(12).TextColor(t.TextMuted).Padding(12, 20)
+		ui.Text(lang.T("还没有警报。在价格轴上点 ⊕，或在上面填好价格创建一个")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(12, 20))
 		return
 	}
-	ui.Scroll(c.Key("alert-rows")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+	ui.ScrollView().Key("alert-rows").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0)).Children(func() {
 		for _, al := range shown {
-			a.alertRow(c, t, k, al)
+			a.alertRow(t, k, al)
 		}
 	})
 }
@@ -1081,44 +1123,41 @@ func (a *application) alertList(c *ui.Context, t *ui.Theme, k palette, f *alertF
 // alertRow is an alert in the list: its market, a click on which shows it
 // on the chart; what it watches for and its note; its state; and buttons
 // pausing or resuming it and deleting it.
-func (a *application) alertRow(c *ui.Context, t *ui.Theme, k palette, al priceAlert) {
+func (a *application) alertRow(t *ui.Theme, k palette, al priceAlert) {
 	id := strconv.FormatInt(al.ID, 10)
-	ui.Row(c.Key("alert-"+id)).FillWidth().Height(48).Shrink(0).Padding(0, 12, 0, 20).Gap(10).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.6)).Children(func() {
-		name := ui.Row(c.Key("alert-sym-" + id)).Width(150).Shrink(0).Height(32).PaddingX(4).Gap(8).Radius(4).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Label(lang.F("在图表上显示%s", a.alertName(al.Symbol)))
-		if name.Hovered() {
-			name.Background(k.hover)
-		}
+	ui.Row().Key("alert-"+id).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(48), mygostyle.NoShrink(true), mygostyle.Padding(0, 12, 0, 20), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line.Alpha(0.6)), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+		name := ui.Row().Key("alert-sym-"+id).Style(mygostyle.Width(150), mygostyle.NoShrink(true), mygostyle.Height(32), mygostyle.Padding(0, 4, 0, 4), mygostyle.Gap(8), mygostyle.Radius(4), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("在图表上显示%s", a.alertName(al.Symbol)))
+		name.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		name.Children(func() {
-			a.symIcon(c, al.Symbol, 18)
-			ui.Text(c, a.alertName(al.Symbol)).FontSize(13).FontWeight(600).SingleLine().MinWidth(0).Shrink(1)
+			a.symIcon(al.Symbol, 18)
+			ui.Text(a.alertName(al.Symbol)).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Shrink(1))
 		})
-		if name.Clicked() {
+		name.OnClick(func() {
 			sym, iv := al.Symbol, cmp.Or(al.Interval, a.interval)
-			a.later = append(a.later, func() {
-				a.alertsOpen = false
-				if sym != a.symbol || iv != a.interval {
-					a.openSynced(sym, iv)
-				}
-			})
-		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			a.alertsOpen = false
+			if sym != a.symbol || iv != a.interval {
+				a.openSynced(sym, iv)
+			}
+		})
+		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(2)).Children(func() {
 			switch {
 			case al.IndKind != "" && (al.Cond == "cond" || al.Cond == "call"):
-				ui.RichText(c, ui.Span{Text: al.IndLabel, Size: 13, Weight: 600}).SingleLine()
+				ui.RichText(func() { ui.Text(al.IndLabel).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600)) }).Style(mygostyle.SingleLine(true))
 			case al.IndKind != "":
 				valText := strconv.FormatFloat(al.Price, 'f', -1, 64)
 				if kind, ok := kindOf(al.IndKind); ok {
 					valText = a.valueText(kind, al.Price)
 				}
-				ui.RichText(c,
-					ui.Span{Text: al.IndLabel + " ", Size: 13, Weight: 600},
-					ui.Span{Text: lang.T(labelOf(alertConds, al.Cond)) + " ", Size: 13, Color: t.TextMuted},
-					ui.Span{Text: valText, Size: 13, Weight: 600, Features: "tnum"}).SingleLine()
+				ui.RichText(func() {
+					ui.Text(al.IndLabel+" ").Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+					ui.Text(lang.T(labelOf(alertConds, al.Cond))+" ").Style(mygostyle.FontSize(13), mygostyle.TextColor(t.TextMuted))
+					ui.Text(valText).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"))
+				}).Style(mygostyle.SingleLine(true))
 			default:
-				ui.RichText(c, ui.Span{Text: lang.T(labelOf(alertConds, al.Cond)) + " ", Size: 13, Color: t.TextMuted},
-					ui.Span{Text: a.alertLevel(al), Size: 13, Weight: 600, Features: "tnum"}).SingleLine()
+				ui.RichText(func() {
+					ui.Text(lang.T(labelOf(alertConds, al.Cond))+" ").Style(mygostyle.FontSize(13), mygostyle.TextColor(t.TextMuted))
+					ui.Text(a.alertLevel(al)).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"))
+				}).Style(mygostyle.SingleLine(true))
 			}
 			sub := lang.T(map[bool]string{true: "仅一次", false: "每次"}[al.Once])
 			if al.Interval != "" {
@@ -1126,9 +1165,9 @@ func (a *application) alertRow(c *ui.Context, t *ui.Theme, k palette, al priceAl
 					sub = iv.name() + " · " + sub
 				}
 			}
-			spans := []ui.Span{{Text: sub, Size: 11, Color: t.TextMuted}}
+			spans := []ui.Span{{Text: sub, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))}}
 			if al.WebhookErr != "" {
-				spans = append(spans, ui.Span{Text: " · " + lang.F("Webhook 失败：%s", al.WebhookErr), Size: 11, Color: k.down})
+				spans = append(spans, ui.Span{Text: " · " + lang.F("Webhook 失败：%s", al.WebhookErr), Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.TextColor(k.down))})
 			}
 			rest := ""
 			if al.ExpiresAt > 0 {
@@ -1140,8 +1179,8 @@ func (a *application) alertRow(c *ui.Context, t *ui.Theme, k palette, al priceAl
 			if al.Note != "" {
 				rest += " · " + strings.Join(strings.Fields(al.Note), " ")
 			}
-			spans = append(spans, ui.Span{Text: rest, Size: 11, Color: t.TextMuted})
-			ui.RichText(c, spans...).SingleLine().MinWidth(0)
+			spans = append(spans, ui.Span{Text: rest, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))})
+			ui.Spans(spans).Style(mygostyle.SingleLine(true), mygostyle.MinWidth(0))
 		})
 		text, col := lang.T("监控中"), k.accent
 		expired := al.expired(time.Now())
@@ -1153,38 +1192,34 @@ func (a *application) alertRow(c *ui.Context, t *ui.Theme, k palette, al priceAl
 		case !al.Active:
 			text, col = lang.T("已暂停"), t.TextMuted
 		}
-		pill(c, text, col, 20)
-		if ui.Button(c.Key("alert-edit-"+id), lang.T("编辑")).Label(lang.T("编辑这个警报")).Clicked() {
-			a.later = append(a.later, func() { a.editAlert(al) })
-		}
+		pill(text, col, 20)
+		ui.Button(lang.T("编辑")).Key("alert-edit-" + id).Label(lang.T("编辑这个警报")).OnClick(func() {
+			a.editAlert(al)
+		})
 		pause := map[bool]string{true: "暂停", false: "恢复"}[al.Active]
-		if ui.Button(c.Key("alert-toggle-"+id), lang.T(pause)).Label(lang.F("%s这个警报", lang.T(pause))).Clicked() {
-			a.later = append(a.later, func() {
-				a.changeAlerts(func(as []priceAlert) []priceAlert {
-					for i := range as {
-						if as[i].ID == al.ID {
-							as[i].Active = !as[i].Active
-							if as[i].Active && as[i].expired(time.Now()) {
-								as[i].ExpiresAt = 0 // resumed past its time: open-ended
-							}
+		ui.Button(lang.T(pause)).Key("alert-toggle-" + id).Label(lang.F("%s这个警报", lang.T(pause))).OnClick(func() {
+			a.changeAlerts(func(as []priceAlert) []priceAlert {
+				for i := range as {
+					if as[i].ID == al.ID {
+						as[i].Active = !as[i].Active
+						if as[i].Active && as[i].expired(time.Now()) {
+							as[i].ExpiresAt = 0 // resumed past its time: open-ended
 						}
 					}
-					return as
-				})
+				}
+				return as
 			})
-		}
-		del := ui.ButtonBase(c.Key("alert-del-"+id)).Size(28, 28).Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).
+		})
+		del := ui.ButtonBase().Key("alert-del-"+id).Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).
 			Label(lang.T("删除警报")).Tooltip(lang.T("删除警报"))
-		if del.Hovered() {
-			del.Background(k.hover)
-		}
-		if del.Children(func() { ui.Icon(c, trashIcon).Size(15, 15).TextColor(t.TextMuted) }).Clicked() {
-			a.later = append(a.later, func() {
-				a.changeAlerts(func(as []priceAlert) []priceAlert {
-					return slices.DeleteFunc(as, func(x priceAlert) bool { return x.ID == al.ID })
-				})
+		del.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+		del.Children(func() {
+			ui.Icon(trashIcon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(t.TextMuted))
+		}).OnClick(func() {
+			a.changeAlerts(func(as []priceAlert) []priceAlert {
+				return slices.DeleteFunc(as, func(x priceAlert) bool { return x.ID == al.ID })
 			})
-		}
+		})
 	})
 }
 
@@ -1202,48 +1237,56 @@ func (a *application) alertTime(ms int64) string {
 // plusButton is TradingView's ⊕ by the price axis, at the crosshair's
 // price: a menu adding an alert there, or a horizontal line. While its menu
 // is open it stays at the price it was opened at.
-func (a *application) plusButton(c *ui.Context, k palette, hx, hy float32, over bool) {
-	inPlot := over && hx >= 0 && hx < a.plotW && hy >= 0 && hy < a.plotH && a.shown.hi > a.shown.lo
-	mine := a.plus.cell == a.cell
-	held := mine && (a.plus.hovered || a.plus.menu) // where it was, at the price it was
-	switch {
-	case a.plus.menu && !mine:
-		return
-	case inPlot && !held:
-		a.plus.cell, a.plus.y, a.plus.price = a.cell, hy, a.roundPrice(a.symbol, a.shown.at(hy, a.axis))
-	case !held:
-		return
-	}
+func (a *application) plusButton(k palette) func(float32, float32, bool) {
 	const size = 20
-	b := ui.ButtonBase(c.Key("price-plus")).Absolute().Left(a.plotW-size-4).Top(min(max(a.plus.y-size/2, 0), a.plotH-size)).
-		Size(size, size).Center().Radius(size/2).Cursor(ui.CursorPointer).Background(k.bg).Border(1, k.line).
-		Label(lang.T("在这个价格添加警报或水平线")).Tooltip(lang.T("在这个价格添加警报或水平线"))
-	a.plus.hovered = b.Hovered()
-	ink := k.text
-	if a.plus.hovered || a.plus.menu {
-		b.Background(k.label)
-		ink = k.onLabel
-	}
-	b.Children(func() { ui.Icon(c, plusIcon).Size(12, 12).TextColor(ink) })
-	if b.Clicked() {
-		a.plus.menu = !a.plus.menu
-	}
-	price, sym, cl := a.plus.price, a.symbol, a.cell
-	ui.Popover(c, b, &a.plus.menu, func() {
-		ui.Column(c).Width(240).Padding(4).Gap(2).Children(func() {
+	cl := a.cell
+	plot, hover, open := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	y := ui.NewSignal(float32(0))
+	b := ui.ButtonBase().Key("price-plus").Group().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+4), mygostyle.Top(0), ui.LivePose(func() mygostyle.Transform { return mygostyle.Transform{Y: y.Get()} }), mygostyle.Width(size), mygostyle.Height(size), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(size/2), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Background(func() mygostyle.Color {
+		if open.Get() {
+			return k.label
+		}
+		return k.bg
+	}), mygostyle.Hover(mygostyle.Background(k.label))).Label(lang.T("在这个价格添加警报或水平线")).Tooltip(lang.T("在这个价格添加警报或水平线"))
+	b.Hidden(func() bool { return !plot.Get() && !hover.Get() && !open.Get() }).OnHover(func(in bool) {
+		hover.Set(in)
+		if cl == a.plus.cell {
+			a.plus.hovered = in
+		}
+	})
+	b.Children(func() {
+		ui.Icon(plusIcon).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.TextColor(func() mygostyle.Color {
+			if open.Get() {
+				return k.onLabel
+			}
+			return k.text
+		}), mygostyle.GroupHover(mygostyle.TextColor(k.onLabel)))
+	})
+	b.OnClick(func() { open.Set(!open.Peek()) })
+	ui.Watch(open.Get, func(on, _ bool) {
+		if on || a.plus.cell == cl {
+			a.plus.menu = on
+		}
+	})
+	ui.Popover(b, open, func(panel ui.Element) {
+		price, sym := a.plus.price, cl.symbol
+		ui.Column().Style(mygostyle.Width(240), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 			text := a.commaPrice(sym, price)
-			if menuItem(c, k, "plus-alert", alarmIcon, lang.F("在 %s 添加警报", text)) {
-				a.plus.menu = false
-				a.later = append(a.later, func() {
-					a.on(cl, func() { a.addAlert(priceAlert{Symbol: sym, Price: price, Cond: "cross", Once: true}) })
-				})
-			}
-			if menuItem(c, k, "plus-hline", hlineIcon, lang.F("在 %s 画水平线", text)) {
-				a.plus.menu = false
-				a.later = append(a.later, func() { a.on(cl, func() { a.addHLine(price) }) })
-			}
+			menuItem(k, "plus-alert", alarmIcon, lang.F("在 %s 添加警报", text)).OnClick(func() {
+				open.Set(false)
+				a.on(cl, func() { a.addAlert(priceAlert{Symbol: sym, Price: price, Cond: "cross", Once: true}) })
+			})
+			menuItem(k, "plus-hline", hlineIcon, lang.F("在 %s 画水平线", text)).OnClick(func() { open.Set(false); a.on(cl, func() { a.addHLine(price) }) })
 		})
 	})
+	return func(hx, hy float32, over bool) {
+		inside := over && hx >= 0 && hx < cl.plotW && hy >= 0 && hy < cl.plotH && cl.shown.hi > cl.shown.lo && (!a.plus.menu || a.plus.cell == cl)
+		plot.Set(inside)
+		if inside && !hover.Peek() && !open.Peek() {
+			a.plus.cell, a.plus.y, a.plus.price = cl, hy, a.roundPrice(cl.symbol, cl.shown.at(hy, cl.axis))
+			y.Set(min(max(hy-size/2, 0), cl.plotH-size))
+		}
+	}
 }
 
 // plusState is plusButton's: the chart it is on, where on it, at what
@@ -1259,16 +1302,14 @@ var hlineIcon = svg("<path d='M1.5 8h13'/><circle cx='8' cy='8' r='1.6' fill='cu
 
 // menuItem is a row of a popover's menu, an icon and its text; it reports
 // a click.
-func menuItem(c *ui.Context, k palette, key string, icon *ui.SVG, text string) bool {
-	row := ui.Row(c.Key(key)).FillWidth().Height(32).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(4).Cursor(ui.CursorPointer).Label(text)
-	if row.Hovered() {
-		row.Background(k.hover)
-	}
+func menuItem(k palette, key string, icon *ui.SVG, text string) ui.Element {
+	row := ui.Row().Key(key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 10), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(text)
+	row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	row.Children(func() {
-		ui.Icon(c, icon).Size(16, 16).TextColor(k.text)
-		ui.Text(c, text).FontSize(13).FontFeatures("tnum").TextColor(k.text).SingleLine()
+		ui.Icon(icon).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(k.text))
+		ui.Text(text).Style(mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.text), mygostyle.SingleLine(true))
 	})
-	return row.Clicked()
+	return row
 }
 
 // addHLine draws a horizontal line at price on the chart's market, for 撤销
@@ -1298,7 +1339,7 @@ func (a *application) alertLevels(plot ui.Rect, y func(float64) float32) (out []
 
 // alertInk is the text on an alert's amber label: dark, which white on
 // the light theme's amber is too faint against (2.2:1).
-var alertInk = ui.Hex("#131722")
+var alertInk = mygostyle.Hex("#131722")
 
 // alertTag is an alert's label on the price axis at yy: a bell and its
 // price, on amber.

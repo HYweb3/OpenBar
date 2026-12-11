@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -367,7 +368,7 @@ func TestFixSourceAndOffset(t *testing.T) {
 		list[2].Source != "" || list[2].Offset != 0 || list[3].Source != "low" || list[3].Offset != 0 {
 		t.Fatalf("fixed %+v", list)
 	}
-	if len(list[3].Downs) != 3 || list[3].downColor(&indKinds[3], 2) != ui.Hex(barDown) {
+	if len(list[3].Downs) != 3 || list[3].downColor(&indKinds[3], 2) != mygostyle.Hex(barDown) {
 		t.Fatalf("MACD's bars: %+v", list[3].Downs)
 	}
 }
@@ -467,15 +468,15 @@ func TestDragPanesToReorder(t *testing.T) {
 		f, o := row(from), pane(onto)
 		x0, y0 := f.X+10, f.Y+f.H/2
 		x1, y1 := o.X+o.W/2, o.Y+o.H/2
-		tt.Move(x0, y0)
+		tt.MoveTo(testPoint(x0, y0))
 		tt.Frame()
-		tt.Press(x0, y0)
+		tt.Press(testPoint(x0, y0), 0)
 		for s := float32(0); s <= 1; s += 0.25 {
-			tt.Move(x0+(x1-x0)*s, y0+(y1-y0)*s)
+			tt.MoveTo(testPoint(x0+(x1-x0)*s, y0+(y1-y0)*s))
 			tt.Frame()
 		}
 		shot(t, tt, "pane-drag-over")
-		tt.Release(x1, y1)
+		tt.Release(testPoint(x1, y1))
 		tt.Frame()
 		tt.Frame()
 	}

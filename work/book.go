@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -219,7 +220,7 @@ func (a *application) streamBook(ctx context.Context, bs bookStreamer, sym strin
 	var step float64
 	var sent time.Time
 	deliver := func(fn func()) {
-		a.post(func() {
+		a.postStream(sym, nil, func() {
 			if a.books[sym] == f {
 				fn()
 				f.rev = bookRevs.Add(1)
@@ -387,7 +388,7 @@ func (a *application) drawBookWalls(p *ui.Painter, plot ui.Rect, y func(float64)
 // orderBookWalls is the panel's line naming the walls nearest the mid, a
 // side each: how big a row a footprint row high must be to be one, and the
 // chart marks them all at its right.
-func (a *application) orderBookWalls(c *ui.Context, t *ui.Theme, k palette, f *bookFeed) {
+func (a *application) orderBookWalls(t *ui.Theme, k palette, f *bookFeed) {
 	var spans []ui.Span
 	for _, bid := range []bool{true, false} {
 		i := slices.IndexFunc(f.walls, func(w bookWall) bool { return w.bid == bid })
@@ -406,8 +407,7 @@ func (a *application) orderBookWalls(c *ui.Context, t *ui.Theme, k palette, f *b
 		w := f.walls[i]
 		spans = append(spans, span(a.commaPrice(a.ob.Symbol, w.price)+" ", 11, col, 600), span(formatOrderQty(w.qty), 11, t.Text, 0))
 	}
-	ui.Row(c.Key("ob-walls")).FillWidth().Height(24).Shrink(0).Padding(0, 10).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(k.line).
+	ui.Row().Key("ob-walls").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(24), mygostyle.NoShrink(true), mygostyle.Padding(0, 10), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).
 		Tooltip(lang.F("大单墙：挂单量至少 %s 的价位（中位数 4 倍且在前 10%%），主图右侧标出", formatOrderQty(f.wall))).
-		Children(func() { fixedText(c, spans...) })
+		Children(func() { fixedText(spans...) })
 }

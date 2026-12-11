@@ -87,7 +87,7 @@ func TestReplayStepsSmallerBars(t *testing.T) {
 	a.bin.HTTP = &http.Client{Transport: srv}
 	tt := newTester(a, true)
 	click(t, tt, "回放")
-	tt.ClickAt(barX(a, at), chartTop(a)+200)
+	tt.ClickAt(testPoint(barX(a, at), chartTop(a)+200))
 	tt.Frame()
 	r := &a.replay
 	if !r.active || r.cut != at {
@@ -190,7 +190,9 @@ func TestReplayStepsFallBack(t *testing.T) {
 
 	a.notices = nil // told in Chinese before the switch
 	lang.Set("en")
+	a.publishUI()
 	t.Cleanup(func() { lang.Set("") })
+	tt.Frame()
 	tt.Frame()
 	click(t, tt, "Step size")
 	for _, s := range tt.Texts() {

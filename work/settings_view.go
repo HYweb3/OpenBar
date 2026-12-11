@@ -3,9 +3,11 @@ package main
 import (
 	"cmp"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -32,7 +34,7 @@ var (
 var settingsPages = []struct {
 	label string
 	icon  *ui.SVG
-	build func(a *application, c *ui.Context, t *ui.Theme, k palette)
+	build func(a *application, t *ui.Theme, k palette)
 	style bool
 }{
 	{"外观", lookIcon, (*application).lookPage, true},
@@ -46,24 +48,11 @@ var settingsPages = []struct {
 	{"关于", aboutIcon, (*application).aboutPage, false},
 }
 
-// choice is a control's own copy of a value. MyGo writes a drop-down's or a
-// color well's input back after the frame is built, so the control binds
-// something that outlives the frame; shown is what the last frame showed,
-// and v differing from it is the user's change.
-type choice[T comparable] struct{ v, shown T }
-
-// bind is called once a frame with what should show; it returns what to
-// bind the control to and, when changed, what the user just picked.
-func (ch *choice[T]) bind(current T) (p *T, picked T, changed bool) {
-	if ch.v != ch.shown {
-		ch.shown = ch.v
-		return &ch.v, ch.v, true
-	}
-	ch.v, ch.shown = current, current
-	return &ch.v, current, false
-}
+// choice is the field handle retained by the position model.
+type choice[T comparable] struct{}
 
 func (a *application) openSettings() {
+	defer a.publishUI()
 	a.before, a.editing, a.dialog = a.set.Chart, true, true
 	a.beforeTq = [2]string{a.set.TqUser, a.set.TqPass}
 	a.beforeAPI, a.beforeAPIPort = a.set.LocalAPI, a.set.LocalAPIPort
@@ -77,6 +66,7 @@ func (a *application) openSettings() {
 
 // openSettingsPage opens the settings on the page labeled label.
 func (a *application) openSettingsPage(label string) {
+	defer a.publishUI()
 	a.openSettings()
 	for i, pg := range settingsPages {
 		if pg.label == label {
@@ -88,6 +78,7 @@ func (a *application) openSettingsPage(label string) {
 
 // closeSettings keeps the settings, or puts back what they were.
 func (a *application) closeSettings(keep bool) {
+	defer a.publishUI()
 	a.editing, a.dialog = false, false
 	if keep {
 		if port, ok := validatePortInput(a.apiPortInput); ok {
@@ -153,326 +144,340 @@ func ownLanguage() language {
 var languages = []option{{"", "跟随系统"}, {"zh-Hans", "简体中文"}, {"en", "English"}}
 
 // gearButton opens the settings.
-func (a *application) gearButton(c *ui.Context, t *ui.Theme, k palette) {
-	b := ui.ButtonBase(c.Key("gear")).Size(32, 32).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).Label(lang.T("图表设置")).Tooltip(lang.T("图表设置"))
-	if b.Hovered() {
-		b.Background(k.hover)
-	}
-	if b.Children(func() { ui.Icon(c, gearIcon).Size(19, 19).TextColor(t.TextMuted) }).Clicked() {
+func (a *application) gearButton(t *ui.Theme, k palette) {
+	b := ui.ButtonBase().Key("gear").Style(s.Width(32), s.Height(32), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).Label(lang.T("图表设置")).Tooltip(lang.T("图表设置"))
+	b.Style(s.Hover(s.Background(k.hover)))
+	b.Children(func() {
+		ui.Icon(gearIcon).Style(s.Width(19), s.Height(19), s.TextColor(t.TextMuted))
+	}).OnClick(func() {
 		a.openSettings()
-	}
+	})
 }
 
-func (a *application) settingsDialog(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) settingsDialog(t *ui.Theme, k palette) {
+	c := ui.Current()
 	if a.editing && !a.dialog { // closed by Escape or a click beside it
 		a.closeSettings(false)
 	}
 	if !a.dialog {
 		return
 	}
-	_, wh := c.Size()
-	dialogBase(c.Key("settings"), &a.dialog, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(720).Height(min(680, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
-			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("图表设置"))
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "设置", "关闭设置", func() { a.closeSettings(false) })
-			ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c).Width(168).Shrink(0).FillHeight().Padding(4, 10, 0, 12).Gap(2).Children(func() {
-					for i, pg := range settingsPages {
-						a.pageButton(c, t, k, i, pg.label, pg.icon)
-					}
+	page := modelValue(a, func() int { return a.page })
+	wh := func() float32 { return min(680, c.Size().Get().Height-48) }
+	dialogBase(&a.dialog, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.45)))
+
+		panel.Style(s.Width(720), s.Height(wh), s.Radius(10), s.Background(k.bg), s.BorderWidth(1), s.BorderColor(k.line), s.Shadow(s.BoxShadow{Y: 12, Blur: 40, Color: s.RGBA(0, 0, 0, 0.35)})).Label(lang.T("图表设置"))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			dialogHeader(t, k, "设置", "关闭设置", func() { a.closeSettings(false) })
+			ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+				ui.Column().Style(s.Width(168), s.NoShrink(true), s.Height(s.Fill), s.Padding(4, 10, 0, 12), s.Gap(2)).Children(func() {
+					ui.DynamicOn(page.Get, func(int) {
+						for i, pg := range settingsPages {
+							a.pageButton(t, k, i, pg.label, pg.icon)
+						}
+					})
 				})
-				pg := settingsPages[a.page]
-				ui.Scroll(c.Key("settings-" + pg.label)).Grow(1).FillHeight().MinWidth(0).Children(func() {
-					ui.Column(c).FillWidth().Padding(0, 28, 24, 16).Children(func() { pg.build(a, c, t, k) })
+				ui.DynamicOn(page.Get, func(i int) {
+					pg := settingsPages[i]
+					ui.ScrollView().Key("settings-"+pg.label).Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(0, 28, 24, 16)).Children(func() { pg.build(a, t, k) })
+					})
 				})
 			})
-			ui.Row(c).FillWidth().Height(64).Shrink(0).Padding(0, 20).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
-				if settingsPages[a.page].style && ui.Button(c, lang.T("恢复默认")).Clicked() {
-					theme := a.set.Chart.Theme
-					a.set.Chart = defaultStyle()
-					a.set.Chart.Theme = theme
-				}
-				ui.Box(c).Grow(1)
-				if ui.Button(c, lang.T("取消")).Clicked() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(64), s.NoShrink(true), s.Padding(0, 20), s.Gap(10), s.Align(s.Center), s.BorderColor(k.line), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Show(func() bool { return settingsPages[page.Get()].style }, func() {
+					ui.Button(lang.T("恢复默认")).OnClick(func() {
+						theme := a.set.Chart.Theme
+						a.set.Chart = defaultStyle()
+						a.set.Chart.Theme = theme
+						a.publishUI()
+					})
+				})
+				ui.Box().Style(s.Grow(1))
+				ui.Button(lang.T("取消")).OnClick(func() {
 					a.closeSettings(false)
-				}
-				if ui.PrimaryButton(c, lang.T("确认")).Clicked() {
+				})
+				ui.PrimaryButton(lang.T("确认")).OnClick(func() {
 					a.closeSettings(true)
-				}
+				})
 			})
 		})
-	})
+	}, func() { a.closeSettings(false) })
 }
 
-func (a *application) pageButton(c *ui.Context, t *ui.Theme, k palette, i int, label string, icon *ui.SVG) {
+func (a *application) pageButton(t *ui.Theme, k palette, i int, label string, icon *ui.SVG) {
 	key, label := label, lang.T(label)
-	b := ui.Row(c.Key("page-"+key)).FillWidth().Height(36).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(6).Cursor(ui.CursorPointer).Label(label)
+	b := ui.Row().Key("page-"+key).Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).Label(label)
 	col, weight := t.Text, 400
 	switch {
 	case i == a.page:
-		b.Background(k.field)
+		b.Style(s.Background(k.field))
 		weight = 600
-	case b.Hovered():
-		b.Background(k.hover)
+	default:
+		b.Style(s.Hover(s.Background(k.hover)))
 	}
 	b.Children(func() {
-		ui.Icon(c, icon).Size(16, 16).TextColor(col)
-		ui.Text(c, label).FontSize(13).FontWeight(weight).TextColor(col).SingleLine()
+		ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(col))
+		ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Weight(weight)), s.TextColor(col), s.SingleLine(true))
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
 		a.page = i
-	}
+		a.publishUI()
+	})
 }
 
 // The helpers below take what they say in Chinese, as their keys, and say
 // it in the language shown.
 
-func section(c *ui.Context, t *ui.Theme, title string) {
-	ui.Text(c, lang.T(title)).FontSize(13).FontWeight(600).TextColor(t.Text).Padding(22, 0, 6, 0)
+func section(t *ui.Theme, title string) {
+	ui.Text(lang.T(title)).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(t.Text), s.Padding(22, 0, 6, 0))
 }
 
 // noteW is how wide a page's notes run, the width of its rows.
 const noteW = 480
 
 // sectionNote says what a section is for, under its title.
-func sectionNote(c *ui.Context, t *ui.Theme, title string) {
-	ui.Text(c, lang.T(title)).FontSize(12).TextColor(t.TextMuted).MaxWidth(noteW).Padding(0, 0, 8, 0)
+func sectionNote(t *ui.Theme, title string) {
+	ui.Text(lang.T(title)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.MaxWidth(noteW), s.Padding(0, 0, 8, 0))
 }
 
 // checkW is how far a dependent check box sits under the one that controls it.
 const checkW = 24
 
 // row is a setting: its name, and the controls beside it.
-func row(c *ui.Context, name string, controls func()) {
-	ui.Row(c).FillWidth().MinHeight(40).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, lang.T(name)).FontSize(13).Width(150).Shrink(0)
-		ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(controls)
+func row(name string, controls func()) {
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(40), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Text(lang.T(name)).Style(s.FontSize(13), s.Width(150), s.NoShrink(true))
+		ui.Row().Style(s.Grow(1), s.Gap(8), s.Align(s.Center)).Children(controls)
 	})
 }
 
 // checkRow is a setting switched by a check box, with what else it takes
 // beside it; with nothing else its name takes the row.
-func checkRow(c *ui.Context, on *bool, name string, controls func()) {
-	ui.Row(c).FillWidth().MinHeight(40).Gap(12).AlignItems(ui.Center).Children(func() {
-		box := ui.Checkbox(c.Key("check-"+name), on, lang.T(name))
+func (a *application) checkRow(on *bool, name string, controls func(), changed ...func()) {
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(40), s.Gap(12), s.Align(s.Center)).Children(func() {
+		onValue := ui.NewSignal(*on)
+		box := ui.Checkbox(onValue, lang.T(name)).OnChange(func() {
+			*on = onValue.Peek()
+			for _, fn := range changed {
+				fn()
+			}
+			a.publishUI()
+			a.cell.repaintData()
+		}).Key("check-" + name)
 		if controls != nil {
-			box.Width(150).Shrink(0)
-			ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(controls)
+			box.Style(s.Width(150), s.Shrink(0))
+			ui.Row().Style(s.Grow(1), s.Gap(8), s.Align(s.Center)).Children(controls)
 		}
 	})
 }
 
 // dropdown is a drop-down of opts showing the one keyed cur; set takes what the
 // user picks.
-func (a *application) dropdown(c *ui.Context, key string, opts []option, cur string, set func(string)) ui.Element {
-	ch := a.picks[key]
-	if ch == nil {
-		ch = &choice[string]{}
-		a.picks[key] = ch
-	}
-	p, picked, changed := ch.bind(lang.T(labelOf(opts, cur)))
+func (a *application) dropdown(key string, opts []option, cur string, set func(string)) ui.Element {
+	selected := ui.NewSignal(lang.T(labelOf(opts, cur)))
 	labels := make([]string, len(opts))
 	for i, o := range opts {
 		labels[i] = lang.T(o.label)
-		if changed && labels[i] == picked {
-			set(o.key)
-		}
 	}
-	return ui.Select(c.Key(key), p, labels).Width(240).Label(lang.T(key))
+	return ui.Select(selected, labels).OnChange(func() {
+		if i := slices.Index(labels, selected.Peek()); i >= 0 {
+			set(opts[i].key)
+			a.publishUI()
+			a.cell.repaintData()
+		}
+	}).Key(key).Style(s.Width(240)).Label(lang.T(key))
 }
 
 // well is a color well showing cur; set takes the color the user picks.
-func (a *application) well(c *ui.Context, key string, cur ui.Color, set func(hexColor)) ui.Element {
-	ch := a.colors[key]
-	if ch == nil {
-		ch = &choice[ui.Color]{}
-		a.colors[key] = ch
-	}
-	p, picked, changed := ch.bind(cur)
-	if changed {
-		set(hexColor(picked))
-	}
-	return ui.ColorWell(c.Key(key), p).Label(lang.T(key))
+func (a *application) well(key string, cur s.Color, set func(hexColor)) ui.Element {
+	color := ui.NewSignal(cur)
+	return ui.ColorWell(color).OnChange(func() { set(hexColor(color.Peek())); a.publishUI(); a.cell.repaintData() }).Key(key).Label(lang.T(key))
 }
 
 // upDown is a pair of color wells, for rising and for falling bars.
-func (a *application) upDown(c *ui.Context, key string, up, down *hexColor, defUp, defDown ui.Color) {
-	a.well(c, key+"涨", up.or(defUp), func(h hexColor) { *up = h }).Label(lang.F("%s%s颜色", lang.T(key), lang.T("上涨"))).Tooltip(lang.T("上涨"))
-	a.well(c, key+"跌", down.or(defDown), func(h hexColor) { *down = h }).Label(lang.F("%s%s颜色", lang.T(key), lang.T("下跌"))).Tooltip(lang.T("下跌"))
+func (a *application) upDown(key string, up, down *hexColor, defUp, defDown s.Color) {
+	a.well(key+"涨", up.or(defUp), func(h hexColor) { *up = h }).Label(lang.F("%s%s颜色", lang.T(key), lang.T("上涨"))).Tooltip(lang.T("上涨"))
+	a.well(key+"跌", down.or(defDown), func(h hexColor) { *down = h }).Label(lang.F("%s%s颜色", lang.T(key), lang.T("下跌"))).Tooltip(lang.T("下跌"))
 }
 
 // lookPage is what the window looks like and speaks, the things looked for
 // first: the theme, the language, the zoom and where the watchlist goes.
-func (a *application) lookPage(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) lookPage(t *ui.Theme, k palette) {
 	st := &a.set.Chart
-	section(c, t, "窗口")
-	row(c, "主题", func() {
-		a.dropdown(c, "主题", themes, st.Theme, func(v string) {
+	section(t, "窗口")
+	row("主题", func() {
+		a.dropdown("主题", themes, st.Theme, func(v string) {
 			st.Theme = v
 			applyTheme(v)
 		})
 	})
-	row(c, "语言", func() { a.dropdown(c, "语言", languages, a.lang.chosen(), a.lang.choose) })
-	row(c, "界面缩放", func() {
-		a.dropdown(c, "界面缩放", zooms, strconv.FormatFloat(a.uiZoom(), 'f', -1, 64), func(v string) { st.Zoom, _ = strconv.ParseFloat(v, 64) }).
+	row("语言", func() { a.dropdown("语言", languages, a.lang.chosen(), a.lang.choose) })
+	row("界面缩放", func() {
+		a.dropdown("界面缩放", zooms, strconv.FormatFloat(a.uiZoom(), 'f', -1, 64), func(v string) { st.Zoom, _ = strconv.ParseFloat(v, 64) }).
 			Tooltip(lang.T("整个窗口的文字、图标和图表一起放大缩小；也可以按 ⌘= 和 ⌘-，⌘0 回到实际大小"))
 	})
-	row(c, "自选列表", func() {
-		a.dropdown(c, "自选列表", watchPlaces, st.Watchlist, func(v string) { st.Watchlist = v }).
+	row("自选列表", func() {
+		a.dropdown("自选列表", watchPlaces, st.Watchlist, func(v string) { st.Watchlist = v }).
 			Tooltip(lang.T("搜索框和自选列表放在哪里；顶栏右边的按钮也能换，放在下方时拖它的上沿调高度"))
 	})
 }
 
 // candlesPage is how the bars are drawn: their type, their colors, and what
 // else goes with them.
-func (a *application) candlesPage(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) candlesPage(t *ui.Theme, k palette) {
 	st := &a.set.Chart
-	section(c, t, "类型")
-	row(c, "图表类型", func() { a.dropdown(c, "图表类型", chartTypes, st.Type, func(v string) { st.Type = v }) })
-	if st.Type == "renko" {
+	section(t, "类型")
+	row("图表类型", func() { a.dropdown("图表类型", chartTypes, st.Type, func(v string) { st.Type = v }) })
+	ui.Show(modelValue(a, func() bool { return st.Type == "renko" }), func() {
 		step := 0.01
 		if len(a.bars) > 0 {
 			step = max(math.Pow(10, -float64(a.chartDecimals(a.bars[len(a.bars)-1].C))), 1e-8)
 		}
-		row(c, "砖块大小", func() {
-			ui.NumberInput(c.Key("renko-box"), &st.RenkoBox, 0, 1e12, step).Width(170).Shrink(0).Label(lang.T("砖块大小"))
-			ui.Text(c, lang.T("0 为自动 (ATR)")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+		row("砖块大小", func() {
+			renkoBoxValue := ui.NewSignal(st.RenkoBox)
+			ui.NumberInput(renkoBoxValue, 0, 1e12, step).OnChange(func() { st.RenkoBox = renkoBoxValue.Peek() }).Key("renko-box").Style(s.Width(170), s.NoShrink(true)).Label(lang.T("砖块大小"))
+			ui.Text(lang.T("0 为自动 (ATR)")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Grow(1), s.MinWidth(0))
 		})
-	}
-
-	section(c, t, "颜色")
-	row(c, "快速配色", func() {
-		def := paletteFor(t.Dark)
-		if ui.Button(c, lang.T("绿涨红跌")).Clicked() {
-			st.colors(hexColor{}, hexColor{}, hexColor{})
-		}
-		if ui.Button(c, lang.T("红涨绿跌")).Clicked() {
-			st.colors(hexColor(def.down), hexColor(def.up), hexColor{})
-		}
-		if ui.Button(c, lang.T("白涨黑跌")).Clicked() {
-			st.mono(t.Dark)
-		}
 	})
-	checkRow(c, &st.Body, "实体", func() { a.upDown(c, "实体", &st.Up, &st.Down, paletteFor(t.Dark).up, paletteFor(t.Dark).down) })
-	checkRow(c, &st.Borders, "边框", func() { a.upDown(c, "边框", &st.BorderUp, &st.BorderDown, k.up, k.down) })
-	checkRow(c, &st.Wick, "影线", func() { a.upDown(c, "影线", &st.WickUp, &st.WickDown, k.up, k.down) })
-	row(c, "折线和面积", func() { a.well(c, "折线", st.Line.or(k.accent), func(h hexColor) { st.Line = h }) })
+	section(t, "颜色")
+	row("快速配色", func() {
+		def := paletteFor(t.Dark)
+		ui.Button(lang.T("绿涨红跌")).OnClick(func() {
+			st.colors(hexColor{}, hexColor{}, hexColor{})
+		})
+		ui.Button(lang.T("红涨绿跌")).OnClick(func() {
+			st.colors(hexColor(def.down), hexColor(def.up), hexColor{})
+		})
+		ui.Button(lang.T("白涨黑跌")).OnClick(func() {
+			st.mono(t.Dark)
+		})
+	})
+	a.checkRow(&st.Body, "实体", func() { a.upDown("实体", &st.Up, &st.Down, paletteFor(t.Dark).up, paletteFor(t.Dark).down) })
+	a.checkRow(&st.Borders, "边框", func() { a.upDown("边框", &st.BorderUp, &st.BorderDown, k.up, k.down) })
+	a.checkRow(&st.Wick, "影线", func() { a.upDown("影线", &st.WickUp, &st.WickDown, k.up, k.down) })
+	row("折线和面积", func() { a.well("折线", st.Line.or(k.accent), func(h hexColor) { st.Line = h }) })
 	// What reads on the chart in the up and down colors: the last price's
 	// label and line, the legend, the top bar's price, the watchlist's moves.
-	row(c, "标签和文字", func() {
-		a.dropdown(c, "标签和文字", inkModes, st.Ink, func(v string) { st.Ink = v }).
+	row("标签和文字", func() {
+		a.dropdown("标签和文字", inkModes, st.Ink, func(v string) { st.Ink = v }).
 			Tooltip(lang.T("价格标签、图例和涨跌数字用的颜色；实体颜色和背景太接近时，自动换成边框色"))
 	})
-	if st.Ink == "custom" {
-		row(c, "文字颜色", func() {
+	ui.Show(modelValue(a, func() bool { return st.Ink == "custom" }), func() {
+		row("文字颜色", func() {
 			auto := *st
 			auto.Ink = ""
 			def := k.withInk(&auto, st.Background.or(k.bg))
-			a.upDown(c, "文字", &st.InkUp, &st.InkDown, def.upInk, def.downInk)
+			a.upDown("文字", &st.InkUp, &st.InkDown, def.upInk, def.downInk)
 		})
-	}
-	checkRow(c, &st.PrevClose, "按前收盘价着色", nil)
-
-	section(c, t, "显示")
-	checkRow(c, &st.Volume, "成交量", nil)
-	row(c, "价格精度", func() {
-		a.dropdown(c, "价格精度", precisions, strconv.Itoa(st.Precision), func(v string) { st.Precision, _ = strconv.Atoi(v) })
 	})
-	ui.Row(c).FillWidth().MinHeight(40).AlignItems(ui.Center).Children(func() {
-		ui.Checkbox(c.Key("check-单击 K 线打开分时"), &st.ClickIntraday, lang.T("单击 K 线打开分时")).
+	a.checkRow(&st.PrevClose, "按前收盘价着色", nil)
+
+	section(t, "显示")
+	a.checkRow(&st.Volume, "成交量", nil)
+	row("价格精度", func() {
+		a.dropdown("价格精度", precisions, strconv.Itoa(st.Precision), func(v string) { st.Precision, _ = strconv.Atoi(v) })
+	})
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(40), s.Align(s.Center)).Children(func() {
+		clickIntradayValue := ui.NewSignal(st.ClickIntraday)
+		ui.Checkbox(clickIntradayValue, lang.T("单击 K 线打开分时")).OnChange(func() { st.ClickIntraday = clickIntradayValue.Peek() }).Key("check-单击 K 线打开分时").
 			Tooltip(lang.T("日线上双击一根 K 线总能打开那天的分时；勾上后单击也行"))
 	})
 }
 
 // chartPage is the chart's own face: its background, lines, legend and
 // margins.
-func (a *application) chartPage(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) chartPage(t *ui.Theme, k palette) {
 	st := &a.set.Chart
-	section(c, t, "背景和网格")
-	row(c, "背景", func() { a.well(c, "背景", st.Background.or(k.bg), func(h hexColor) { st.Background = h }) })
-	checkRow(c, &st.VertGrid, "垂直网格线", func() {
-		a.well(c, "垂直网格线颜色", st.VertColor.or(k.grid), func(h hexColor) { st.VertColor = h })
+	section(t, "背景和网格")
+	row("背景", func() { a.well("背景", st.Background.or(k.bg), func(h hexColor) { st.Background = h }) })
+	a.checkRow(&st.VertGrid, "垂直网格线", func() {
+		a.well("垂直网格线颜色", st.VertColor.or(k.grid), func(h hexColor) { st.VertColor = h })
 	})
-	checkRow(c, &st.HorzGrid, "水平网格线", func() {
-		a.well(c, "水平网格线颜色", st.HorzColor.or(k.grid), func(h hexColor) { st.HorzColor = h })
+	a.checkRow(&st.HorzGrid, "水平网格线", func() {
+		a.well("水平网格线颜色", st.HorzColor.or(k.grid), func(h hexColor) { st.HorzColor = h })
 	})
-	checkRow(c, &st.Breaks, "交易日分隔线", func() {
-		a.well(c, "分隔线颜色", st.BreakColor.or(k.breaks()), func(h hexColor) { st.BreakColor = h })
-		a.dropdown(c, "分隔线线型", crossStyles, st.BreakStyle, func(v string) { st.BreakStyle = v }).Width(120)
-		a.dropdown(c, "分隔线粗细", lineWidths, strconv.Itoa(st.BreakWidth), func(v string) { st.BreakWidth, _ = strconv.Atoi(v) }).Width(96)
+	a.checkRow(&st.Breaks, "交易日分隔线", func() {
+		a.well("分隔线颜色", st.BreakColor.or(k.breaks()), func(h hexColor) { st.BreakColor = h })
+		a.dropdown("分隔线线型", crossStyles, st.BreakStyle, func(v string) { st.BreakStyle = v }).Style(s.Width(120))
+		a.dropdown("分隔线粗细", lineWidths, strconv.Itoa(st.BreakWidth), func(v string) { st.BreakWidth, _ = strconv.Atoi(v) }).Style(s.Width(96))
 	})
-	row(c, "十字光标", func() {
-		a.well(c, "十字光标颜色", st.Cross.or(k.cross), func(h hexColor) { st.Cross = h })
-		a.dropdown(c, "十字光标线型", crossStyles, st.CrossStyle, func(v string) { st.CrossStyle = v }).Width(120)
+	row("十字光标", func() {
+		a.well("十字光标颜色", st.Cross.or(k.cross), func(h hexColor) { st.Cross = h })
+		a.dropdown("十字光标线型", crossStyles, st.CrossStyle, func(v string) { st.CrossStyle = v }).Style(s.Width(120))
 	})
-	checkRow(c, &st.Watermark, "水印", nil)
+	a.checkRow(&st.Watermark, "水印", nil)
 
-	section(c, t, "图例")
-	checkRow(c, &st.Title, "商品名称和周期", nil)
+	section(t, "图例")
+	a.checkRow(&st.Title, "商品名称和周期", nil)
 	if st.Title {
-		ui.Row(c).FillWidth().MinHeight(34).Padding(0, 0, 0, checkW).AlignItems(ui.Center).Children(func() {
-			ui.Checkbox(c.Key("check-商品图标"), &st.Logo, lang.T("商品图标"))
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(0, 0, 0, checkW), s.Align(s.Center)).Children(func() {
+			logoValue := ui.NewSignal(st.Logo)
+			ui.Checkbox(logoValue, lang.T("商品图标")).OnChange(func() { st.Logo = logoValue.Peek() }).Key("check-商品图标")
 		})
 	}
-	checkRow(c, &st.Values, "开高低收", nil)
-	checkRow(c, &st.Change, "K线涨跌", nil)
-	checkRow(c, &st.VolumeValue, "成交量", nil)
+	a.checkRow(&st.Values, "开高低收", nil)
+	a.checkRow(&st.Change, "K线涨跌", nil)
+	a.checkRow(&st.VolumeValue, "成交量", nil)
 
-	section(c, t, "边距")
+	section(t, "边距")
 	margin := func(name string, v *float64, hi float64, unit string) {
-		row(c, name, func() {
-			ui.NumberInput(c.Key("margin-"+name), v, 0, hi, 1).Width(170).Shrink(0).Label(lang.T(name))
-			ui.Text(c, lang.T(unit)).FontSize(13).TextColor(t.TextMuted)
+		row(name, func() {
+			vValue := ui.NewSignal(*v)
+			ui.NumberInput(vValue, 0, hi, 1).OnChange(func() { *v = vValue.Peek() }).Key("margin-"+name).Style(s.Width(170), s.NoShrink(true)).Label(lang.T(name))
+			ui.Text(lang.T(unit)).Style(s.FontSize(13), s.TextColor(t.TextMuted))
 		})
 	}
 	margin("顶部", &st.TopMargin, 40, "%")
 	margin("底部", &st.BottomMargin, 60, "%")
 	margin("右侧", &st.RightBars, 200, "根K线")
-	checkRow(c, &st.LockEdges, "拖动和缩放不越过首尾K线", nil)
+	a.checkRow(&st.LockEdges, "拖动和缩放不越过首尾K线", nil)
 }
 
 // scalesPage is the price and time axes: how they scale, what they label,
 // and the time they tell.
-func (a *application) scalesPage(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) scalesPage(t *ui.Theme, k palette) {
 	st := &a.set.Chart
-	section(c, t, "价格坐标")
-	row(c, "坐标模式", func() { a.dropdown(c, "坐标模式", scaleModes, st.Scale, func(v string) { st.Scale = v }) })
-	row(c, "自动和对数按钮", func() {
-		a.dropdown(c, "自动和对数按钮", buttonModes, st.Buttons, func(v string) { st.Buttons = v })
+	section(t, "价格坐标")
+	row("坐标模式", func() { a.dropdown("坐标模式", scaleModes, st.Scale, func(v string) { st.Scale = v }) })
+	row("自动和对数按钮", func() {
+		a.dropdown("自动和对数按钮", buttonModes, st.Buttons, func(v string) { st.Buttons = v })
 	})
-	row(c, "坐标文字", func() {
-		a.well(c, "坐标文字颜色", st.TextColor.or(k.muted), func(h hexColor) { st.TextColor = h })
-		a.dropdown(c, "坐标文字大小", textSizes, strconv.Itoa(int(st.TextSize)), func(v string) { st.TextSize, _ = strconv.ParseFloat(v, 64) }).Width(120)
+	row("坐标文字", func() {
+		a.well("坐标文字颜色", st.TextColor.or(k.muted), func(h hexColor) { st.TextColor = h })
+		a.dropdown("坐标文字大小", textSizes, strconv.Itoa(int(st.TextSize)), func(v string) { st.TextSize, _ = strconv.ParseFloat(v, 64) }).Style(s.Width(120))
 	})
-	checkRow(c, &st.NoOverlap, "无重叠标签", nil)
+	a.checkRow(&st.NoOverlap, "无重叠标签", nil)
 
-	section(c, t, "价格标签和价格线")
-	row(c, "最新价", func() { a.dropdown(c, "最新价", lastPrices, st.LastPrice, func(v string) { st.LastPrice = v }) })
-	row(c, "可见范围的高低点", func() {
-		ui.Checkbox(c.Key("check-高低点K线旁"), &st.HighLowMarks, lang.T("K 线旁")).
+	section(t, "价格标签和价格线")
+	row("最新价", func() { a.dropdown("最新价", lastPrices, st.LastPrice, func(v string) { st.LastPrice = v }) })
+	row("可见范围的高低点", func() {
+		highLowMarksValue := ui.NewSignal(st.HighLowMarks)
+		ui.Checkbox(highLowMarksValue, lang.T("K 线旁")).OnChange(func() { st.HighLowMarks = highLowMarksValue.Peek() }).Key("check-高低点K线旁").
 			Tooltip(lang.T("在最高那根 K 线的上影线顶端、最低那根的下影线底端标出价格，跟着 K 线走"))
-		ui.Checkbox(c.Key("check-高低点价格轴上"), &st.HighLow, lang.T("价格轴上"))
-	})
-	checkRow(c, &st.Countdown, "当前K线结束倒计时", nil)
-	checkRow(c, &st.IndValues, "指标最新值", nil)
 
-	section(c, t, "时间")
-	row(c, "时区", func() { a.dropdown(c, "时区", timeZones, st.Zone, func(v string) { st.Zone = v }) })
-	row(c, "一天的起点", func() {
-		a.dropdown(c, "一天的起点", dayStarts(st), st.BreakZone, func(v string) { st.BreakZone = v }).Width(300).
+		highLowValue := ui.NewSignal(st.HighLow)
+		ui.Checkbox(highLowValue, lang.T("价格轴上")).OnChange(func() { st.HighLow = highLowValue.Peek() }).Key("check-高低点价格轴上")
+	})
+	a.checkRow(&st.Countdown, "当前K线结束倒计时", nil)
+	a.checkRow(&st.IndValues, "指标最新值", nil)
+
+	section(t, "时间")
+	row("时区", func() { a.dropdown("时区", timeZones, st.Zone, func(v string) { st.Zone = v }) })
+	row("一天的起点", func() {
+		a.dropdown("一天的起点", dayStarts(st), st.BreakZone, func(v string) { st.BreakZone = v }).Style(s.Width(300)).
 			Tooltip(lang.T("自选和顶栏里币安交易对的涨跌幅从这个时刻的价格算起（搜索结果是 24 小时）；交易日分隔线也画在这个时刻，只在 1 天以下的周期画。美股、期货、A 股、港股跟昨收比，分隔线按各自的交易时段画，不看这里"))
 	})
-	row(c, "日期格式", func() {
-		a.dropdown(c, "日期格式", dateFormats, st.DateFormat, func(v string) { st.DateFormat = v })
+	row("日期格式", func() {
+		a.dropdown("日期格式", dateFormats, st.DateFormat, func(v string) { st.DateFormat = v })
 	})
 	clock := ""
 	if st.Clock12 {
 		clock = "12"
 	}
-	row(c, "时间格式", func() { a.dropdown(c, "时间格式", clocks, clock, func(v string) { st.Clock12 = v == "12" }) })
-	checkRow(c, &st.Weekday, "标签上的星期几", nil)
+	row("时间格式", func() { a.dropdown("时间格式", clocks, clock, func(v string) { st.Clock12 = v == "12" }) })
+	a.checkRow(&st.Weekday, "标签上的星期几", nil)
 }
 
 // dayStarts are when a day may begin for the day lines. UTC's midnight
@@ -488,40 +493,43 @@ func dayStarts(st *style) []option {
 
 // dataPage is the 快期 account China's futures come with, from
 // Shinnytech's market data (天勤).
-func (a *application) dataPage(c *ui.Context, t *ui.Theme, k palette) {
-	section(c, t, "国内期货")
-	sectionNote(c, t, "上期所、大商所、郑商所、中金所、广期所和上期能源的期货，行情来自信易科技（天勤），要一个免费的快期账号。搜 au、黄金、hj 都能找到主力连续，具体合约写 SHFE:au2606。")
-	row(c, "快期账号", func() {
-		ui.TextInput(c.Key("tq-user"), &a.set.TqUser).Grow(1).MinWidth(0).Height(32).FontSize(13).
-			Background(k.field).Placeholder(lang.T("手机号、邮箱或用户名")).Label(lang.T("快期账号"))
+func (a *application) dataPage(t *ui.Theme, k palette) {
+	section(t, "国内期货")
+	sectionNote(t, "上期所、大商所、郑商所、中金所、广期所和上期能源的期货，行情来自信易科技（天勤），要一个免费的快期账号。搜 au、黄金、hj 都能找到主力连续，具体合约写 SHFE:au2606。")
+	row("快期账号", func() {
+		tqUserValue := ui.NewSignal(a.set.TqUser)
+		ui.TextInput(tqUserValue).OnChange(func() { a.set.TqUser = tqUserValue.Peek() }).
+			Placeholder(lang.T("手机号、邮箱或用户名")).Key("tq-user").Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(13), s.Background(k.field)).Label(lang.T("快期账号"))
 	})
-	row(c, "密码", func() {
-		ui.TextInput(c.Key("tq-pass"), &a.set.TqPass).Password().Grow(1).MinWidth(0).Height(32).FontSize(13).
-			Background(k.field).Label(lang.T("快期密码"))
+	row("密码", func() {
+		tqPassValue := ui.NewSignal(a.set.TqPass)
+		ui.TextInput(tqPassValue).OnChange(func() { a.set.TqPass = tqPassValue.Peek() }).Password(true).Key("tq-pass").Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(13), s.Background(k.field)).Label(lang.T("快期密码"))
 	})
-	ui.Column(c).FillWidth().Padding(4, 0, 0, 162).Gap(6).Children(func() {
-		ui.Text(c, lang.T("账号和密码原样存在这台电脑的 OpenBar 设置文件里，只用来登录天勤行情。")).FontSize(12).TextColor(t.TextMuted)
-		ui.Link(c, lang.T("没有账号？到信易科技免费注册"), "https://www.shinnytech.com/register-intro/")
+	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 162), s.Gap(6)).Children(func() {
+		ui.Text(lang.T("账号和密码原样存在这台电脑的 OpenBar 设置文件里，只用来登录天勤行情。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		ui.Link(lang.T("没有账号？到信易科技免费注册"), "https://www.shinnytech.com/register-intro/")
 	})
 }
 
 // apiPage is the local HTTP API that AI assistants and scripts on this
 // machine drive the charts through.
-func (a *application) apiPage(c *ui.Context, t *ui.Theme, k palette) {
-	section(c, t, "本地 AI / Agent 接口")
-	sectionNote(c, t, "供本机 AI 助手或脚本读取图表状态、K 线、截图，并切换品种、添加警报、画线与记录交易笔记。仅监听 127.0.0.1 本机回环地址，不会暴露到局域网。")
-	checkRow(c, &a.set.LocalAPI, "启用本地 HTTP API（仅限 127.0.0.1）", nil)
-	_, portOK := validatePortInput(a.apiPortInput)
-	row(c, "API 端口", func() {
-		ui.TextInput(c.Key("local-api-port"), &a.apiPortInput).Width(120).Height(32).FontSize(13).FontFeatures("tnum").
-			Background(k.field).Placeholder("19836").Label(lang.T("API 端口"))
-		if !portOK {
-			ui.Text(c, lang.T("端口需为 1024–65535 的整数，留空默认 19836")).FontSize(12).TextColor(k.down).Grow(1).MinWidth(0)
-		} else {
-			ui.Text(c, lang.T("默认 19836，点「确认」后生效")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-		}
+func (a *application) apiPage(t *ui.Theme, k palette) {
+	c := ui.Current()
+	section(t, "本地 AI / Agent 接口")
+	sectionNote(t, "供本机 AI 助手或脚本读取图表状态、K 线、截图，并切换品种、添加警报、画线与记录交易笔记。仅监听 127.0.0.1 本机回环地址，不会暴露到局域网。")
+	a.checkRow(&a.set.LocalAPI, "启用本地 HTTP API（仅限 127.0.0.1）", nil)
+
+	row("API 端口", func() {
+		apiPortInputValue := ui.NewSignal(a.apiPortInput)
+		ui.TextInput(apiPortInputValue).OnChange(func() { a.apiPortInput = apiPortInputValue.Peek() }).
+			Placeholder("19836").Key("local-api-port").Style(s.Width(120), s.Height(32), s.FontSize(13), s.FontFeatures("tnum"), s.Background(k.field)).Label(lang.T("API 端口"))
+		ui.Show(func() bool { _, ok := validatePortInput(apiPortInputValue.Get()); return !ok }, func() {
+			ui.Text(lang.T("端口需为 1024–65535 的整数，留空默认 19836")).Style(s.FontSize(12), s.TextColor(k.down), s.Grow(1), s.MinWidth(0))
+		}, func() {
+			ui.Text(lang.T("默认 19836，点「确认」后生效")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Grow(1), s.MinWidth(0))
+		})
 	})
-	row(c, "状态", func() {
+	row("状态", func() {
 		dotCol, statusText := k.muted, lang.T("未启用")
 		switch {
 		case a.api != nil && a.apiAddr != "":
@@ -531,122 +539,141 @@ func (a *application) apiPage(c *ui.Context, t *ui.Theme, k palette) {
 			dotCol = k.down
 			statusText = lang.F("启动失败：%s", a.apiErr)
 		}
-		ui.Box(c).Size(8, 8).Radius(4).Shrink(0).Background(dotCol)
-		ui.Text(c, statusText).FontSize(12.5).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0)
+		ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true), s.Background(dotCol))
+		ui.Text(statusText).Style(s.FontSize(12.5), s.FontFeatures("tnum"), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0))
 	})
-	section(c, t, "可用接口")
-	ui.Column(c).FillWidth().MaxWidth(noteW).Padding(10, 12).Gap(8).Radius(6).Background(k.field).Children(func() {
+	section(t, "可用接口")
+	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(noteW), s.Padding(10, 12), s.Gap(8), s.Radius(6), s.Background(k.field)).Children(func() {
 		for _, g := range []struct{ method, paths string }{
 			{"GET", "/api/state  /api/bars  /api/export.csv  /api/snapshot.png  /api/notes"},
 			{"POST", "/api/chart  /api/alert  /api/drawing  /api/notes"},
 			{"MCP", "POST /mcp"},
 		} {
-			ui.Row(c).FillWidth().Gap(10).Children(func() {
-				ui.Text(c, g.method).FontSize(11.5).FontWeight(700).TextColor(k.accent).Width(40).Shrink(0)
-				ui.Text(c, g.paths).FontSize(12).TextColor(t.Text).Grow(1).MinWidth(0)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				ui.Text(g.method).Style(s.FontSize(11.5), s.FontWeight(700), s.TextColor(k.accent), s.Width(40), s.NoShrink(true))
+				ui.Text(g.paths).Style(s.FontSize(12), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0))
 			})
 		}
 	})
-	section(c, t, "MCP")
-	sectionNote(c, t, "Claude Code 等 MCP 客户端可把 OpenBar 当工具用：读图表状态、K 线、足迹、GEX、永续的持仓量与资金费率、爆仓和爆仓价位估算。先启用上面的本地 API，再在终端运行：")
+	section(t, "MCP")
+	sectionNote(t, "Claude Code 等 MCP 客户端可把 OpenBar 当工具用：读图表状态、K 线、足迹、GEX、永续的持仓量与资金费率、爆仓和爆仓价位估算。先启用上面的本地 API，再在终端运行：")
 	cmd := "claude mcp add --transport http openbar http://127.0.0.1:" + strconv.Itoa(localAPIPort(a.set.LocalAPIPort)) + "/mcp"
-	ui.Row(c).FillWidth().MaxWidth(noteW).Padding(8, 12).Gap(10).AlignItems(ui.Center).Radius(6).Background(k.field).Children(func() {
-		ui.Text(c, cmd).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Grow(1).MinWidth(0)
-		if ui.Button(c.Key("mcp-copy"), lang.T("复制")).Clicked() {
-			c.Services().WriteClipboard(cmd)
+	ui.Row().Style(s.Width(s.Fill), s.MaxWidth(noteW), s.Padding(8, 12), s.Gap(10), s.Align(s.Center), s.Radius(6), s.Background(k.field)).Children(func() {
+		ui.Text(cmd).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0))
+		ui.Button(lang.T("复制")).Key("mcp-copy").OnClick(func() {
+			c.WriteClipboard(cmd)
 			a.notify(lang.T("已复制"), "")
-		}
+		})
 	})
-	ui.Text(c, lang.F("工具：%s", mcpToolNames())).FontSize(12).TextColor(t.TextMuted).MaxWidth(noteW).Padding(6, 0, 0, 0)
+	ui.Text(lang.F("工具：%s", mcpToolNames())).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.MaxWidth(noteW), s.Padding(6, 0, 0, 0))
 }
 
 // syncPage carries the setup to other machines: in a file exported and
 // imported, or through a folder they all sync.
-func (a *application) syncPage(c *ui.Context, t *ui.Theme, k palette) {
-	section(c, t, "配置文件")
-	sectionNote(c, t, "自选、版面、指标模板、画线、警报、笔记和自己的指标脚本存成一个文件，在另一台电脑上导入。快期账号和本地接口留在这台电脑上。")
-	ui.Row(c).Gap(8).Children(func() {
-		if ui.Button(c, lang.T("导出配置…")).Clicked() {
-			a.later = append(a.later, a.exportBundle)
-		}
-		if ui.Button(c, lang.T("导入配置…")).Clicked() {
-			a.later = append(a.later, a.importBundle)
-		}
+func (a *application) syncPage(t *ui.Theme, k palette) {
+	type folderStatus struct {
+		dir, message string
+		offer        *syncOffer
+		at           time.Time
+	}
+	status := modelValue(a, func() folderStatus { return folderStatus{a.set.SyncDir, a.syncer.err, a.syncer.offer, a.set.SyncAt} })
+	ui.DynamicOn(status.Get, func(folderStatus) { a.syncFolderControls(t, k) })
+}
+
+func (a *application) syncFolderControls(t *ui.Theme, k palette) {
+	section(t, "配置文件")
+	sectionNote(t, "自选、版面、指标模板、画线、警报、笔记和自己的指标脚本存成一个文件，在另一台电脑上导入。快期账号和本地接口留在这台电脑上。")
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		ui.Button(lang.T("导出配置…")).OnClick(func() {
+			a.exportBundle()
+			a.publishUI()
+		})
+		ui.Button(lang.T("导入配置…")).OnClick(func() {
+			a.importBundle()
+			a.publishUI()
+		})
 	})
 
-	section(c, t, "同步文件夹")
-	sectionNote(c, t, "每台电脑都选同一个由 iCloud 云盘、OneDrive、Dropbox 或 Syncthing 同步的文件夹：一台改了设置，别的电脑几秒后跟着变。不用账号，也不经过服务器。")
-	row(c, "文件夹", func() {
+	section(t, "同步文件夹")
+	sectionNote(t, "每台电脑都选同一个由 iCloud 云盘、OneDrive、Dropbox 或 Syncthing 同步的文件夹：一台改了设置，别的电脑几秒后跟着变。不用账号，也不经过服务器。")
+	row("文件夹", func() {
 		dir := a.set.SyncDir
 		if dir == "" {
 			dir = lang.T("未设置")
 		}
-		ui.Text(c, dir).FontSize(12.5).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Tooltip(dir)
-		if ui.Button(c, lang.T("选择…")).Label(lang.T("选择同步文件夹")).Clicked() && a.syncer.pickDir != nil {
-			a.later = append(a.later, func() {
+		ui.Text(dir).Style(s.FontSize(12.5), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(dir)
+		ui.Button(lang.T("选择…")).Label(lang.T("选择同步文件夹")).OnClick(func() {
+			defer a.publishUI()
+			if a.syncer.pickDir != nil {
 				switch dir, err := a.syncer.pickDir(); {
 				case err != nil:
 					a.syncer.err = err.Error()
 				case dir != "":
 					a.chooseSyncDir(dir)
 				}
+			}
+		})
+		if a.set.SyncDir != "" {
+			ui.Button(lang.T("停止同步")).OnClick(func() {
+				a.stopSync()
 			})
-		}
-		if a.set.SyncDir != "" && ui.Button(c, lang.T("停止同步")).Clicked() {
-			a.later = append(a.later, a.stopSync)
 		}
 	})
 	if o := a.syncer.offer; o != nil {
-		ui.Column(c).FillWidth().MaxWidth(noteW).Margin(6, 0, 0, 0).Padding(10, 12).Gap(8).Radius(6).
-			Background(k.field).Border(1, k.line).Children(func() {
-			ui.Text(c, lang.F("这个文件夹里已经有一份 %s 存的配置。用哪一份？", o.b.Saved.Local().Format("2006-01-02 15:04"))).FontSize(12.5)
-			ui.Row(c).Gap(8).Children(func() {
-				if ui.PrimaryButton(c, lang.T("用文件夹里的")).Clicked() {
-					a.later = append(a.later, func() { a.settleOffer(true) })
-				}
-				if ui.Button(c, lang.T("用这台电脑的")).Clicked() {
-					a.later = append(a.later, func() { a.settleOffer(false) })
-				}
-				if ui.Button(c, lang.T("取消")).Label(lang.T("不同步这个文件夹")).Clicked() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(noteW), s.Margin(6, 0, 0, 0), s.Padding(10, 12), s.Gap(8), s.Radius(6), s.Background(k.field), s.BorderWidth(1), s.BorderColor(k.line)).Children(func() {
+			ui.Text(lang.F("这个文件夹里已经有一份 %s 存的配置。用哪一份？", o.b.Saved.Local().Format("2006-01-02 15:04"))).Style(s.FontSize(12.5))
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.PrimaryButton(lang.T("用文件夹里的")).OnClick(func() {
+					a.settleOffer(true)
+				})
+				ui.Button(lang.T("用这台电脑的")).OnClick(func() {
+					a.settleOffer(false)
+				})
+				ui.Button(lang.T("取消")).Label(lang.T("不同步这个文件夹")).OnClick(func() {
 					a.syncer.offer = nil
-				}
+					a.publishUI()
+				})
 			})
 		})
 	}
 	if a.set.SyncDir != "" && !a.set.SyncAt.IsZero() {
-		row(c, "上次同步", func() {
-			ui.Text(c, a.set.SyncAt.Local().Format("2006-01-02 15:04:05")).FontSize(12.5).FontFeatures("tnum").TextColor(t.TextMuted)
+		row("上次同步", func() {
+			ui.Text(a.set.SyncAt.Local().Format("2006-01-02 15:04:05")).Style(s.FontSize(12.5), s.FontFeatures("tnum"), s.TextColor(t.TextMuted))
 		})
 	}
 	if a.syncer.err != "" {
-		ui.Text(c, a.syncer.err).FontSize(12).TextColor(k.down).MaxWidth(noteW).Padding(0, 0, 8, 0)
+		ui.Text(a.syncer.err).Style(s.FontSize(12), s.TextColor(k.down), s.MaxWidth(noteW), s.Padding(0, 0, 8, 0))
 	}
 }
 
 // tradePage configures live trading's review dialogs and the strategy
 // signal webhook. Both are kept in this machine's settings.
-func (a *application) tradePage(c *ui.Context, t *ui.Theme, k palette) {
-	section(c, t, "下单确认")
-	sectionNote(c, t, "关闭后对应操作不再显示核对对话框，点击即直接提交；总开关关闭时全部跳过。")
-	checkRow(c, &a.confirmAll, "启用下单确认", nil)
+func (a *application) tradePage(t *ui.Theme, k palette) {
+	section(t, "下单确认")
+	sectionNote(t, "关闭后对应操作不再显示核对对话框，点击即直接提交；总开关关闭时全部跳过。")
+	enabled := ui.NewSignal(a.confirmAll)
+	a.checkRow(&a.confirmAll, "启用下单确认", nil, func() { enabled.Set(a.confirmAll) })
 	// Each action's own, under the switch that skips them all.
 	for _, it := range []struct {
 		on   *bool
 		name string
 	}{{&a.confirmBuy, "买入确认"}, {&a.confirmSell, "卖出确认"}, {&a.confirmClose, "平仓确认"}, {&a.confirmStop, "止盈止损确认"}, {&a.confirmCancel, "撤单确认"}} {
-		ui.Row(c).FillWidth().MinHeight(34).Padding(0, 0, 0, checkW).AlignItems(ui.Center).Children(func() {
-			ui.Checkbox(c.Key("check-"+it.name), it.on, lang.T(it.name)).Disabled(!a.confirmAll)
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(0, 0, 0, checkW), s.Align(s.Center)).Children(func() {
+			onValue := ui.NewSignal(*it.on)
+			ui.Checkbox(onValue, lang.T(it.name)).OnChange(func() { *it.on = onValue.Peek() }).Key("check-" + it.name).Disabled(func() bool { return !enabled.Get() })
 		})
 	}
 
-	section(c, t, "策略信号通知")
-	sectionNote(c, t, "启用的策略在新收盘 K 线出现信号时，向指定地址发送一条 TradingView 风格的 JSON 警报。")
-	checkRow(c, &a.set.AutoTrade.SignalHook, "启用策略信号 Webhook", nil)
-	row(c, "信号 Webhook", func() {
-		ui.TextInput(c.Key("signal-webhook"), &a.set.AutoTrade.SignalWebhook).
-			Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).
-			Placeholder("https://").Label(lang.T("信号 Webhook"))
+	section(t, "策略信号通知")
+	sectionNote(t, "启用的策略在新收盘 K 线出现信号时，向指定地址发送一条 TradingView 风格的 JSON 警报。")
+	a.checkRow(&a.set.AutoTrade.SignalHook, "启用策略信号 Webhook", nil)
+	row("信号 Webhook", func() {
+		signalWebhookValue := ui.NewSignal(a.set.AutoTrade.SignalWebhook)
+		ui.TextInput(signalWebhookValue).OnChange(func() { a.set.AutoTrade.SignalWebhook = signalWebhookValue.Peek() }).
+			Placeholder("https://").Key("signal-webhook").
+			Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(13), s.Background(k.field)).
+			Label(lang.T("信号 Webhook"))
 	})
-	ui.Text(c, lang.T("格式：ticker、action、price、time、strategy 等字段；发送失败不影响下单。")).
-		FontSize(12).TextColor(t.TextMuted).Padding(2, 0, 0, 162)
+	ui.Text(lang.T("格式：ticker、action、price、time、strategy 等字段；发送失败不影响下单。")).
+		Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(2, 0, 0, 162))
 }

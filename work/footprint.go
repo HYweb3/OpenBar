@@ -372,7 +372,7 @@ func (a *application) startFootprint(tf tradeFeed) {
 		pace = perpTradePace
 	}
 	deliver := func(trades []market.Trade, then func(*footprint)) {
-		a.post(func() {
+		a.postStream(sym, c, func() {
 			if c.fp != fp {
 				return
 			}
@@ -807,7 +807,7 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 	colW := snap(v.spacing - 6)
 	size := float32(11) // the largest the widest number fits in half a bar at
 	for ; size >= 8; size-- {
-		if w, _ := p.MeasureText(0, span("888K", size, k.text, 600)); w <= (colW-4)/2-3 {
+		if w, _ := paintTextSize(p, 0, span("888K", size, k.text, 600)); w <= (colW-4)/2-3 {
 			break
 		}
 	}
@@ -893,10 +893,10 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 			cy := top + (bot-top)/2
 			bid, ask := span(fpQty(l.Bid), size, k.text, 0), span(fpQty(l.Ask), size, k.text, 0)
 			if l.sellHot {
-				bid.Color, bid.Weight = ki.downInk, 700
+				bid = span(bid.Text, size, ki.downInk, 700)
 			}
 			if l.buyHot {
-				ask.Color, ask.Weight = ki.upInk, 700
+				ask = span(ask.Text, size, ki.upInk, 700)
 			}
 			label(p, xm-3, cy, bid, alignEnd)
 			label(p, xm+3, cy, ask, alignStart)

@@ -4,6 +4,7 @@ import (
 	"math"
 	"sort"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -146,7 +147,7 @@ func (a *application) drawAVWAP(p *ui.Painter, plot ui.Rect, m mapper, k palette
 		const r = 4.5
 		ring := ui.Rect{X: ax - r, Y: ay - r, W: 2 * r, H: 2 * r}
 		p.Fill(ring, a.set.Chart.Background.or(k.bg), r)
-		p.Stroke(ring, col, r, 1.5)
+		p.Border(ring, col, 1.5, r)
 		p.Fill(ui.Rect{X: ax - 2, Y: ay - 2, W: 4, H: 4}, col, 2)
 	}
 }
@@ -196,7 +197,7 @@ func hitAVWAP(m mapper, d *drawing, x, y float32) bool {
 
 // strokeCurve strokes a polyline across indices i0..i1 in style, carrying the
 // dash/dot phase seamlessly across vertices so curves look even.
-func strokeCurve(p *ui.Painter, x, y func(int) float32, i0, i1 int, w float32, c ui.Color, style int) {
+func strokeCurve(p *ui.Painter, x, y func(int) float32, i0, i1 int, w float32, c s.Color, style int) {
 	if i1 <= i0 {
 		return
 	}

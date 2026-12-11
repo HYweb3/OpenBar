@@ -42,7 +42,7 @@ func TestChoicesKeptAcrossRestart(t *testing.T) {
 	tt := newTester(a, true)
 	click(t, tt, "最新价")
 	click(t, tt, "按旗标筛选")
-	choose(t, tt, "所有带旗标的")
+	click(t, tt, "所有带旗标的")
 	click(t, tt, "隐藏画线")
 	click(t, tt, "收起指标")
 	press(tt, ui.Alt, ui.KeyD)
@@ -85,22 +85,22 @@ func TestWatchFlags(t *testing.T) {
 	}
 
 	click(t, tt, "按旗标筛选")
-	choose(t, tt, "红旗")
+	click(t, tt, "红旗")
 	if got := syms(a.watchRows()); !slices.Equal(got, []string{"#crypto", "ETHUSDT"}) || tt.HasText("SOL/USDT") {
 		t.Fatalf("the red ones: %v", got)
 	}
 	click(t, tt, "按旗标筛选")
-	choose(t, tt, "所有带旗标的")
+	click(t, tt, "所有带旗标的")
 	if got := syms(a.watchRows()); !slices.Equal(got, []string{"#crypto", "ETHUSDT", "SOLUSDT"}) {
 		t.Fatalf("the flagged: %v", got)
 	}
 	click(t, tt, "按旗标筛选")
-	choose(t, tt, "紫旗")
+	click(t, tt, "紫旗")
 	if !tt.HasText("没有带这种旗标的品种") {
 		t.Fatal("no word on the empty filter")
 	}
 	click(t, tt, "按旗标筛选")
-	choose(t, tt, "显示全部")
+	click(t, tt, "显示全部")
 
 	click(t, tt, "清除蓝旗")
 	if _, ok := a.set.Flags["SOLUSDT"]; ok || len(loadSettings(a.file).Flags) != 1 {
@@ -118,7 +118,7 @@ func TestWatchDecks(t *testing.T) {
 	byMarket := syms(a.watchRows())
 	tt := newTester(a, false)
 	click(t, tt, "切换自选列表")
-	choose(t, tt, "复制当前为自定义列表")
+	click(t, tt, "复制当前为自定义列表")
 	d := a.deck()
 	if d == nil || d.Name != "我的自选" || !slices.Equal(syms(a.watchRows()), []string{"#加密货币", "BTCUSDT", "ETHUSDT", "SOLUSDT",
 		"#期货", "CME:NQ", "CME:MNQ", "#美股", "US:NVDA", "US:AAPL"}) {
@@ -156,12 +156,12 @@ func TestWatchDecks(t *testing.T) {
 		if below {
 			ty = g.Y + g.H*0.75
 		}
-		tt.Press(x, y)
+		tt.Press(testPoint(x, y), 0)
 		for i := 1; i <= 8; i++ {
-			tt.Move(x, y+(ty-y)*float32(i)/8)
+			tt.MoveTo(testPoint(x, y+(ty-y)*float32(i)/8))
 			tt.Frame()
 		}
-		tt.Release(x, ty)
+		tt.Release(testPoint(x, ty))
 		tt.Frame()
 		tt.Frame()
 	}
@@ -199,14 +199,14 @@ func TestWatchDecks(t *testing.T) {
 	}
 
 	click(t, tt, "切换自选列表")
-	choose(t, tt, "默认自选")
+	click(t, tt, "默认自选")
 	if got := syms(a.watchRows()); a.set.ActiveDeck != "" || !slices.Equal(got, byMarket) {
 		t.Fatalf("back by market: %v", got)
 	}
 	click(t, tt, "切换自选列表")
-	choose(t, tt, "我的自选")
+	click(t, tt, "我的自选")
 	click(t, tt, "切换自选列表")
-	choose(t, tt, "删除列表「我的自选」")
+	click(t, tt, "删除列表「我的自选」")
 	if a.set.ActiveDeck != "" || len(loadSettings(a.file).WatchDecks) != 0 {
 		t.Fatalf("deleted: showing %q, kept %+v", a.set.ActiveDeck, loadSettings(a.file).WatchDecks)
 	}
@@ -267,7 +267,7 @@ func TestSymbolSearch(t *testing.T) {
 	}
 	hover(t, tt, "PEPE/USDT")
 	toggle, _ := tt.Find("加入自选")
-	tt.ClickAt(toggle.X+toggle.W/2, toggle.Y+toggle.H/2)
+	tt.ClickAt(testPoint(toggle.X+toggle.W/2, toggle.Y+toggle.H/2))
 	tt.Frame()
 	tt.Frame()
 	if a.set.Watch[0] != "PEPEUSDT" || a.symbol != "BTCUSDT" || !a.symSearch {
@@ -296,7 +296,7 @@ func TestSymbolSearch(t *testing.T) {
 		t.Fatal("Escape did not close it")
 	}
 
-	tt.TypeKey(0, ui.KeyB, "b")
+	typeKey(tt, 0, ui.KeyB, "b")
 	tt.Frame()
 	tt.Frame()
 	tt.Type("tc")
@@ -341,11 +341,13 @@ func TestWatchDeckEnglish(t *testing.T) {
 	}
 	look("watchlist", tt.Texts())
 	click(t, tt, "Switch watchlist")
-	look("lists' menu", tt.Menu())
-	tt.CloseMenu()
+	findBounds(t, tt, "New custom list…")
+	look("lists' menu", tt.Texts())
+	press(tt, 0, ui.KeyEscape)
 	click(t, tt, "Filter by flag")
-	look("flag filter", tt.Menu())
-	tt.CloseMenu()
+	findBounds(t, tt, "All flagged")
+	look("flag filter", tt.Texts())
+	press(tt, 0, ui.KeyEscape)
 	rightClick(t, tt, "BTC/USDT")
 	look("row menu", tt.Menu())
 	tt.CloseMenu()
@@ -356,12 +358,12 @@ func TestWatchDeckEnglish(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	look("naming", tt.Texts())
-	a.naming = naming{}
-	a.openSymSearch("")
+	click(t, tt, "Cancel")
+	click(t, tt, lang.T("打开品种搜索"))
 	tt.Frame()
 	tt.Frame()
 	look("symbol search", tt.Texts())
-	a.query = "pepe"
+	tt.Type("pepe")
 	tt.Frame()
 	tt.Frame()
 	look("symbol search results", tt.Texts())
@@ -463,5 +465,5 @@ func TestWatchShots(t *testing.T) {
 	tt := newTester(a, false)
 	click(t, tt, "切换自选列表")
 	shot(t, tt, "deck-menu-light")
-	tt.CloseMenu()
+	press(tt, 0, ui.KeyEscape)
 }

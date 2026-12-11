@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // A drawing over the candles can go under them from its right-click menu,
@@ -26,17 +26,18 @@ func TestDrawingVisualOrder(t *testing.T) {
 	for _, x := range b[n-40 : n-10] {
 		hi, lo = max(hi, x.H), min(lo, x.L)
 	}
-	body := func() ui.Color {
+	body := func() s.Color {
 		m := a.mapper()
 		x, y := win(a, m.v.x(i, m.w, len(m.bars)), m.y((b[i].O+b[i].C)/2))
 		c := tt.Image().RGBAAt(int(x), int(y))
-		return ui.RGBA(c.R, c.G, c.B, 1)
+		return s.RGBA(c.R, c.G, c.B, 1)
 	}
 	tt.Frame()
 	bare := body()
 	box := drawing{ID: 1, Kind: "rect", Pts: []point{{T: b[n-40].T, P: hi}, {T: b[n-10].T, P: lo}}, Width: 1,
 		Color: hx("#e91e63"), Back: triOn, Fill: hx("#e91e63")}
 	a.set.Drawings = map[string][]drawing{a.symbol: {box, {ID: 2, Kind: "hline", Pts: []point{{T: b[n-20].T, P: (hi + lo) / 2}}, Width: 1}}}
+	a.cell.repaintData()
 	tt.Frame()
 	if body() == bare {
 		t.Fatal("the box's fill does not cover the candle to begin with")
@@ -44,7 +45,7 @@ func TestDrawingVisualOrder(t *testing.T) {
 
 	m = a.mapper()
 	x, y := win(a, m.v.x(n-25, m.w, n), m.y(hi)) // on the box's top edge
-	tt.RightClickAt(x, y)
+	tt.RightClickAt(testPoint(x, y))
 	if a.sel != 1 {
 		t.Fatalf("a right-click on the box selected %d", a.sel)
 	}

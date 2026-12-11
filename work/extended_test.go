@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -56,6 +57,8 @@ func TestStockSessionButtons(t *testing.T) {
 
 	a.loading, a.bars = false, usDayBars(2)
 	a.view.offset = a.home()
+	a.cell.repaintData()
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	img := tt.Image()
@@ -103,6 +106,8 @@ func TestExtendedPrice(t *testing.T) {
 	shot(t, tt, "stock-ext-rth")
 
 	a.set.StocksETH = true
+	a.cell.repaintData()
+	a.publishUI()
 	tt.Frame()
 	if axisHas(tt, a, preColor) {
 		t.Fatal("a pre-market line over candles that show the pre-market")
@@ -114,6 +119,8 @@ func TestExtendedPrice(t *testing.T) {
 	// During the regular hours there is none.
 	a.ext["US:AAPL"] = extState{asked: time.Now()}
 	a.set.StocksETH = false
+	a.cell.repaintData()
+	a.publishUI()
 	tt.Frame()
 	if tt.HasText("盘前") || tt.HasText("盘后") || axisHas(tt, a, preColor) {
 		t.Fatal("an extended-hours price during the regular session")
@@ -121,7 +128,7 @@ func TestExtendedPrice(t *testing.T) {
 }
 
 // axisHas is whether the price axis right of the chart has a label of col.
-func axisHas(tt *ui.Tester, a *application, col ui.Color) bool {
+func axisHas(tt *ui.Tester, a *application, col s.Color) bool {
 	img := tt.Image()
 	scale := float32(img.Bounds().Dx()) / 1320
 	x := int((chartLeft(a) + a.plotW + axisW/2) * scale)

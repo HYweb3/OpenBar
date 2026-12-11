@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -134,13 +135,13 @@ func TestTabStripAsABrowsers(t *testing.T) {
 			t.Fatalf("no %q", label)
 		}
 		x, y := center(r)
-		tt.Move(x, y)
+		tt.MoveTo(testPoint(x, y))
 		tt.Frame()
-		tt.PressButton(2, x, y)
+		tt.PressButton(testPoint(x, y), 2, 1)
 		tt.Frame()
-		tt.Move(x+dx, y+40)
+		tt.MoveTo(testPoint(x+dx, y+40))
 		tt.Frame()
-		tt.ReleaseButton(2, x+dx, y+40)
+		tt.ReleaseButton(testPoint(x+dx, y+40), 2)
 		tt.Frame()
 		tt.Frame()
 	}
@@ -150,11 +151,11 @@ func TestTabStripAsABrowsers(t *testing.T) {
 	}
 	r, _ := tt.Find("显示标签 SOL")
 	x, y := center(r)
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
-	tt.PressButton(2, x, y)
+	tt.PressButton(testPoint(x, y), 2, 1)
 	tt.Frame()
-	tt.ReleaseButton(2, x, y)
+	tt.ReleaseButton(testPoint(x, y), 2)
 	tt.Frame()
 	tt.Frame()
 	if len(a.tabs) != 3 || a.tabSymbol(2) != "BNBUSDT" || a.set.Tab != 2 {
@@ -188,9 +189,9 @@ func TestTabDragReorders(t *testing.T) {
 		if !ok1 || !ok2 {
 			t.Fatalf("the strip has no tab %s or %s", from, onto)
 		}
-		tt.Press(f.X+f.W/2, f.Y+f.H/2)
+		tt.Press(testPoint(f.X+f.W/2, f.Y+f.H/2), 0)
 		for s := float32(0); s <= 1; s += 0.25 {
-			tt.Move(f.X+f.W/2+(o.X-f.X)*s, f.Y+f.H/2)
+			tt.MoveTo(testPoint(f.X+f.W/2+(o.X-f.X)*s, f.Y+f.H/2))
 		}
 		tt.Frame()
 		shot(t, tt, "tab-drag-over")
@@ -203,7 +204,7 @@ func TestTabDragReorders(t *testing.T) {
 				}
 			}
 		}
-		tt.Release(o.X+o.W/2, o.Y+o.H/2)
+		tt.Release(testPoint(o.X+o.W/2, o.Y+o.H/2))
 		tt.Frame()
 		tt.Frame()
 	}
@@ -424,7 +425,7 @@ func TestTabsFollowTheirMarkets(t *testing.T) {
 	a.dayOpens["ETHUSDT"] = dayOpen{day: day, price: 2}
 	a.dayOpens["SOLUSDT"] = dayOpen{day: day, price: 2}
 	a.quotes["ETHUSDT"] = market.Ticker{Symbol: "ETHUSDT", Open: 2, Last: 3}
-	a.quotes["SOLUSDT"] = market.Ticker{Symbol: "SOLUSDT", Open: 2, Last: 4}
+	a.post(func() { a.quotes["SOLUSDT"] = market.Ticker{Symbol: "SOLUSDT", Open: 2, Last: 4} })
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("3.0000") || !tt.HasText("4.0000") {
@@ -432,7 +433,7 @@ func TestTabsFollowTheirMarkets(t *testing.T) {
 	}
 	// Every tab is as wide, so one keeps its width as its price ticks.
 	before, _ := tt.Find("显示标签 ETH")
-	a.quotes["ETHUSDT"] = market.Ticker{Symbol: "ETHUSDT", Open: 2, Last: 12345.678}
+	a.post(func() { a.quotes["ETHUSDT"] = market.Ticker{Symbol: "ETHUSDT", Open: 2, Last: 12345.678} })
 	tt.Frame()
 	if after, _ := tt.Find("显示标签 ETH"); after.W != before.W {
 		t.Fatalf("the tab went from %v wide to %v as its price moved", before.W, after.W)
@@ -661,13 +662,13 @@ func TestTabStripShowsTheMove(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
 	a.quotes["BTCUSDT"] = market.Ticker{Symbol: "BTCUSDT", Open: 78000, Last: 79853}
-	a.dayOpens["BTCUSDT"] = dayOpen{day: a.dayStart(time.Now()), price: 78000}
+	a.post(func() { a.dayOpens["BTCUSDT"] = dayOpen{day: a.dayStart(time.Now()), price: 78000} })
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("+2.38%") {
 		t.Fatalf("the tab shows %q", tt.Texts())
 	}
-	delete(a.dayOpens, "BTCUSDT")
+	a.post(func() { delete(a.dayOpens, "BTCUSDT") })
 	tt.Frame()
 	if !tt.HasText("+2.38%") {
 		t.Fatalf("without the day's open the tab shows %q", tt.Texts())
@@ -698,7 +699,7 @@ func TestTabShownJoinsTheToolbar(t *testing.T) {
 		for _, p := range []struct {
 			what string
 			x, y int
-			want ui.Color
+			want mygostyle.Color
 		}{
 			{"the tab's foot", int(r.X + r.W/2), foot, k.bg},
 			{"the curve on its left", int(r.X) - 1, foot, k.bg},

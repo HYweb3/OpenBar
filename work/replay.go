@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -75,6 +76,7 @@ func (c *cell) live() []market.Bar {
 // startPicking shows every bar, a replay's too, for a click to pick the
 // one to cut at.
 func (a *application) startPicking() {
+	defer func() { a.cell.repaintData(); a.publishUI() }()
 	r := &a.replay
 	if len(a.live()) < 2 {
 		return
@@ -90,6 +92,7 @@ func (a *application) startPicking() {
 
 // cancelPicking goes back to the replay as it was, or to none.
 func (a *application) cancelPicking() {
+	defer func() { a.cell.repaintData(); a.publishUI() }()
 	r := &a.replay
 	r.picking = false
 	if r.active {
@@ -104,6 +107,7 @@ func (a *application) cancelPicking() {
 // cutAt starts the replay at bar i of those shown, a bar before the newest
 // at most, so that there is one to step to.
 func (a *application) cutAt(i int) {
+	defer func() { a.cell.repaintData(); a.publishUI() }()
 	r := &a.replay
 	starting := !r.active
 	if starting {
@@ -158,6 +162,7 @@ func (r *replayState) firstCut() int {
 // replayStep shows by bars more, or fewer for a negative by; false where
 // there are none. The paper account trades through each bar stepped to.
 func (a *application) replayStep(by int) bool {
+	defer func() { a.cell.repaintData(); a.publishUI() }()
 	r := &a.replay
 	if !r.active || r.stepping {
 		return false
@@ -193,6 +198,7 @@ func (a *application) replayStep(by int) bool {
 // exitReplay shows the market as it is now, every bar that came meanwhile
 // too, at the newest.
 func (a *application) exitReplay() {
+	defer func() { a.cell.repaintData(); a.publishUI() }()
 	r := &a.replay
 	if r.active {
 		a.bars = r.full
@@ -203,6 +209,7 @@ func (a *application) exitReplay() {
 
 // togglePlay plays the replay, or pauses it.
 func (a *application) togglePlay(now time.Time) {
+	defer func() { a.cell.repaintData(); a.publishUI() }()
 	r := &a.replay
 	if r.playing {
 		r.playing = false
@@ -213,11 +220,16 @@ func (a *application) togglePlay(now time.Time) {
 	}
 	r.playing = true
 	r.next = now.Add(time.Duration(float64(time.Second) / a.replayRate()))
+	if a.chartContext != nil {
+		a.playReplay()
+	}
 }
 
 // playReplay steps a playing replay on when its time comes, and asks for
 // a frame then.
-func (a *application) playReplay(c *ui.Context) {
+func (a *application) playReplay() {
+	c := a.chartContext
+	cl := a.cell
 	r := &a.replay
 	if !r.playing {
 		return
@@ -231,12 +243,17 @@ func (a *application) playReplay(c *ui.Context) {
 		}
 		r.next = now.Add(time.Duration(float64(time.Second) / a.replayRate()))
 	}
-	c.After(r.next.Sub(now))
+	deadline := r.next
+	c.After(deadline.Sub(now), func() {
+		if cl.replay.playing && cl.replay.next == deadline {
+			a.on(cl, a.playReplay)
+		}
+	})
 }
 
 // replayButton, beside 警报, starts picking the bar to replay from, or
 // leaves the replay.
-func (a *application) replayButton(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) replayButton(t *ui.Theme, k palette) {
 	r := &a.replay
 	none := len(a.live()) < 2
 	tip := "回放：选一根K线，从那里一根根往后放"
@@ -247,38 +264,40 @@ func (a *application) replayButton(c *ui.Context, t *ui.Theme, k palette) {
 	if a.bar.fold >= foldWords {
 		pad = 7
 	}
-	b := ui.Row(c.Key("replay")).Height(28).Padding(0, pad).Gap(6).Shrink(0).AlignItems(ui.Center).Radius(4).
+	b := ui.Row().Key("replay").Style(mygostyle.Height(28), mygostyle.Padding(0, pad), mygostyle.Gap(6), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4)).
 		Label(lang.T("回放")).Tooltip(lang.T(tip))
 	ink := t.Text
 	if !none {
-		b.Cursor(ui.CursorPointer)
+		b.Style(mygostyle.Cursor(mygostyle.CursorPointer))
 	}
 	switch {
 	case none:
 		ink = ink.Alpha(0.4)
 	case r.picking || r.active:
-		b.Background(k.chosen)
+		b.Style(mygostyle.Background(k.chosen))
 		ink = k.accent
-	case b.Hovered():
-		b.Background(k.hover)
+	default:
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
 	b.Children(func() {
-		ui.Icon(c, replayIcon).Size(18, 18).TextColor(ink)
+		ui.Icon(replayIcon).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.TextColor(ink))
 		if a.bar.fold < foldWords {
-			fixedText(c, ui.Span{Text: lang.T("回放"), Size: 13.5, Weight: 500, Color: ink})
+			fixedText(ui.Span{Text: lang.T("回放"), Style: mygostyle.Of(mygostyle.FontSize(13.5), mygostyle.FontWeight(500), mygostyle.TextColor(ink))})
 		}
 	})
-	if !b.Clicked() || none {
-		return
-	}
-	switch {
-	case r.picking:
-		a.cancelPicking()
-	case r.active:
-		a.exitReplay()
-	default:
-		a.startPicking()
-	}
+	b.OnClick(func() {
+		if none {
+			return
+		}
+		switch {
+		case r.picking:
+			a.cancelPicking()
+		case r.active:
+			a.exitReplay()
+		default:
+			a.startPicking()
+		}
+	})
 }
 
 // drawPicking, while a bar is being picked, washes out the bars past the
@@ -300,7 +319,8 @@ func (a *application) drawPicking(p *ui.Painter, plot ui.Rect, bottom float32, v
 	}
 	p.Line(x, plot.Y, x, bottom, 1.5, k.accent)
 	ts := span(a.set.Chart.crossTime(bars[i].T, a.intervalMs()), size+0.5, onColor(k.accent), 0)
-	w, _ := p.MeasureText(0, ts)
+
+	w, _ := paintTextSize(p, 0, ts)
 	tw := w + 16 + 18 // the time and the scissors before it
 	bx := min(max(x-tw/2, plot.X), plot.X+plot.W-tw)
 	p.Fill(ui.Rect{X: bx, Y: bottom + 3, W: tw, H: timeH - 6}, k.accent, 2)
@@ -309,9 +329,9 @@ func (a *application) drawPicking(p *ui.Painter, plot ui.Rect, bottom float32, v
 }
 
 // scissors draws a small pair of scissors centered on x, y.
-func scissors(p *ui.Painter, x, y float32, c ui.Color) {
-	p.Stroke(ui.Rect{X: x - 5, Y: y - 5, W: 4, H: 4}, c, 2, 1.2)
-	p.Stroke(ui.Rect{X: x - 5, Y: y + 1, W: 4, H: 4}, c, 2, 1.2)
+func scissors(p *ui.Painter, x, y float32, c mygostyle.Color) {
+	p.Border(ui.Rect{X: x - 5, Y: y - 5, W: 4, H: 4}, c, 1.2, 2)
+	p.Border(ui.Rect{X: x - 5, Y: y + 1, W: 4, H: 4}, c, 1.2, 2)
 	strokeLine(p, x-1.3, y-1.5, x+5, y+4, 1.2, c, lineSolid) // Line draws no slant
 	strokeLine(p, x-1.3, y+1.5, x+5, y-4, 1.2, c, lineSolid)
 }
@@ -319,164 +339,166 @@ func scissors(p *ui.Painter, x, y float32, c ui.Color) {
 // replayBar floats over the chart's bottom while picking or replaying: what
 // to do while picking; the replay's steps, speed and progress, and the way
 // out of it, while replaying.
-func (a *application) replayBar(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) replayBar(t *ui.Theme, k palette, width float32) {
+	owner := a.cell
+	c := ui.Current()
 	r := &a.replay
 	if !r.picking && !r.active {
 		return
 	}
-	a.playReplay(c)
-	a.floatingBar(c, t, k, "replay", &a.set.ReplayBarX, &a.set.ReplayBarY, lang.T("拖动回放控制栏"), func(grip func()) {
-		ui.Row(c.Key("replay-bar")).Height(40).Padding(0, 6).Gap(2).AlignItems(ui.Center).Radius(8).
-			Background(k.field).Border(1, k.line).Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.25)).Label(lang.T("回放控制")).Children(func() {
+	a.floatingBar(t, k, "replay", &a.set.ReplayBarX, &a.set.ReplayBarY, lang.T("拖动回放控制栏"), func(grip func()) {
+		ui.Row().Key("replay-bar").Style(mygostyle.Height(40), mygostyle.Padding(0, 6), mygostyle.Gap(2), mygostyle.Align(mygostyle.Center), mygostyle.Radius(8), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.25)})).Label(lang.T("回放控制")).Children(func() {
 			grip()
 			if r.picking {
-				ui.Icon(c, scissorIcon).Size(16, 16).TextColor(k.accent).Margin(0, 4, 0, 6)
-				ui.Text(c, lang.T("点击一根 K 线开始回放")).FontSize(13).SingleLine().Margin(0, 8, 0, 0)
-				if ui.Button(c.Key("replay-cancel"), lang.T("取消")).Label(lang.T("取消选择回放起点")).Clicked() {
-					a.afterBuild(a.cancelPicking)
-				}
+				ui.Icon(scissorIcon).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(k.accent), mygostyle.Margin(0, 4, 0, 6))
+				ui.Text(lang.T("点击一根 K 线开始回放")).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.Margin(0, 8, 0, 0))
+				ui.Button(lang.T("取消")).Key("replay-cancel").Label(lang.T("取消选择回放起点")).OnClick(func() {
+					a.on(owner, a.cancelPicking)
+				})
 				return
 			}
-			compact := a.plotW > 0 && a.plotW < 760
-			tight := a.plotW > 0 && a.plotW < 540
-			a.replayTextButton(c, t, k, "replay-cut", "切到此处", "重新选一根K线开始回放", scissorIcon, compact, a.startPicking)
-			replayDivider(c, k, compact)
+			compact := width < 760
+			tight := width < 540
+			a.replayTextButton(t, k, "replay-cut", "切到此处", "重新选一根K线开始回放", scissorIcon, compact, a.startPicking)
+			replayDivider(k, compact)
 			backOff := r.atStart() || r.stepping
-			if a.replayIconButton(c, t, k, "replay-back", "退一步", "退一步", backIcon, backOff, tight) {
+			a.replayIconButton(t, k, "replay-back", "退一步", "退一步", backIcon, backOff, tight).OnClick(func() {
 				r.playing = false
 				a.replayStep(-1)
-			}
+			})
 			playLabel, icon := "播放", playIcon
 			if r.playing {
 				playLabel, icon = "暂停", pauseIcon
 			}
-			if a.replayIconButton(c, t, k, "replay-play", playLabel, playLabel, icon, !r.playing && (r.atEnd() || r.stepping), tight) {
+			a.replayIconButton(t, k, "replay-play", playLabel, playLabel, icon, !r.playing && (r.atEnd() || r.stepping), tight).OnClick(func() {
 				a.togglePlay(c.Now())
-			}
-			if a.replayIconButton(c, t, k, "replay-step", "步进", "步进（Shift+→）", stepIcon, r.atEnd() || r.stepping, tight) {
+			})
+			a.replayIconButton(t, k, "replay-step", "步进", "步进（Shift+→）", stepIcon, r.atEnd() || r.stepping, tight).OnClick(func() {
 				r.playing = false
 				a.replayStep(1)
-			}
-			replayDivider(c, k, compact)
-			a.speedButton(c, t, k, tight)
-			a.stepButton(c, t, k, tight)
+			})
+			replayDivider(k, compact)
+			a.speedButton(t, k, tight)
+			a.stepButton(t, k, tight)
 			if !tight {
-				progress := fmt.Sprintf("%d/%d", r.cut+1, len(r.full))
+				progress := modelValue(a, func() string { return fmt.Sprintf("%d/%d", r.cut+1, len(r.full)) })
 				progMargin := float32(8)
 				if compact {
 					progMargin = 4
 				}
-				fixedText(c, ui.Span{Text: progress, Size: 12, Color: t.TextMuted, Features: "tnum"}).Margin(0, progMargin).Tooltip(lang.T("回放到第几根 / 一共几根"))
+				ui.Text(progress).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.FontFeatures("tnum"), mygostyle.SingleLine(true), mygostyle.Margin(0, progMargin)).Tooltip(lang.T("回放到第几根 / 一共几根"))
 			}
-			replayDivider(c, k, compact)
-			a.replayTradeControls(c, t, k, compact, tight)
-			replayDivider(c, k, compact)
-			a.replayTextButton(c, t, k, "replay-exit", "退出回放", "退出回放，回到实时行情", clearIcon, compact, a.exitReplay)
+			replayDivider(k, compact)
+			a.replayTradeControls(t, k, compact, tight)
+			replayDivider(k, compact)
+			a.replayTextButton(t, k, "replay-exit", "退出回放", "退出回放，回到实时行情", clearIcon, compact, a.exitReplay)
 		})
 	})
 }
 
-func replayDivider(c *ui.Context, k palette, compact bool) {
+func replayDivider(k palette, compact bool) {
 	m := float32(4)
 	if compact {
 		m = 2
 	}
-	ui.Box(c).Width(1).Height(20).Shrink(0).Margin(0, m).Background(k.line)
+	ui.Box().Style(mygostyle.Width(1), mygostyle.Height(20), mygostyle.NoShrink(true), mygostyle.Margin(0, m), mygostyle.Background(k.line))
 }
 
 // replayIconButton is a step of the replay's bar; it reports a click, none
 // while it is off.
-func (a *application) replayIconButton(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, off, tight bool) bool {
+func (a *application) replayIconButton(t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, off, tight bool) ui.Element {
 	w := float32(30)
 	if tight {
 		w = 26
 	}
-	b := ui.ButtonBase(c.Key(key)).Size(w, 30).Shrink(0).Center().Radius(6).Label(lang.T(label)).Tooltip(lang.T(tip))
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Width(w), mygostyle.Height(30), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6)).Label(lang.T(label)).Tooltip(lang.T(tip))
 	ink := t.Text
 	switch {
 	case off:
 		b.Disabled(true)
 		ink = t.TextMuted.Alpha(0.5)
-	case b.Hovered():
-		b.Background(k.hover)
+	default:
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
 	if !off {
-		b.Cursor(ui.CursorPointer)
+		b.Style(mygostyle.Cursor(mygostyle.CursorPointer))
 	}
-	return b.Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(ink) }).Clicked() && !off
+	return b.Children(func() {
+		ui.Icon(icon).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(ink))
+	})
 }
 
 // replayTextButton is an icon and its word on the replay's bar, collapsing to
 // icon-only when compact so the bar fits narrow charts without clipping.
-func (a *application) replayTextButton(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, compact bool, do func()) {
-	b := ui.Row(c.Key(key)).Height(30).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Radius(6).
-		Cursor(ui.CursorPointer).Label(lang.T(label)).Tooltip(lang.T(tip))
+func (a *application) replayTextButton(t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, compact bool, do func()) {
+	owner := a.cell
+	b := ui.Row().Key(key).Style(mygostyle.Height(30), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T(label)).Tooltip(lang.T(tip))
 	if compact {
-		b.Width(26)
+		b.Style(mygostyle.Width(26))
 	} else {
-		b.Padding(0, 10, 0, 8).Gap(6)
+		b.Style(mygostyle.Padding(0, 10, 0, 8), mygostyle.Gap(6))
 	}
-	if b.Hovered() {
-		b.Background(k.hover)
-	}
+	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	b.Children(func() {
-		ui.Icon(c, icon).Size(15, 15).TextColor(t.Text)
+		ui.Icon(icon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(t.Text))
 		if !compact {
-			fixedText(c, ui.Span{Text: lang.T(label), Size: 13, Weight: 500, Color: t.Text})
+			fixedText(ui.Span{Text: lang.T(label), Style: mygostyle.Of(mygostyle.FontSize(13), mygostyle.FontWeight(500), mygostyle.TextColor(t.Text))})
 		}
 	})
-	if b.Clicked() {
-		a.afterBuild(do) // on this chart of the layout, once the frame is built
-	}
+	b.OnClick(func() {
+		a.on(owner, do)
+		a.publishUI()
+	})
 }
 
 // speedButton shows the replay's speed, and a menu of the speeds.
-func (a *application) speedButton(c *ui.Context, t *ui.Theme, k palette, tight bool) {
+func (a *application) speedButton(t *ui.Theme, k palette, tight bool) {
+	c := ui.Current()
 	r := &a.replay
 	padX := float32(8)
 	if tight {
 		padX = 5
 	}
-	b := ui.ButtonBase(c.Key("replay-speed")).Height(30).PaddingX(padX).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
+	b := ui.ButtonBase().Key("replay-speed").Style(mygostyle.Height(30), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).
 		Label(lang.T("回放速度")).Tooltip(lang.T("回放速度：每秒几根K线"))
 	switch {
 	case r.menu:
-		b.Background(k.chosen)
-	case b.Hovered():
-		b.Background(k.hover)
+		b.Style(mygostyle.Background(k.chosen))
+	default:
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
 	b.Children(func() {
-		fixedText(c, ui.Span{Text: speedText(a.replayRate()), Size: 13, Weight: 600, Color: t.Text, Features: "tnum"})
+		fixedText(ui.Span{Text: speedText(a.replayRate()), Style: mygostyle.Of(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.FontFeatures("tnum"))})
 	})
-	if b.Clicked() {
-		r.menu = !r.menu
-	}
-	ui.Popover(c, b, &r.menu, func() {
-		ui.Column(c).Width(96).Padding(4).Gap(2).Children(func() {
+	b.OnClick(func() {
+		a.setPopup(&r.menu, !r.menu)
+	})
+	ui.Popover(b, a.popup(&r.menu), func(panel ui.Element) {
+		ui.Column().Style(mygostyle.Width(96), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 			for _, s := range replaySpeeds {
-				row := ui.Row(c.Key("replay-speed-"+speedText(s))).FillWidth().Height(28).Padding(0, 10).AlignItems(ui.Center).Radius(4).
-					Cursor(ui.CursorPointer).Label(speedText(s))
+				row := ui.Row().Key("replay-speed-"+speedText(s)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(28), mygostyle.Padding(0, 10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(speedText(s))
 				ink := t.Text
 				switch {
 				case s == a.replayRate():
-					row.Background(k.chosen)
+					row.Style(mygostyle.Background(k.chosen))
 					ink = k.accent
-				case row.Hovered():
-					row.Background(k.hover)
+				default:
+					row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 				}
 				row.Children(func() {
-					ui.Text(c, speedText(s)).FontSize(13).FontFeatures("tnum").TextColor(ink).Grow(1).SingleLine()
+					ui.Text(speedText(s)).Style(mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(ink), mygostyle.Grow(1), mygostyle.SingleLine(true))
 					if s == a.replayRate() {
-						ui.Icon(c, checkIcon).Size(14, 14).TextColor(ink)
+						ui.Icon(checkIcon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(ink))
 					}
 				})
-				if row.Clicked() {
+				row.OnClick(func() {
 					a.set.ReplaySpeed, r.menu = s, false
 					a.save()
 					if r.playing { // the next step at the new speed
 						r.next = c.Now().Add(time.Duration(float64(time.Second) / a.replayRate()))
+						a.playReplay()
 					}
-				}
+				})
 			}
 		})
 	})
@@ -485,16 +507,16 @@ func (a *application) speedButton(c *ui.Context, t *ui.Theme, k palette, tight b
 func speedText(s float64) string { return strconv.FormatFloat(s, 'f', -1, 64) + "x" }
 
 // replayShortcuts: Escape stops picking; Shift+→ steps the replay on.
-func (a *application) replayShortcuts(c *ui.Context) {
+func (a *application) replayShortcuts() {
 	if a.modalOpen() || a.typing() {
 		return
 	}
 	r := &a.replay
 	if r.picking {
-		c.OnShortcut(0, ui.KeyEscape, a.cancelPicking)
+		ui.Shortcut(0, ui.KeyEscape, a.cancelPicking)
 	}
 	if r.active && !r.picking {
-		c.OnShortcut(ui.Shift, ui.KeyRight, func() {
+		ui.Shortcut(ui.Shift, ui.KeyRight, func() {
 			r.playing = false
 			a.replayStep(1)
 		})

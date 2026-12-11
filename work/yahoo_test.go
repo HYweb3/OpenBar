@@ -260,6 +260,8 @@ func TestSessionButtons(t *testing.T) {
 	}
 	a.loading, a.bars = false, fakeBars(600, 3_600_000)
 	a.quotes["CME:NQ"] = market.Ticker{Symbol: "CME:NQ", Open: 29900, Last: 29677.75}
+	a.cell.repaintData()
+	a.publishUI()
 	tt.Frame()
 	if !tt.HasText(" · RTH") {
 		t.Fatal("the legend does not say RTH")

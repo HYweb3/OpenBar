@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -113,27 +114,30 @@ func (a *application) searchGroups(f searchFilter) []hitGroup {
 // symbolFilters is the symbol search's categories, as TradingView's: grey
 // pills, the one picked dark. Picking one keeps the type the same weight, so
 // none of them moves.
-func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field ui.Element) {
-	ui.Row(c.Key("market-filters")).FillWidth().Shrink(0).Wrap().Padding(2, 28, 12, 28).Gap(6).Children(func() {
+func (a *application) symbolFilters(t *ui.Theme, k palette, field ui.Element) {
+	ui.Row().Key("market-filters").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Wrap(true), mygostyle.Padding(2, 28, 12, 28), mygostyle.Gap(6)).Children(func() {
 		category := func(key, label string) {
 			on := a.set.SearchKind == key
-			b := ui.ButtonBase(c.Key("category-" + key)).Height(34).PaddingX(15).Center().Radius(17).Cursor(ui.CursorPointer).
+			b := ui.ButtonBase().Key("category-"+key).Style(mygostyle.Height(34), mygostyle.Padding(0, 15, 0, 15), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(17), mygostyle.Cursor(mygostyle.CursorPointer)).
 				Label(lang.T(label)).AccessSelected(on)
 			bg, ink := k.sel, t.Text
 			switch {
 			case on:
 				bg, ink = t.Text, k.bg
-			case b.Hovered():
-				bg = k.line
+			default:
+				b.Style(mygostyle.Hover(mygostyle.Background(k.line)))
 			}
-			b.Background(bg).Children(func() { ui.Text(c, lang.T(label)).FontSize(14).TextColor(ink).SingleLine() })
-			if b.Clicked() {
+
+			b.Style(mygostyle.Background(bg)).Children(func() {
+				ui.Text(lang.T(label)).Style(mygostyle.FontSize(14), mygostyle.TextColor(ink), mygostyle.SingleLine(true))
+			})
+			b.OnClick(func() {
 				if a.set.SearchKind != key {
 					a.set.SearchKind, a.set.SearchExchange = key, ""
 					a.save()
 				}
 				field.Focus()
-			}
+			})
 		}
 		category("", "全部")
 		for _, sec := range sections {
@@ -145,7 +149,8 @@ func (a *application) symbolFilters(c *ui.Context, t *ui.Theme, k palette, field
 // exchangeMenu is the symbol search's 交易所 ⌄ beside the field: the exchanges
 // of the category picked, in a menu, the one picked showing on the button.
 // Nothing when the category has one exchange or none.
-func (a *application) exchangeMenu(c *ui.Context, t *ui.Theme, k palette, field ui.Element) {
+func (a *application) exchangeMenu(t *ui.Theme, k palette, field ui.Element) {
+	c := ui.Current()
 	var venues []option
 	for _, ex := range searchVenues {
 		if a.set.SearchKind == "" || slices.Contains(strings.Fields(ex.kinds), a.set.SearchKind) {
@@ -162,28 +167,34 @@ func (a *application) exchangeMenu(c *ui.Context, t *ui.Theme, k palette, field 
 			shown = lang.T(v.label)
 		}
 	}
-	b := ui.ButtonBase(c.Key("exchange-menu")).Height(34).Padding(0, 12, 0, 14).Shrink(0).Radius(17).Border(1, k.line).
-		Cursor(ui.CursorPointer).Label(lang.T("选择交易所"))
-	if a.exMenu || b.Hovered() {
-		b.Background(k.hover)
-	}
+	b := ui.ButtonBase().Key("exchange-menu").Style(mygostyle.Height(34), mygostyle.Padding(0, 12, 0, 14), mygostyle.NoShrink(true), mygostyle.Radius(17), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("选择交易所"))
+	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+	open := ui.NewSignal(false)
+	ui.Watch(open.Get, func(value, _ bool) { a.exMenu = value })
+	b.Style(mygostyle.Background(func() mygostyle.Color {
+		if open.Get() {
+			return k.hover
+		}
+		return mygostyle.Transparent
+	}))
 	b.Children(func() {
-		ui.Row(c).FillHeight().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, lang.T("交易所")).FontSize(14).TextColor(t.TextMuted).SingleLine()
-			ui.Text(c, shown).FontSize(14).TextColor(t.Text).SingleLine()
-			ui.Icon(c, chevronIcon).Size(10, 10).Shrink(0).Rotate(90).TextColor(t.TextMuted)
+		ui.Row().Style(mygostyle.Height(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Text(lang.T("交易所")).Style(mygostyle.FontSize(14), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+			ui.Text(shown).Style(mygostyle.FontSize(14), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
+			ui.Icon(chevronIcon).Style(mygostyle.Width(10), mygostyle.Height(10), mygostyle.NoShrink(true), mygostyle.TextColor(t.TextMuted), mygostyle.Rotate(90))
 		})
 	})
-	if b.Clicked() {
-		a.exMenu = !a.exMenu
-	}
+	b.OnClick(func() {
+		open.Set(!open.Peek())
+	})
 	// The menu scrolls in what the window has below the button: above it,
 	// in the dialog's top, it would not fit.
-	_, wh := c.Size()
-	under := b.Bounds()
-	room := max(wh-under.Y-under.H-16, 160)
-	ui.Popover(c, b, &a.exMenu, func() {
-		ui.Scroll(c.Key("exchange-list")).Width(200).MaxHeight(room).Children(func() {
+	room := func() float32 {
+		under := b.Bounds()
+		return max(c.Size().Get().Height-under.Y-under.H-16, 160)
+	}
+	ui.Popover(b, open, func(panel ui.Element) {
+		ui.ScrollView().Key("exchange-list").Style(mygostyle.Width(200), mygostyle.MaxHeight(room)).Children(func() {
 			item := func(key, label string) {
 				on := a.set.SearchExchange == key
 				// Not the bare name, which the rows show too.
@@ -191,29 +202,27 @@ func (a *application) exchangeMenu(c *ui.Context, t *ui.Theme, k palette, field 
 				if key != "" {
 					name = lang.F("交易所：%s", lang.T(label))
 				}
-				r := ui.ButtonBase(c.Key("exchange-" + key)).FillWidth().Height(32).PaddingX(10).Radius(6).Cursor(ui.CursorPointer).
+				r := ui.ButtonBase().Key("exchange-"+key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 10, 0, 10), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).
 					Label(name).AccessSelected(on)
-				if r.Hovered() {
-					r.Background(k.hover)
-				}
+				r.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 				r.Children(func() {
-					ui.Row(c).FillWidth().FillHeight().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, lang.T(label)).FontSize(13).TextColor(t.Text).SingleLine().Grow(1).MinWidth(0)
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+						ui.Text(lang.T(label)).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.Grow(1), mygostyle.MinWidth(0))
 						if on {
-							ui.Icon(c, checkIcon).Size(14, 14).Shrink(0).TextColor(k.accent)
+							ui.Icon(checkIcon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.NoShrink(true), mygostyle.TextColor(k.accent))
 						}
 					})
 				})
-				if r.Clicked() {
+				r.OnClick(func() {
 					if !on {
 						a.set.SearchExchange = key
 						a.save()
 					}
-					a.exMenu = false
+					open.Set(false)
 					field.Focus()
-				}
+				})
 			}
-			ui.Column(c).FillWidth().Padding(4).Children(func() {
+			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(4)).Children(func() {
 				item("", "全部交易所")
 				for _, v := range venues {
 					item(v.key, v.label)
@@ -231,8 +240,8 @@ const (
 
 // pickRow is one market the symbol search found: its logo, its code, what it
 // is and of what kind, the exchange, and the button watching it. A click on
-// the row shows it; act reports one on the button.
-func (a *application) pickRow(c *ui.Context, t *ui.Theme, k palette, sym string) (open, act bool) {
+// the row opens the market on the chart.
+func (a *application) pickRow(t *ui.Theme, k palette, sym string) {
 	base, quote := a.names(sym)
 	tag, label := exchangeTag(sym), base+a.after(sym)
 	if tag != "" {
@@ -240,46 +249,55 @@ func (a *application) pickRow(c *ui.Context, t *ui.Theme, k palette, sym string)
 	}
 	listed := market.IsListed(sym)
 	in, _ := market.InstrumentOf(sym)
-	row := ui.Row(c.Key("row-"+sym)).FillWidth().Height(pickRowH).Shrink(0).Padding(0, 22, 0, 28).Gap(16).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Label(label)
-	selected := len(a.visibleSearchHits) > a.searchIdx && a.visibleSearchHits[a.searchIdx].Symbol == sym
-	switch {
-	case selected:
-		row.Background(k.sel).AccessSelected(true)
-		if a.searchReveal {
-			row.ScrollIntoView()
+	row := ui.Row().Key("row-"+sym).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(pickRowH), mygostyle.NoShrink(true), mygostyle.Padding(0, 22, 0, 28), mygostyle.Gap(16), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label)
+	selected := ui.NewMemo(func() bool { return a.qb.selected.Get() == sym })
+	row.AccessSelected(selected).Style(mygostyle.Dynamic(func() mygostyle.Attr {
+		if selected.Get() {
+			return mygostyle.Background(k.sel)
+		}
+		if sym == a.symbol || a.symSearchCompare && a.hasCompare(sym) {
+			return mygostyle.Background(k.hover)
+		}
+		return mygostyle.Hover(mygostyle.Background(k.hover))
+	}))
+	ui.Watch(selected.Get, func(on, _ bool) {
+		if on && a.searchReveal {
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{})
 			a.searchReveal = false
 		}
-	case row.Hovered() || sym == a.symbol || a.symSearchCompare && a.hasCompare(sym):
-		row.Background(k.hover)
-	}
+	})
 	row.Children(func() {
-		a.symIcon(c, sym, pickIconW)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Start).Children(func() {
-				name := []ui.Span{{Text: base, Size: 17, Weight: 500, Color: k.text}}
+		a.symIcon(sym, pickIconW)
+		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(4), mygostyle.Align(mygostyle.Start)).Children(func() {
+				name := []ui.Span{{Text: base, Style: mygostyle.Of(mygostyle.FontSize(17), mygostyle.FontWeight(500), mygostyle.TextColor(k.text))}}
 				if !listed && quote != "" {
-					name = append(name, ui.Span{Text: suffix(quote), Size: 15, Color: t.TextMuted})
+					name = append(name, ui.Span{Text: suffix(quote), Style: mygostyle.Of(mygostyle.FontSize(15), mygostyle.TextColor(t.TextMuted))})
 				}
-				ui.RichText(c, name...).Shrink(1).MinWidth(0).SingleLine()
+				ui.Spans(name).Style(mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 				if in.Delay > 0 { // TradingView's D, high beside the name
-					ui.Text(c, "D").FontSize(10).FontWeight(700).TextColor(k.amber).Shrink(0).SingleLine()
+					ui.Text("D").Style(mygostyle.FontSize(10), mygostyle.FontWeight(700), mygostyle.TextColor(k.amber), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 				}
 			})
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 				if listed {
 					if d := strings.TrimSpace(a.after(sym)); d != "" {
-						ui.Text(c, d).FontSize(14).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+						ui.Text(d).Style(mygostyle.FontSize(14), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.Shrink(1), mygostyle.MinWidth(0))
 					}
 				}
-				ui.Text(c, a.kindTag(sym)).FontSize(11).FontWeight(500).TextColor(t.TextMuted).SingleLine().Shrink(0).
-					Padding(1, 6).Radius(4).Background(k.line.Alpha(0.6))
+				ui.Text(a.kindTag(sym)).Style(mygostyle.FontSize(11), mygostyle.FontWeight(500), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.Padding(1, 6), mygostyle.Radius(4), mygostyle.Background(k.line.Alpha(0.6)))
 			})
 		})
-		ui.Text(c, venueName(sym)).FontSize(14).TextColor(t.Text).SingleLine().Shrink(0)
-		act = a.watchToggle(c, t, k, sym)
+		ui.Text(venueName(sym)).Style(mygostyle.FontSize(14), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
+		a.watchToggle(t, k, sym).OnClick(func() {
+			if a.watched(sym) {
+				a.unwatch(sym)
+			} else {
+				a.watch(sym)
+			}
+		})
 	})
-	return row.Clicked() && !act, act
+	row.OnClick(func() { a.choose(sym) })
 }
 
 // kindTag is what sym is, for its row in the symbol search: 现货, 永续,
@@ -321,7 +339,8 @@ func venueName(sym string) string {
 // A market picked shows on the chart and the search closes, the watchlist
 // left as it is; the button on its row watches it or takes it off. It edits
 // the watchlist's query, which it empties as it closes.
-func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) symbolSearch(t *ui.Theme, k palette) {
+	c := ui.Current()
 	if !a.symSearch {
 		if a.symShown { // closed by Escape or a click beside it
 			a.symShown, a.exMenu = false, false
@@ -334,78 +353,116 @@ func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 	first := !a.symShown
 	a.symShown = true
 	compare := a.symSearchCompare
-	ww, wh := c.Size()
-	dialogBase(c.Key("symbol-search"), &a.symSearch, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
+	size := c.Size()
+	dialogBase(&a.symSearch, func(backdrop, panel ui.Element) {
+		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
 		panelLabel, closeLabel := lang.T("搜索品种"), lang.T("关闭搜索")
 		if compare {
 			panelLabel, closeLabel = lang.T("对比品种"), lang.T("关闭对比")
 		}
-		ring, shade := ui.RGBA(0, 0, 0, 0.06), ui.RGBA(0, 0, 0, 0.2)
+		ring, shade := mygostyle.RGBA(0, 0, 0, 0.06), mygostyle.RGBA(0, 0, 0, 0.2)
 		if t.Dark {
-			ring, shade = ui.RGBA(255, 255, 255, 0.07), ui.RGBA(0, 0, 0, 0.55)
+			ring, shade = mygostyle.RGBA(255, 255, 255, 0.07), mygostyle.RGBA(0, 0, 0, 0.55)
 		}
 		// Large as TradingView's, and no title: the field says what it is.
-		panel.Width(min(860, ww-48)).Height(min(760, wh-48)).Radius(18).Background(k.bg).Border(1, ring).
-			Shadow(0, 16, 48, 0, shade).Label(panelLabel)
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
+
+		panel.Style(mygostyle.Width(func() float32 { return min(860, size.Get().Width-48) })).Style(mygostyle.Height(func() float32 { return min(760, size.Get().Height-48) })).Style(mygostyle.Radius(18), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(ring), mygostyle.Shadow(mygostyle.BoxShadow{Y: 16, Blur: 48, Color: shade})).Label(panelLabel)
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
+			filters := modelValue(a, func() searchFilter { return a.filter("") })
 			var field ui.Element
-			ui.Row(c.Key("pick-field")).FillWidth().Height(70).Shrink(0).Padding(22, 20, 12, 28).Gap(14).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, searchIcon).Size(22, 22).TextColor(t.TextMuted).Shrink(0)
-				field = a.searchField(c, t, k, pickFont)
+			ui.Row().Key("pick-field").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(70), mygostyle.NoShrink(true), mygostyle.Padding(22, 20, 12, 28), mygostyle.Gap(14), mygostyle.Align(mygostyle.Center)).Children(func() {
+				ui.Icon(searchIcon).Style(mygostyle.Width(22), mygostyle.Height(22), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true))
+				field = a.searchField(t, k, pickFont)
 				if first {
-					field.Focus()
+					field.AutoFocus()
 				}
-				if a.query != "" || a.qb.compose != "" {
+				ui.Show(func() bool { v := a.searchState().Get(); return v.query != "" || v.compose != "" }, func() {
 					// A filled disc, as a search field's: not the dialog's close beside it.
-					x := ui.ButtonBase(c.Key("clear")).Size(28, 28).Shrink(0).Center().Label(lang.T("清空搜索")).Cursor(ui.CursorPointer)
+					x := ui.ButtonBase().Key("clear").Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("清空搜索"))
 					disc := t.TextMuted.Alpha(0.45)
-					if x.Hovered() {
-						disc = t.TextMuted.Alpha(0.7)
-					}
-					if x.Children(func() {
-						ui.Box(c).Size(18, 18).Radius(9).Center().Background(disc).Children(func() {
-							ui.Icon(c, clearIcon).Size(8, 8).TextColor(k.bg)
+					x.Group()
+					x.Children(func() {
+						ui.Box().Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.Radius(9), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Background(disc), mygostyle.GroupHover(mygostyle.Background(t.TextMuted.Alpha(0.7)))).Children(func() {
+							ui.Icon(clearIcon).Style(mygostyle.Width(8), mygostyle.Height(8), mygostyle.TextColor(k.bg))
 						})
-					}).Clicked() {
+					}).OnClick(func() {
 						a.clearSearch()
-					}
-				}
-				a.exchangeMenu(c, t, k, field)
-				x := ui.ButtonBase(c.Key("pick-close")).Size(32, 32).Shrink(0).Center().Radius(8).Label(closeLabel).Cursor(ui.CursorPointer)
-				if x.Hovered() {
-					x.Background(k.hover)
-				}
-				if x.Children(func() { ui.Icon(c, clearIcon).Size(14, 14).TextColor(t.TextMuted) }).Clicked() {
+					})
+				})
+				ui.DynamicOn(filters.Get, func(searchFilter) { a.exchangeMenu(t, k, field) })
+				x := ui.ButtonBase().Key("pick-close").Style(mygostyle.Width(32), mygostyle.Height(32), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(8), mygostyle.Cursor(mygostyle.CursorPointer)).Label(closeLabel)
+				x.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+				x.Children(func() {
+					ui.Icon(clearIcon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(t.TextMuted))
+				}).OnClick(func() {
 					a.symSearch, a.symSearchCompare, a.symTab = false, false, -1
-				}
+					a.publishUI()
+				})
 			})
-			a.symbolFilters(c, t, k, field)
-			if compare && len(a.compares) > 0 {
-				ui.Row(c.Key("compare-pills")).FillWidth().Shrink(0).Wrap().Padding(0, 28, 10, 28).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.DynamicOn(func() string { return filters.Get().kind }, func(string) { a.symbolFilters(t, k, field) })
+			if compare {
+				comps := modelValue(a, func() string {
+					var names []string
 					for _, cs := range a.compares {
-						sym := cs.Symbol
-						name := a.compareDisplayName(sym)
-						col := cs.color()
-						ui.Row(c.Key("cmp-pill-"+sym)).Height(26).Padding(0, 4, 0, 8).Gap(6).AlignItems(ui.Center).Radius(13).
-							Background(k.field).Border(1, k.line).Children(func() {
-							ui.Box(c).Size(8, 8).Radius(4).Shrink(0).Background(col)
-							ui.Text(c, name).FontSize(12).FontWeight(500).TextColor(t.Text).SingleLine()
-							x := ui.ButtonBase(c.Key("cmp-pill-del-"+sym)).Size(18, 18).Shrink(0).Center().Radius(9).Cursor(ui.CursorPointer).
-								Label(lang.F("移除对比 %s", name)).Tooltip(lang.T("移除对比"))
-							if x.Hovered() {
-								x.Background(k.hover)
-							}
-							if x.Children(func() { ui.Icon(c, clearIcon).Size(10, 10).TextColor(t.TextMuted) }).Clicked() {
-								a.afterBuild(func() { a.removeCompare(sym) })
-							}
-						})
+						names = append(names, cs.Symbol)
 					}
+					return strings.Join(names, "\x00")
+				})
+				ui.DynamicOn(comps.Get, func(names string) {
+					if names == "" {
+						return
+					}
+					ui.Row().Key("compare-pills").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Wrap(true), mygostyle.Padding(0, 28, 10, 28), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+						for _, cs := range a.compares {
+							sym := cs.Symbol
+							name := a.compareDisplayName(sym)
+							col := modelValue(a, cs.color)
+							ui.Row().Key("cmp-pill-"+sym).Style(mygostyle.Height(26), mygostyle.Padding(0, 4, 0, 8), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Radius(13), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Children(func() {
+								ui.Box().Style(mygostyle.Width(8), mygostyle.Height(8), mygostyle.Radius(4), mygostyle.NoShrink(true), mygostyle.Background(col))
+								ui.Text(name).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
+								x := ui.ButtonBase().Key("cmp-pill-del-"+sym).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(9), mygostyle.Cursor(mygostyle.CursorPointer)).
+									Label(lang.F("移除对比 %s", name)).Tooltip(lang.T("移除对比"))
+								x.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+								x.Children(func() {
+									ui.Icon(clearIcon).Style(mygostyle.Width(10), mygostyle.Height(10), mygostyle.TextColor(t.TextMuted))
+								}).OnClick(func() {
+									a.removeCompare(sym)
+								})
+							})
+						}
+					})
 				})
 			}
-			a.results(c, t, k)
+			query := ui.NewMemo(a.searchQuery)
+			ui.Watch(query.Get, func(q, _ string) {
+				a.loadUS()
+				a.searchUS(q)
+				a.searchZh(q)
+			})
+			type sources struct {
+				gen, all, perps int
+				us, zh, watch   string
+			}
+			catalogs := modelValue(a, func() sources {
+				var watch string
+				if a.query == "" {
+					watch = strings.Join(a.watchedSymbols(), "\x00")
+				}
+				return sources{a.searchGen, a.allState, a.perpState, a.usAsking, a.zhAsking, watch}
+			})
+			type resultKey struct {
+				filter  searchFilter
+				sources sources
+			}
+			ui.DynamicOn(func() resultKey {
+				f := filters.Get()
+				f.query = query.Get()
+				return resultKey{f, catalogs.Get()}
+			}, func(resultKey) {
+				a.results(t, k)
+			})
 		})
-	})
+	}, func() { a.symSearch = false; a.publishUI() })
 }
 
 // navShortcuts are the keys that go through the watchlist and open the
@@ -414,53 +471,59 @@ func (a *application) symbolSearch(c *ui.Context, t *ui.Theme, k palette) {
 // opens the search with it, and a digit 1 to 9 the box switching the bar
 // size (ivQuick), which hands a stock's code on to the search. None of them is taken from a dialog, from text
 // being typed or from a drawing being drawn, moved or edited.
-func (a *application) navShortcuts(c *ui.Context) {
-	if a.modalOpen() {
-		return
-	}
-	c.OnWindowShortcut(ui.Cmd, ui.KeyK, func() { a.openSymSearch("") })
-	c.OnWindowShortcut(ui.Cmd, ui.KeyT, func() { a.afterBuild(func() { a.tabMenu = true }) })
-	// ⌘/Ctrl and a digit show a tab, as in a browser: 1 to 8 that one, 9 the last.
-	for key := ui.Key1; key <= ui.Key9; key++ {
-		c.OnWindowShortcut(ui.Cmd, key, func() {
-			i := int(key - ui.Key1)
-			if key == ui.Key9 {
-				i = len(a.tabs) - 1
-			}
-			a.afterBuild(func() { a.showTab(i) })
-		})
-	}
-	c.OnWindowShortcut(ui.Alt, ui.KeyA, func() { a.openAlerts(0) })
-	c.OnWindowShortcut(ui.Alt, ui.KeyB, func() { a.openStrategyTester(0) })
-	c.OnWindowShortcut(ui.Alt, ui.KeyD, a.toggleOrderBook)
-	c.OnWindowShortcut(ui.Alt, ui.KeyG, a.openGoto)
-	c.OnWindowShortcut(ui.Alt, ui.KeyN, a.openNotes)
-	c.OnWindowShortcut(ui.Alt, ui.KeyO, a.openTree)
-	c.OnWindowShortcut(ui.Alt, ui.KeyS, a.openScreener)
-	c.OnWindowShortcut(ui.Alt, ui.KeyW, a.toggleWatchCurrent)
-	if a.typing() || a.sel != 0 || a.creating != nil || a.drag != dragNone {
-		return
-	}
-	for _, s := range []struct {
-		mods ui.Modifiers
-		key  ui.Key
-		by   int
-	}{{0, ui.KeySpace, 1}, {0, ui.KeyDown, 1}, {ui.Shift, ui.KeySpace, -1}, {0, ui.KeyUp, -1}} {
-		c.OnWindowShortcut(s.mods, s.key, func() { a.stepWatch(s.by) })
-	}
-	typed := func(mods ui.Modifiers, key ui.Key, s string) {
-		c.OnWindowShortcut(mods, key, func() { a.openSymSearch(s) })
-	}
-	for key := ui.KeyA; key <= ui.KeyZ; key++ {
-		s := string(rune('a' + int(key-ui.KeyA)))
-		typed(0, key, s)
-		typed(ui.Shift, key, strings.ToUpper(s))
-	}
-	typed(0, ui.Key0, "0")
-	for key := ui.Key1; key <= ui.Key9; key++ {
-		d := string(rune('0' + int(key-ui.Key0)))
-		c.OnWindowShortcut(0, key, func() { a.openIntervalQuick(d) })
-	}
+func (a *application) navShortcuts() {
+	state := modelValue(a, func() [2]bool {
+		return [2]bool{a.modalOpen(), a.naming.what != "" || a.tplNaming || a.wsNaming || a.sel != 0 || a.creating != nil || a.drag != dragNone}
+	})
+	ui.DynamicOn(state.Get, func(block [2]bool) {
+		if block[0] {
+			return
+		}
+
+		ui.Shortcut(ui.Cmd, ui.KeyK, func() { a.openSymSearch("") })
+		ui.Shortcut(ui.Cmd, ui.KeyT, func() { a.setPopup(&a.tabMenu, true) })
+		// ⌘/Ctrl and a digit show a tab, as in a browser: 1 to 8 that one, 9 the last.
+		for key := ui.Key1; key <= ui.Key9; key++ {
+			ui.Shortcut(ui.Cmd, key, func() {
+				i := int(key - ui.Key1)
+				if key == ui.Key9 {
+					i = len(a.tabs) - 1
+				}
+				a.showTab(i)
+			})
+		}
+		ui.Shortcut(ui.Alt, ui.KeyA, func() { a.openAlerts(0) })
+		ui.Shortcut(ui.Alt, ui.KeyB, func() { a.openStrategyTester(0) })
+		ui.Shortcut(ui.Alt, ui.KeyD, a.toggleOrderBook)
+		ui.Shortcut(ui.Alt, ui.KeyG, a.openGoto)
+		ui.Shortcut(ui.Alt, ui.KeyN, a.openNotes)
+		ui.Shortcut(ui.Alt, ui.KeyO, a.openTree)
+		ui.Shortcut(ui.Alt, ui.KeyS, a.openScreener)
+		ui.Shortcut(ui.Alt, ui.KeyW, a.toggleWatchCurrent)
+		if block[1] {
+			return
+		}
+		for _, s := range []struct {
+			mods ui.Modifiers
+			key  ui.Key
+			by   int
+		}{{0, ui.KeySpace, 1}, {0, ui.KeyDown, 1}, {ui.Shift, ui.KeySpace, -1}, {0, ui.KeyUp, -1}} {
+			ui.Shortcut(s.mods, s.key, func() { a.stepWatch(s.by) })
+		}
+		typed := func(mods ui.Modifiers, key ui.Key, s string) {
+			ui.Shortcut(mods, key, func() { a.openSymSearch(s) })
+		}
+		for key := ui.KeyA; key <= ui.KeyZ; key++ {
+			s := string(rune('a' + int(key-ui.KeyA)))
+			typed(0, key, s)
+			typed(ui.Shift, key, strings.ToUpper(s))
+		}
+		typed(0, ui.Key0, "0")
+		for key := ui.Key1; key <= ui.Key9; key++ {
+			d := string(rune('0' + int(key-ui.Key0)))
+			ui.Shortcut(0, key, func() { a.openIntervalQuick(d) })
+		}
+	})
 }
 
 // modalOpen is whether a dialog takes the keys.
@@ -471,5 +534,5 @@ func (a *application) modalOpen() bool {
 // typing is whether text is being typed outside a dialog: in the search,
 // or a name for a list, a section, a template or a workspace.
 func (a *application) typing() bool {
-	return a.qb.focused || a.naming.what != "" || a.tplNaming || a.wsNaming
+	return a.symSearch && a.qb.focused || a.naming.what != "" || a.tplNaming || a.wsNaming
 }

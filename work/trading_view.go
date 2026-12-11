@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -42,6 +43,44 @@ type tradeAction struct {
 	Order    trading.Order
 	Position trading.Position
 	SL, TP   string
+}
+
+// tradeRegion remounts its controls when their model projection changes.
+func tradeRegion[K comparable](a *application, key func() K, build func()) {
+	ui.DynamicOn(modelValue(a, key).Get, func(K) { build() })
+}
+
+// Each chart's floating controls follow their own cell across focus changes.
+func tradeCellRegion[K comparable](a *application, key func() K, build func()) {
+	owner := a.cell
+	tradeRegion(a, func() (value K) { a.on(owner, func() { value = key() }); return }, func() { a.on(owner, build) })
+}
+
+// tradingModal routes Escape and backdrop clicks through the same dismissal guard
+// as the close button. MyGo keeps the layer mounted when the guard refuses.
+func (a *application) tradingModal(key string, dismiss func(), stillOpen func() bool, build func(ui.Element, ui.Element)) {
+	open := ui.NewSignal(true)
+	ui.Watch(open.Get, func(v, _ bool) {
+		if !v {
+			dismiss()
+			open.Set(stillOpen())
+			a.publishUI()
+		}
+	})
+	size := ui.Current().Size()
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		panel.Key(key)
+		offset := ui.NewSignal(ui.Point{})
+		panel.Style(ui.LivePose(func() mygostyle.Transform { p := offset.Get(); return mygostyle.Transform{X: p.X, Y: p.Y} }))
+		previous := movingPanel
+		movingPanel = &struct {
+			panel  ui.Element
+			offset *ui.Signal[ui.Point]
+			size   ui.Reader[ui.Size]
+		}{panel, offset, size}
+		defer func() { movingPanel = previous }()
+		build(backdrop, panel)
+	})
 }
 
 type tradingState struct {
@@ -123,6 +162,7 @@ func (a *application) tradingPath() string {
 }
 
 func (a *application) openTrading() {
+	defer a.publishUI()
 	if a.modalOpen() {
 		return
 	}
@@ -156,6 +196,7 @@ func (a *application) openTrading() {
 }
 
 func (a *application) closeTrading() {
+	defer a.publishUI()
 	if a.trading.Busy && a.trading.operation == "write" {
 		a.trading.Open = true
 		a.trading.Message = lang.T("正在等待交易结果，请勿重复提交")
@@ -181,6 +222,7 @@ func (a *application) chooseTradingAccountMode(mode string) {
 }
 
 func (a *application) selectTradingProfile(cfg trading.Config) {
+	defer a.publishUI()
 	s := &a.trading
 	for _, p := range s.Profiles {
 		if cfg.ID != "" && trading.ProfileID(p) == cfg.ID || cfg.ID == "" && sameTradingProfile(p, cfg) {
@@ -209,6 +251,7 @@ func (a *application) tradingClient(cfg trading.Config) (tradingAPI, error) {
 }
 
 func (a *application) saveTradingProfile() {
+	defer a.publishUI()
 	s := &a.trading
 	if _, err := a.tradingClient(s.Config); err != nil {
 		s.Message = err.Error()
@@ -272,6 +315,7 @@ func (a *application) defaultTradingProfile() (trading.Config, bool) {
 }
 
 func (a *application) newTradingProfile() {
+	defer a.publishUI()
 	s := &a.trading
 	if s.Busy {
 		return
@@ -285,6 +329,7 @@ func (a *application) newTradingProfile() {
 }
 
 func (a *application) setDefaultTradingProfile() {
+	defer a.publishUI()
 	s := &a.trading
 	if s.Busy {
 		return
@@ -374,6 +419,7 @@ func tradingProfileLabel(c trading.Config) string {
 }
 
 func (a *application) refreshTrading(kind string) {
+	defer a.publishUI()
 	a.syncTradingIdentity()
 	s := &a.trading
 	if s.Busy {
@@ -413,6 +459,7 @@ func (a *application) refreshTrading(kind string) {
 			positions, e = client.Positions(ctx, id.Symbol)
 		}
 		a.post(func() {
+			defer a.publishUI()
 			if gen != s.gen || !s.Open || s.currentIdentity() != id {
 				return
 			}
@@ -435,6 +482,7 @@ func (a *application) refreshTrading(kind string) {
 }
 
 func (a *application) reviewTrade(action tradeAction) {
+	defer a.publishUI()
 	a.syncTradingIdentity()
 	s := &a.trading
 	if s.Busy || !s.Enabled {
@@ -461,6 +509,7 @@ func (a *application) tradeReviewUI(action tradeAction) {
 }
 
 func (a *application) confirmTrade() {
+	defer a.publishUI()
 	s := &a.trading
 	p := s.Pending
 	if p == nil || s.Busy || !s.Enabled || p.Identity != s.currentIdentity() {
@@ -500,6 +549,7 @@ func (a *application) confirmTrade() {
 			result, e = client.Protect(ctx, action.Position, action.SL, action.TP)
 		}
 		a.post(func() {
+			defer a.publishUI()
 			if gen != s.gen || s.currentIdentity() != action.Identity {
 				return
 			}
@@ -533,75 +583,113 @@ func (a *application) confirmTrade() {
 	})
 }
 
-func (a *application) tradingDialog(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) tradingDialog(t *ui.Theme, k palette) {
+	c := ui.Current()
 	s := &a.trading
 	if !s.Open {
 		return
 	}
 	a.syncTradingIdentity()
-	ww, wh := c.Size()
-	dialogBase(c.Key("exchange-trading-dialog"), &s.Open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(min(900, ww-32)).Height(min(720, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).Label(lang.T("交易所 API"))
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "交易所 API", "关闭交易面板", a.closeTrading)
-			// The exchange, the account it is on, and the pages.
-			ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 0, 24).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					exchanges := []tradeOption{{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)}}
-					if ex, ok := tradeSegments(c, t, k, "trade-exchange", exchanges, string(s.Config.Exchange), s.Busy); ok {
-						a.chooseTradingProfile(trading.Exchange(ex), s.Config.Market, s.Config.Demo)
-					}
-					ui.Box(c).Grow(1)
-					ui.Text(c, tradingAccountName(s.Config)).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine().MinWidth(0)
-					ui.Text(c, marketName(s.Config.Market)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
-					tradeEnvBadge(c, k, s.Config.Demo)
-				})
-				ui.Row(c).FillWidth().Gap(22).Children(func() {
-					for _, tab := range []tradeOption{{"config", "账户配置"}, {"balances", "余额"}, {"orders", "订单"}, {"positions", "持仓"}, {"place", "下单"}} {
-						if tradeTab(c, t, k, "trade-tab-"+tab.id, lang.T(tab.label), s.Tab == tab.id, s.Busy && tab.id != s.Tab) {
-							s.Tab = tab.id
-							s.Pending = nil
+	size := c.Size()
+	a.tradingModal("trade-dialog", a.closeTrading, func() bool { return s.Open }, func(backdrop, panel ui.Element) {
+		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
+
+		panel.Style(mygostyle.Width(func() float32 { return min(900, size.Get().Width-32) })).Style(mygostyle.Height(func() float32 { return min(720, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Label(lang.T("交易所 API"))
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
+			dialogHeader(t, k, "交易所 API", "关闭交易面板", a.closeTrading)
+			tradeRegion(a, func() tradeHeaderState {
+				return tradeHeaderState{s.Tab, tradingAccountName(s.Config), s.Config.Exchange, s.Config.Market, s.Config.Demo, s.Busy}
+			}, func() {
+				// The exchange, the account it is on, and the pages.
+				ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(0, 24, 0, 24), mygostyle.Gap(12), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
+						exchanges := []tradeOption{{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)}}
+						tradeSegments(t, k, "trade-exchange", exchanges, string(s.Config.Exchange), s.Busy, func(ex string) {
+							a.chooseTradingProfile(trading.Exchange(ex), s.Config.Market, s.Config.Demo)
+						})
+						ui.Box().Style(mygostyle.Grow(1))
+						ui.Text(tradingAccountName(s.Config)).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.MinWidth(0))
+						ui.Text(marketName(s.Config.Market)).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
+						tradeEnvBadge(k, s.Config.Demo)
+					})
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(22)).Children(func() {
+						for _, tab := range []tradeOption{{"config", "账户配置"}, {"balances", "余额"}, {"orders", "订单"}, {"positions", "持仓"}, {"place", "下单"}} {
+							tradeTab(t, k, "trade-tab-"+tab.id, lang.T(tab.label), s.Tab == tab.id, s.Busy && tab.id != s.Tab).OnClick(func() {
+								s.Tab = tab.id
+								s.Pending = nil
+								a.publishUI()
+							})
 						}
-					}
+					})
 				})
 			})
-			ui.Scroll(c.Key("trade-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().Padding(18, 24, 20, 24).Gap(12).Children(func() {
-					if s.Pending != nil {
-						a.tradeConfirmation(c, t, k)
-						return
-					}
-					switch s.Tab {
-					case "config":
-						a.tradeConfigView(c, t, k)
-					case "place":
-						a.tradeOrderView(c, t, k)
-					default:
-						a.tradeQueryView(c, t, k)
-					}
+			ui.ScrollView().Key("trade-body").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0)).Children(func() {
+				ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(18, 24, 20, 24), mygostyle.Gap(12)).Children(func() {
+					tradeRegion(a, func() tradePageState {
+						return tradePageState{s.Tab, s.Config.ID, s.Config.Exchange, s.Config.Market, s.Config.Demo, s.Config.AccountMode, s.Side, s.Kind, s.MarginMode, s.PositionSide, s.QuantityUnit, s.History, s.Busy, s.Pending, firstTradeRow(s.Profiles)}
+					}, func() {
+						if s.Pending != nil {
+							a.tradeConfirmation(t, k)
+							return
+						}
+						switch s.Tab {
+						case "config":
+							a.tradeConfigView(t, k)
+						case "place":
+							a.tradeOrderView(t, k)
+						default:
+							a.tradeQueryView(t, k)
+						}
+					})
 				})
 			})
-			ui.Column(c.Key("trade-footer")).FillWidth().Shrink(0).Padding(10, 24).Gap(6).Background(k.field).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
-				if s.Busy {
-					ui.Text(c, lang.T("正在请求交易所…")).FontSize(12).TextColor(t.TextMuted)
-				}
-				if s.Message != "" {
-					ui.Text(c, s.Message).FontSize(12).MaxWidth(820)
-				}
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Checkbox(c.Key("trade-enable"), &s.Enabled, lang.T("本次会话启用交易")).Disabled(s.Busy)
-					if !s.Enabled {
-						ui.Text(c, lang.T("不勾选时只能查询，不能下单、撤单或平仓")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+			ui.Column().Key("trade-footer").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(10, 24), mygostyle.Gap(6), mygostyle.Background(k.field), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() {
+				tradeRegion(a, func() tradeFooterState { return tradeFooterState{s.Busy, s.Enabled, s.Message} }, func() {
+					if s.Busy {
+						ui.Text(lang.T("正在请求交易所…")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
 					}
+					if s.Message != "" {
+						ui.Text(s.Message).Style(mygostyle.FontSize(12), mygostyle.MaxWidth(820))
+					}
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
+						enabledValue := ui.NewSignal(s.Enabled)
+						ui.Checkbox(enabledValue, lang.T("本次会话启用交易")).OnChange(func() { s.Enabled = enabledValue.Peek(); a.publishUI() }).Key("trade-enable").Disabled(s.Busy)
+						if !s.Enabled {
+							ui.Text(lang.T("不勾选时只能查询，不能下单、撤单或平仓")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0))
+						}
+					})
 				})
 			})
 		})
 	})
-	if !s.Open {
-		a.closeTrading()
+}
+
+type tradeHeaderState struct {
+	tab, name  string
+	exchange   trading.Exchange
+	market     trading.Market
+	demo, busy bool
+}
+type tradeFooterState struct {
+	busy, enabled bool
+	message       string
+}
+type tradePageState struct {
+	tab, id                                         string
+	exchange                                        trading.Exchange
+	market                                          trading.Market
+	demo                                            bool
+	accountMode, side, kind, margin, position, unit string
+	history, busy                                   bool
+	pending                                         *tradeAction
+	profiles                                        *trading.Config
+}
+
+func firstTradeRow[T any](rows []T) *T {
+	if len(rows) == 0 {
+		return nil
 	}
-	a.syncTradingIdentity()
+	return &rows[0]
 }
 
 // tradeOption is one choice of a segmented control: what it is kept as, and
@@ -609,40 +697,54 @@ func (a *application) tradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 type tradeOption struct{ id, label string }
 
 // tradeSegments is a segmented control: the choices side by side in one
-// field, the chosen one raised on it. It answers the choice clicked. The
-// labels are shown as they come: lang.T them first.
-func tradeSegments(c *ui.Context, t *ui.Theme, k palette, key string, opts []tradeOption, cur string, off bool) (string, bool) {
-	picked, clicked := "", false
-	ui.Row(c).Shrink(0).Padding(2).Gap(2).Radius(7).Background(k.field).Children(func() {
+// field, the chosen one raised on it. It calls choose when a different choice is clicked.
+// Callers translate the labels.
+func tradeSegments(t *ui.Theme, k palette, key string, opts []tradeOption, cur string, off bool, choose func(string)) {
+	ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Padding(2), mygostyle.Gap(2), mygostyle.Radius(7), mygostyle.Background(k.field)).Children(func() {
 		for _, o := range opts {
-			b := ui.ButtonBase(c.Key(key + "-" + o.id)).Height(28).PaddingX(14).Center().Radius(5).Label(o.label)
+			b := ui.ButtonBase().Key(key+"-"+o.id).Style(mygostyle.Height(28), mygostyle.Padding(0, 14, 0, 14), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(5)).Label(o.label)
 			ink, weight := t.TextMuted, 500
 			switch {
 			case off:
 				b.Disabled(true)
 				ink = t.TextMuted.Alpha(0.5)
 			case o.id == cur:
-				b.Background(k.bg).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.12))
+				b.Style(mygostyle.Background(k.bg), mygostyle.Shadow(mygostyle.BoxShadow{Y: 1, Blur: 2, Color: mygostyle.RGBA(0, 0, 0, 0.12)}))
 				ink, weight = t.Text, 600
-			case b.Hovered():
-				ink = t.Text
 			}
 			if !off {
-				b.Cursor(ui.CursorPointer)
+				b.Style(mygostyle.Cursor(mygostyle.CursorPointer))
 			}
-			if b.Children(func() {
-				fixedText(c, ui.Span{Text: o.label, Size: 12.5, Weight: weight, Color: ink})
-			}).Clicked() && !off && o.id != cur {
-				picked, clicked = o.id, true
+			tradeChoiceLabel(b, o.label, 12.5, weight, ink, t.Text, !off && o.id != cur)
+			if !off && o.id != cur {
+				b.OnClick(func() { choose(o.id) })
 			}
 		}
 	})
-	return picked, clicked
+}
+
+// tradeChoiceLabel follows the button's hover even over the padding around its text.
+func tradeChoiceLabel(button ui.Element, label string, size float32, weight int, ink, hoverInk mygostyle.Color, interactive bool) ui.Element {
+	color := ui.NewSignal(ink)
+	if interactive {
+		button.OnHover(func(over bool) {
+			if over {
+				color.Set(hoverInk)
+			} else {
+				color.Set(ink)
+			}
+		})
+	}
+	var text ui.Element
+	button.Children(func() {
+		text = ui.Text(label).Style(mygostyle.FontSize(size), mygostyle.FontWeight(mygostyle.Weight(weight)), mygostyle.TextColor(color), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
+	})
+	return text
 }
 
 // tradeTab is one of the dialog's pages, underlined when shown.
-func tradeTab(c *ui.Context, t *ui.Theme, k palette, key, label string, chosen, off bool) bool {
-	b := ui.ButtonBase(c.Key(key)).Height(38).Center().Label(label)
+func tradeTab(t *ui.Theme, k palette, key, label string, chosen, off bool) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Height(38), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Label(label)
 	ink, weight := t.TextMuted, 500
 	switch {
 	case off:
@@ -650,145 +752,144 @@ func tradeTab(c *ui.Context, t *ui.Theme, k palette, key, label string, chosen, 
 		ink = t.TextMuted.Alpha(0.5)
 	case chosen:
 		ink, weight = k.accent, 600
-	case b.Hovered():
-		ink = t.Text
 	}
 	if !off {
-		b.Cursor(ui.CursorPointer)
+		b.Style(mygostyle.Cursor(mygostyle.CursorPointer))
 	}
-	return b.Children(func() {
-		fixedText(c, ui.Span{Text: label, Size: 13.5, Weight: weight, Color: ink})
+	tradeChoiceLabel(b, label, 13.5, weight, ink, t.Text, !off && !chosen)
+	return b.Disabled(off || chosen).Children(func() {
 		if chosen {
-			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(2).Radius(1).Background(k.accent)
+			ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Height(2), mygostyle.Radius(1), mygostyle.Background(k.accent))
 		}
-	}).Clicked() && !off && !chosen
+	})
 }
 
 // tradeEnvBadge says whether the account trades on the demo or for real.
-func tradeEnvBadge(c *ui.Context, k palette, demo bool) {
+func tradeEnvBadge(k palette, demo bool) {
 	text, ink := lang.T("实盘"), k.down
 	if demo {
 		text, ink = lang.T("模拟盘"), k.amber
 	}
-	ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(ink).Background(ink.Alpha(0.12)).Padding(3, 8).Radius(4).Shrink(0)
+	ui.Text(text).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.Background(ink.Alpha(0.12)), mygostyle.Padding(3, 8), mygostyle.Radius(4), mygostyle.NoShrink(true))
 }
 
 // tradeHeading titles a part of a page, with what it is for under it.
-func tradeHeading(c *ui.Context, t *ui.Theme, title, hint string) {
-	ui.Column(c).FillWidth().Gap(3).Children(func() {
-		ui.Text(c, lang.T(title)).FontSize(13).FontWeight(600).TextColor(t.Text)
+func tradeHeading(t *ui.Theme, title, hint string) {
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(3)).Children(func() {
+		ui.Text(lang.T(title)).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
 		if hint != "" {
-			ui.Text(c, lang.T(hint)).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(lang.T(hint)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
 		}
 	})
 }
 
 // tradeField is a form's row: its name in the column of names, and the
 // controls beside it.
-func tradeField(c *ui.Context, t *ui.Theme, name string, controls func()) {
-	ui.Row(c).FillWidth().MinHeight(36).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, lang.T(name)).FontSize(12.5).TextColor(t.TextMuted).Width(96).Shrink(0).SingleLine()
-		ui.Row(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(controls)
+func tradeField(t *ui.Theme, name string, controls func()) {
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(36), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
+		ui.Text(lang.T(name)).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(96), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
+		ui.Row().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(controls)
 	})
 }
 
 // tradeTextInput is a form's text box, a password's hidden.
-func tradeTextInput(c *ui.Context, k palette, key, label string, value *string, password, readOnly bool) ui.Element {
-	in := ui.TextInput(c.Key(key), value).Height(32).FontSize(13).Background(k.field).Label(lang.T(label)).ReadOnly(readOnly)
-	if password {
-		in.Password()
-	}
+func (a *application) tradeTextInput(k palette, key, label string, value *string, password, readOnly bool) *ui.TextInputElement {
+	text := modelValue(a, func() string { return *value })
+	in := ui.TextInput(text).OnChange(func() {
+		*value = text.Peek()
+		if a.trading.Open {
+			a.syncTradingIdentity()
+		}
+		a.publishUI()
+	})
+	in.Password(password).Key(key).Style(mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.Background(k.field)).Label(lang.T(label)).ReadOnly(readOnly)
 	return in
 }
 
-func tradeInput(c *ui.Context, k palette, key, label string, value *string, password, readOnly bool) {
-	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, lang.T(label)).Width(140).Shrink(0).FontSize(12)
-		in := ui.TextInput(c.Key(key), value).Grow(1).MinWidth(0).Height(32).FontSize(13).Background(k.field).Label(lang.T(label)).ReadOnly(readOnly)
-		if password {
-			in.Password()
-		}
+func (a *application) tradeInput(k palette, key, label string, value *string, password, readOnly bool) {
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
+		ui.Text(lang.T(label)).Style(mygostyle.Width(140), mygostyle.NoShrink(true), mygostyle.FontSize(12))
+		a.tradeTextInput(k, key, label, value, password, readOnly).Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
 	})
 }
 
 // tradeConfigView is the saved accounts on the left, and the one chosen's
 // form on the right.
-func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) tradeConfigView(t *ui.Theme, k palette) {
 	s := &a.trading
-	ui.Row(c).FillWidth().Gap(24).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Width(236).Shrink(0).Gap(8).Children(func() {
-			tradeHeading(c, t, "已保存的交易账户", "选择一个账户进行编辑；图表真实交易使用默认账户。")
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(24), mygostyle.Align(mygostyle.Start)).Children(func() {
+		ui.Column().Style(mygostyle.Width(236), mygostyle.NoShrink(true), mygostyle.Gap(8)).Children(func() {
+			tradeHeading(t, "已保存的交易账户", "选择一个账户进行编辑；图表真实交易使用默认账户。")
 			chosen, hasDefault := trading.DefaultConfig(s.Profiles)
 			if len(s.Profiles) == 0 {
-				ui.Text(c, lang.T("还没有账户，点下面的「新增 API 账户」开始。")).FontSize(12).TextColor(t.TextMuted).
-					Padding(12).Radius(6).Border(1, k.line).FillWidth()
+				ui.Text(lang.T("还没有账户，点下面的「新增 API 账户」开始。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(12), mygostyle.Radius(6), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Width(mygostyle.Fill))
 			}
 			for _, p := range s.Profiles {
 				isDefault := hasDefault && trading.ProfileID(p) == trading.ProfileID(chosen)
-				if a.tradeAccountRow(c, t, k, p, trading.ProfileID(p) == trading.ProfileID(s.Config), isDefault) {
+				a.tradeAccountRow(t, k, p, trading.ProfileID(p) == trading.ProfileID(s.Config), isDefault).OnClick(func() {
 					a.selectTradingProfile(p)
-				}
+				})
 			}
 			if len(s.Profiles) > 1 && !hasDefault {
-				ui.Text(c, lang.T("已配置多个账户，请选择一个默认账户用于图表真实交易")).FontSize(12).TextColor(k.amber)
+				ui.Text(lang.T("已配置多个账户，请选择一个默认账户用于图表真实交易")).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.amber))
 			}
-			if ui.Button(c.Key("trade-new-profile"), lang.T("新增 API 账户")).Disabled(s.Busy).Clicked() {
+			ui.Button(lang.T("新增 API 账户")).Key("trade-new-profile").Disabled(s.Busy).OnClick(func() {
 				a.newTradingProfile()
-			}
+			})
 		})
-		ui.Box(c).Width(1).AlignSelf(ui.Stretch).Background(k.line).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(10).Children(func() {
-			tradeHeading(c, t, "账户参数", "市场与环境须与交易所实际账户一致。")
-			tradeField(c, t, "账户名称", func() {
-				tradeTextInput(c, k, "trade-profile-name", "账户名称", &s.Config.Name, false, s.Busy).Grow(1).MinWidth(0)
+		ui.Box().Style(mygostyle.Width(1), mygostyle.AlignSelf(mygostyle.Stretch), mygostyle.Background(k.line), mygostyle.NoShrink(true))
+		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(10)).Children(func() {
+			tradeHeading(t, "账户参数", "市场与环境须与交易所实际账户一致。")
+			tradeField(t, "账户名称", func() {
+				a.tradeTextInput(k, "trade-profile-name", "账户名称", &s.Config.Name, false, s.Busy).Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
 			})
-			tradeField(c, t, "市场", func() {
+			tradeField(t, "市场", func() {
 				markets := []tradeOption{{string(trading.Spot), lang.T("现货")}, {string(trading.Perpetual), lang.T("USDT 永续")}}
-				if m, ok := tradeSegments(c, t, k, "trade-market", markets, string(s.Config.Market), s.Busy); ok {
+				tradeSegments(t, k, "trade-market", markets, string(s.Config.Market), s.Busy, func(m string) {
 					a.chooseTradingProfile(s.Config.Exchange, trading.Market(m), s.Config.Demo)
-				}
+				})
 			})
-			tradeField(c, t, "环境", func() {
+			tradeField(t, "环境", func() {
 				envs := []tradeOption{{"demo", lang.T("模拟盘")}, {"live", lang.T("实盘")}}
 				cur := "live"
 				if s.Config.Demo {
 					cur = "demo"
 				}
-				if env, ok := tradeSegments(c, t, k, "trade-env", envs, cur, s.Busy); ok {
+				tradeSegments(t, k, "trade-env", envs, cur, s.Busy, func(env string) {
 					a.chooseTradingProfile(s.Config.Exchange, s.Config.Market, env == "demo")
-				}
+				})
 			})
 			if s.Config.Exchange == trading.Bitget {
-				tradeField(c, t, "账户类型", func() {
+				tradeField(t, "账户类型", func() {
 					modes := []tradeOption{{"classic", lang.T("经典账户（v2）")}, {"unified", lang.T("UTA 统一账户（v3）")}}
-					if mode, ok := tradeSegments(c, t, k, "trade-account-mode", modes, tradingAccountMode(s.Config), s.Busy); ok {
+					tradeSegments(t, k, "trade-account-mode", modes, tradingAccountMode(s.Config), s.Busy, func(mode string) {
 						a.chooseTradingAccountMode(mode)
-					}
+					})
 				})
-				ui.Text(c, lang.T("选择与 Bitget API Key 所属账户一致的账户类型，两类账户的密钥分别保存。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 0, 0, 108)
+				ui.Text(lang.T("选择与 Bitget API Key 所属账户一致的账户类型，两类账户的密钥分别保存。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 0, 0, 108))
 			}
 
-			ui.Box(c).Height(8)
-			tradeHeading(c, t, "API 密钥", "密钥仅保存在本机独立账户文件，不随图表配置导出或同步。")
-			tradeField(c, t, "API Key", func() {
-				tradeTextInput(c, k, "trade-api-key", "API Key", &s.Config.APIKey, true, s.Busy).Grow(1).MinWidth(0)
+			ui.Box().Style(mygostyle.Height(8))
+			tradeHeading(t, "API 密钥", "密钥仅保存在本机独立账户文件，不随图表配置导出或同步。")
+			tradeField(t, "API Key", func() {
+				a.tradeTextInput(k, "trade-api-key", "API Key", &s.Config.APIKey, true, s.Busy).Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
 			})
-			tradeField(c, t, "API Secret", func() {
-				tradeTextInput(c, k, "trade-secret", "API Secret", &s.Config.Secret, true, s.Busy).Grow(1).MinWidth(0)
+			tradeField(t, "API Secret", func() {
+				a.tradeTextInput(k, "trade-secret", "API Secret", &s.Config.Secret, true, s.Busy).Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
 			})
 			if s.Config.Exchange != trading.Binance {
-				tradeField(c, t, "API Passphrase", func() {
-					tradeTextInput(c, k, "trade-passphrase", "API Passphrase", &s.Config.Passphrase, true, s.Busy).Grow(1).MinWidth(0)
+				tradeField(t, "API Passphrase", func() {
+					a.tradeTextInput(k, "trade-passphrase", "API Passphrase", &s.Config.Passphrase, true, s.Busy).Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
 				})
 			}
-			ui.Row(c).FillWidth().Gap(10).Padding(8, 0, 0, 0).Children(func() {
-				ui.Box(c).Grow(1)
-				if ui.Button(c.Key("trade-default-profile"), lang.T("设为默认交易账户")).Disabled(s.Busy).Clicked() {
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(10), mygostyle.Padding(8, 0, 0, 0)).Children(func() {
+				ui.Box().Style(mygostyle.Grow(1))
+				ui.Button(lang.T("设为默认交易账户")).Key("trade-default-profile").Disabled(s.Busy).OnClick(func() {
 					a.setDefaultTradingProfile()
-				}
-				if ui.PrimaryButton(c.Key("trade-save"), lang.T("保存账户配置")).Disabled(s.Busy).Clicked() {
+				})
+				ui.PrimaryButton(lang.T("保存账户配置")).Key("trade-save").Disabled(s.Busy).OnClick(func() {
 					a.saveTradingProfile()
-				}
+				})
 			})
 		})
 	})
@@ -796,35 +897,35 @@ func (a *application) tradeConfigView(c *ui.Context, t *ui.Theme, k palette) {
 
 // tradeAccountRow is a saved account in the list: its name, what it trades
 // and the default's badge. It answers a click.
-func (a *application) tradeAccountRow(c *ui.Context, t *ui.Theme, k palette, p trading.Config, chosen, isDefault bool) bool {
-	row := ui.Column(c.Key("trade-profile-"+trading.ProfileID(p))).FillWidth().Padding(8, 10).Gap(2).Radius(6).
+func (a *application) tradeAccountRow(t *ui.Theme, k palette, p trading.Config, chosen, isDefault bool) ui.Element {
+	row := ui.ButtonBase().Key("trade-profile-"+trading.ProfileID(p)).Style(mygostyle.Direction(mygostyle.Vertical), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(8, 10), mygostyle.Gap(2), mygostyle.Radius(6)).
 		Label(tradingProfileLabel(p))
 	switch {
 	case chosen:
-		row.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
-	case row.Hovered():
-		row.Background(k.hover).Border(1, k.line)
+		row.Style(mygostyle.Background(k.chosen), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.5)))
 	default:
-		row.Border(1, k.line)
+		row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+
+		row.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
 	}
 	if !a.trading.Busy {
-		row.Cursor(ui.CursorPointer)
+		row.Style(mygostyle.Cursor(mygostyle.CursorPointer))
 	}
 	row.Children(func() {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tradingAccountName(p)).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine().Grow(1).MinWidth(0)
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Text(tradingAccountName(p)).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.Grow(1), mygostyle.MinWidth(0))
 			if isDefault {
-				ui.Text(c, lang.T("默认")).FontSize(11).FontWeight(600).TextColor(k.accent).Background(k.accent.Alpha(0.12)).Padding(2, 6).Radius(4).Shrink(0)
+				ui.Text(lang.T("默认")).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(k.accent), mygostyle.Background(k.accent.Alpha(0.12)), mygostyle.Padding(2, 6), mygostyle.Radius(4), mygostyle.NoShrink(true))
 			}
 		})
-		ui.Text(c, brokerName(p.Exchange)+" · "+tradingAccountKind(p)).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+		ui.Text(brokerName(p.Exchange)+" · "+tradingAccountKind(p)).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 	})
-	return row.Clicked() && !a.trading.Busy && !chosen
+	return row.Disabled(a.trading.Busy || chosen)
 }
 
 // tradeSymbolInput is the exchange's own code of the market asked about, with
 // an example of how the exchange writes it.
-func (a *application) tradeSymbolInput(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) tradeSymbolInput(t *ui.Theme, k palette) {
 	s := &a.trading
 	example := "BTCUSDT"
 	if s.Config.Exchange == trading.OKX {
@@ -833,8 +934,8 @@ func (a *application) tradeSymbolInput(c *ui.Context, t *ui.Theme, k palette) {
 			example = "BTC-USDT-SWAP"
 		}
 	}
-	tradeTextInput(c, k, "trade-symbol", "交易所原生品种代码", &s.Symbol, false, s.Busy).Width(200).Placeholder(example)
-	ui.Text(c, lang.F("代码示例：%s", example)).FontSize(12).TextColor(t.TextMuted).SingleLine()
+	a.tradeTextInput(k, "trade-symbol", "交易所原生品种代码", &s.Symbol, false, s.Busy).Placeholder(example).Style(mygostyle.Width(200))
+	ui.Text(lang.F("代码示例：%s", example)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 }
 
 // tradeWords are the exchanges' words for sides, order types and margin, as
@@ -852,7 +953,7 @@ func tradeWord(s string) string {
 }
 
 // tradeSideInk is the colour of a side: buying and long up, selling and short down.
-func tradeSideInk(t *ui.Theme, k palette, side string) ui.Color {
+func tradeSideInk(t *ui.Theme, k palette, side string) mygostyle.Color {
 	switch strings.ToLower(side) {
 	case "buy", "long":
 		return k.up
@@ -872,239 +973,264 @@ type tradeCol struct {
 
 // tradeTable lays out the columns' titles, then each row as row builds its cells
 // with cell, in the columns' order.
-func tradeTable(c *ui.Context, t *ui.Theme, k palette, key string, cols []tradeCol, rows int, row func(i int, cell func(col int, body func()))) {
+func tradeTable(t *ui.Theme, k palette, key string, cols []tradeCol, rows int, row func(i int, cell func(col int, body func()))) {
 	place := func(col int, body func()) {
-		box := ui.Row(c).MinWidth(0).AlignItems(ui.Center)
+		box := ui.Row().Style(mygostyle.MinWidth(0), mygostyle.Align(mygostyle.Center))
 		if w := cols[col].w; w > 0 {
-			box.Width(w).Shrink(0)
+			box.Style(mygostyle.Width(w), mygostyle.Shrink(0))
 		} else {
-			box.Grow(1)
+			box.Style(mygostyle.Grow(1))
 		}
 		if cols[col].num {
-			box.Justify(ui.End)
+			box.Style(mygostyle.Justify(mygostyle.End))
 		}
 		box.Children(body)
 	}
-	ui.Column(c).FillWidth().Radius(8).Border(1, k.line).ClipX().Children(func() {
-		ui.Row(c).FillWidth().Height(34).Padding(0, 14).Gap(12).AlignItems(ui.Center).Background(k.field).Children(func() {
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Radius(8), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Overflow(mygostyle.ClipX)).Children(func() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(34), mygostyle.Padding(0, 14), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center), mygostyle.Background(k.field)).Children(func() {
 			for i, col := range cols {
 				place(i, func() {
-					ui.Text(c, lang.T(col.title)).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).SingleLine()
+					ui.Text(lang.T(col.title)).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 				})
 			}
 		})
 		for i := range rows {
-			ui.Row(c.Key(fmt.Sprintf("%s-%d", key, i))).FillWidth().MinHeight(44).Padding(6, 14).Gap(12).AlignItems(ui.Center).
-				BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() { row(i, place) })
+			ui.Row().Key(fmt.Sprintf("%s-%d", key, i)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(44), mygostyle.Padding(6, 14), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() { row(i, place) })
 		}
 	})
 }
 
 // tradeCellText is a table cell's text, numbers in even figures.
-func tradeCellText(c *ui.Context, text string, ink ui.Color) {
-	ui.Text(c, text).FontSize(12.5).FontFeatures("tnum").TextColor(ink).SingleLine()
+func tradeCellText(text string, ink mygostyle.Color) {
+	ui.Text(text).Style(mygostyle.FontSize(12.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(ink), mygostyle.SingleLine(true))
 }
 
 // tradeEmpty is what a page shows with nothing to list.
-func tradeEmpty(c *ui.Context, t *ui.Theme, k palette, text string) {
-	ui.Row(c).FillWidth().Height(96).Justify(ui.Center).AlignItems(ui.Center).Radius(8).Border(1, k.line).Children(func() {
-		ui.Text(c, text).FontSize(12.5).TextColor(t.TextMuted)
+func tradeEmpty(t *ui.Theme, k palette, text string) {
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(96), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center), mygostyle.Radius(8), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Children(func() {
+		ui.Text(text).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted))
 	})
 }
 
-func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 	s := &a.trading
-	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
 		if s.Tab != "balances" {
-			a.tradeSymbolInput(c, t, k)
+			a.tradeSymbolInput(t, k)
 		}
 		if s.Tab == "orders" {
-			ui.Checkbox(c.Key("trade-history"), &s.History, lang.T("查询近期历史订单")).Disabled(s.Busy)
+			historyValue := ui.NewSignal(s.History)
+			ui.Checkbox(historyValue, lang.T("查询近期历史订单")).OnChange(func() { s.History = historyValue.Peek(); a.syncTradingIdentity(); a.publishUI() }).Key("trade-history").Disabled(s.Busy)
 		}
-		ui.Box(c).Grow(1)
-		if ui.Button(c.Key("trade-refresh"), lang.T("刷新查询")).Disabled(s.Busy).Clicked() {
+		ui.Box().Style(mygostyle.Grow(1))
+		ui.Button(lang.T("刷新查询")).Key("trade-refresh").Disabled(s.Busy).OnClick(func() {
 			kind := s.Tab
-			a.afterBuild(func() { a.refreshTrading(kind) })
-		}
+			a.refreshTrading(kind)
+		})
 	})
-	queryErr := func(err string, none bool) bool {
-		if err == "" {
-			return false
+	tradeRegion(a, func() tradeQueryState {
+		return tradeQueryState{s.BalanceDone, s.OrderDone, s.PositionDone, s.BalanceErr, s.OrderErr, s.PositionErr, firstTradeRow(s.Balances), firstTradeRow(s.Orders), firstTradeRow(s.Positions)}
+	}, func() {
+		queryErr := func(err string, none bool) bool {
+			if err == "" {
+				return false
+			}
+			ui.Text(lang.F("查询不完整：%s", err)).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(k.down))
+			return none
 		}
-		ui.Text(c, lang.F("查询不完整：%s", err)).FontSize(12.5).TextColor(k.down)
-		return none
-	}
-	switch s.Tab {
-	case "balances":
-		if queryErr(s.BalanceErr, len(s.Balances) == 0) {
-			return
-		}
-		switch {
-		case !s.BalanceDone:
-			tradeEmpty(c, t, k, lang.T("点击刷新查询账户数据"))
-		case len(s.Balances) == 0:
-			tradeEmpty(c, t, k, lang.T("没有非零余额"))
-		default:
-			cols := []tradeCol{{"资产", 0, false}, {"可用", 160, true}, {"冻结", 160, true}, {"总额", 160, true}}
-			tradeTable(c, t, k, "trade-balance", cols, len(s.Balances), func(i int, cell func(int, func())) {
-				b := s.Balances[i]
-				cell(0, func() { ui.Text(c, b.Asset).FontSize(13).FontWeight(600).SingleLine() })
-				cell(1, func() { tradeCellText(c, b.Free, t.Text) })
-				cell(2, func() { tradeCellText(c, b.Locked, t.TextMuted) })
-				cell(3, func() { tradeCellText(c, b.Total, t.Text) })
-			})
-		}
-	case "orders":
-		if queryErr(s.OrderErr, len(s.Orders) == 0) {
-			return
-		}
-		switch {
-		case !s.OrderDone:
-			tradeEmpty(c, t, k, lang.T("点击刷新查询账户数据"))
-		case len(s.Orders) == 0:
-			tradeEmpty(c, t, k, lang.T("没有订单"))
-		default:
-			cols := []tradeCol{{"品种", 0, false}, {"方向", 44, false}, {"类型", 64, false}, {"数量", 76, true}, {"已成交", 76, true},
-				{"价格", 88, true}, {"触发价", 80, true}, {"状态", 72, false}, {"", tradeButtonsW(c, t, "撤单"), true}}
-			tradeTable(c, t, k, "trade-order", cols, len(s.Orders), func(i int, cell func(int, func())) {
-				o := s.Orders[i]
-				cell(0, func() {
-					ui.Column(c).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, o.Symbol).FontSize(13).FontWeight(600).SingleLine()
-						ui.Text(c, o.ID).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(o.ID)
-						if o.ClientID != "" {
-							id := "Client ID: " + o.ClientID
-							ui.Text(c, id).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(id)
+		switch s.Tab {
+		case "balances":
+			if queryErr(s.BalanceErr, len(s.Balances) == 0) {
+				return
+			}
+			switch {
+			case !s.BalanceDone:
+				tradeEmpty(t, k, lang.T("点击刷新查询账户数据"))
+			case len(s.Balances) == 0:
+				tradeEmpty(t, k, lang.T("没有非零余额"))
+			default:
+				cols := []tradeCol{{"资产", 0, false}, {"可用", 160, true}, {"冻结", 160, true}, {"总额", 160, true}}
+				tradeTable(t, k, "trade-balance", cols, len(s.Balances), func(i int, cell func(int, func())) {
+					b := s.Balances[i]
+					cell(0, func() {
+						ui.Text(b.Asset).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.SingleLine(true))
+					})
+					cell(1, func() { tradeCellText(b.Free, t.Text) })
+					cell(2, func() { tradeCellText(b.Locked, t.TextMuted) })
+					cell(3, func() { tradeCellText(b.Total, t.Text) })
+				})
+			}
+		case "orders":
+			if queryErr(s.OrderErr, len(s.Orders) == 0) {
+				return
+			}
+			switch {
+			case !s.OrderDone:
+				tradeEmpty(t, k, lang.T("点击刷新查询账户数据"))
+			case len(s.Orders) == 0:
+				tradeEmpty(t, k, lang.T("没有订单"))
+			default:
+				cols := []tradeCol{{"品种", 0, false}, {"方向", 44, false}, {"类型", 64, false}, {"数量", 76, true}, {"已成交", 76, true},
+					{"价格", 88, true}, {"触发价", 80, true}, {"状态", 72, false}, {"", tradeButtonsW(t, "撤单"), true}}
+				tradeTable(t, k, "trade-order", cols, len(s.Orders), func(i int, cell func(int, func())) {
+					o := s.Orders[i]
+					cell(0, func() {
+						ui.Column().Style(mygostyle.MinWidth(0), mygostyle.Gap(2)).Children(func() {
+							ui.Text(o.Symbol).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.SingleLine(true))
+							ui.Text(o.ID).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true)).Tooltip(o.ID)
+							if o.ClientID != "" {
+								id := "Client ID: " + o.ClientID
+								ui.Text(id).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true)).Tooltip(id)
+							}
+						})
+					})
+					cell(1, func() { tradeCellText(tradeWord(o.Side), tradeSideInk(t, k, o.Side)) })
+					kind := tradeWord(o.Type)
+					if o.Algo {
+						kind = lang.T("条件订单")
+					}
+					cell(2, func() { tradeCellText(kind, t.Text) })
+					cell(3, func() { tradeCellText(o.Amount, t.Text) })
+					cell(4, func() { tradeCellText(o.Filled, t.TextMuted) })
+					cell(5, func() { tradeCellText(cmp.Or(o.Price, "—"), t.Text) })
+					cell(6, func() { tradeCellText(cmp.Or(o.TriggerPrice, "—"), t.Text) })
+					cell(7, func() { tradeCellText(o.Status, t.TextMuted) })
+					cell(8, func() {
+						if !s.History {
+							ui.Button(lang.T("撤单")).Key("trade-cancel-" + strconv.Itoa(i)).Disabled(modelValue(a, func() bool { return !s.Enabled || s.Busy })).OnClick(func() {
+								a.tradeReviewUI(tradeAction{Kind: "cancel", Order: o})
+							})
 						}
 					})
 				})
-				cell(1, func() { tradeCellText(c, tradeWord(o.Side), tradeSideInk(t, k, o.Side)) })
-				kind := tradeWord(o.Type)
-				if o.Algo {
-					kind = lang.T("条件订单")
-				}
-				cell(2, func() { tradeCellText(c, kind, t.Text) })
-				cell(3, func() { tradeCellText(c, o.Amount, t.Text) })
-				cell(4, func() { tradeCellText(c, o.Filled, t.TextMuted) })
-				cell(5, func() { tradeCellText(c, cmp.Or(o.Price, "—"), t.Text) })
-				cell(6, func() { tradeCellText(c, cmp.Or(o.TriggerPrice, "—"), t.Text) })
-				cell(7, func() { tradeCellText(c, o.Status, t.TextMuted) })
-				cell(8, func() {
-					if !s.History && ui.Button(c.Key("trade-cancel-"+strconv.Itoa(i)), lang.T("撤单")).Disabled(!s.Enabled || s.Busy).Clicked() {
-						a.tradeReviewUI(tradeAction{Kind: "cancel", Order: o})
-					}
-				})
-			})
-		}
-	default:
-		if s.Config.Market == trading.Spot {
-			tradeEmpty(c, t, k, lang.T("现货资产请在余额中查看"))
-			return
-		}
-		if queryErr(s.PositionErr, len(s.Positions) == 0) {
-			return
-		}
-		switch {
-		case !s.PositionDone:
-			tradeEmpty(c, t, k, lang.T("点击刷新查询账户数据"))
-			return
-		case len(s.Positions) == 0:
-			tradeEmpty(c, t, k, lang.T("没有持仓"))
-			return
-		}
-		cols := []tradeCol{{"品种", 0, false}, {"方向", 48, false}, {"数量", 84, true}, {"保证金", 56, false}, {"开仓价", 96, true},
-			{"标记价", 96, true}, {"未实现盈亏", 96, true}, {"", tradeButtonsW(c, t, "平仓", "设置止盈止损"), true}}
-		tradeTable(c, t, k, "trade-position", cols, len(s.Positions), func(i int, cell func(int, func())) {
-			p := s.Positions[i]
-			cell(0, func() { ui.Text(c, p.Symbol).FontSize(13).FontWeight(600).SingleLine() })
-			cell(1, func() { tradeCellText(c, tradeWord(p.Side), tradeSideInk(t, k, p.Side)) })
-			cell(2, func() { tradeCellText(c, p.Amount, t.Text) })
-			cell(3, func() { tradeCellText(c, tradeWord(p.MarginMode), t.TextMuted) })
-			cell(4, func() { tradeCellText(c, p.EntryPrice, t.Text) })
-			cell(5, func() { tradeCellText(c, p.MarkPrice, t.Text) })
-			pnl := t.Text
-			if v, err := strconv.ParseFloat(p.UnrealizedPnL, 64); err == nil && v != 0 {
-				pnl = k.move(v)
 			}
-			cell(6, func() { tradeCellText(c, p.UnrealizedPnL, pnl) })
-			cell(7, func() {
-				ui.Row(c).Gap(6).Children(func() {
-					if ui.Button(c.Key("trade-close-"+strconv.Itoa(i)), lang.T("平仓")).Disabled(!s.Enabled || s.Busy).Clicked() {
-						a.tradeReviewUI(tradeAction{Kind: "close", Position: p})
-					}
-					if ui.Button(c.Key("trade-protect-"+strconv.Itoa(i)), lang.T("设置止盈止损")).Disabled(!s.Enabled || s.Busy || (strings.TrimSpace(s.SL) == "" && strings.TrimSpace(s.TP) == "")).Clicked() {
-						a.tradeReviewUI(tradeAction{Kind: "protect", Position: p, SL: s.SL, TP: s.TP})
-					}
+		default:
+			if s.Config.Market == trading.Spot {
+				tradeEmpty(t, k, lang.T("现货资产请在余额中查看"))
+				return
+			}
+			if queryErr(s.PositionErr, len(s.Positions) == 0) {
+				return
+			}
+			switch {
+			case !s.PositionDone:
+				tradeEmpty(t, k, lang.T("点击刷新查询账户数据"))
+				return
+			case len(s.Positions) == 0:
+				tradeEmpty(t, k, lang.T("没有持仓"))
+				return
+			}
+			cols := []tradeCol{{"品种", 0, false}, {"方向", 48, false}, {"数量", 84, true}, {"保证金", 56, false}, {"开仓价", 96, true},
+				{"标记价", 96, true}, {"未实现盈亏", 96, true}, {"", tradeButtonsW(t, "平仓", "设置止盈止损"), true}}
+			tradeTable(t, k, "trade-position", cols, len(s.Positions), func(i int, cell func(int, func())) {
+				p := s.Positions[i]
+				cell(0, func() {
+					ui.Text(p.Symbol).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.SingleLine(true))
+				})
+				cell(1, func() { tradeCellText(tradeWord(p.Side), tradeSideInk(t, k, p.Side)) })
+				cell(2, func() { tradeCellText(p.Amount, t.Text) })
+				cell(3, func() { tradeCellText(tradeWord(p.MarginMode), t.TextMuted) })
+				cell(4, func() { tradeCellText(p.EntryPrice, t.Text) })
+				cell(5, func() { tradeCellText(p.MarkPrice, t.Text) })
+				pnl := t.Text
+				if v, err := strconv.ParseFloat(p.UnrealizedPnL, 64); err == nil && v != 0 {
+					pnl = k.move(v)
+				}
+				cell(6, func() { tradeCellText(p.UnrealizedPnL, pnl) })
+				cell(7, func() {
+					ui.Row().Style(mygostyle.Gap(6)).Children(func() {
+						ui.Button(lang.T("平仓")).Key("trade-close-" + strconv.Itoa(i)).Disabled(modelValue(a, func() bool { return !s.Enabled || s.Busy })).OnClick(func() {
+							a.tradeReviewUI(tradeAction{Kind: "close", Position: p})
+						})
+						ui.Button(lang.T("设置止盈止损")).Key("trade-protect-" + strconv.Itoa(i)).Disabled(modelValue(a, func() bool {
+							return !s.Enabled || s.Busy || (strings.TrimSpace(s.SL) == "" && strings.TrimSpace(s.TP) == "")
+						})).OnClick(func() {
+							a.tradeReviewUI(tradeAction{Kind: "protect", Position: p, SL: s.SL, TP: s.TP})
+						})
+					})
 				})
 			})
-		})
-		// The levels 设置止盈止损 puts on a position.
-		ui.Column(c).FillWidth().Gap(8).Padding(12, 14).Radius(8).Background(k.field).Children(func() {
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, lang.T("止损触发价")).FontSize(12.5).TextColor(t.TextMuted).SingleLine()
-				tradeTextInput(c, k, "trade-stop-loss", "止损触发价", &s.SL, false, s.Busy).Width(150).Background(k.bg)
-				ui.Text(c, lang.T("止盈触发价")).FontSize(12.5).TextColor(t.TextMuted).SingleLine()
-				tradeTextInput(c, k, "trade-take-profit", "止盈触发价", &s.TP, false, s.Busy).Width(150).Background(k.bg)
+			// The levels 设置止盈止损 puts on a position.
+			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Padding(12, 14), mygostyle.Radius(8), mygostyle.Background(k.field)).Children(func() {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
+					ui.Text(lang.T("止损触发价")).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+					a.tradeTextInput(k, "trade-stop-loss", "止损触发价", &s.SL, false, s.Busy).Style(mygostyle.Width(150), mygostyle.Background(k.bg))
+					ui.Text(lang.T("止盈触发价")).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+					a.tradeTextInput(k, "trade-take-profit", "止盈触发价", &s.TP, false, s.Busy).Style(mygostyle.Width(150), mygostyle.Background(k.bg))
+				})
+				ui.Text(lang.T("止盈止损独立提交，部分成功时请按返回的订单号核对。重复设置会新增条件单。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
 			})
-			ui.Text(c, lang.T("止盈止损独立提交，部分成功时请按返回的订单号核对。重复设置会新增条件单。")).FontSize(12).TextColor(t.TextMuted)
-		})
-	}
+		}
+	})
 }
 
-func (a *application) tradeOrderView(c *ui.Context, t *ui.Theme, k palette) {
+type tradeQueryState struct {
+	balanceDone, orderDone, positionDone bool
+	balanceErr, orderErr, positionErr    string
+	balance                              *trading.Balance
+	order                                *trading.Order
+	position                             *trading.Position
+}
+
+func (a *application) tradeOrderView(t *ui.Theme, k palette) {
 	s := &a.trading
-	ui.Column(c).FillWidth().MaxWidth(620).Gap(10).Children(func() {
-		tradeField(c, t, "品种", func() { a.tradeSymbolInput(c, t, k) })
-		tradeField(c, t, "方向", func() {
-			if side, ok := tradeSegments(c, t, k, "trade-side", []tradeOption{{"buy", lang.T("买入")}, {"sell", lang.T("卖出")}}, s.Side, s.Busy); ok {
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MaxWidth(620), mygostyle.Gap(10)).Children(func() {
+		tradeField(t, "品种", func() { a.tradeSymbolInput(t, k) })
+		tradeField(t, "方向", func() {
+			tradeSegments(t, k, "trade-side", []tradeOption{{"buy", lang.T("买入")}, {"sell", lang.T("卖出")}}, s.Side, s.Busy, func(side string) {
 				s.Side = side
-			}
+				a.publishUI()
+			})
 		})
-		tradeField(c, t, "类型", func() {
-			if kind, ok := tradeSegments(c, t, k, "trade-type", []tradeOption{{"market", lang.T("市价")}, {"limit", lang.T("限价")}}, s.Kind, s.Busy); ok {
+		tradeField(t, "类型", func() {
+			tradeSegments(t, k, "trade-type", []tradeOption{{"market", lang.T("市价")}, {"limit", lang.T("限价")}}, s.Kind, s.Busy, func(kind string) {
 				s.Kind = kind
-			}
+				a.publishUI()
+			})
 		})
 		spotMarketBuy := s.Config.Market == trading.Spot && s.Kind == "market" && s.Side == "buy"
 		if spotMarketBuy {
-			tradeField(c, t, "数量单位", func() {
+			tradeField(t, "数量单位", func() {
 				units := []tradeOption{{"base", lang.T("按基础币数量")}, {"quote", lang.T("按计价币金额")}}
-				if unit, ok := tradeSegments(c, t, k, "trade-unit", units, s.QuantityUnit, s.Busy); ok {
+				tradeSegments(t, k, "trade-unit", units, s.QuantityUnit, s.Busy, func(unit string) {
 					s.QuantityUnit = unit
-				}
+					a.publishUI()
+				})
 			})
 		}
-		tradeField(c, t, "委托数量", func() {
-			tradeTextInput(c, k, "trade-amount", "委托数量", &s.Amount, false, s.Busy).Width(200)
+		tradeField(t, "委托数量", func() {
+			a.tradeTextInput(k, "trade-amount", "委托数量", &s.Amount, false, s.Busy).Style(mygostyle.Width(200))
 			if s.Config.Market == trading.Perpetual && s.Config.Exchange == trading.OKX {
-				ui.Text(c, lang.T("OKX 永续数量单位为张，其他交易所为基础币数量。")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+				ui.Text(lang.T("OKX 永续数量单位为张，其他交易所为基础币数量。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0))
 			}
 		})
 		if s.Kind == "limit" {
-			tradeField(c, t, "委托价格", func() {
-				tradeTextInput(c, k, "trade-price", "委托价格", &s.Price, false, s.Busy).Width(200)
+			tradeField(t, "委托价格", func() {
+				a.tradeTextInput(k, "trade-price", "委托价格", &s.Price, false, s.Busy).Style(mygostyle.Width(200))
 			})
 		}
 		if spotMarketBuy && s.Config.Exchange == trading.Bitget {
-			ui.Text(c, lang.T("Bitget 现货市价买入须选择按计价币金额。")).FontSize(12).TextColor(k.amber).Padding(0, 0, 0, 108)
+			ui.Text(lang.T("Bitget 现货市价买入须选择按计价币金额。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.amber), mygostyle.Padding(0, 0, 0, 108))
 		}
 		if s.Config.Market == trading.Perpetual {
-			tradeField(c, t, "保证金模式", func() {
+			tradeField(t, "保证金模式", func() {
 				modes := []tradeOption{{"cross", lang.T("全仓")}, {"isolated", lang.T("逐仓")}}
-				if mode, ok := tradeSegments(c, t, k, "trade-margin", modes, s.MarginMode, s.Busy); ok {
+				tradeSegments(t, k, "trade-margin", modes, s.MarginMode, s.Busy, func(mode string) {
 					s.MarginMode = mode
-				}
+					a.publishUI()
+				})
 			})
-			tradeField(c, t, "持仓方向", func() {
+			tradeField(t, "持仓方向", func() {
 				sides := []tradeOption{{"net", lang.T("单向")}, {"long", lang.T("多")}, {"short", lang.T("空")}}
-				if side, ok := tradeSegments(c, t, k, "trade-position-side", sides, s.PositionSide, s.Busy); ok {
+				tradeSegments(t, k, "trade-position-side", sides, s.PositionSide, s.Busy, func(side string) {
 					s.PositionSide = side
-				}
+					a.publishUI()
+				})
 			})
-			ui.Text(c, lang.T("保证金及持仓模式须与交易所账户设置一致；此处不会修改账户模式。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 0, 0, 108)
+			ui.Text(lang.T("保证金及持仓模式须与交易所账户设置一致；此处不会修改账户模式。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 0, 0, 108))
 		}
-		ui.Row(c).FillWidth().Gap(12).Padding(8, 0, 0, 108).AlignItems(ui.Center).Children(func() {
-			if ui.PrimaryButton(c.Key("trade-review"), lang.T("核对委托")).Disabled(!s.Enabled || s.Busy).Clicked() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(12), mygostyle.Padding(8, 0, 0, 108), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.PrimaryButton(lang.T("核对委托")).Key("trade-review").Disabled(modelValue(a, func() bool { return !s.Enabled || s.Busy })).OnClick(func() {
 				r := trading.OrderRequest{Symbol: strings.TrimSpace(s.Symbol), Side: s.Side, Type: s.Kind, Amount: strings.TrimSpace(s.Amount)}
 				if s.Config.Market == trading.Perpetual {
 					r.MarginMode, r.PositionSide = s.MarginMode, s.PositionSide
@@ -1116,28 +1242,28 @@ func (a *application) tradeOrderView(c *ui.Context, t *ui.Theme, k palette) {
 					r.QuantityUnit = s.QuantityUnit
 				}
 				a.tradeReviewUI(tradeAction{Kind: "place", Request: r})
-			}
-			if !s.Enabled {
-				ui.Text(c, lang.T("先勾选下方的「本次会话启用交易」")).FontSize(12).TextColor(t.TextMuted)
-			}
+			})
+			ui.Show(modelValue(a, func() bool { return !s.Enabled }), func() {
+				ui.Text(lang.T("先勾选下方的「本次会话启用交易」")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+			})
 		})
 	})
 }
 
-func (a *application) tradeConfirmation(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) tradeConfirmation(t *ui.Theme, k palette) {
 	s := &a.trading
 	p := s.Pending
 	cfg := p.Identity.Config
-	ui.Column(c).FillWidth().MaxWidth(560).Gap(14).Children(func() {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, lang.T("核对交易操作")).FontSize(17).FontWeight(600)
-			tradeEnvBadge(c, k, cfg.Demo)
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MaxWidth(560), mygostyle.Gap(14)).Children(func() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Text(lang.T("核对交易操作")).Style(mygostyle.FontSize(17), mygostyle.FontWeight(600))
+			tradeEnvBadge(k, cfg.Demo)
 		})
-		ui.Column(c).FillWidth().Padding(6, 16).Radius(8).Border(1, k.line).Children(func() {
-			line := func(name, value string, ink ui.Color) {
-				ui.Row(c).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, lang.T(name)).FontSize(12.5).TextColor(t.TextMuted).Width(96).Shrink(0)
-					ui.Text(c, value).FontSize(13).FontFeatures("tnum").TextColor(ink).Grow(1).MinWidth(0)
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(6, 16), mygostyle.Radius(8), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Children(func() {
+			line := func(name, value string, ink mygostyle.Color) {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(34), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
+					ui.Text(lang.T(name)).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(96), mygostyle.NoShrink(true))
+					ui.Text(value).Style(mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(ink), mygostyle.Grow(1), mygostyle.MinWidth(0))
 				})
 			}
 			line("交易账户", tradingProfileLabel(cfg), t.Text)
@@ -1170,14 +1296,17 @@ func (a *application) tradeConfirmation(c *ui.Context, t *ui.Theme, k palette) {
 				line("触发价", lang.F("止损 %s · 止盈 %s", p.SL, p.TP), t.Text)
 			}
 		})
-		ui.Text(c, lang.T("提交后不会自动重试；网络超时后请先查询订单状态。")).FontSize(12).TextColor(t.TextMuted)
-		ui.Row(c).Gap(10).Children(func() {
-			if ui.PrimaryButton(c.Key("trade-confirm"), lang.T("确认提交交易")).Disabled(!s.Enabled || s.Busy).Clicked() {
-				a.confirmTrade()
-			}
-			if ui.Button(c.Key("trade-abandon"), lang.T("返回修改")).Clicked() {
+		ui.Text(lang.T("提交后不会自动重试；网络超时后请先查询订单状态。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+		ui.Row().Style(mygostyle.Gap(10)).Children(func() {
+			ui.PrimaryButton(lang.T("确认提交交易")).Key("trade-confirm").Disabled(modelValue(a, func() bool { return !s.Enabled || s.Busy })).OnClick(func() {
+				if s.Pending == p {
+					a.confirmTrade()
+				}
+			})
+			ui.Button(lang.T("返回修改")).Key("trade-abandon").OnClick(func() {
 				s.Pending = nil
-			}
+				a.publishUI()
+			})
 		})
 	})
 }
@@ -1185,10 +1314,10 @@ func (a *application) tradeConfirmation(c *ui.Context, t *ui.Theme, k palette) {
 // tradeButtonsW is how wide ui.Buttons with labels are side by side, 6 apart,
 // for a table's column of them: the theme's padding and border round each
 // label as the language shown writes it.
-func tradeButtonsW(c *ui.Context, t *ui.Theme, labels ...string) float32 {
+func tradeButtonsW(t *ui.Theme, labels ...string) float32 {
 	w := float32(6 * (len(labels) - 1))
 	for _, l := range labels {
-		tw, _ := c.MeasureText(0, ui.Span{Text: lang.T(l), Size: t.FontSize})
+		tw := ui.ShapeText(lang.T(l), mygostyle.FontSize(t.FontSize), 0).Width
 		w += tw + 2*t.Space(3.5) + 2
 	}
 	return float32(math.Ceil(float64(w)))

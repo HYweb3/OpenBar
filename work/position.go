@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -125,7 +126,7 @@ func (a *application) drawPosition(p *ui.Painter, plot ui.Rect, m mapper, k pale
 	box := func(y0, y1 float32) ui.Rect {
 		return ui.Rect{X: l, Y: min(y0, y1), W: r - l, H: float32(math.Abs(float64(y1 - y0)))}
 	}
-	profit, loss := d.Color.or(ui.Hex(barUp)), d.Color2.or(ui.Hex(barDown))
+	profit, loss := d.Color.or(mygostyle.Hex(barUp)), d.Color2.or(mygostyle.Hex(barDown))
 	p.Fill(box(ye, yt), profit.Alpha(0.2), 0)
 	p.Fill(box(ye, ys), loss.Alpha(0.2), 0)
 	p.Line(l, ye, r, ye, 1, k.muted)
@@ -155,9 +156,10 @@ func (a *application) drawPosition(p *ui.Painter, plot ui.Rect, m mapper, k pale
 	// tag puts text in a label of color c, centered at cx, its near edge at y
 	// and going up (above) or down.
 	cx := (l + r) / 2
-	tag := func(text string, c ui.Color, y float32, above bool) {
+	tag := func(text string, c mygostyle.Color, y float32, above bool) {
 		sp := span(text, 11.5, onColor(c), 500)
-		w, h := p.MeasureText(0, sp)
+
+		w, h := paintTextSize(p, 0, sp)
 		bw, bh := w+12, h+6
 		by := y + 4
 		if above {
@@ -173,7 +175,7 @@ func (a *application) drawPosition(p *ui.Painter, plot ui.Rect, m mapper, k pale
 		text += lang.F("  数量 %s", qtyText(qty))
 	}
 	sp := span(text, 11.5, k.onLabel, 600)
-	w, h := p.MeasureText(0, sp)
+	w, h := paintTextSize(p, 0, sp)
 	p.Fill(ui.Rect{X: cx - w/2 - 6, Y: ye - h/2 - 3, W: w + 12, H: h + 6}, k.label, 3)
 	p.RichText(cx-w/2, ye-h/2, 0, sp)
 }

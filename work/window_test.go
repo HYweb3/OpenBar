@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,7 +17,7 @@ func TestDrawToolsFoldAway(t *testing.T) {
 	if _, ok := tt.Find("趋势线"); ok || chartLeft(a) != 0 {
 		t.Fatalf("the column shows at first, the chart from x %v", chartLeft(a))
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	shot(t, tt, "tools-folded-light")
 	// Folded, the » brings the tools back from the ranges' row, left of them.
@@ -44,7 +45,7 @@ func TestDrawToolsFoldAway(t *testing.T) {
 	tt.SetDark(true)
 	tt.Frame()
 	tt.Frame()
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	shot(t, tt, "tools-open-dark")
 	click(t, tt, "画图工具栏：收起")
@@ -63,7 +64,7 @@ func TestWatchlistGoesWhereChosen(t *testing.T) {
 	if r, ok := tt.Find("ETH/USDT"); !ok || r.X < 1320-watchW {
 		t.Fatalf("ETH's row at %+v, want on the right", r)
 	}
-	tt.Move(1319, 819) // no crosshair in the picture
+	tt.MoveTo(testPoint(1319, 819)) // no crosshair in the picture
 	tt.Frame()
 	shot(t, tt, "watch-right-light")
 	place := func(label, key string) {
@@ -92,15 +93,15 @@ func TestWatchlistGoesWhereChosen(t *testing.T) {
 	if len(xs) != 4 {
 		t.Fatalf("the four markets after BTC in %d columns, want 4", len(xs))
 	}
-	tt.Move(1319, 819) // no crosshair in the picture
+	tt.MoveTo(testPoint(1319, 819)) // no crosshair in the picture
 	tt.Frame()
 	shot(t, tt, "watch-bottom-light")
 
 	y := under() + 2
-	tt.Press(600, y)
-	tt.Move(600, y-30)
-	tt.Move(600, y-60)
-	tt.Release(600, y-60)
+	tt.Press(testPoint(600, y), 0)
+	tt.MoveTo(testPoint(600, y-30))
+	tt.MoveTo(testPoint(600, y-60))
+	tt.Release(testPoint(600, y-60))
 	tt.Frame()
 	tt.Frame()
 	if a.set.Chart.WatchH != 280 || under() != 820-280 {
@@ -116,7 +117,7 @@ func TestWatchlistGoesWhereChosen(t *testing.T) {
 	if _, ok := tt.Find("ETH/USDT"); ok || a.area.W != 1320 || under() != 820 {
 		t.Fatalf("hidden: ETH shows %v, the charts at %+v", ok, a.area)
 	}
-	tt.Move(1319, 819) // no crosshair in the picture
+	tt.MoveTo(testPoint(1319, 819)) // no crosshair in the picture
 	tt.Frame()
 	shot(t, tt, "watch-hidden-dark")
 	place("放在图表右边", "")
@@ -138,7 +139,7 @@ func TestPanelsOnTheStrip(t *testing.T) {
 		for _, p := range []struct {
 			what string
 			x, y int
-			want ui.Color
+			want mygostyle.Color
 		}{
 			{"the gap under the toolbar", 600, topChrome - panelGap/2 - 1, k.strip},
 			{"the gap after the tools' column", x0 - panelGap/2 - 1, 400, k.strip},

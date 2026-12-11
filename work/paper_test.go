@@ -270,7 +270,7 @@ func TestPaperTradingLive(t *testing.T) {
 	}
 	fits := func(w int) {
 		t.Helper()
-		tt.SetSize(w, 820)
+		tt.Resize(float32(w), 820)
 		tt.Frame()
 		tt.Frame()
 		bar, ok := tt.Find("模拟交易")
@@ -289,14 +289,14 @@ func TestPaperTradingLive(t *testing.T) {
 	if acct.Pos.Side != 1 || acct.Pos.Entry != price || acct.Symbol != "BTCUSDT" {
 		t.Fatalf("after 买入: %+v on %q", acct.Pos, acct.Symbol)
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	ey := chartTop(a) + a.shown.y(price, a.axis)
 	if px := inkIn(tt, ui.Rect{X: chartLeft(a) + 4, Y: ey - 2, W: a.plotW - 8, H: 5}, k.up); px < 100 {
 		t.Fatalf("no entry line at y=%.1f: %d pixels", ey, px)
 	}
 	fits(960)
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	tt.Frame()
 
 	click(t, tt, "给持仓设止损和止盈")
@@ -333,7 +333,7 @@ func TestPaperTradingLive(t *testing.T) {
 	if len(acct.Orders) != 1 || acct.Pos.Side != 0 || !tt.HasText("挂单 1") {
 		t.Fatalf("limit order: %+v", acct.Orders)
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	ly := chartTop(a) + a.shown.y(acct.Orders[0].Price, a.axis)
 	if px := inkIn(tt, ui.Rect{X: chartLeft(a) + 4, Y: ly - 9, W: 120, H: 18}, k.up); px < 100 {
@@ -390,8 +390,8 @@ func TestPaperBarMultiChart(t *testing.T) {
 	}
 
 	r := a.cells[1].bounds
-	tt.Press(r.X+100, r.Y+200)
-	tt.Release(r.X+100, r.Y+200)
+	tt.Press(testPoint(r.X+100, r.Y+200), 0)
+	tt.Release(testPoint(r.X+100, r.Y+200))
 	tt.Frame()
 	tt.Frame()
 	inCell(1)

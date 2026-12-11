@@ -14,6 +14,7 @@ import (
 	"candle/lang"
 	"candle/market"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -306,11 +307,52 @@ func TestSearchComposes(t *testing.T) {
 	}
 	// Input methods drop their composition with the focus: a click beside
 	// the search closes it.
-	tt.ClickAt(100, 300)
+	tt.ClickAt(testPoint(100, 300))
 	tt.Frame()
 	tt.Frame()
 	if a.qb.compose != "" || a.symSearch {
 		t.Fatalf("after the focus left: composing %q, search open %v", a.qb.compose, a.symSearch)
+	}
+}
+
+// The marked caret and the result text follow edits without remounting the field.
+func TestSearchRetainedTextClient(t *testing.T) {
+	a := testApp()
+	open := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(mygostyle.Padding(12)).Children(func() {
+			ui.Show(open, func() {
+				ui.Row().Style(mygostyle.Height(36), mygostyle.Width(180)).Children(func() {
+					a.searchField(ui.Current().Theme(), paletteFor(false), pickFont).AutoFocus()
+				})
+			})
+			ui.Text(a.searchQuery)
+		})
+	}, 240, 100)
+	t.Cleanup(tt.Close)
+	tt.Type("甲乙")
+	tt.Key(0, ui.KeyLeft)
+	tt.Compose("shan'di", 4)
+	if !tt.HasText("甲shandi乙") || a.query != "甲乙" {
+		t.Fatalf("composing in the retained field: %q, texts %q", a.query, tt.Texts())
+	}
+	box := findBounds(t, tt, searchLabel)
+	caret, ok := tt.TextCaret()
+	if !ok || !containsBounds(box, caret) || caret.X != box.X+a.qb.xs[5]-a.qb.scroll {
+		t.Fatalf("candidate caret %v outside its marked position in %v", caret, box)
+	}
+	tt.Type("闪迪")
+	if !tt.Command("selectAll") || !tt.Command("cut") || tt.Clipboard() != "甲闪迪乙" || a.query != "" {
+		t.Fatalf("cut committed text: query %q, clipboard %q", a.query, tt.Clipboard())
+	}
+	if !tt.Command("undo") || !tt.HasText("甲闪迪乙") {
+		t.Fatalf("undo cut: texts %q", tt.Texts())
+	}
+	tt.Compose("nv", 2)
+	open.Set(false)
+	tt.Frame()
+	if a.qb.focused || a.qb.compose != "" {
+		t.Fatalf("removed field: focused %v, composing %q", a.qb.focused, a.qb.compose)
 	}
 }
 
@@ -400,30 +442,29 @@ func TestSearchBoxPointer(t *testing.T) {
 	}
 	x := func(i int) float32 { return r.X + a.qb.xs[i] - a.qb.scroll + 0.5 }
 	y := r.Y + r.H/2
-	tt.ClickAt(x(2), y)
+	tt.ClickAt(testPoint(x(2), y))
 	tt.Frame()
 	if a.qb.caret != 2 || a.qb.anchor != 2 {
 		t.Fatalf("click: caret %d anchor %d", a.qb.caret, a.qb.anchor)
 	}
-	tt.ClickAtWith(ui.Shift, x(5), y)
+	clickAtWith(tt, ui.Shift, x(5), y)
 	tt.Frame()
 	if a.qb.caret != 5 || a.qb.anchor != 2 {
 		t.Fatalf("Shift+click: caret %d anchor %d", a.qb.caret, a.qb.anchor)
 	}
-	tt.Press(x(1), y)
-	tt.Move(x(3), y)
-	tt.Move(x(4), y)
-	tt.Release(x(4), y)
+	tt.Press(testPoint(x(1), y), 0)
+	tt.MoveTo(testPoint(x(3), y))
+	tt.MoveTo(testPoint(x(4), y))
+	tt.Release(testPoint(x(4), y))
 	tt.Frame()
 	if a.qb.caret != 4 || a.qb.anchor != 1 {
 		t.Fatalf("drag: caret %d anchor %d", a.qb.caret, a.qb.anchor)
 	}
-	a.searchInput(ui.InputEvent{Kind: ui.InputPointerDown, Clicks: 2})
-	a.searchInput(ui.InputEvent{Kind: ui.InputPointerUp})
+	tt.ClickCount(testPoint(x(2), y), 2)
 	if a.qb.caret != 6 || a.qb.anchor != 0 {
 		t.Fatalf("double click: caret %d anchor %d", a.qb.caret, a.qb.anchor)
 	}
-	a.query = "nvda"
+	a.setSearchQuery("nvda")
 	tt.Frame()
 	if a.qb.caret != 4 || a.qb.anchor != 4 || len(a.qb.undo) != 0 {
 		t.Fatalf("set by the app: caret %d anchor %d, %d to undo", a.qb.caret, a.qb.anchor, len(a.qb.undo))
@@ -534,7 +575,7 @@ func TestSearchAsksEastmoney(t *testing.T) {
 	}
 	a.openSymSearch("测试")
 	tt.Frame()
-	a.query = "测试科技"
+	a.setSearchQuery("测试科技")
 	tt.Frame()
 	if !tt.HasText("正在搜索「测试科技」…") {
 		t.Fatal("no word of the search")
@@ -552,25 +593,25 @@ func TestSearchAsksEastmoney(t *testing.T) {
 		!tt.HasText(" 测试科技") || a.after("US:ZTST") != " 测试科技" || !tt.HasText(" 浦发银行") || !tt.HasText("A股") {
 		t.Fatalf("found %v, shown %v %v %v, %q", hits, tt.HasText(" 测试科技"), tt.HasText(" 浦发银行"), tt.HasText("A股"), a.after("US:ZTST"))
 	}
-	a.query = "ztst"
+	a.setSearchQuery("ztst")
 	tt.Frame()
 	wait(40 * time.Millisecond)
-	a.query = "测试科技"
+	a.setSearchQuery("测试科技")
 	tt.Frame()
 	wait(40 * time.Millisecond)
 	if got := asks(); len(got) != 1 {
 		t.Fatalf("asked again: %q", got)
 	}
-	a.query = "坏了"
+	a.setSearchQuery("坏了")
 	tt.Frame()
 	until("the failure", func() bool { return len(asks()) == 2 && a.zhAsking == "" })
 	if a.zhFound["坏了"] != nil {
 		t.Fatal("kept a failure")
 	}
-	a.query = "坏"
+	a.setSearchQuery("坏")
 	tt.Frame()
 	wait(30 * time.Millisecond)
-	a.query = "坏了"
+	a.setSearchQuery("坏了")
 	tt.Frame()
 	until("asking again", func() bool { return len(asks()) == 4 && a.zhAsking == "" })
 	if got := asks(); got[3] != "坏了" {

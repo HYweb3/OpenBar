@@ -34,10 +34,11 @@ const (
 
 // measureInput takes the pointer for the measure, before the drawings do:
 // it reports whether it took the event.
-func (a *application) measureInput(ev ui.InputEvent, inPlot bool, m mapper) bool {
+func (a *application) measureInput(ev ui.PointerEvent, inPlot bool, m mapper) bool {
 	at := func() point { return m.snap(ev.X, ev.Y, a.set.Magnet) }
+
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 || !inPlot {
 			return false
 		}
@@ -60,7 +61,7 @@ func (a *application) measureInput(ev ui.InputEvent, inPlot bool, m mapper) bool
 		a.ruler = ruler{state: rulerFollows, from: pt, to: pt}
 		a.drag, a.pressX, a.pressY, a.dragged = dragMeasure, ev.X, ev.Y, false
 		return true
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if a.ruler.state != rulerFollows {
 			return false
 		}
@@ -69,7 +70,7 @@ func (a *application) measureInput(ev ui.InputEvent, inPlot bool, m mapper) bool
 		}
 		a.ruler.to = at()
 		return true
-	case ui.InputPointerUp:
+	case ui.PointerRelease, ui.PointerCancel:
 		if a.drag != dragMeasure {
 			return false
 		}
@@ -159,7 +160,8 @@ func (a *application) drawMeasure(p *ui.Painter, plot ui.Rect, m mapper, k palet
 	var bw, bh float32
 	for i, s := range a.measureLines(m, r.from, r.to) {
 		sp := span(s, 12, ink, map[bool]int{true: 600, false: 0}[i == 0])
-		w, h := p.MeasureText(0, sp)
+
+		w, h := paintTextSize(p, 0, sp)
 		spans, bw, bh = append(spans, sp), max(bw, w), bh+h
 	}
 	bw, bh = bw+16, bh+10
@@ -173,7 +175,7 @@ func (a *application) drawMeasure(p *ui.Painter, plot ui.Rect, m mapper, k palet
 	p.Fill(ui.Rect{X: bx, Y: by, W: bw, H: bh}, col, 4)
 	ty := by + 5
 	for _, sp := range spans {
-		w, h := p.MeasureText(0, sp)
+		w, h := paintTextSize(p, 0, sp)
 		p.RichText(bx+(bw-w)/2, ty, 0, sp)
 		ty += h
 	}

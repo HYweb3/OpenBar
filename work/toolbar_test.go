@@ -86,7 +86,7 @@ func TestStarredIntervalsOnTheBar(t *testing.T) {
 		t.Fatalf("after a click on 30分: %s, menu open %v", a.interval, a.ivMenu)
 	}
 	// A window too narrow for the row folds it back into the menu.
-	tt.SetSize(700, 820)
+	tt.Resize(700, 820)
 	for range 8 {
 		tt.Frame()
 	}
@@ -133,7 +133,7 @@ func TestIntervalRowHoldsStill(t *testing.T) {
 			t.Errorf("%s went from %+v to %+v", names[i], before[i], r)
 		}
 	}
-	tt.Move(10, 400) // no hover on the row
+	tt.MoveTo(testPoint(10, 400)) // no hover on the row
 	tt.Frame()
 	r, _ := tt.Find(onBarName("5分"))
 	if got, want := tt.Image().RGBAAt(int(r.X)+2, int(r.Y)+2), paletteFor(false).bg; !near8(got, want, 6) {

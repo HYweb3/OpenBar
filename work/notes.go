@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -40,6 +41,7 @@ func maxNoteID(all map[string][]chartNote) (id int64) {
 }
 
 func (a *application) openNotes() {
+	defer a.publishUI()
 	a.notesOpen = true
 	a.notesFocus = true
 }
@@ -158,156 +160,156 @@ func (a *application) noteTime(ms int64) string {
 	return at.Format(a.set.Chart.DateFormat) + " " + clockText(at, a.set.Chart.Clock12)
 }
 
-func (a *application) notesDialog(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) notesDialog(t *ui.Theme, k palette) {
+	c := ui.Current()
 	if !a.notesOpen {
 		return
 	}
-	_, wh := c.Size()
+	size := c.Size()
 	cl := a.activeCell()
-	dialogBase(c.Key("notes-dialog"), &a.notesOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(640).Height(min(640, wh-48)).Radius(10).Background(k.bg).Border(1, k.line).
-			Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.35)).Label(lang.T("交易笔记"))
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			dialogHeader(c, t, k, "交易笔记", "关闭笔记", func() { a.notesOpen = false })
+	dialogBase(&a.notesOpen, func(backdrop, panel ui.Element) {
+		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
+
+		panel.Style(mygostyle.Width(640), mygostyle.Height(func() float32 { return min(640, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T("交易笔记"))
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
+			dialogHeader(t, k, "交易笔记", "关闭笔记", func() { a.notesOpen = false; a.publishUI() })
 
 			// Active symbol subtitle + filter toggle pills.
-			ui.Row(c.Key("notes-sub")).FillWidth().Shrink(0).Padding(0, 20, 12, 20).Gap(10).AlignItems(ui.Center).Children(func() {
-				a.symIcon(c, cl.symbol, 20)
+			ui.Row().Key("notes-sub").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(0, 20, 12, 20), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
+				a.symIcon(cl.symbol, 20)
 				base, _ := a.names(cl.symbol)
-				ui.RichText(c,
-					ui.Span{Text: base, Size: 14, Weight: 600, Color: t.Text},
-					ui.Span{Text: a.after(cl.symbol), Size: 12, Color: t.TextMuted},
-				).SingleLine().MinWidth(0).Shrink(1)
+				ui.RichText(func() {
+					ui.Text(base).Style(mygostyle.FontSize(14), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
+					ui.Text(a.after(cl.symbol)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+				}).Style(mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Shrink(1))
 				if last, _, _, ok, _ := a.lastPrice(); ok {
-					ui.Text(c, a.commaPrice(cl.symbol, last)).FontSize(12.5).FontWeight(500).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().Shrink(0)
+					ui.Text(a.commaPrice(cl.symbol, last)).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(500), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
 				}
 				if iv, ok := intervalOf(cl.interval); ok {
-					pill(c, iv.name(), t.TextMuted, 18)
+					pill(iv.name(), t.TextMuted, 18)
 				}
-				ui.Box(c).Grow(1)
-				a.notesFilterPill(c, t, k, "notes-cur", "当前品种", a.notesCount(cl.symbol), !a.set.NotesAll, func() { a.set.NotesAll = false; a.save() })
-				a.notesFilterPill(c, t, k, "notes-all", "全部品种", a.totalNotesCount(), a.set.NotesAll, func() { a.set.NotesAll = true; a.save() })
+				ui.Box().Style(mygostyle.Grow(1))
+				a.notesFilterPill(t, k, "notes-cur", "当前品种", a.notesCount(cl.symbol), !a.set.NotesAll, func() { a.set.NotesAll = false; a.save() })
+				a.notesFilterPill(t, k, "notes-all", "全部品种", a.totalNotesCount(), a.set.NotesAll, func() { a.set.NotesAll = true; a.save() })
 			})
 
 			// Note composer row.
-			ui.Row(c.Key("notes-composer")).FillWidth().Shrink(0).Padding(0, 20, 14, 20).Gap(8).AlignItems(ui.Center).Children(func() {
-				in := ui.TextInput(c.Key("notes-input"), &a.notesInput).Grow(1).MinWidth(0).Height(34).FontSize(13).
-					Background(k.field).Placeholder(lang.T("记录交易思路、入场理由或复盘…")).Label(lang.T("笔记内容"))
+			ui.Row().Key("notes-composer").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(0, 20, 14, 20), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+				notesInputValue := ui.NewSignal(a.notesInput)
+				in := ui.TextInput(notesInputValue).OnChange(func() { a.notesInput = notesInputValue.Peek() }).Placeholder(lang.T("记录交易思路、入场理由或复盘…"))
+				in.Key("notes-input").Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(34), mygostyle.FontSize(13), mygostyle.Background(k.field)).Label(lang.T("笔记内容"))
 				if a.notesFocus {
 					in.Focus()
 					a.notesFocus = false
 				}
-				addBtn := ui.PrimaryButton(c.Key("notes-add"), lang.T("添加笔记")).Label(lang.T("添加笔记"))
-				if in.Submitted() || addBtn.Clicked() {
+				addBtn := ui.PrimaryButton(lang.T("添加笔记")).Key("notes-add").Label(lang.T("添加笔记"))
+				submit := func() {
 					text := a.notesInput
 					sym := cl.symbol
-					a.later = append(a.later, func() {
-						if _, ok := a.addNote(sym, text, ""); ok {
-							a.notesInput = ""
-						}
-					})
+					if _, ok := a.addNote(sym, text, ""); ok {
+						notesInputValue.Set("")
+						a.notesInput = ""
+					}
 				}
+				in.OnSubmit(submit)
+				addBtn.OnClick(submit)
 			})
 
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(k.line)
+			ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.NoShrink(true), mygostyle.Background(k.line))
 
 			// Scrollable newest-first list.
-			entries := a.sortedNotes(a.set.NotesAll, cl.symbol)
-			if len(entries) == 0 {
-				ui.Column(c).Grow(1).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(24).Gap(6).Children(func() {
-					ui.Icon(c, notesIcon).Size(28, 28).TextColor(t.TextMuted.Alpha(0.5))
-					ui.Text(c, lang.T("还没有交易笔记")).FontSize(14).FontWeight(600).TextColor(t.Text)
-					ui.Text(c, lang.T("在上方输入思路并按回车保存，会自动记录当前价格与周期")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
-				})
-				return
-			}
-			ui.Scroll(c.Key("notes-list")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().Padding(4, 0, 16, 0).Children(func() {
-					for _, e := range entries {
-						a.noteRow(c, t, k, e)
-					}
+			ui.DynamicOn(modelValue(a, func() [3]int {
+				return [3]int{a.totalNotesCount(), a.notesCount(cl.symbol), map[bool]int{true: 1}[a.set.NotesAll]}
+			}).Get, func([3]int) {
+				entries := a.sortedNotes(a.set.NotesAll, cl.symbol)
+				if len(entries) == 0 {
+					ui.Column().Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Padding(24), mygostyle.Gap(6)).Children(func() {
+						ui.Icon(notesIcon).Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.TextColor(t.TextMuted.Alpha(0.5)))
+						ui.Text(lang.T("还没有交易笔记")).Style(mygostyle.FontSize(14), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
+						ui.Text(lang.T("在上方输入思路并按回车保存，会自动记录当前价格与周期")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.TextAlign(mygostyle.Center))
+					})
+					return
+				}
+				ui.ScrollView().Key("notes-list").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0)).Children(func() {
+					ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(4, 0, 16, 0)).Children(func() {
+						for _, e := range entries {
+							a.noteRow(t, k, e)
+						}
+					})
 				})
 			})
 		})
-	})
+	}, func() { a.notesOpen = false; a.publishUI() })
 }
 
-func (a *application) notesFilterPill(c *ui.Context, t *ui.Theme, k palette, key, label string, count int, chosen bool, onClick func()) {
+func (a *application) notesFilterPill(t *ui.Theme, k palette, key, label string, count int, chosen bool, onClick func()) {
 	lbl := lang.T(label)
-	b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(10).Center().Radius(13).Cursor(ui.CursorPointer).Label(lbl)
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Height(26), mygostyle.Padding(0, 10, 0, 10), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(13), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lbl)
 	ink, cntCol := t.TextMuted, k.muted
 	switch {
 	case chosen:
-		b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
+		b.Style(mygostyle.Background(k.chosen), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.6)))
 		ink, cntCol = k.accent, k.accent.Alpha(0.85)
-	case b.Hovered():
-		b.Background(k.hover).Border(1, k.line)
-		ink = t.Text
 	default:
-		b.Background(k.field).Border(1, k.line)
+		b.Group().Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+
+		b.Style(mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
 	}
-	if b.Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			fixedText(c, ui.Span{Text: lbl, Size: 12, Weight: 500, Color: ink})
+	b.Children(func() {
+		ui.Row().Style(mygostyle.Gap(5), mygostyle.Align(mygostyle.Center)).Children(func() {
+			fixedText(ui.Span{Text: lbl, Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(ink))})
 			if count > 0 {
-				fixedText(c, ui.Span{Text: strconv.Itoa(count), Size: 11, Weight: 500, Color: cntCol, Features: "tnum"})
+				fixedText(ui.Span{Text: strconv.Itoa(count), Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(500), mygostyle.TextColor(cntCol), mygostyle.FontFeatures("tnum"))})
 			}
 		})
-	}).Clicked() {
+	}).OnClick(func() {
 		onClick()
-	}
+	})
 }
 
-func (a *application) noteRow(c *ui.Context, t *ui.Theme, k palette, e noteEntry) {
+func (a *application) noteRow(t *ui.Theme, k palette, e noteEntry) {
 	id := strconv.FormatInt(e.note.ID, 10)
-	ui.Column(c.Key("note-row-"+id)).FillWidth().Shrink(0).Padding(12, 16, 12, 20).Gap(6).
-		BorderWidth(0, 0, 1, 0).BorderColor(k.line.Alpha(0.6)).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Column().Key("note-row-"+id).Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(12, 16, 12, 20), mygostyle.Gap(6), mygostyle.BorderColor(k.line.Alpha(0.6)), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 			if a.set.NotesAll {
-				symBtn := ui.Row(c.Key("note-sym-" + id)).Height(24).PaddingX(6).Gap(5).Radius(4).AlignItems(ui.Center).
-					Cursor(ui.CursorPointer).Background(k.field).Label(lang.F("切换到 %s", a.alertName(e.sym)))
-				if symBtn.Hovered() {
-					symBtn.Background(k.hover)
-				}
-				if symBtn.Children(func() {
-					a.symIcon(c, e.sym, 14)
-					ui.Text(c, a.alertName(e.sym)).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine()
-				}).Clicked() {
+				symBtn := ui.Row().Key("note-sym-"+id).Style(mygostyle.Height(24), mygostyle.Padding(0, 6, 0, 6), mygostyle.Gap(5), mygostyle.Radius(4), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Background(k.field)).Label(lang.F("切换到 %s", a.alertName(e.sym)))
+				symBtn.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+				symBtn.Children(func() {
+					a.symIcon(e.sym, 14)
+					ui.Text(a.alertName(e.sym)).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
+				}).OnClick(func() {
 					sym := e.sym
-					a.later = append(a.later, func() {
-						a.notesOpen = false
-						if sym != a.symbol {
-							a.openSynced(sym, a.interval)
-						}
-					})
-				}
+					a.notesOpen = false
+					if sym != a.symbol {
+						a.openSynced(sym, a.interval)
+					}
+				})
 			}
-			ui.Text(c, a.noteTime(e.note.CreatedAt)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().Shrink(0)
+			ui.Text(a.noteTime(e.note.CreatedAt)).Style(mygostyle.FontSize(11.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
 			if e.note.Interval != "" {
 				ivLabel := e.note.Interval
 				if iv, ok := intervalOf(e.note.Interval); ok {
 					ivLabel = iv.name()
 				}
-				pill(c, ivLabel, t.TextMuted, 18)
+				pill(ivLabel, t.TextMuted, 18)
 			}
 			if e.note.Price > 0 {
-				pill(c, "@ "+a.commaPrice(e.sym, e.note.Price), k.up, 18)
+				pill("@ "+a.commaPrice(e.sym, e.note.Price), k.up, 18)
 			}
 			if e.note.Author == "agent" {
-				pill(c, "AI", k.accent, 18)
+				pill("AI", k.accent, 18)
 			}
-			ui.Box(c).Grow(1)
-			del := ui.ButtonBase(c.Key("note-del-"+id)).Size(26, 26).Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).
+			ui.Box().Style(mygostyle.Grow(1))
+			del := ui.ButtonBase().Key("note-del-"+id).Style(mygostyle.Width(26), mygostyle.Height(26), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).
 				Label(lang.T("删除笔记")).Tooltip(lang.T("删除笔记"))
-			if del.Hovered() {
-				del.Background(k.hover)
-			}
-			if del.Children(func() { ui.Icon(c, trashIcon).Size(14, 14).TextColor(t.TextMuted) }).Clicked() {
+			del.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+			del.Children(func() {
+				ui.Icon(trashIcon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(t.TextMuted))
+			}).OnClick(func() {
 				sym, nid := e.sym, e.note.ID
-				a.later = append(a.later, func() { a.deleteNote(sym, nid) })
-			}
+				a.deleteNote(sym, nid)
+			})
 		})
-		ui.Text(c, e.note.Text).FontSize(13).TextColor(t.Text).FillWidth()
+		ui.Text(e.note.Text).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.Width(mygostyle.Fill))
 	})
 }

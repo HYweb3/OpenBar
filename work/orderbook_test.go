@@ -236,7 +236,7 @@ func TestOrderBookUI(t *testing.T) {
 	}
 
 	// 3. Verify depth mountain curve renders both green (bid) and red (ask) pixels.
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	tt.Frame()
 	panelR, ok := tt.Find("盘口深度")
@@ -329,7 +329,7 @@ func TestOrderBookUI(t *testing.T) {
 			t.Errorf("English Order Book missing %q in %v", want, ttEn.Texts())
 		}
 	}
-	ttEn.RightClickAt(aEn.bounds.X+200, 300)
+	ttEn.RightClickAt(testPoint(aEn.bounds.X+200, 300))
 	for _, item := range ttEn.Menu() {
 		if han(item) {
 			t.Errorf("English chart context menu showed Chinese: %q", item)
@@ -337,7 +337,7 @@ func TestOrderBookUI(t *testing.T) {
 	}
 	ttEn.CloseMenu()
 
-	ttEn.Move(1319, 819)
+	ttEn.MoveTo(testPoint(1319, 819))
 	ttEn.Frame()
 	ttEn.Frame()
 	shot(t, ttEn, "orderbook-light-en")

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -174,7 +175,7 @@ func baselineLevel(bars []market.Bar, from, to int) float64 {
 // drawBaseline draws a TradingView-style baseline chart: translucent gradient
 // fills above (upCol) and below (downCol) base, a horizontal dashed baseline
 // across plot, and 2px colored curve strokes split cleanly at baseline crossings.
-func drawBaseline(p *ui.Painter, plot ui.Rect, bars []market.Bar, v view, from, to int, y func(float64) float32, base float64, upCol, downCol, dashCol ui.Color, px float32, mid func(float32) float32) {
+func drawBaseline(p *ui.Painter, plot ui.Rect, bars []market.Bar, v view, from, to int, y func(float64) float32, base float64, upCol, downCol, dashCol mygostyle.Color, px float32, mid func(float32) float32) {
 	n := len(bars)
 	if n == 0 {
 		return

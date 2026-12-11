@@ -284,8 +284,11 @@ func TestExchangeTradingCloseAndProtectionRequirePositionSnapshot(t *testing.T) 
 		t.Fatal("close did not invalidate position snapshot")
 	}
 	a.refreshTrading("positions")
-	a.trading.SL = "65000"
-	a.trading.TP = "90000"
+	tt.Frame()
+	click(t, tt, "止损触发价")
+	tt.Type("65000")
+	click(t, tt, "止盈触发价")
+	tt.Type("90000")
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "设置止盈止损")
@@ -347,7 +350,7 @@ func TestExchangeTradingSmallWindowAndEnglish(t *testing.T) {
 	lang.Set("en")
 	a, _ := tradingTestApp()
 	tt := newTester(a, true)
-	tt.SetSize(960, 560)
+	tt.Resize(960, 560)
 	tt.Frame()
 	tt.Frame()
 	panel := findBounds(t, tt, "Exchange API")
@@ -364,7 +367,8 @@ func TestExchangeTradingSmallWindowAndEnglish(t *testing.T) {
 		}
 	}
 	a.chooseTradingProfile(trading.Bitget, trading.Spot, false)
-	a.trading.Tab = "config"
+	tt.Frame()
+	click(t, tt, "Account configuration")
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("UTA unified account (v3)") {

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -189,7 +190,7 @@ func TestAnchoredVWAPUI(t *testing.T) {
 		t.Fatalf("computed anchorIdx=%d len=%d", anchorIdx, len(pts))
 	}
 	img := tt.Image()
-	col := ui.Hex("#2962ff")
+	col := mygostyle.Hex("#2962ff")
 
 	// Check main AVWAP curve pixels at midpoint bar.
 	midPt := pts[len(pts)/2]
@@ -350,6 +351,7 @@ func TestAnchoredVWAPUI(t *testing.T) {
 
 	// 10. English mode: zero Chinese in rail, bar, settings tabs, and Object Tree.
 	lang.Set("en")
+	a.publishUI()
 	t.Cleanup(func() { lang.Set("") })
 	a.sel = drawings(a)[0].ID
 	tt.Frame()

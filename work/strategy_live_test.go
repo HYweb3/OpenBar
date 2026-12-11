@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	mygostyle "github.com/egoist/mygo/style"
 
 	"candle/market"
 	"candle/pine"
@@ -410,7 +410,7 @@ func TestDefaultTrendStrategyIsUsable(t *testing.T) {
 	}
 }
 
-var _ = ui.Center
+var _ = mygostyle.Center
 
 // injectAutoResult replaces the strategy series' result without letting
 // seriesFor recompute it on the next frame.

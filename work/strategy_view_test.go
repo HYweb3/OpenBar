@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -43,7 +44,7 @@ func TestTradingDialogsScrollAtSmallHeight(t *testing.T) {
 				panelLabel, tradeLabel, footerLabel = "回放交易统计", a.commaPrice(a.symbol, 12345), "重置模拟账户"
 			}
 			tt := newTester(a, true)
-			tt.SetSize(1320, 472) // 440, and the strip of tabs above
+			tt.Resize(1320, 472) // 440, and the strip of tabs above
 			tt.Frame()
 			tt.Frame()
 			panel := findBounds(t, tt, panelLabel)
@@ -54,7 +55,7 @@ func TestTradingDialogsScrollAtSmallHeight(t *testing.T) {
 			// As far as the first trade is below the pointer: the fonts set
 			// how far that is, a few DIPs more on Windows than on macOS.
 			below := findBounds(t, tt, tradeLabel)
-			tt.Wheel(panel.X+panel.W/2, panel.Y+140, 0, below.Y-(panel.Y+140))
+			tt.Wheel(testPoint(panel.X+panel.W/2, panel.Y+140), 0, below.Y-(panel.Y+140), false, 0)
 			tt.Advance(time.Second)
 			if trade, ok := tt.Find(tradeLabel); !ok || !containsBounds(panel, trade) || trade.Y+trade.H > footer.Y {
 				t.Errorf("wheel did not reveal the first trade above the footer: %v", trade)
@@ -124,7 +125,7 @@ func TestStrategyTesterUI(t *testing.T) {
 	}
 
 	// Verify chart canvas renders execution markers (green/red triangles & trade connectors) in the visible range.
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	tt.Frame()
 	from, to := a.view.span(a.plotW, len(a.bars))
@@ -135,7 +136,7 @@ func TestStrategyTesterUI(t *testing.T) {
 			visibleEntries++
 			x := chartLeft(a) + a.view.x(tr.EntryBar, a.plotW, len(a.bars))
 			var box ui.Rect
-			var col ui.Color
+			var col mygostyle.Color
 			if tr.Side > 0 {
 				y := chartTop(a) + a.shown.y(a.bars[tr.EntryBar].L, a.axis)
 				box = ui.Rect{X: x - 10, Y: y, W: 20, H: 20}
@@ -198,7 +199,7 @@ func TestStrategyTesterUI(t *testing.T) {
 	if a.stratRange.Preset != "1y" || a.stratRange.From == "" {
 		t.Fatalf("1-year preset not applied: %+v", a.stratRange)
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "strategy-tester-dark")
@@ -250,13 +251,13 @@ func TestStrategyTesterUI(t *testing.T) {
 	noChinese("empty strategy tester")
 	click(t, ttEn, "Add EMA Cross strategy")
 	noChinese("populated strategy tester")
-	ttEn.Move(1319, 819)
+	ttEn.MoveTo(testPoint(1319, 819))
 	ttEn.Frame()
 	ttEn.Frame()
 	shot(t, ttEn, "strategy-tester-light-en")
 	click(t, ttEn, "Close")
 	noChinese("chart with strategy legend pill")
-	ttEn.Move(1319, 819)
+	ttEn.MoveTo(testPoint(1319, 819))
 	ttEn.Frame()
 	ttEn.Frame()
 	shot(t, ttEn, "strategy-chart-light-en")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"path/filepath"
 	"slices"
@@ -30,7 +31,7 @@ func TestWatchlistHoverRemove(t *testing.T) {
 			row := findBounds(t, tt, "ETH/USDT")
 			price := findBounds(t, tt, "1,234.5000")
 			pct := findBounds(t, tt, "+23.45%")
-			tt.Move(row.X+40, row.Y+row.H/2)
+			tt.MoveTo(testPoint(row.X+40, row.Y+row.H/2))
 			tt.Frame()
 			tt.Frame()
 			button := findBounds(t, tt, remove)
@@ -51,6 +52,46 @@ func TestWatchlistHoverRemove(t *testing.T) {
 				t.Fatal("removing from a custom list also removed from the default list")
 			}
 		})
+	}
+}
+
+func TestWatchQuoteUpdatesWhileNaming(t *testing.T) {
+	a := testApp()
+	a.dayOpens["ETHUSDT"] = dayOpen{day: a.dayStart(time.Now()), price: 1000}
+	tt := newTester(a, true)
+	click(t, tt, "切换自选列表")
+	click(t, tt, "新建自定义列表…")
+	tt.Type("Live")
+
+	a.quotes["ETHUSDT"] = market.Ticker{Symbol: "ETHUSDT", Last: 1234.5}
+	btc := a.quotes["BTCUSDT"]
+	btc.QuoteVolume = 9e9
+	a.quotes["BTCUSDT"] = btc
+	a.refreshWatch()
+	tt.Frame()
+	for _, text := range []string{"1,234.5000", "+23.45%", "9.00B USDT"} {
+		if !tt.HasExactText(text) {
+			t.Errorf("quote update did not show %q", text)
+		}
+	}
+	tt.Type(" quotes")
+	press(tt, 0, ui.KeyEnter)
+	if a.set.ActiveDeck != "Live quotes" {
+		t.Fatalf("editing across a quote update created deck %q", a.set.ActiveDeck)
+	}
+}
+
+func TestWatchKeysRevealLastRow(t *testing.T) {
+	a := testApp()
+	for i := range 80 {
+		a.set.Watch = append(a.set.Watch, fmt.Sprintf("WATCH%02dUSDT", i))
+	}
+	tt := newTester(a, true)
+	press(tt, 0, ui.KeyUp)
+	row, ok := tt.Find("WATCH79/USDT")
+	detail := findBounds(t, tt, "拖动调整商品详情的高度")
+	if a.symbol != "WATCH79USDT" || !ok || row.H != quoteRowH || row.Y+row.H > detail.Y+1 {
+		t.Fatalf("Up wrapped to %s with row %v above detail %v", a.symbol, row, detail)
 	}
 }
 
@@ -79,7 +120,7 @@ func TestCurrentSymbolWatchToggle(t *testing.T) {
 	if !a.watched("BTCUSDT") {
 		t.Fatal("clicking the empty star did not add the current symbol")
 	}
-	tt.SetSize(960, 560)
+	tt.Resize(960, 560)
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, "将当前品种移出自选")
@@ -196,12 +237,12 @@ func TestWatchlistOnScreen(t *testing.T) {
 		if below {
 			ty = g.Y + g.H*0.75
 		}
-		tt.Press(x, y)
+		tt.Press(testPoint(x, y), 0)
 		for i := 1; i <= 8; i++ {
-			tt.Move(x, y+(ty-y)*float32(i)/8)
+			tt.MoveTo(testPoint(x, y+(ty-y)*float32(i)/8))
 			tt.Frame()
 		}
-		tt.Release(x, ty)
+		tt.Release(testPoint(x, ty))
 		tt.Frame()
 		tt.Frame()
 	}
@@ -242,12 +283,12 @@ func TestWatchColumn(t *testing.T) {
 		t.Helper()
 		// By the middle below the fold button, which takes the middle itself.
 		x, y := edge.X+edge.W/2, edge.Y+edge.H*3/4
-		tt.Press(x, y)
+		tt.Press(testPoint(x, y), 0)
 		for i := 1; i <= 4; i++ {
-			tt.Move(x+dx*float32(i)/4, y)
+			tt.MoveTo(testPoint(x+dx*float32(i)/4, y))
 			tt.Frame()
 		}
-		tt.Release(x+dx, y)
+		tt.Release(testPoint(x+dx, y))
 		tt.Frame()
 		tt.Frame()
 		edge, _ = tt.Find("拖动调整自选列表的宽度")
@@ -271,21 +312,21 @@ func TestWatchColumn(t *testing.T) {
 	}
 	// A narrow window keeps the charts chartMinW wide.
 	a.set.Chart.WatchW = watchMaxW
-	tt.SetSize(900, 820)
+	tt.Resize(900, 820)
 	tt.Frame()
 	tt.Frame()
 	if w := a.watchWidth(); w != 900-chartMinW {
 		t.Fatalf("in a window 900 wide the column is %v, want %v", w, 900-chartMinW)
 	}
 
-	tt.SetSize(1320, 820)
+	tt.Resize(1320, 820)
 	a.set.Chart.WatchW = watchW
-	tt.Move(400, 400) // off the rows, on the chart
+	tt.MoveTo(testPoint(400, 400)) // off the rows, on the chart
 	tt.Frame()
 	tt.Frame()
 	// Delete after a click on the chart leaves the list as it is: it is the
 	// drawings' key there. After a click on a row, it takes that row off.
-	tt.ClickAt(400, 400)
+	tt.ClickAt(testPoint(400, 400))
 	tt.Frame()
 	tt.Key(0, ui.KeyDelete)
 	tt.Frame()
@@ -320,8 +361,13 @@ func TestWatchSorts(t *testing.T) {
 		if got := futures(); !slices.Equal(got, want) {
 			t.Fatalf("sorted %+v: %v, want %v", a.set.WatchSort, got, want)
 		}
-		if sorted := a.set.WatchSort.Col != ""; sorted != (a.watchList.Reorder == nil) {
-			t.Fatalf("sorted %v, rows drag %v", sorted, a.watchList.Reorder != nil)
+		before := slices.Clone(a.set.Watch)
+		top := findBounds(t, tt, rowLabel(a, want[0]))
+		bottom := findBounds(t, tt, rowLabel(a, want[1]))
+		tt.Drag(testPoint(bottom.X+30, bottom.Y+bottom.H/2), testPoint(top.X+30, top.Y+1))
+		tt.Frame()
+		if same := slices.Equal(before, a.set.Watch); same != (a.set.WatchSort.Col != "") {
+			t.Fatalf("after drag with sort %+v: %v became %v", a.set.WatchSort, before, a.set.Watch)
 		}
 	}
 	if a.set.WatchSort.Col != "" {
@@ -349,12 +395,12 @@ func TestWatchDetail(t *testing.T) {
 	}
 	grip, _ := tt.Find("拖动调整商品详情的高度")
 	gy := grip.Y + grip.H/2
-	tt.Press(grip.X+40, gy)
-	tt.Move(grip.X+40, gy-20)
+	tt.Press(testPoint(grip.X+40, gy), 0)
+	tt.MoveTo(testPoint(grip.X+40, gy-20))
 	tt.Frame()
-	tt.Move(grip.X+40, gy-40)
+	tt.MoveTo(testPoint(grip.X+40, gy-40))
 	tt.Frame()
-	tt.Release(grip.X+40, gy-40)
+	tt.Release(testPoint(grip.X+40, gy-40))
 	tt.Frame()
 	tt.Frame()
 	if a.set.Chart.WatchDetailH != 212+40 || loadSettings(a.file).Chart.WatchDetailH != 212+40 {
@@ -414,12 +460,12 @@ func TestWatchColumnsPickedAndDragged(t *testing.T) {
 
 	grip := findBounds(t, tt, "拖动调整「最新价」列宽")
 	x, y := grip.X+grip.W/2, grip.Y+grip.H/2
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	for i := 1; i <= 3; i++ {
-		tt.Move(x-10*float32(i), y)
+		tt.MoveTo(testPoint(x-10*float32(i), y))
 		tt.Frame()
 	}
-	tt.Release(x-30, y)
+	tt.Release(testPoint(x-30, y))
 	tt.Frame()
 	tt.Frame()
 	if w := findBounds(t, tt, "按最新价排序").W; math.Abs(float64(w-(priceColW+30))) > 0.5 {
@@ -455,7 +501,7 @@ func TestWatchlistLook(t *testing.T) {
 		if !ok || r.H != quoteRowH {
 			t.Fatalf("the row shown is at %+v", r)
 		}
-		tt.Move(10, 10) // no hover on the row
+		tt.MoveTo(testPoint(10, 10)) // no hover on the row
 		tt.Frame()
 		if got := tt.Image().RGBAAt(int(r.X+r.W-30), int(r.Y+2)); !near8(got, k.sel, 6) {
 			t.Errorf("dark %v: the row shown is %v, want %v", dark, got, k.sel)

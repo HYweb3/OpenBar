@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/market"
@@ -96,7 +97,7 @@ func drawSignal(bars []market.Bar, s signalbot.Signal, label, file string) error
 		a.view.spacing = float32(min(7, 900/float64(len(bars)+8)))
 		a.view.offset = 4
 		p := math.Max(s.Target, s.Stop) + math.Abs(s.Target-s.Stop)*0.22
-		ds = append(ds, drawing{ID: 2, Kind: "text", Width: 2, Size: 15, Color: hexColor(ui.Hex("#e0e0e0")),
+		ds = append(ds, drawing{ID: 2, Kind: "text", Width: 2, Size: 15, Color: hexColor(mygostyle.Hex("#e0e0e0")),
 			Pts: []point{{s.Bar, p}}, Text: label})
 	}
 	ds = append(ds, drawing{ID: 1, Kind: kind, Width: 1, Account: 1000, Risk: 2,

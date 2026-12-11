@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -167,7 +168,7 @@ func oneSession() []market.Bar {
 
 // ink is whether the few pixels around x, y hold a pixel of c, a line's own
 // spread across a pixel or two.
-func ink(img *image.RGBA, x, y float32, c ui.Color) bool {
+func ink(img *image.RGBA, x, y float32, c s.Color) bool {
 	for dy := -2; dy <= 2; dy++ {
 		for dx := -2; dx <= 2; dx++ {
 			got := img.RGBAAt(int(x)+dx, int(y)+dy)
@@ -212,6 +213,8 @@ func TestIntradayDrawsALineAndItsAverage(t *testing.T) {
 	// The same bars on 1分 are candles, the body between the open and the
 	// close filled right of the line.
 	a.interval, a.bars, a.ivFit = "1m", bars, 0
+	a.cell.repaintData()
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	_, yc2 := at(a, n-3, bars[n-3].C)
@@ -229,6 +232,7 @@ func TestIntradayScrolledBack(t *testing.T) {
 	a, tt := intradayApp(t, bars)
 	n := len(bars)
 	a.view.offset = -120 // the day's own bars, the newest gone off the right
+	a.cell.repaintData()
 	for range 3 {
 		tt.Frame()
 	}
@@ -278,6 +282,7 @@ func TestIntradayFitsTheSession(t *testing.T) {
 	// Both sessions in sight: the bars' own prices, not one close.
 	a.view.spacing = minSpacing
 	a.view.offset = a.home()
+	a.cell.repaintData()
 	tt.Frame()
 	tt.Frame()
 	from, to := a.view.span(a.plotW, n)
@@ -345,7 +350,7 @@ func TestIntradayDayIsTheDaysCandle(t *testing.T) {
 // lineHolders are the plot's columns holding a pixel of c: a day line is a
 // pixel wide and the price line crosses it, so not a whole column of it is
 // left for the eye to count.
-func lineHolders(img *image.RGBA, a *application, c ui.Color) (xs []int) {
+func lineHolders(img *image.RGBA, a *application, c s.Color) (xs []int) {
 	left, top := int(chartLeft(a)), topChrome
 	for x := left; x < left+int(a.plotW); x++ {
 		for y := top; y < top+int(a.plotH); y++ {
@@ -365,7 +370,7 @@ func lineHolders(img *image.RGBA, a *application, c ui.Color) (xs []int) {
 func TestIntradayDayLinesAreTheSessions(t *testing.T) {
 	a := testApp()
 	a.set.Chart.Zone, a.set.Chart.BreakZone = "Asia/Shanghai", ""
-	col := ui.Hex("#ff00ff")
+	col := s.Hex("#ff00ff")
 	a.set.Chart.Breaks, a.set.Chart.BreakStyle, a.set.Chart.BreakColor = true, "solid", hexColor(col)
 	// A session from midnight UTC, 16:20 into it: the chart's midnight —
 	// 16:00 UTC, Beijing's — falls inside it, where a line would read as a

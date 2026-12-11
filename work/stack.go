@@ -99,13 +99,14 @@ func (a *application) restack(id int64, move stackMove) {
 
 // stackMenu is 视觉顺序 for drawing id: the moves it can make.
 func (a *application) stackMenu(m *ui.Menu, id int64) {
+	owner := a.cell
 	stack := stackOf(a.set.Drawings[a.symbol])
 	m.Submenu(lang.T("视觉顺序"), func(m *ui.Menu) {
 		for _, mv := range stackMoves {
 			_, moves := restacked(stack, id, mv.move)
-			if m.Item(lang.T(mv.label)).ID("stack-" + mv.label).Disabled(!moves).Chosen() {
-				a.afterBuild(func() { a.restack(id, mv.move) })
-			}
+			m.Item(lang.T(mv.label)).ID("stack-" + mv.label).Disabled(!moves).OnClick(func() {
+				a.on(owner, func() { a.restack(id, mv.move) })
+			})
 		}
 	})
 }

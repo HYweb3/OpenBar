@@ -141,7 +141,7 @@ func TestRealReportExportExcelButton(t *testing.T) {
 		return "/tmp/" + name, nil
 	}
 	tt := newTester(a, true)
-	tt.SetSize(1320, 900)
+	tt.Resize(1320, 900)
 	tt.Frame()
 	if !tt.HasText("导出 Excel") {
 		t.Fatalf("export button missing: %v", tt.Texts())

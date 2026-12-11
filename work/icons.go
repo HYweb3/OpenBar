@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	xdraw "golang.org/x/image/draw"
 
@@ -330,27 +331,19 @@ func clipToDisc(img *image.RGBA, out color.RGBA) {
 // symIcon is sym's icon, size across: a coin's picture, a stock's logo, the
 // same for a perpetual on either, or for a future, and until a picture is
 // in, the first letter of its code.
-func (a *application) symIcon(c *ui.Context, sym string, size float32) ui.Element {
+func (a *application) symIcon(sym string, size float32) ui.Element {
 	base, _ := a.names(sym)
 	if logo := a.logoOf(sym); logo != "" {
-		if b := a.icon(logo); b != nil {
-			// A ring keeps a white disc apart from a white page, a dark one
-			// from a dark page.
-			ring := ui.RGBA(0, 0, 0, 0.08)
-			if c.Theme().Dark {
-				ring = ui.RGBA(255, 255, 255, 0.16)
-			}
-			return ui.Image(c, b).Size(size, size).Radius(size/2).Shrink(0).Border(1, ring)
-		}
-		return letterDisc(c, base, size)
+		return a.marketIcon(logo, base, size, true)
 	}
 	if b, ok := a.badgeOf(sym); ok {
-		return badgeDisc(c, lang.T(b.text), ui.Hex(b.color), size)
+		return badgeDisc(lang.T(b.text), mygostyle.Hex(b.color), size)
 	}
 	if market.IsListed(sym) {
-		return letterDisc(c, base, size)
+		return letterDisc(base, size)
 	}
-	return a.coinIcon(c, iconCoin(base), size)
+	coin := iconCoin(base)
+	return a.marketIcon(coin, coin, size, false)
 }
 
 // logoOf is the stock whose logo sym wears, "US:NVDA": its own, or a
@@ -413,7 +406,7 @@ var perpBadges = map[string]badge{
 }
 
 // badgeDisc is text on a disc of bg, smaller the longer it is.
-func badgeDisc(c *ui.Context, text string, bg ui.Color, size float32) ui.Element {
+func badgeDisc(text string, bg mygostyle.Color, size float32) ui.Element {
 	fs := size * 0.5
 	switch n := len([]rune(text)); {
 	case n >= 3:
@@ -421,8 +414,8 @@ func badgeDisc(c *ui.Context, text string, bg ui.Color, size float32) ui.Element
 	case n == 2:
 		fs = size * 0.4
 	}
-	return ui.Box(c).Size(size, size).Radius(size / 2).Shrink(0).Center().Background(bg).Children(func() {
-		ui.Text(c, text).FontSize(float32(math.Round(float64(fs)*2) / 2)).FontWeight(700).TextColor(onColor(bg)).SingleLine().PassThrough()
+	return ui.Box().Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.Radius(size/2), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Background(bg)).Children(func() {
+		ui.Text(text).Style(mygostyle.FontSize(float32(math.Round(float64(fs)*2)/2)), mygostyle.FontWeight(700), mygostyle.TextColor(onColor(bg)), mygostyle.SingleLine(true)).PassThrough(true)
 	})
 }
 
@@ -439,30 +432,55 @@ func iconCoin(base string) string {
 
 // coinIcon is coin's icon, size across, as a disc: the picture, or its first
 // letter until there is one.
-func (a *application) coinIcon(c *ui.Context, coin string, size float32) ui.Element {
-	if b := a.icon(coin); b != nil {
-		return ui.Image(c, b).Size(size, size).Radius(size / 2).Shrink(0)
+func (a *application) marketIcon(key, fallback string, size float32, ring bool) ui.Element {
+	box := ui.Box().Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.NoShrink(true))
+	c := ui.Current()
+	if a.icons.bitmaps[key] == nil {
+		a.icon(key)
 	}
-	return letterDisc(c, coin, size)
+	bitmap := modelValue(a, func() *ui.Bitmap { return a.icons.bitmaps[key] })
+	urls := modelValue(a, func() bool { return a.icons.urls[key] != "" })
+	ui.Watch(urls.Get, func(available, _ bool) {
+		if available && a.icons.bitmaps[key] == nil {
+			a.icon(key)
+		}
+	})
+	return box.Children(func() {
+		ui.DynamicOn(bitmap.Get, func(b *ui.Bitmap) {
+			if b == nil {
+				letterDisc(fallback, size)
+				return
+			}
+			pic := ui.Image(b).Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.Radius(size/2))
+			if ring {
+				pic.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(func() mygostyle.Color {
+					if c.Theme().Dark {
+						return mygostyle.RGBA(255, 255, 255, .16)
+					}
+					return mygostyle.RGBA(0, 0, 0, .08)
+				}))
+			}
+		})
+	})
 }
 
 // letterDisc is name's first letter on a disc of its color.
-func letterDisc(c *ui.Context, coin string, size float32) ui.Element {
+func letterDisc(coin string, size float32) ui.Element {
 	bg := discColor(coin)
-	return ui.Box(c).Size(size, size).Radius(size / 2).Shrink(0).Center().Background(bg).Children(func() {
+	return ui.Box().Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.Radius(size/2), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Background(bg)).Children(func() {
 		// The letter lets the pointer through to the disc: in the legend the
 		// disc lets it through to the chart.
-		ui.Text(c, initial(coin)).FontSize(float32(int(size * 0.5))).FontWeight(600).TextColor(onColor(bg)).SingleLine().PassThrough()
+		ui.Text(initial(coin)).Style(mygostyle.FontSize(float32(int(size*0.5))), mygostyle.FontWeight(600), mygostyle.TextColor(onColor(bg)), mygostyle.SingleLine(true)).PassThrough(true)
 	})
 }
 
 // discColors are the stand-ins' colors, one for each coin by its name.
-var discColors = []ui.Color{
-	ui.Hex("#f7931a"), ui.Hex("#627eea"), ui.Hex("#26a17b"), ui.Hex("#e84142"), ui.Hex("#8247e5"),
-	ui.Hex("#2775ca"), ui.Hex("#f0b90b"), ui.Hex("#14b8a6"), ui.Hex("#ec4899"), ui.Hex("#64748b"),
+var discColors = []mygostyle.Color{
+	mygostyle.Hex("#f7931a"), mygostyle.Hex("#627eea"), mygostyle.Hex("#26a17b"), mygostyle.Hex("#e84142"), mygostyle.Hex("#8247e5"),
+	mygostyle.Hex("#2775ca"), mygostyle.Hex("#f0b90b"), mygostyle.Hex("#14b8a6"), mygostyle.Hex("#ec4899"), mygostyle.Hex("#64748b"),
 }
 
-func discColor(coin string) ui.Color {
+func discColor(coin string) mygostyle.Color {
 	h := fnv.New32a()
 	h.Write([]byte(coin))
 	return discColors[h.Sum32()%uint32(len(discColors))]

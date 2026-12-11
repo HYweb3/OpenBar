@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -199,7 +200,7 @@ func (a *application) startSubSteps(sub []market.Bar, from int64) {
 
 // stepButton shows the bar size the replay steps by, and a menu of those
 // it may: the chart's, and those shorter.
-func (a *application) stepButton(c *ui.Context, t *ui.Theme, k palette, tight bool) {
+func (a *application) stepButton(t *ui.Theme, k palette, tight bool) {
 	r := &a.replay
 	opts := a.stepOptions()
 	if len(opts) == 0 {
@@ -216,30 +217,26 @@ func (a *application) stepButton(c *ui.Context, t *ui.Theme, k palette, tight bo
 	if tight {
 		padX = 5
 	}
-	b := ui.ButtonBase(c.Key("replay-step-size")).Height(30).PaddingX(padX).Shrink(0).Center().Radius(6).Cursor(ui.CursorPointer).
+	b := ui.ButtonBase().Key("replay-step-size").Style(mygostyle.Height(30), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).
 		Label(lang.T("步进周期")).Tooltip(lang.T("每步走多长：可以比图表周期小，一根 K 线在回放里一点点长出来"))
 	switch {
 	case r.stepMenu:
-		b.Background(k.chosen)
-	case b.Hovered():
-		b.Background(k.hover)
+		b.Style(mygostyle.Background(k.chosen))
+	default:
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
 	b.Children(func() {
-		fixedText(c, ui.Span{Text: text, Size: 13, Weight: 600, Color: t.Text})
+		fixedText(ui.Span{Text: text, Style: mygostyle.Of(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))})
 	})
-	if b.Clicked() {
-		r.stepMenu = !r.stepMenu
-	}
-	ui.Popover(c, b, &r.stepMenu, func() {
-		ui.Column(c).Width(150).Padding(4).Gap(2).Children(func() {
-			if paperChoice(c, t, k, "replay-step-chart", lang.T("逐根（图表周期）"), r.step == "", false) {
-				a.afterBuild(func() { a.setReplayStep("") })
-			}
+	b.OnClick(func() {
+		a.setPopup(&r.stepMenu, !r.stepMenu)
+	})
+	ui.Popover(b, a.popup(&r.stepMenu), func(panel ui.Element) {
+		ui.Column().Style(mygostyle.Width(150), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
+			paperChoice(t, k, "replay-step-chart", lang.T("逐根（图表周期）"), r.step == "", false).OnClick(func() { a.setReplayStep("") })
 			for _, key := range opts {
 				iv, _ := intervalOf(key)
-				if paperChoice(c, t, k, "replay-step-"+key, iv.name(), r.step == key, false) {
-					a.afterBuild(func() { a.setReplayStep(key) })
-				}
+				paperChoice(t, k, "replay-step-"+key, iv.name(), r.step == key, false).OnClick(func() { a.setReplayStep(key) })
 			}
 		})
 	})

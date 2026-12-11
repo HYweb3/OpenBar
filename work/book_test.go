@@ -32,6 +32,11 @@ func (f fakeBooks) StreamBook(ctx context.Context, _ string, fn func(*market.Boo
 // bid and 2 asked, and an ask of 50 at 81,000, the wall.
 func bookApp(t *testing.T) (a *application, tt *ui.Tester, drain func(cond func() bool)) {
 	a = testApp()
+	// The book streamer timestamps samples on receipt. Align the fixture bars with that exchange clock.
+	shift := time.Now().Truncate(time.Hour).UnixMilli() - a.bars[len(a.bars)-1].T
+	for i := range a.bars {
+		a.bars[i].T += shift
+	}
 	book := &market.Book{Bids: map[float64]float64{79990: 6, 79900: 1, 79500: 0.5}, Asks: map[float64]float64{80010: 2, 81000: 50}}
 	a.booksOf = func(sym string) (bookStreamer, bool) { return fakeBooks{book}, sym == "BTCUSDT" }
 	posts := make(chan func(), 256)
@@ -92,6 +97,18 @@ func TestHiddenTabKeepsItsStreams(t *testing.T) {
 	tt.Frame()
 	if a.books["BTCUSDT.P"] != book || a.liqs["BTCUSDT.P"] != liqs {
 		t.Fatal("hiding the tab stopped its chart's book or liquidations")
+	}
+	drain(func() bool { return !a.activeCell().loading })
+	visible := a.activeCell().dataRevision
+	before := visible.Peek()
+	bookRevision := book.rev
+	feed.in <- market.ForceOrder{Symbol: "BTCUSDT.P", T: time.Now().UnixMilli(), Price: 80000, Qty: 2}
+	drain(func() bool { return book.rev > bookRevision && liqs.rev > 0 })
+	if after := visible.Peek(); after != before {
+		t.Fatalf("hidden streams changed the visible chart revision: %d -> %d", before, after)
+	}
+	if len(liqs.list) != 1 || liqs.list[0].Notional != 160000 {
+		t.Fatalf("hidden chart did not record liquidation: %+v", liqs.list)
 	}
 	click(t, tt, "显示标签 BTC")
 	if a.books["BTCUSDT.P"] != book || a.liqs["BTCUSDT.P"] != liqs {

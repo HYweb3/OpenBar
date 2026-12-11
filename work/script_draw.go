@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -45,19 +46,20 @@ func (cv canvas) holds(forced bool) bool { return onCandles(cv.scriptPane, force
 // is drawn over the candles: forced there or not.
 func onCandles(pane, forced bool) bool { return !pane || forced }
 
-func toColor(v float64) (ui.Color, bool) {
+func toColor(v float64) (mygostyle.Color, bool) {
 	c, ok := packedColor(v)
-	return ui.Color{R: c[0], G: c[1], B: c[2], A: c[3]}, ok && c[3] > 0
+
+	return mygostyle.RGBA(c[0], c[1], c[2], float32(c[3])/255), ok && c[3] > 0
 }
 
 // plotColor is plot j's color at bar i: as the settings have it, unless it
 // changes from bar to bar, else as the script has it. ok is false for none.
-func plotColor(ind *indicator, k *indKind, s *series, j, i int) (ui.Color, bool) {
+func plotColor(ind *indicator, k *indKind, s *series, j, i int) (mygostyle.Color, bool) {
 	if !k.plots[j].dynamic && j < len(ind.Colors) && ind.Colors[j].set() {
-		return ui.Color(ind.Colors[j]), true
+		return mygostyle.Color(ind.Colors[j]), true
 	}
 	if s == nil || s.vm == nil || j >= len(s.vm.PlotColors) || i < 0 || i >= len(s.vm.PlotColors[j]) {
-		return ui.Color{}, false
+		return mygostyle.Color{}, false
 	}
 	return toColor(s.vm.PlotColors[j][i])
 }
@@ -315,7 +317,7 @@ func (a *application) drawStrategyTrades(cv canvas, s *series, res *pine.Strateg
 	bg := a.set.Chart.Background.or(k.bg)
 	halo := bg.Alpha(0.85)
 
-	drawDiamond := func(cx, cy float32, col ui.Color) {
+	drawDiamond := func(cx, cy float32, col mygostyle.Color) {
 		const rad = float32(3.5)
 		var outer ui.Path
 		outer.MoveTo(cx, cy-rad-1).LineTo(cx+rad+1, cy).LineTo(cx, cy+rad+1).LineTo(cx-rad-1, cy).Close()
@@ -379,7 +381,7 @@ func (a *application) drawStrategyTrades(cv canvas, s *series, res *pine.Strateg
 			dash(p, x0, ey, r.X+r.W, ey, max(cv.px, 1.25), posCol.Alpha(0.85), "")
 		}
 		sp := span(sideLabel+" "+a.commaPrice(a.symbol, res.PosAvgPrice), 11, onColor(posCol), 600)
-		tw, _ := p.MeasureText(0, sp)
+		tw, _ := paintTextSize(p, 0, sp)
 		pw, ph := tw+12, float32(19)
 		rx := max(r.X+8, r.X+r.W-pw-8)
 		ry := min(max(ey-ph/2, r.Y+4), r.Y+r.H-ph-4)
@@ -574,7 +576,7 @@ func drawLines(cv canvas, s *series) {
 }
 
 // arrowHead is an arrow's head at x1, y1, pointing on from x0, y0.
-func arrowHead(p *ui.Painter, x0, y0, x1, y1, w float32, c ui.Color) {
+func arrowHead(p *ui.Painter, x0, y0, x1, y1, w float32, c mygostyle.Color) {
 	dx, dy := x1-x0, y1-y0
 	n := float32(math.Hypot(float64(dx), float64(dy)))
 	if n == 0 {
@@ -643,7 +645,8 @@ func scriptText(p *ui.Painter, text string, color float64, size int) scriptLines
 	var out scriptLines
 	for _, ln := range strings.Split(text, "\n") {
 		sp := span(ln, fs, tc, 0)
-		w, h := p.MeasureText(0, sp)
+
+		w, h := paintTextSize(p, 0, sp)
 		out.spans, out.w, out.h = append(out.spans, sp), max(out.w, w), out.h+h
 	}
 	return out
@@ -661,7 +664,7 @@ func textIn(p *ui.Painter, lines scriptLines, box ui.Rect, halign, valign int, p
 	}
 	p.Clip(box, 0, func() {
 		for _, sp := range lines.spans {
-			w, h := p.MeasureText(0, sp)
+			w, h := paintTextSize(p, 0, sp)
 			x := box.X + (box.W-w)/2
 			switch halign {
 			case pine.AlignLeft:
@@ -871,7 +874,8 @@ func drawLabel(p *ui.Painter, lb pine.Label, x, y, fs float32) {
 	fill, filled := toColor(lb.Color)
 	textCol, _ := toColor(lb.TextColor)
 	sp := span(lb.Text, fs, textCol, 500)
-	w, th := p.MeasureText(0, sp)
+
+	w, th := paintTextSize(p, 0, sp)
 	bw, bh := w+fs, th+fs*0.6
 	const tip = 5
 	var path ui.Path
@@ -1035,7 +1039,7 @@ func (a *application) fillArea(cv canvas, ind *indicator, k *indKind, s *series,
 	yt := func(i int) float32 { return cv.y(vals[i]) }
 	yb := func(int) float32 { return base }
 	start := -1
-	var cur ui.Color
+	var cur mygostyle.Color
 	flush := func(end int) {
 		if start >= 0 && end > start {
 			fillPieces(cv.p, x, yt, yb, start, end, cur)
@@ -1106,7 +1110,7 @@ func drawFill(cv canvas, vm *pine.Machine, j int, f pine.Fill) {
 	i0 = max(i0, firstShown(vm, fmt.Sprintf("fill:%d", j)))
 	// Runs of bars with both values and one color, each a shape.
 	start := -1
-	var cur ui.Color
+	var cur mygostyle.Color
 	x := func(i int) float32 { return cv.x(i + off) }
 	yt := func(i int) float32 { return cv.y(top[i]) }
 	yb := func(i int) float32 { return cv.y(bottom[i]) }
@@ -1170,14 +1174,15 @@ func (g fillGradient) colors(cv canvas, lo, hi float32) (ui.LinearGradient, bool
 	if !finite(float64(top)) || !finite(float64(bottom)) || top == bottom || lo >= hi {
 		return ui.LinearGradient{}, false
 	}
-	colorAt := func(y float32) ui.Color {
+	colorAt := func(y float32) mygostyle.Color {
 		t := float64(min(max((y-top)/(bottom-top), 0), 1))
 		var c [4]uint8
 		for i := range c {
 			a, b := float64(g.topColor[i]), float64(g.bottomColor[i])
 			c[i] = uint8(math.Round(a + t*(b-a)))
 		}
-		return ui.Color{R: c[0], G: c[1], B: c[2], A: c[3]}
+
+		return mygostyle.RGBA(c[0], c[1], c[2], float32(c[3])/255)
 	}
 	return ui.LinearGradient{From: colorAt(lo), To: colorAt(hi), Angle: 180}, true
 }
@@ -1395,7 +1400,7 @@ func drawShapes(cv canvas, s *series, j int, sh pine.Shape) {
 func barHigh(s *series, i int) float64 { return s.barAt(i).H }
 func barLow(s *series, i int) float64  { return s.barAt(i).L }
 
-func drawShape(p *ui.Painter, style int, char string, x, y, sz float32, c, textCol ui.Color, text string) {
+func drawShape(p *ui.Painter, style int, char string, x, y, sz float32, c, textCol mygostyle.Color, text string) {
 	h := sz / 2
 	var path ui.Path
 	switch style {
@@ -1420,7 +1425,8 @@ func drawShape(p *ui.Painter, style int, char string, x, y, sz float32, c, textC
 		p.Line(x, y-h, x, y+h, max(sz/6, 1.5), c)
 	case pine.ShapeLabelUp, pine.ShapeLabelDown:
 		sp := span(text, 11, textCol, 600)
-		w, th := p.MeasureText(0, sp)
+
+		w, th := paintTextSize(p, 0, sp)
 		bw, bh := max(w+10, sz), th+6
 		top := y - bh/2
 		p.Fill(ui.Rect{X: x - bw/2, Y: top, W: bw, H: bh}, c, 3)

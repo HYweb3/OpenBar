@@ -27,6 +27,7 @@ func TestHighLowMarksStayOnTheChart(t *testing.T) {
 		hi, lo := c.high(from, to), (from+to)/2
 		a.bars[hi].H *= 1.03 // far above the rest, so the label's row has nothing else in it
 		a.bars[lo].L *= 0.97
+		a.cell.repaintData()
 		tt.Frame()
 		tt.Frame()
 		shot(t, tt, c.name)
@@ -65,6 +66,7 @@ func TestHighLowMarkClearsTheLegend(t *testing.T) {
 	from, _ := a.view.span(a.plotW, n)
 	hi := from + 1 // under the legend, with no room on its left
 	a.bars[hi].H *= 1.1
+	a.cell.repaintData()
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "highlow-legend")

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/deriv"
@@ -84,7 +85,7 @@ func (liqMapKind) rev(a *application) int64 {
 			if ctx.Err() != nil {
 				return
 			}
-			a.post(func() {
+			a.postStream("", c, func() {
 				if c.lmap != s {
 					return
 				}
@@ -194,8 +195,8 @@ func (l liqMapKind) legend(a *application, k palette) []ui.Span {
 
 // The heatmap's colors, faint to strong: violet to amber.
 var (
-	liqMapLow  = ui.Hex("#5e35b1")
-	liqMapHigh = ui.Hex("#ffca28")
+	liqMapLow  = mygostyle.Hex("#5e35b1")
+	liqMapHigh = mygostyle.Hex("#ffca28")
 )
 
 // drawLiqMap draws the chart's map behind the candles: each of its columns

@@ -262,7 +262,20 @@ func TestThrottleHoldsPace(t *testing.T) {
 
 // footprintApp is testApp with its trades on a fake tape, handed to the
 // main thread through posts, which drain runs.
-func footprintApp(t *testing.T) (a *application, tt *ui.Tester, tape *fakeTape, drain func(cond func() bool)) {
+type footprintTester struct {
+	*ui.Tester
+	app *application
+}
+
+// A frame commits fixture edits to the same subscription and paint paths as chart input.
+func (t *footprintTester) Frame() {
+	t.app.syncChart()
+	t.app.publishUI()
+	t.app.cell.repaintData()
+	t.Tester.Frame()
+}
+
+func footprintApp(t *testing.T) (a *application, tt *footprintTester, tape *fakeTape, drain func(cond func() bool)) {
 	a = testApp()
 	tape = tapeFor(a.bars, 8)
 	a.tradesOf = func(sym string) (tradeFeed, bool) { return tape, sym == "BTCUSDT" }
@@ -276,7 +289,7 @@ func footprintApp(t *testing.T) (a *application, tt *ui.Tester, tape *fakeTape, 
 			}
 		}
 	})
-	tt = newTester(a, true)
+	tt = &footprintTester{newTester(a, true), a}
 	drain = func(cond func() bool) {
 		t.Helper()
 		deadline := time.After(5 * time.Second)
@@ -314,8 +327,8 @@ func plotDiff(a *application, x, y *image.RGBA) int {
 func TestFootprintChart(t *testing.T) {
 	a, tt, _, drain := footprintApp(t)
 	before := a.view.spacing
-	click(t, tt, "图表类型")
-	click(t, tt, "足迹图")
+	click(t, tt.Tester, "图表类型")
+	click(t, tt.Tester, "足迹图")
 	if a.set.Chart.Type != "footprint" || a.view.spacing != before {
 		t.Fatalf("picked: type %q, spacing %v from %v", a.set.Chart.Type, a.view.spacing, before)
 	}
@@ -326,7 +339,7 @@ func TestFootprintChart(t *testing.T) {
 	if tt.HasText(lang.T("足迹图载入成交中…")) {
 		t.Fatal("still loading with every trade in")
 	}
-	shot(t, tt, "footprint-dark")
+	shot(t, tt.Tester, "footprint-dark")
 	drawn := tt.Image()
 
 	// The same bars, their trades not all in: candles.
@@ -372,7 +385,7 @@ func TestFootprintNarrow(t *testing.T) {
 	if tt.HasText(lang.T("放大后显示足迹")) || tt.HasText(lang.T("足迹图载入成交中…")) {
 		t.Fatalf("hint at 30 DIPs: %v", tt.Texts())
 	}
-	shot(t, tt, "footprint-narrow")
+	shot(t, tt.Tester, "footprint-narrow")
 	narrow := tt.Image()
 	since := a.fp.since
 	a.fp.since = math.MaxInt64
@@ -410,7 +423,7 @@ func TestFootprintLight(t *testing.T) {
 	tt.Frame()
 	drain(func() bool { return a.fp != nil && a.fp.complete(a.fp.need.Load(), a.intervalMs()) })
 	tt.Frame()
-	shot(t, tt, "footprint-light-wide")
+	shot(t, tt.Tester, "footprint-light-wide")
 }
 
 // The backfill reaches back only as far as the bars in sight, and on as
@@ -444,6 +457,7 @@ func TestFootprintBackfillFollowsView(t *testing.T) {
 		t.Fatalf("since %d, need %d: not stopped at the bars in sight", a.fp.since, need)
 	}
 	a.view.offset -= 20 // twenty bars back
+	a.syncChart()
 	tt.Frame()
 	if a.fp.need.Load() >= need {
 		t.Fatal("need did not move back")
@@ -461,7 +475,7 @@ func TestFootprintUnsupported(t *testing.T) {
 	a.tradesOf = func(string) (tradeFeed, bool) { return nil, false }
 	tt := newTester(a, true)
 	click(t, tt, "图表类型")
-	info, ok := tt.Access(lang.T("足迹图"))
+	info, ok := tt.AccessNamed(lang.T("足迹图"))
 	if !ok || !info.Disabled {
 		t.Fatalf("menu item: %+v, %v", info, ok)
 	}
@@ -472,6 +486,7 @@ func TestFootprintUnsupported(t *testing.T) {
 	}
 	a.typeMenu = false
 	a.set.Chart.Type = "footprint"
+	a.save()
 	tt.Frame()
 	if a.fp != nil || !tt.HasText(lang.T("足迹图目前只支持币安现货和永续")) {
 		t.Fatalf("fp %v, hint shown %v", a.fp, tt.HasText(lang.T("足迹图目前只支持币安现货和永续")))

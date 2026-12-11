@@ -206,7 +206,7 @@ func TestVPVRUIEndToEnd(t *testing.T) {
 	}
 
 	// 3. Verify VPVR renders visible histogram/line pixels in the right strip of the plot.
-	tt.Move(0, 0)
+	tt.MoveTo(testPoint(0, 0))
 	tt.Frame()
 	shot(t, tt, "vpvr-dark")
 	img := tt.Image()
@@ -227,17 +227,20 @@ func TestVPVRUIEndToEnd(t *testing.T) {
 
 	// Verify POC axis tag disappears when IndValues is disabled.
 	a.set.Chart.IndValues = false
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if got := countPixels(tt.Image(), axisRect, func(c color.RGBA) bool { return near8(c, pocCol, 30) }); got != 0 {
 		t.Fatalf("POC axis tag still drew %d pixels with IndValues=false", got)
 	}
 	a.set.Chart.IndValues = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 
 	// 4. Pan and zoom -> verify POC/VAH/VAL update dynamically.
 	a.view.offset -= 180 // pan far left to older bars
+	a.cell.repaintData()
 	tt.Frame()
 	tt.Frame()
 	from2, to2, _ := a.visibleSpan()
@@ -250,6 +253,7 @@ func TestVPVRUIEndToEnd(t *testing.T) {
 	}
 
 	a.view.spacing = 24 // zoom in closely
+	a.cell.repaintData()
 	tt.Frame()
 	tt.Frame()
 	from3, to3, _ := a.visibleSpan()
@@ -268,7 +272,7 @@ func TestVPVRUIEndToEnd(t *testing.T) {
 	if !ok {
 		t.Fatal("VPVR 行数 input not found")
 	}
-	tt.ClickAt(r.X+30, r.Y+r.H/2)
+	tt.ClickAt(testPoint(r.X+30, r.Y+r.H/2))
 	tt.Frame()
 	press(tt, ui.Cmd, ui.KeyA)
 	for _, ch := range "48" {
@@ -287,7 +291,7 @@ func TestVPVRUIEndToEnd(t *testing.T) {
 	hoverRow(t, tt, "VPVR 24 70 30")
 	click(t, tt, "指标设置")
 	r, _ = tt.Find("VPVR 行数")
-	tt.ClickAt(r.X+30, r.Y+r.H/2)
+	tt.ClickAt(testPoint(r.X+30, r.Y+r.H/2))
 	tt.Frame()
 	press(tt, ui.Cmd, ui.KeyA)
 	for _, ch := range "48" {
@@ -318,7 +322,7 @@ func TestVPVRUIEndToEnd(t *testing.T) {
 
 	// 6. Toggle visibility and delete in Object Tree.
 	a.view = defaultView()
-	tt.Move(0, 0)
+	tt.MoveTo(testPoint(0, 0))
 	tt.Frame()
 	tt.Frame()
 	a.openTree()
@@ -332,7 +336,8 @@ func TestVPVRUIEndToEnd(t *testing.T) {
 		t.Fatal("Object Tree hide button did not hide VPVR")
 	}
 	a.treeOpen = false
-	tt.Move(0, 0)
+	a.publishUI()
+	tt.MoveTo(testPoint(0, 0))
 	tt.Frame()
 	tt.Frame()
 	if hiddenPixels := countPixels(tt.Image(), rightStrip, notBg); hiddenPixels != basePixels {
@@ -346,6 +351,7 @@ func TestVPVRUIEndToEnd(t *testing.T) {
 		t.Fatalf("Object Tree delete left indicators: %+v", a.indicators)
 	}
 	a.treeOpen = false
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 

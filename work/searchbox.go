@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -16,7 +17,7 @@ import (
 // letters are a TextInput's only once chosen, so with Pinyin on, sndk found
 // nothing until Enter, and with input methods turned off for it, 闪迪 could
 // not be typed at all. This box sees the composition as it is typed
-// (InputCompose) and searches it with the rest: sndk, ywd and shandi as they
+// and searches it with the rest: sndk, ywd and shandi as they
 // are typed, 闪迪 once chosen. It edits as a field does: the caret and a
 // selection, by the keys, the pointer and the clipboard.
 
@@ -31,7 +32,8 @@ type searchBox struct {
 	dragging      bool
 	scroll        float32   // how far left the text has moved, keeping the caret in sight
 	xs            []float32 // where each rune of the text shown begins, and its end
-	svc           ui.Services
+	results       *ui.Signal[searchFieldState]
+	selected      *ui.Signal[string]
 	undo, redo    []searchEdit // the query before each edit, and after each undo
 	lastEdit      string       // the kind of the last edit, typing running into one step
 	// seed is the letter whose key opened the symbol search, typed in it
@@ -59,9 +61,38 @@ var wordMod, lineMod = func() (ui.Modifiers, ui.Modifiers) {
 	return ui.Ctrl, 0
 }()
 
-// searchQuery is what the search looks for: the query with the composition
-// at the caret, its syllables run together (shan'di is shandi).
+// The result list follows both the committed text and the active preedit.
+type searchFieldState struct {
+	query, compose string
+}
+
+func (a *application) fieldState() searchFieldState {
+	return searchFieldState{a.query, a.qb.compose}
+}
+
+func (a *application) searchState() *ui.Signal[searchFieldState] {
+	if a.qb.results == nil {
+		a.qb.results = ui.NewSignal(a.fieldState())
+	}
+	return a.qb.results
+}
+
+func (a *application) publishSearch() {
+	if a.qb.results != nil {
+		a.qb.results.Set(a.fieldState())
+	}
+}
+
+func (a *application) setSearchQuery(q string) {
+	a.query = q
+	a.qb.sync(q)
+	a.qb.compose, a.qb.composeCaret = "", 0
+	a.publishSearch()
+}
+
+// searchQuery includes the composition at the caret, with its syllables run together.
 func (a *application) searchQuery() string {
+	a.searchState().Get()
 	b := &a.qb
 	b.sync(a.query)
 	if b.compose == "" {
@@ -81,12 +112,10 @@ func (a *application) searchQuery() string {
 // clearSearch empties the search, as picking a market or the box's ✕ does,
 // the symbol search's filters kept.
 func (a *application) clearSearch() {
-	a.query = ""
 	a.searchIdx, a.searchReveal = 0, false
 	a.searchShown = searchFilter{}
 	a.visibleSearchHits = a.visibleSearchHits[:0]
-	a.qb.sync("")
-	a.qb.compose = ""
+	a.setSearchQuery("")
 }
 
 // sync puts the caret at the end of a query the app set, which Undo does
@@ -193,64 +222,111 @@ func wordAfter(r []rune, i int) int {
 	return i
 }
 
-// searchInput takes the box's input as it comes.
-func (a *application) searchInput(ev ui.InputEvent) bool {
-	b := &a.qb
-	b.sync(a.query)
+// searchClient connects the single-line rune editor to the retained field.
+type searchClient struct {
+	*application
+	el        ui.Element
+	clipboard ui.Clipboard
+	font      ui.Font
+	metrics   ui.FontMetrics
+	shaped    string
+	glyphs    []ui.Glyph
+}
+
+func (c *searchClient) changed() {
+	c.el.Repaint()
+	c.publishSearch()
+}
+
+func (c *searchClient) editRange(replace bool, from, to int) (int, int) {
+	b := &c.qb
+	b.sync(c.query)
+	if !replace {
+		return b.sel()
+	}
+	n := utf8.RuneCountInString(c.query)
+	return max(0, min(from, to, n)), max(0, min(max(from, to), n))
+}
+
+func (c *searchClient) InsertText(s string, replace bool, from, to int) {
+	b := &c.qb
+	lo, hi := c.editRange(replace, from, to)
+	b.compose, b.composeCaret = "", 0
+	seed := b.seed
+	b.seed = ""
+	if seed != "" && s == seed && c.query == seed && time.Since(b.seeded) < 100*time.Millisecond {
+		c.changed()
+		return
+	}
+	// Windows sends Enter, Tab and Backspace as characters after their keys.
+	if strings.TrimFunc(s, unicode.IsControl) != "" || replace && s == "" {
+		b.editAt(&c.query, lo, hi, s, "type")
+	}
+	c.changed()
+}
+
+func (c *searchClient) Compose(s string, caret int, replace bool, from, to int) {
+	b := &c.qb
+	lo, hi := c.editRange(replace, from, to)
+	if replace || s != "" && b.compose == "" {
+		b.editAt(&c.query, lo, hi, "", "type")
+		b.caret, b.anchor = lo, lo
+	}
+	b.compose, b.composeCaret = s, max(0, min(caret, utf8.RuneCountInString(s)))
+	c.changed()
+}
+
+func (c *searchClient) EndComposition() {
+	c.qb.compose, c.qb.composeCaret = "", 0
+	c.changed()
+}
+
+func (c *searchClient) pointer(ev ui.PointerEvent) {
+	b := &c.qb
+	b.sync(c.query)
 	switch ev.Kind {
-	case ui.InputText:
-		b.compose, b.composeCaret = "", 0
-		seed := b.seed
-		b.seed = ""
-		if seed != "" && ev.Text == seed && a.query == seed && time.Since(b.seeded) < 100*time.Millisecond {
-			return true
-		}
-		// Enter, Tab and Backspace come as characters too on Windows,
-		// after their keys did what they do.
-		if strings.TrimFunc(ev.Text, unicode.IsControl) != "" {
-			b.edit(&a.query, ev.Text, "type")
-		}
-		return true
-	case ui.InputCompose:
-		if ev.Text != "" && b.compose == "" { // what is composed takes the selection's place
-			b.edit(&a.query, "", "type")
-		}
-		b.compose, b.composeCaret = ev.Text, ev.Caret
-		return true
-	case ui.InputCommand:
-		return a.searchCommand(ev.Text)
-	case ui.InputKeyDown:
-		return a.searchKey(ev)
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 {
-			return false
+			return
 		}
 		if b.compose == "" {
 			if ev.Clicks >= 2 {
-				b.anchor, b.caret = 0, utf8.RuneCountInString(a.query)
+				b.anchor, b.caret = 0, utf8.RuneCountInString(c.query)
 			} else {
-				b.move(a.query, b.indexAt(ev.X), ev.Mods&ui.Shift != 0)
+				b.move(c.query, b.indexAt(ev.X), ev.Mods&ui.Shift != 0)
 			}
 		}
 		b.dragging = true
-		return true
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if b.dragging && ev.Button == 0 && b.compose == "" {
-			b.move(a.query, b.indexAt(ev.X), true)
+			b.move(c.query, b.indexAt(ev.X), true)
 		}
-		return b.dragging
-	case ui.InputPointerUp:
-		was := b.dragging
+	case ui.PointerRelease, ui.PointerCancel:
 		b.dragging = false
-		return was
 	}
-	return false
+	c.el.Repaint()
 }
 
-// searchCommand does an edit command, from a menu or its keys.
-func (a *application) searchCommand(cmd string) bool {
+// Command answers Edit menu validation and performs the enabled command.
+func (a *searchClient) Command(cmd string, run bool) bool {
 	b := &a.qb
+	b.sync(a.query)
 	lo, hi := b.sel()
+	if !run {
+		switch cmd {
+		case "selectAll":
+			return a.query != ""
+		case "copy", "cut", "delete":
+			return lo != hi
+		case "paste", "pasteAndMatchStyle":
+			return a.clipboard.Text() != ""
+		case "undo":
+			return len(b.undo) > 0
+		case "redo":
+			return len(b.redo) > 0
+		}
+		return false
+	}
 	switch cmd {
 	case "selectAll":
 		b.anchor, b.caret = 0, utf8.RuneCountInString(a.query)
@@ -258,12 +334,12 @@ func (a *application) searchCommand(cmd string) bool {
 		if lo == hi {
 			return true
 		}
-		b.svc.WriteClipboard(string([]rune(a.query)[lo:hi]))
+		a.clipboard.SetText(string([]rune(a.query)[lo:hi]))
 		if cmd == "cut" {
 			b.edit(&a.query, "", "cut")
 		}
 	case "paste", "pasteAndMatchStyle":
-		if s := b.svc.ReadClipboard(); s != "" {
+		if s := a.clipboard.Text(); s != "" {
 			b.edit(&a.query, s, "paste")
 		}
 	case "delete":
@@ -273,6 +349,7 @@ func (a *application) searchCommand(cmd string) bool {
 	default:
 		return false
 	}
+	a.changed()
 	return true
 }
 
@@ -301,8 +378,9 @@ func (a *application) firstFinding() string {
 
 // searchKey takes the keys that edit and move: those typing text come as
 // text after them, and while an input method composes, the keys are its own.
-func (a *application) searchKey(ev ui.InputEvent) bool {
+func (a *searchClient) searchKey(ev ui.KeyEvent) bool {
 	b := &a.qb
+	b.sync(a.query)
 	if b.compose != "" { // the platforms keep them from us; should one come, it is still not ours
 		return true
 	}
@@ -317,6 +395,9 @@ func (a *application) searchKey(ev ui.InputEvent) bool {
 		f := a.filter(a.searchQuery())
 		if ev.Mods == 0 && f == a.searchShown {
 			a.searchReveal = stepSearchIndex(&a.searchIdx, len(a.visibleSearchHits), ev.Key)
+			if a.searchReveal {
+				a.qb.selected.Set(a.visibleSearchHits[a.searchIdx].Symbol)
+			}
 		}
 	case ui.KeyEnter:
 		f := a.filter(a.searchQuery())
@@ -387,10 +468,11 @@ func (a *application) searchKey(ev ui.InputEvent) bool {
 		if ev.Key == ui.KeyZ && shift {
 			name = "redo"
 		}
-		return a.searchCommand(name)
+		return a.Command(name, true)
 	default:
 		return false
 	}
+	a.changed()
 	return true
 }
 
@@ -446,61 +528,74 @@ func (b *searchBox) indexAt(x float32) int {
 	return best
 }
 
-// searchField builds the box: the text, the composition underlined, the
-// selection, the caret, and the placeholder while empty, in font.
-func (a *application) searchField(c *ui.Context, t *ui.Theme, k palette, font ui.Font) ui.Element {
+// layout shares the drawn caret and horizontal scroll with the input method.
+func (c *searchClient) layout(r ui.Rect) (caretBox ui.Rect, lo, hi int) {
+	b := &c.qb
+	b.sync(c.query)
+	text, caret, lo, hi := b.shown(c.query)
+	if c.shaped != text || len(b.xs) == 0 {
+		c.glyphs = b.lay(text, c.font)
+		c.shaped = text
+	}
+	cx := b.xs[caret]
+	if r.W > 0 {
+		end := b.xs[len(b.xs)-1]
+		b.scroll = max(0, min(b.scroll, end-r.W+2))
+		b.scroll = min(cx, max(b.scroll, cx-r.W+2))
+	}
+	lineH := c.metrics.Ascent + c.metrics.Descent
+	return ui.Rect{X: r.X + cx - b.scroll, Y: r.Y + (r.H-lineH)/2, W: 1, H: lineH}, lo, hi
+}
+
+func (c *searchClient) TextInputState() ui.TextInputState {
+	caret, _, _ := c.layout(c.el.Bounds())
+	lo, hi := c.qb.sel()
+	return ui.TextInputState{Caret: caret, Text: c.query, Start: lo, End: hi}
+}
+
+func (a *application) searchField(t *ui.Theme, k palette, font ui.Font) ui.Element {
 	b := &a.qb
 	b.sync(a.query)
-	b.svc = c.Services()
-	el := ui.Box(c.Key("query")).Grow(1).MinWidth(0).FillHeight().Focusable().FocusRing(false).
-		Role(ui.RoleTextField).Label(lang.T("搜索交易对、期货、美股")).Value(a.query).Cursor(ui.CursorText).
-		HandleInput(a.searchInput)
-	b.focused = el.Focused()
-	if !b.focused { // input methods drop their composition with the focus
-		b.compose, b.dragging = "", false
-	}
-	text, caret, lo, hi := b.shown(a.query)
-	glyphs := b.lay(text, font)
-	box := el.Bounds()
-	w, h := box.W, box.H
-	if h <= 0 {
-		h = 32
-	}
-	m := font.Metrics()
-	lineH := m.Ascent + m.Descent
-	top := (h - lineH) / 2
-	// Scroll so the caret shows, and no further than the text needs.
-	cx := b.xs[caret]
-	if w > 0 {
-		end := b.xs[len(b.xs)-1]
-		b.scroll = max(0, min(b.scroll, end-w+2))
-		if cx-b.scroll > w-2 {
-			b.scroll = cx - w + 2
+	b.xs = nil
+	el := ui.Box().Key("query").Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(mygostyle.Fill), mygostyle.Cursor(mygostyle.CursorText)).FocusRing(false).
+		Role(ui.RoleTextField).Label(lang.T("搜索交易对、期货、美股"))
+	client := &searchClient{application: a, el: el, clipboard: ui.Current().Clipboard(), font: font, metrics: font.Metrics()}
+	el.TextClient(client).OnKey(client.searchKey).OnPointer(client.pointer).OnFocus(func(focused bool) {
+		b.focused = focused
+		if !focused {
+			b.dragging = false
 		}
-		if cx < b.scroll {
-			b.scroll = cx
+		el.Repaint()
+	})
+	ui.OnCleanup(func() {
+		b.focused, b.dragging = false, false
+		if b.compose != "" {
+			client.EndComposition()
 		}
-	}
-	el.TextCaret(ui.Rect{X: cx - b.scroll, Y: top, W: 1, H: lineH})
-	focused, scroll, composed := b.focused, b.scroll, utf8.RuneCountInString(b.compose)
-	xs := b.xs
+	})
+	state := a.searchState()
+	ui.Watch(state.Get, func(_, _ searchFieldState) {
+		el.Value(a.query)
+		el.Repaint()
+	})
 	place := ui.Shape(lang.T("代码、拼音或中文：PEPE、NQ、英伟达"), font)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
-		base := r.Y + top + m.Ascent
+		caret, lo, hi := client.layout(r)
+		base := caret.Y + client.metrics.Ascent
 		p.Clip(r, 0, func() {
-			x0 := r.X - scroll
-			if text == "" {
+			x0 := r.X - b.scroll
+			if client.shaped == "" {
 				p.Glyphs(place, r.X, base, t.TextMuted)
 			}
-			if focused && lo < hi {
-				p.Fill(ui.Rect{X: x0 + xs[lo], Y: r.Y + top, W: xs[hi] - xs[lo], H: lineH}, k.accent.Alpha(0.3), 0)
+			if b.focused && lo < hi {
+				p.Fill(ui.Rect{X: x0 + b.xs[lo], Y: caret.Y, W: b.xs[hi] - b.xs[lo], H: caret.H}, k.accent.Alpha(0.3), 0)
 			}
-			p.Glyphs(glyphs, x0, base, t.Text)
-			if composed > 0 {
-				p.Fill(ui.Rect{X: x0 + xs[lo], Y: base + 2, W: xs[lo+composed] - xs[lo], H: 1}, t.Text, 0)
+			p.Glyphs(client.glyphs, x0, base, t.Text)
+			if n := utf8.RuneCountInString(b.compose); n > 0 {
+				p.Fill(ui.Rect{X: x0 + b.xs[lo], Y: base + 2, W: b.xs[lo+n] - b.xs[lo], H: 1}, t.Text, 0)
 			}
-			if focused {
-				p.Fill(ui.Rect{X: x0 + xs[caret], Y: r.Y + top, W: 1, H: lineH}, t.Text, 0)
+			if b.focused {
+				p.Fill(caret, t.Text, 0)
 			}
 		})
 	})

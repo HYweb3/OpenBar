@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -39,7 +40,7 @@ func hoverRow(t *testing.T, tt *ui.Tester, name string) {
 	if !ok {
 		t.Fatalf("no legend row %q", name)
 	}
-	tt.Move(r.X+8, r.Y+r.H/2)
+	tt.MoveTo(testPoint(r.X+8, r.Y+r.H/2))
 	tt.Frame()
 	tt.Frame()
 }
@@ -117,7 +118,7 @@ func TestIndicatorSettingsScroll(t *testing.T) {
 
 	a := withIndicators(kind.key)
 	tt := newTester(a, true)
-	tt.SetSize(1320, 420)
+	tt.Resize(1320, 420)
 	a.openIndicator(a.indicators[0].ID)
 	tt.Frame()
 	tt.Frame()
@@ -126,10 +127,10 @@ func TestIndicatorSettingsScroll(t *testing.T) {
 	if panel.H > 372 || !containsBounds(panel, footer) {
 		t.Errorf("settings footer %v is outside the 420px window's capped panel %v", footer, panel)
 	}
-	if last, _ := tt.Find("Last Plot线色"); last.W > 0 && last.H > 0 {
+	if last, found := tt.Find("Last Plot线色"); found && containsBounds(panel, last) && last.Y < footer.Y {
 		t.Error("last style control is visible before scrolling")
 	}
-	tt.Wheel(panel.X+panel.W/2, panel.Y+150, 0, 2000)
+	tt.Wheel(testPoint(panel.X+panel.W/2, panel.Y+150), 0, 2000, false, 0)
 	tt.Advance(time.Second)
 	if last, ok := tt.Find("Last Plot线色"); !ok || !containsBounds(panel, last) || last.Y+last.H > footer.Y {
 		t.Errorf("wheel did not reveal the last style control above the footer: %v", last)
@@ -206,7 +207,7 @@ func TestLegendButtons(t *testing.T) {
 	}
 	hoverRow(t, tt, "MACD 12 26 9")
 	gear, _ := tt.Find("指标设置")
-	tt.Move(gear.X+gear.W/2, gear.Y+gear.H/2)
+	tt.MoveTo(testPoint(gear.X+gear.W/2, gear.Y+gear.H/2))
 	tt.Frame()
 	if moved, _ := tt.Find("指标设置"); moved != gear {
 		t.Fatalf("the settings button moved from %v to %v under the pointer", gear, moved)
@@ -243,7 +244,7 @@ func TestIndicatorSettings(t *testing.T) {
 			t.Fatal("指标设置 opened nothing")
 		}
 		r, _ := tt.Find("MA 周期")
-		tt.ClickAt(r.X+30, r.Y+r.H/2) // the middle is the stepper's
+		tt.ClickAt(testPoint(r.X+30, r.Y+r.H/2)) // the middle is the stepper's
 		tt.Frame()
 		press(tt, ui.Cmd, ui.KeyA)
 		for _, ch := range "30" { // a key at a time, as typed
@@ -294,7 +295,7 @@ func TestRSILevelSettings(t *testing.T) {
 	if !ok {
 		t.Fatal("no 超买 field")
 	}
-	tt.ClickAt(r.X+30, r.Y+r.H/2)
+	tt.ClickAt(testPoint(r.X+30, r.Y+r.H/2))
 	tt.Frame()
 	press(tt, ui.Cmd, ui.KeyA)
 	for _, ch := range "80" {
@@ -305,7 +306,7 @@ func TestRSILevelSettings(t *testing.T) {
 	if !ok {
 		t.Fatal("no 超卖 field")
 	}
-	tt.ClickAt(r.X+30, r.Y+r.H/2)
+	tt.ClickAt(testPoint(r.X+30, r.Y+r.H/2))
 	tt.Frame()
 	press(tt, ui.Cmd, ui.KeyA)
 	for _, ch := range "20" {
@@ -357,16 +358,16 @@ func TestPaneSeparatorDrags(t *testing.T) {
 	h := a.boxH - timeH
 	_, panes := a.layout(h)
 	x, y := chartLeft(a)+300, chartTop(a)+panes[1].y
-	tt.Move(x, y+1)
+	tt.MoveTo(testPoint(x, y+1))
 	tt.Frame()
-	if tt.Cursor() != ui.CursorResizeRow {
+	if tt.Cursor() != mygostyle.CursorResizeRow {
 		t.Fatalf("on the line above RSI the cursor is %v", tt.Cursor())
 	}
 	before := a.view
-	tt.Press(x, y+1)
-	tt.Move(x, y-30)
-	tt.Move(x, y-59)
-	tt.Release(x, y-59)
+	tt.Press(testPoint(x, y+1), 0)
+	tt.MoveTo(testPoint(x, y-30))
+	tt.MoveTo(testPoint(x, y-59))
+	tt.Release(testPoint(x, y-59))
 	tt.Frame()
 	_, after := a.layout(h)
 	if d := after[1].h - panes[1].h; math.Abs(float64(d-60)) > 0.5 || math.Abs(float64(after[0].h-panes[0].h+60)) > 0.5 {
@@ -376,9 +377,9 @@ func TestPaneSeparatorDrags(t *testing.T) {
 		t.Fatal("dragging the line moved the chart")
 	}
 	y = chartTop(a) + after[0].y
-	tt.Press(x, y)
-	tt.Move(x, chartTop(a)+10)
-	tt.Release(x, chartTop(a)+10)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x, chartTop(a)+10))
+	tt.Release(testPoint(x, chartTop(a)+10))
 	tt.Frame()
 	if a.plotH < minMainH-0.5 {
 		t.Fatalf("the candles were squeezed to %v", a.plotH)
@@ -399,35 +400,35 @@ func TestPaneInput(t *testing.T) {
 
 	a.scale = prices{manual: true, lo: 70000, hi: 90000}
 	off := a.view.offset
-	tt.Press(x, py)
-	tt.Move(x+40, py+30)
-	tt.Move(x+80, py+30)
-	tt.Release(x+80, py+30)
+	tt.Press(testPoint(x, py), 0)
+	tt.MoveTo(testPoint(x+40, py+30))
+	tt.MoveTo(testPoint(x+80, py+30))
+	tt.Release(testPoint(x+80, py+30))
 	tt.Frame()
 	if !near(a.view.offset, off-80/a.view.spacing) || a.scale.lo != 70000 {
 		t.Fatalf("dragging the pane: offset %v, want %v; prices %+v", a.view.offset, off-80/a.view.spacing, a.scale)
 	}
 	spacing := a.view.spacing
-	tt.Scroll(x, py, 0, notch)
+	tt.Scroll(testPoint(x, py), 0, notch)
 	tt.Frame()
 	if near(a.view.spacing, spacing) {
 		t.Fatal("the wheel over the pane did not zoom")
 	}
 	spacing = a.view.spacing
-	tt.Scroll(chartLeft(a)+a.plotW+30, py, 0, notch)
+	tt.Scroll(testPoint(chartLeft(a)+a.plotW+30, py), 0, notch)
 	tt.Frame()
 	if a.view.spacing != spacing || a.scale.lo != 70000 {
 		t.Fatal("the wheel over the pane's axis scaled something")
 	}
 	tt.Advance(time.Second)
-	tt.ClickAt(x, py)
-	tt.ClickAt(x, py)
+	tt.ClickAt(testPoint(x, py))
+	tt.ClickCount(testPoint(x, py), 2)
 	tt.Frame()
 	if a.view.offset != a.home() || a.view.spacing != defaultView().spacing {
 		t.Fatalf("a double click in the pane left %+v", a.view)
 	}
 
-	tt.Move(x, py)
+	tt.MoveTo(testPoint(x, py))
 	tt.Frame()
 	tt.Frame()
 	img := tt.Image()
@@ -437,7 +438,7 @@ func TestPaneInput(t *testing.T) {
 	}
 	// Beside the axis's numbers, which start 8 DIPs in: the label's fill.
 	c := img.RGBAAt(int(chartLeft(a)+a.plotW+5), int(py))
-	if luma(ui.RGBA(c.R, c.G, c.B, 1)) < luma(paletteFor(true).bg)+0.05 {
+	if luma(mygostyle.RGBA(c.R, c.G, c.B, 1)) < luma(paletteFor(true).bg)+0.05 {
 		t.Fatalf("no label on the pane's axis at the crosshair: %v", c)
 	}
 }
@@ -480,6 +481,7 @@ func TestLiveBarsUpdateTheTail(t *testing.T) {
 	last := a.bars[n-1]
 	last.C *= 1.002
 	a.addBars([]market.Bar{last})
+	a.cell.repaintData()
 	tt.Frame()
 	for _, ind := range a.indicators {
 		if s := a.series[ind.ID]; s.from != n-1 {
@@ -488,6 +490,7 @@ func TestLiveBarsUpdateTheTail(t *testing.T) {
 	}
 	older := fakeBars(n+300, a.intervalMs())[:300]
 	a.bars = append(older, a.bars...)
+	a.cell.repaintData()
 	tt.Frame()
 	for _, ind := range a.indicators {
 		if s := a.series[ind.ID]; s.from != 0 || s.n != n+300 {
@@ -520,7 +523,7 @@ func TestFrameWith3000Bars(t *testing.T) {
 		tt := newTester(a, true)
 		t0 := time.Now()
 		for i := range 20 {
-			tt.Move(chartLeft(a)+float32(100+20*i), 300)
+			tt.MoveTo(testPoint(chartLeft(a)+float32(100+20*i), 300))
 			tt.Frame()
 		}
 		return time.Since(t0) / 20
@@ -538,7 +541,7 @@ func TestIndicatorShots(t *testing.T) {
 	}
 	a := withIndicators("ma", "ma", "boll", "macd", "rsi")
 	tt := newTester(a, true)
-	tt.Move(chartLeft(a)+500, chartBottom(a)-timeH-40)
+	tt.MoveTo(testPoint(chartLeft(a)+500, chartBottom(a)-timeH-40))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "indicators-dark")
@@ -546,7 +549,7 @@ func TestIndicatorShots(t *testing.T) {
 	a = withIndicators("ema", "ema", "kdj", "vol")
 	a.view.spacing = 5
 	tt = newTester(a, false)
-	tt.Move(chartLeft(a)+640, 300)
+	tt.MoveTo(testPoint(chartLeft(a)+640, 300))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "indicators-light")
@@ -586,13 +589,13 @@ func TestIndicatorsDialogPages(t *testing.T) {
 	if !shown("EMA") || shown("MACD") {
 		t.Fatal("均线 lists more than the moving averages")
 	}
-	tt.Move(400, 400) // off the rows
+	tt.MoveTo(testPoint(400, 400)) // off the rows
 	tt.Frame()
 	if _, ok := tt.Find(lang.F("收藏 %s", "EMA")); ok {
 		t.Fatal("a star shows on a row the pointer is not on")
 	}
 	r := findBounds(t, tt, lang.F("添加 %s", "EMA"))
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
 	tt.Frame()
 	n := len(a.indicators)
 	click(t, tt, lang.F("收藏 %s", "EMA"))

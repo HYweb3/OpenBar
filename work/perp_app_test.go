@@ -160,13 +160,15 @@ func TestSearchGroups(t *testing.T) {
 		t.Fatalf("Enter in the perpetuals opens %s", a.firstFinding())
 	}
 	a.set.SearchKind = "" // every category again
-	a.query = "nvda"
+	a.setSearchQuery("nvda")
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if g := a.foundFor("nvda").groups; g[0].sec.key != "us" || g[1].sec.key != "perp" {
 		t.Fatalf("nvda: %v first", g[0].sec.key)
 	}
 	a.perpState = 3
+	a.publishUI()
 	tt.Frame()
 	if !tt.HasText("币安永续没连上（国内要开代理）") {
 		t.Fatal("no word that the perpetuals did not come")
@@ -238,18 +240,23 @@ func TestPerpDetailFits(t *testing.T) {
 	tt := newTester(a, false)
 	whole := func() (ui.Rect, bool) {
 		r, ok := tt.Find("24 小时成交额")
-		return r, ok && r.H > 13
+		return r, ok && r.H > 13 && r.Y+r.H <= 820
 	}
 	if r, ok := whole(); !ok {
 		t.Fatalf("the turnover's row is cut at the height the detail starts at: %+v", r)
 	}
-	a.set.Chart.WatchDetailH = detailMinH + 30
+	grip := findBounds(t, tt, "拖动调整商品详情的高度")
+	x, y := grip.X+40, grip.Y+grip.H/2
+	to := y + float32(a.set.Chart.WatchDetailH) - (detailMinH + 30)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x, to))
+	tt.Release(testPoint(x, to))
 	tt.Frame()
 	if r, ok := whole(); ok {
 		t.Fatalf("the turnover's row fits %v high: %+v", detailMinH+30, r)
 	}
 	g, _ := tt.Find("标记价格")
-	tt.Scroll(g.X, g.Y, 0, 200)
+	tt.Scroll(testPoint(g.X, g.Y), 0, 200)
 	tt.Frame()
 	if r, ok := whole(); !ok {
 		t.Fatalf("the turnover's row cannot be scrolled to: %+v", r)

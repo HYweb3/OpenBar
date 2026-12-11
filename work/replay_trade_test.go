@@ -23,7 +23,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	// 1. Enter Bar Replay and cut at bar n-80 (in sight) -> replay active with clean $10,000 sim account.
 	click(t, tt, "回放")
 	at := len(a.bars) - 80
-	tt.ClickAt(barX(a, at), chartTop(a)+200)
+	tt.ClickAt(testPoint(barX(a, at), chartTop(a)+200))
 	tt.Frame()
 	tt.Frame()
 	if !a.replay.active || a.replay.cut != at {
@@ -50,7 +50,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	if a.replay.cut != at+10 {
 		t.Fatalf("after 10 steps: cut=%d want %d", a.replay.cut, at+10)
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	tt.Frame()
 
@@ -91,7 +91,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	for range 12 {
 		click(t, tt, "步进")
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	tt.Frame()
 
@@ -105,7 +105,8 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	checkBarFits := func(w int, drawTools bool) {
 		t.Helper()
 		a.set.DrawTools = drawTools
-		tt.SetSize(w, 820)
+		a.publishUI()
+		tt.Resize(float32(w), 820)
 		tt.Frame()
 		tt.Frame()
 		barR, ok := tt.Find("回放控制")
@@ -128,7 +129,8 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	checkBarFits(960, false)
 	checkBarFits(960, true)
 	a.set.DrawTools = false
-	tt.SetSize(1320, 820)
+	a.publishUI()
+	tt.Resize(1320, 820)
 	tt.Frame()
 	tt.Frame()
 
@@ -163,7 +165,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	if curvePx < 250 {
 		t.Fatalf("expected colored equity curve in modal, found only %d pixels near %v in %+v", curvePx, curveCol, curveArea)
 	}
-	tt.Move(1319, 819)
+	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "replay-trade-report-dark")
@@ -205,7 +207,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 		}
 	}
 	click(t, ttEn, "Replay")
-	ttEn.ClickAt(barX(aEn, len(aEn.bars)-60), chartTop(aEn)+200)
+	ttEn.ClickAt(testPoint(barX(aEn, len(aEn.bars)-60), chartTop(aEn)+200))
 	noChinese("replay flat")
 	click(t, ttEn, "Buy")
 	click(t, ttEn, "Step forward")
@@ -217,7 +219,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	noChinese("replay short")
 	for _, w := range []int{1320, 960} {
 		aEn.set.DrawTools = true
-		ttEn.SetSize(w, 820)
+		ttEn.Resize(float32(w), 820)
 		ttEn.Frame()
 		ttEn.Frame()
 		barR, ok := ttEn.Find("Replay controls")
@@ -229,7 +231,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 		}
 	}
 	aEn.set.DrawTools = false
-	ttEn.SetSize(1320, 820)
+	ttEn.Resize(1320, 820)
 	ttEn.Frame()
 	ttEn.Frame()
 	shot(t, ttEn, "replay-trade-chart-light-en")
