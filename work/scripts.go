@@ -61,7 +61,7 @@ func init() {
 		if err != nil {
 			panic(err)
 		}
-		s, err := pine.Compile(string(src))
+		s, err := pine.CompileLazy(string(src))
 		if err != nil {
 			panic(fmt.Sprintf("%s.pine: %v", sh.file, err))
 		}

@@ -53,7 +53,7 @@ func length(v float64) int {
 
 // record keeps v's values by bar in a buffer of its own.
 func (c *compiler) record(v cx) (func(m *Machine) float64, int) {
-	b := c.newBuf(false)
+	b := c.slot(seriesBuffer, false)
 	return func(m *Machine) float64 {
 		x := v.f(m)
 		m.buf[b][m.i] = x
@@ -93,6 +93,9 @@ func rolling(def string, f func(w []float64) float64) *bfn {
 			// In an if, a switch or a loop, the call may not run on every bar,
 			// and a window it kept would have holes: one of high, of a variable,
 			// is read from the source's own past instead.
+			if src.histSlot > 0 {
+				c.requireHistory(src.histSlot-1, ln)
+			}
 			hist := src.hist
 			return numX(func(m *Machine) float64 {
 				n := length(ln.f(m))
@@ -163,20 +166,20 @@ func rmaAlpha(n int) float64 { return 1 / float64(n) }
 
 func (c *compiler) smooth(src, ln cx, alpha func(n int) float64) cx {
 	rec, b := c.record(src)
-	o := c.newBuf(false)
+	o := c.previousSlot()
 	return numX(func(m *Machine) float64 {
 		v := rec(m)
 		n := length(ln.f(m))
-		out := m.buf[o]
-		if m.i > 0 && !math.IsNaN(out[m.i-1]) && n >= 1 {
+
+		if m.i > 0 && !math.IsNaN(m.history(o, 1)) && n >= 1 {
 			al := alpha(n)
-			out[m.i] = al*v + (1-al)*out[m.i-1]
+			m.regs[o] = al*v + (1-al)*m.history(o, 1)
 		} else if w := win(m, b, n); w != nil && !anyNaN(w) {
-			out[m.i] = mean(w)
+			m.regs[o] = mean(w)
 		} else {
-			out[m.i] = nan
+			m.regs[o] = nan
 		}
-		return out[m.i]
+		return m.regs[o]
 	})
 }
 
@@ -320,13 +323,13 @@ func init() {
 			if err := need(x, a, []string{"source"}, "source"); err != nil {
 				return cx{}, err
 			}
-			o := c.newBuf(false)
+			o := c.previousSlot()
 			return numX(func(m *Machine) float64 {
 				v := a[0].f(m)
 				if math.IsNaN(v) && m.i > 0 {
-					v = m.buf[o][m.i-1]
+					v = m.history(o, 1)
 				}
-				m.buf[o][m.i] = v
+				m.regs[o] = v
 				return v
 			}), nil
 		}},
@@ -654,16 +657,16 @@ func init() {
 			if err := need(x, a, []string{"condition"}, "condition"); err != nil {
 				return cx{}, err
 			}
-			last := c.newBuf(false)
+			last := c.previousSlot()
 			return numX(func(m *Machine) float64 {
 				at := nan
 				if m.i > 0 {
-					at = m.buf[last][m.i-1]
+					at = m.history(last, 1)
 				}
 				if truth(a[0].f(m)) {
 					at = float64(m.i)
 				}
-				m.buf[last][m.i] = at
+				m.regs[last] = at
 				return float64(m.i) - at
 			}), nil
 		}},
@@ -700,12 +703,12 @@ func init() {
 				return cx{}, err
 			}
 			fast, slow := c.smooth(a[0], a[1], emaAlpha), c.smooth(a[0], a[2], emaAlpha)
-			db := c.newBuf(false)
-			dif := numX(func(m *Machine) float64 { return m.buf[db][m.i] })
+			db := c.newLocal(false)
+			dif := numX(func(m *Machine) float64 { return m.regs[db] })
 			sig := c.smooth(dif, a[3], emaAlpha)
 			return cx{k: kTuple, n: 3, tu: func(m *Machine) []float64 {
 				d := fast.f(m) - slow.f(m)
-				m.buf[db][m.i] = d
+				m.regs[db] = d
 				s := sig.f(m)
 				return []float64{d, s, d - s}
 			}}, nil
@@ -1044,33 +1047,33 @@ func (c *compiler) change(a []cx, x *callX, f func(v, old float64) float64) (cx,
 }
 
 func (c *compiler) cum(src cx) cx {
-	o := c.newBuf(false)
+	o := c.previousSlot()
 	return numX(func(m *Machine) float64 {
 		v := src.f(m)
 		prev := 0.0
-		if m.i > 0 && !math.IsNaN(m.buf[o][m.i-1]) {
-			prev = m.buf[o][m.i-1]
+		if m.i > 0 && !math.IsNaN(m.history(o, 1)) {
+			prev = m.history(o, 1)
 		}
 		if !math.IsNaN(v) {
 			prev += v
 		}
-		m.buf[o][m.i] = prev
+		m.regs[o] = prev
 		return prev
 	})
 }
 
 func (c *compiler) allTime(src cx, f func(a, b float64) float64) cx {
-	o := c.newBuf(false)
+	o := c.previousSlot()
 	return numX(func(m *Machine) float64 {
 		v := src.f(m)
-		if m.i > 0 && !math.IsNaN(m.buf[o][m.i-1]) {
+		if m.i > 0 && !math.IsNaN(m.history(o, 1)) {
 			if math.IsNaN(v) {
-				v = m.buf[o][m.i-1]
+				v = m.history(o, 1)
 			} else {
-				v = f(v, m.buf[o][m.i-1])
+				v = f(v, m.history(o, 1))
 			}
 		}
-		m.buf[o][m.i] = v
+		m.regs[o] = v
 		return v
 	})
 }
@@ -1146,7 +1149,7 @@ func (c *compiler) pivot(a []cx, x *callX, def string, sign float64) (cx, error)
 // trading day, or the bars anchor holds on, on; with a multiplier, that
 // and the bands that many standard deviations above and below it.
 func (c *compiler) vwap(src, anchor, mult cx) cx {
-	pv, vv, p2 := c.newBuf(false), c.newBuf(false), c.newBuf(false)
+	pv, vv, p2 := c.previousSlot(), c.previousSlot(), c.previousSlot()
 	calc := func(m *Machine) (float64, float64) {
 		p, v := src.f(m), m.bars[m.i].V
 		start := m.i == 0
@@ -1157,9 +1160,9 @@ func (c *compiler) vwap(src, anchor, mult cx) cx {
 		}
 		a, b, s := p*v, v, p*p*v
 		if !start {
-			a, b, s = a+m.buf[pv][m.i-1], b+m.buf[vv][m.i-1], s+m.buf[p2][m.i-1]
+			a, b, s = a+m.history(pv, 1), b+m.history(vv, 1), s+m.history(p2, 1)
 		}
-		m.buf[pv][m.i], m.buf[vv][m.i], m.buf[p2][m.i] = a, b, s
+		m.regs[pv], m.regs[vv], m.regs[p2] = a, b, s
 		if b == 0 {
 			return nan, nan
 		}
@@ -1184,8 +1187,15 @@ func (m *Machine) tick() float64 {
 }
 
 func (m *Machine) dayOf(t int64) int64 {
+	root := m.root()
+	root.usedDay = true
 	if m.env.DayOf != nil {
-		return m.env.DayOf(t)
+		day := m.env.DayOf(t)
+		if root.tradingDays == nil {
+			root.tradingDays = map[int64]int64{}
+		}
+		root.tradingDays[t] = day
+		return day
 	}
 	return time.UnixMilli(t).In(m.env.Loc).Truncate(24 * time.Hour).UnixMilli()
 }

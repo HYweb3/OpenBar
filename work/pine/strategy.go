@@ -161,11 +161,13 @@ type strategyState struct {
 	trades  []StrategyTrade
 	signals []StrategySignal
 
-	equityCurve []float64
-	posSizeHist []float64
-	peakEquity  float64
-	maxDD       float64
-	maxDDPct    float64
+	equityCurve                      []float64
+	posSizeHist                      []float64
+	sumPnL, returnSum, returnSquares float64
+	returnCount                      int
+	peakEquity                       float64
+	maxDD                            float64
+	maxDDPct                         float64
 }
 
 func newStrategyState(cfg StrategyConfig, bars int) *strategyState {
@@ -181,19 +183,20 @@ func newStrategyState(cfg StrategyConfig, bars int) *strategyState {
 	}
 }
 
-func (st *strategyState) clone() *strategyState {
-	if st == nil {
-		return nil
+// Only open lots and working orders can overwrite earlier entries. Trades
+// and signals append, and the equity and position histories overwrite the tail.
+func (st *strategyState) checkpoint(dst *strategyState) *strategyState {
+	if dst == nil {
+		dst = new(strategyState)
 	}
-	cp := *st
-	cp.lots = slices.Clone(st.lots)
-	cp.pending = slices.Clone(st.pending)
-	cp.exits = slices.Clone(st.exits)
-	cp.trades = slices.Clone(st.trades)
-	cp.signals = slices.Clone(st.signals)
-	cp.equityCurve = slices.Clone(st.equityCurve)
-	cp.posSizeHist = slices.Clone(st.posSizeHist)
-	return &cp
+	lots := append(dst.lots[:0], st.lots...)
+	pending := append(dst.pending[:0], st.pending...)
+	exits := append(dst.exits[:0], st.exits...)
+	*dst = *st
+	dst.lots, dst.pending, dst.exits = lots, pending, exits
+	dst.signals = slices.Clip(st.signals)
+	dst.trades = slices.Clip(st.trades)
+	return dst
 }
 
 func (st *strategyState) ensureLen(n, keep int) {
@@ -431,6 +434,7 @@ func (st *strategyState) closeLots(entryID string, closeQty, exitPrice float64, 
 			retPct = pnl / notional * 100.0
 		}
 		st.cash += pnl
+		st.sumPnL += pnl
 		if pnl > 0 {
 			st.winningTrades++
 			st.grossProfit += pnl
@@ -879,6 +883,15 @@ func (st *strategyState) afterBar(i int, bar market.Bar, tick float64) {
 		st.pending = remaining
 	}
 	eq := st.equity(bar.C)
+	if i > 0 {
+		prev := st.equityCurve[i-1]
+		if prev > 0 && !math.IsNaN(eq) {
+			r := (eq - prev) / prev
+			st.returnSum += r
+			st.returnSquares += r * r
+			st.returnCount++
+		}
+	}
 	st.equityCurve[i] = eq
 	st.posSizeHist[i] = float64(st.posSide) * st.posQty
 	if eq > st.peakEquity {
@@ -894,7 +907,7 @@ func (st *strategyState) afterBar(i int, bar market.Bar, tick float64) {
 	}
 }
 
-func (st *strategyState) finalize(bars []market.Bar, env Env) *StrategyResult {
+func (st *strategyState) finalize(bars []market.Bar, env Env, prev *StrategyResult, from int) *StrategyResult {
 	lastClose := 0.0
 	if n := len(bars); n > 0 {
 		lastClose = bars[n-1].C
@@ -910,11 +923,7 @@ func (st *strategyState) finalize(bars []market.Bar, env Env) *StrategyResult {
 	avgTrade := 0.0
 	if total > 0 {
 		winRate = float64(st.winningTrades) / float64(total) * 100.0
-		sumPnL := 0.0
-		for _, tr := range st.trades {
-			sumPnL += tr.PnL
-		}
-		avgTrade = sumPnL / float64(total)
+		avgTrade = st.sumPnL / float64(total)
 	}
 	avgWin := 0.0
 	if st.winningTrades > 0 {
@@ -933,7 +942,15 @@ func (st *strategyState) finalize(bars []market.Bar, env Env) *StrategyResult {
 	default:
 		pf = st.grossProfit / st.grossLoss
 	}
-	sharpe := computeSharpe(st.equityCurve, env.IntervalMs)
+	sharpe := computeSharpe(st.returnCount, st.returnSum, st.returnSquares, env.IntervalMs)
+	// A retained result must keep its published equity history. Share the
+	// immutable prefix on append; fork it only if a published value changed.
+	var curve []float64
+	if prev != nil && from > 0 && len(prev.EquityCurve) > from && math.Float64bits(prev.EquityCurve[from]) == math.Float64bits(st.equityCurve[from]) {
+		curve = append(prev.EquityCurve, st.equityCurve[len(prev.EquityCurve):]...)
+	} else {
+		curve = slices.Clone(st.equityCurve)
+	}
 	return &StrategyResult{
 		InitialCapital: st.cfg.InitialCapital,
 		Equity:         eq,
@@ -961,27 +978,12 @@ func (st *strategyState) finalize(bars []market.Bar, env Env) *StrategyResult {
 		PosEntryID:     st.posEntryID,
 		Trades:         st.trades,
 		Signals:        st.signals,
-		EquityCurve:    st.equityCurve,
+		EquityCurve:    curve,
 	}
 }
 
 // computeSharpe calculates the annualized Sharpe ratio from per-bar equity returns.
-func computeSharpe(curve []float64, intervalMs int64) float64 {
-	if len(curve) < 2 {
-		return 0
-	}
-	var sum, sumSq float64
-	var count int
-	for i := 1; i < len(curve); i++ {
-		prev := curve[i-1]
-		if prev <= 0 || math.IsNaN(prev) || math.IsNaN(curve[i]) {
-			continue
-		}
-		r := (curve[i] - prev) / prev
-		sum += r
-		sumSq += r * r
-		count++
-	}
+func computeSharpe(count int, sum, sumSq float64, intervalMs int64) float64 {
 	if count < 2 {
 		return 0
 	}
