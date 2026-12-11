@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -508,6 +509,7 @@ func TestCoinbaseIntTakeProfitUsesTakeMarket(t *testing.T) {
 // allOrders for, so cancelled and filled orders show up too.
 func TestBinanceBlankSymbolHistory(t *testing.T) {
 	queried := map[string]bool{}
+	var queriedMu sync.Mutex // allOrders is fetched for several symbols concurrently
 	routes := map[string]func(*http.Request) (int, string){
 		"GET /fapi/v1/openOrders": func(*http.Request) (int, string) {
 			return 200, `[{"orderId":"1","clientOrderId":"ob-open","symbol":"BTCUSDT","side":"BUY","type":"LIMIT","origQty":"0.002","price":"35888","executedQty":"0","status":"NEW","time":1796991860020}]`
@@ -518,7 +520,9 @@ func TestBinanceBlankSymbolHistory(t *testing.T) {
 		},
 		"GET /fapi/v1/allOrders": func(r *http.Request) (int, string) {
 			sym := r.URL.Query().Get("symbol")
+			queriedMu.Lock()
 			queried[sym] = true
+			queriedMu.Unlock()
 			if sym == "BTCUSDT" {
 				return 200, `[{"orderId":"1","clientOrderId":"ob-open","symbol":"BTCUSDT","side":"BUY","type":"LIMIT","origQty":"0.002","price":"35888","executedQty":"0","status":"NEW","time":1796991860020},{"orderId":"2","clientOrderId":"ob-old","symbol":"BTCUSDT","side":"BUY","type":"LIMIT","origQty":"0.003","price":"23205","executedQty":"0","status":"CANCELED","time":1796979926000}]`
 			}
@@ -534,6 +538,8 @@ func TestBinanceBlankSymbolHistory(t *testing.T) {
 	if len(os) != 3 {
 		t.Fatalf("orders = %d, want 3 (open + BTC history + ETH history): %+v", len(os), os)
 	}
+	queriedMu.Lock()
+	defer queriedMu.Unlock()
 	if !queried["BTCUSDT"] || !queried["ETHUSDT"] {
 		t.Fatalf("allOrders symbols = %v", queried)
 	}

@@ -123,11 +123,11 @@ func TestRealTradingBarHintTooltipShowsFullMessage(t *testing.T) {
 	shot(t, tt, "real-bar-status-tooltip")
 }
 
-// When the position sits on another symbol than the chart, the order form is
-// hidden: percent sizing and limit prefill would otherwise use the chart's
-// price for the account's symbol. The position row keeps 平仓 only, followed
-// by 切过去.
-func TestRealTradingBarPositionOnOtherSymbolHidesOrderForm(t *testing.T) {
+// When the position sits on another symbol than the chart, the order controls
+// still stay: the account's symbol is independent of the chart, and hiding the
+// form (or its 止盈止损 entry) took away the #46 fix from upstream/main. Only
+// a compact 切过去 is added; percent sizing never uses the chart's price.
+func TestRealTradingBarPositionOnOtherSymbolKeepsOrderControls(t *testing.T) {
 	a := testApp()
 	a.set.DrawTools = false
 	s := &a.realTrade
@@ -148,29 +148,22 @@ func TestRealTradingBarPositionOnOtherSymbolHidesOrderForm(t *testing.T) {
 	tt.SetSize(1320, 820)
 	tt.Frame()
 	tt.Frame()
-	for _, want := range []string{"平仓", "切过去"} {
+	for _, want := range []string{"账户杠杆 / 切换默认 API 账户", "下单数量：固定数量或可用资金百分比", "买入", "卖出", "设置下单止盈止损或修改持仓保护", "隐藏提示", "平仓", "切过去"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q with position on another symbol: %v", want, tt.Texts())
-		}
-	}
-	for _, unwanted := range []string{"买入", "卖出", "下单数量：固定数量或可用资金百分比", "设置下单止盈止损或修改持仓保护"} {
-		if tt.HasText(unwanted) {
-			t.Fatalf("%q must be hidden when the chart is another symbol: %v", unwanted, tt.Texts())
 		}
 	}
 	if tt.HasText("持仓在 BTCUSDT") {
 		t.Fatalf("the cross-symbol position text should be gone: %v", tt.Texts())
 	}
-	if tt.HasText("给真实持仓设止损和止盈") {
-		t.Fatalf("position 止盈止损 must be gone next to 切过去: %v", tt.Texts())
-	}
 	shot(t, tt, "real-bar-position-other-symbol")
 }
 
-// The reported case: an ETH chart at 3000, a BTC account with 900 USDT at
-// 1x and 100%. Neither the form nor the percent note may appear there — the
-// old code sized 0.300 BTC (about 27,000 USDT) from ETH's price.
-func TestRealCrossSymbolChartNeverPricesAccountOrder(t *testing.T) {
+// The reported case: an ETH chart at 3000, a BTC account at 100000. Percent
+// sizing must use the account's mark price, never the ETH chart's 3000 (which
+// would size about 30× too large). The order controls stay visible; only the
+// price source changes.
+func TestRealOrderAmountIgnoresOtherChartPrice(t *testing.T) {
 	a := testApp()
 	a.set.DrawTools = false
 	a.symbol = "ETHUSDT"
@@ -178,26 +171,34 @@ func TestRealCrossSymbolChartNeverPricesAccountOrder(t *testing.T) {
 	s := &a.realTrade
 	s.On = true
 	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
-	s.Config = trading.Config{Exchange: trading.Bitget, Market: trading.Perpetual}
-	s.Kind, s.MarginMode, s.SizeMode, s.SizePct = "market", "cross", "percent", 1
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Kind, s.MarginMode, s.SizeMode, s.SizePct = "market", "cross", "percent", 0.1
 	s.Updated = time.Now()
-	s.Balances = []trading.Balance{{Asset: "USDT", Free: "900", CrossOpen: "900"}}
-	s.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 1}}
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
+	s.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "1", Leverage: "10", MarkPrice: "100000"}}
 
 	if px, ok := a.livePrice(); !ok || math.Abs(px-3000) > 1e-9 {
 		t.Fatalf("test setup: chart price = %v, %v", px, ok)
 	}
-	if amt, note := a.realOrderAmount("buy", ""); amt != "" {
-		t.Fatalf("cross-symbol percent amount = %q (%q), want no price fallback", amt, note)
+	if a.realSymbolHere() {
+		t.Fatal("the ETH chart must not be treated as the BTC account symbol")
+	}
+	// 900 * 0.1 * 10 / 100000, not the ETH chart's 3000.
+	amt, _ := a.realOrderAmount("buy", "")
+	if got := realValue(amt); got < 0.0089 || got > 0.0091 {
+		t.Fatalf("cross-symbol amount = %v (%q), want ~0.009 from BTC mark price", got, amt)
 	}
 	tt := newTester(a, true)
-	for _, unwanted := range []string{"买入", "卖出", "0.300", "约 900 USDT", "下单数量：固定数量或可用资金百分比"} {
-		if tt.HasText(unwanted) {
-			t.Fatalf("%q leaked into the cross-symbol bar: %v", unwanted, tt.Texts())
+	tt.SetSize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	for _, want := range []string{"买入", "卖出", "下单数量：固定数量或可用资金百分比"} {
+		if !tt.HasText(want) {
+			t.Fatalf("order controls must stay on another symbol, missing %q: %v", want, tt.Texts())
 		}
 	}
-	if !tt.HasText("切过去") {
-		t.Fatalf("no way to switch to the account's symbol: %v", tt.Texts())
+	if tt.HasText("0.300") || tt.HasText("约 900 USDT") {
+		t.Fatalf("ETH chart price leaked into the BTC sizing: %v", tt.Texts())
 	}
 }
 
@@ -537,35 +538,6 @@ func TestRealOrderAmountModes(t *testing.T) {
 	}
 	if got := realValue(amt); got > 0.91 || got < 0.89 {
 		t.Fatalf("percent amount = %v want ~0.9", got)
-	}
-}
-
-// Manual percent sizing must use the same account-page margin figure as the
-// automated strategy; the wallet's "available" amount is not what a contract
-// can actually open.
-func TestRealOrderAmountUsesOpenMargin(t *testing.T) {
-	a := testApp()
-	s := &a.realTrade
-	s.Config = trading.Config{Exchange: trading.Bitget, Market: trading.Perpetual}
-	s.Symbol = "BTCUSDT"
-	s.MarginMode = "cross"
-	s.Balances = []trading.Balance{{Asset: "USDT", Free: "180", CrossOpen: "47400", IsoOpen: "40000"}}
-	s.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 1}}
-	s.SizeMode, s.SizePct = "percent", 0.01
-	// 47400 * 0.01 * 1 / 47400 = 0.01 BTC.
-	amt, note := a.realOrderAmount("buy", "47400")
-	if got := realValue(amt); math.Abs(got-0.01) > 1e-9 {
-		t.Fatalf("cross amount = %v want 0.01 (note %q)", got, note)
-	}
-	if !strings.Contains(note, "可开仓保证金") || strings.Contains(note, "可用 47400") {
-		t.Fatalf("note = %q, want open-margin basis", note)
-	}
-	// Isolated mode picks its own figure, not the cross one.
-	s.MarginMode = "isolated"
-	s.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "isolated", Value: 1}}
-	amt, note = a.realOrderAmount("buy", "40000")
-	if got := realValue(amt); math.Abs(got-0.01) > 1e-9 {
-		t.Fatalf("isolated amount = %v want 0.01 (note %q)", got, note)
 	}
 }
 

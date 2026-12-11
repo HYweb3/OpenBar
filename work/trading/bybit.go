@@ -240,15 +240,15 @@ func (c *Client) bybitPositions(ctx context.Context, symbol string) ([]Position,
 			mode = "cross"
 		}
 		out = append(out, Position{
-			Symbol:        str(r, "symbol"),
-			Side:          side,
-			Amount:        size,
-			EntryPrice:    str(r, "avgPrice"),
-			MarkPrice:     str(r, "markPrice"),
-			UnrealizedPnL: str(r, "unrealisedPnl"),
-			MarginMode:    mode,
-			PositionSide:  bybitPositionSide(str(r, "positionIdx")),
-			Leverage:      str(r, "leverage"),
+			Symbol:           str(r, "symbol"),
+			Side:             side,
+			Amount:           size,
+			EntryPrice:       str(r, "avgPrice"),
+			MarkPrice:        str(r, "markPrice"),
+			UnrealizedPnL:    str(r, "unrealisedPnl"),
+			MarginMode:       mode,
+			PositionSide:     bybitPositionSide(str(r, "positionIdx")),
+			Leverage:         str(r, "leverage"),
 			LiquidationPrice: firstText(r, "liqPrice", "liquidationPrice"),
 		})
 	}
@@ -269,8 +269,16 @@ func (c *Client) bybitPlace(ctx context.Context, r OrderRequest) (Order, error) 
 	if r.Type == "limit" {
 		body["price"] = r.Price
 	}
-	if c.cfg.Market == Spot && r.QuantityUnit == "quote" {
-		body["marketUnit"] = "quoteCoin"
+	if c.cfg.Market == Spot && r.Type == "market" {
+		// Bybit spot market orders default to marketUnit=quoteCoin (the qty
+		// is the quote spend). A qty expressed in base coins must say so,
+		// otherwise the order spends the base number in quote currency and
+		// the filled size is off by a price factor.
+		if r.QuantityUnit == "quote" {
+			body["marketUnit"] = "quoteCoin"
+		} else {
+			body["marketUnit"] = "baseCoin"
+		}
 	}
 	if c.cfg.Market == Perpetual {
 		// One-way accounts reject a non-zero positionIdx; hedge accounts

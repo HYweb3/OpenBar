@@ -125,6 +125,29 @@ func compare(a, b string) int {
 	}
 	return x.Cmp(y)
 }
+
+// multiplyDecimal returns a × b as a plain decimal. Used to convert a base
+// coin quantity into a quote amount for venues whose spot market buy takes
+// quote spend. The scale keeps both operands' fractional digits so the wire
+// value never rounds a small quantity away.
+func multiplyDecimal(a, b string) (string, bool) {
+	x, ok := new(big.Rat).SetString(a)
+	if !ok {
+		return "", false
+	}
+	y, ok := new(big.Rat).SetString(b)
+	if !ok {
+		return "", false
+	}
+	scale := 0
+	for _, s := range []string{a, b} {
+		if _, v, ok := strings.Cut(s, "."); ok && len(v) > scale {
+			scale = len(v)
+		}
+	}
+	return x.Mul(x, y).FloatString(scale), true
+}
+
 func abs(s string) string { return strings.TrimPrefix(s, "-") }
 func add(a, b string) string {
 	x, ok := new(big.Rat).SetString(a)

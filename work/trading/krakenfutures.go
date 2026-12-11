@@ -553,6 +553,13 @@ func (c *Client) krakenFuturesPlace(ctx context.Context, r OrderRequest) (Order,
 	if len(send) == 0 {
 		return Order{}, &UnknownOutcome{ClientID: r.ClientID}
 	}
+	// The envelope's result can be "success" while the sent order was rejected
+	// (e.g. insufficientAvailableFunds). Only status == "placed" means the
+	// venue accepted the order; treating anything else as placed would show a
+	// failed close or protective order as a success.
+	if st := strings.ToLower(str(send, "status")); st != "" && st != "placed" {
+		return Order{}, &APIError{Exchange: KrakenFutures, Code: st, Message: c.redact(firstText(send, "reason", "message", "error"))}
+	}
 	flat := flattenKrakenFuturesOrder(send)
 	o := krakenFuturesOrder(flat)
 	if o.ClientID != "" && o.ClientID != r.ClientID {

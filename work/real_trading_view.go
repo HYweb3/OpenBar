@@ -160,7 +160,7 @@ func (a *application) realOrderAmount(side, price string) (string, string) {
 	if pct <= 0 || pct > 1 {
 		pct = 1
 	}
-	free := a.realOpenMargin()
+	_, free, _ := a.realBalance()
 	if free <= 0 {
 		return "", lang.T("可用计价币余额不足，无法按百分比下单")
 	}
@@ -335,33 +335,6 @@ func (a *application) realBalance() (float64, float64, float64) {
 	return balance, free, pnl
 }
 
-// realOpenMargin is the toolbar's funding figure for a NEW position. Unlike
-// realBalance(), which reports the wallet-style available amount for equity
-// displays, this uses the exchange's max available-to-open margin for the
-// selected margin mode when the venue reports it (Bitget classic), so manual
-// and automatic percent sizing follow the same account-page number.
-func (a *application) realOpenMargin() float64 {
-	s := &a.realTrade
-	quote, mode := a.realQuote(), ""
-	if s.Config.Market == trading.Perpetual {
-		mode = s.MarginMode
-		if mode == "" {
-			mode = s.Config.AccountMode
-		}
-		if mode == "" {
-			mode = "cross"
-		}
-	}
-	var free float64
-	for _, b := range s.Balances {
-		if strings.EqualFold(b.Asset, quote) {
-			usable, _ := balanceForMode(b, mode)
-			free += realValue(usable)
-		}
-	}
-	return free
-}
-
 // realTradingBar is a single draggable lane floating over the chart. It keeps
 // the account's PnL pill (opens 真实交易统计), the order controls, 买入 / 卖出,
 // the open position's 平仓 / 止盈止损 (止盈止损 only when the position is on
@@ -387,12 +360,13 @@ func (a *application) realTradingBar(c *ui.Context, t *ui.Theme, k palette) {
 
 			a.realAccountPill(c, t, k, compact)
 			replayDivider(c, k, compact)
-			// The order form uses the chart's price for percent sizing and the
-			// limit prefill. On another symbol it would price the account's
-			// market with the chart's, so hide it and offer 切过去 instead.
-			if a.realSymbolHere() {
-				a.realOrderControls(c, t, k, compact)
-			}
+			// The order controls always stay: leverage/account, size %, 买入 /
+			// 卖出, 止盈止损 and the hint toggle work on the account's symbol
+			// even when the chart shows a different one. realOrderAmount never
+			// prices the order from an unrelated chart. When the position is
+			// elsewhere, a compact 切过去 button is added instead of hiding the
+			// whole form (restores the #46 fix from upstream/main).
+			a.realOrderControls(c, t, k, compact)
 			if a.realHasPosition() {
 				replayDivider(c, k, compact)
 				// 平仓 only. The single 止盈止损 control sits after 买入 / 卖出

@@ -265,6 +265,25 @@ func (c *Client) gatePositions(ctx context.Context, symbol string) ([]Position, 
 	return out, nil
 }
 
+// gateSpotLast reads the public spot ticker price. Gate's spot market BUY
+// takes `amount` as the quote currency to spend, so a base-coin quantity must
+// be converted with this price before it is sent.
+func (c *Client) gateSpotLast(ctx context.Context, symbol string) (string, error) {
+	v, e := c.request(ctx, "GET", "/api/v4/spot/tickers", values("currency_pair", gateSymbol(symbol)), nil, "")
+	if e != nil {
+		return "", e
+	}
+	rows, e := queryRows(v)
+	if e != nil || len(rows) == 0 {
+		return "", errors.New("Invalid Gate spot ticker response")
+	}
+	last := firstText(rows[0], "last")
+	if !positive(last) {
+		return "", errors.New("Gate spot ticker has no usable last price")
+	}
+	return last, nil
+}
+
 func (c *Client) gatePlace(ctx context.Context, r OrderRequest) (Order, error) {
 	wireID := gateText(r.ClientID)
 	body := map[string]any{"text": wireID}
@@ -278,8 +297,20 @@ func (c *Client) gatePlace(ctx context.Context, r OrderRequest) (Order, error) {
 		if r.Type == "limit" {
 			body["price"] = r.Price
 		}
-		if r.QuantityUnit == "quote" {
-			body["amount"] = r.Amount
+		// Gate spot market BUY reads `amount` as quote spend, while a limit
+		// order reads it as a base quantity. A base-quantity market buy must be
+		// converted with the ticker price; sending the base number unconverted
+		// buys a price-factor less. Quote-unit and limit orders pass through.
+		if r.Type == "market" && r.Side == "buy" && r.QuantityUnit != "quote" {
+			last, e := c.gateSpotLast(ctx, r.Symbol)
+			if e != nil {
+				return Order{}, e
+			}
+			quote, ok := multiplyDecimal(r.Amount, last)
+			if !ok || !positive(quote) {
+				return Order{}, errors.New("Invalid Gate spot quote amount")
+			}
+			body["amount"] = quote
 		}
 	} else {
 		native := gateSymbol(r.Symbol)
@@ -438,7 +469,11 @@ func (c *Client) gatePositionMode(ctx context.Context) (string, error) {
 		return "", err
 	}
 	for _, r := range rs {
-		if strings.EqualFold(str(r, "mode"), "dual") {
+		// Gate reports the position mode as "dual", and dual-mode rows can
+		// carry "dual_long"/"dual_short" instead. All of them mean hedge;
+		// only a plain "single" (or missing mode) is one-way.
+		mode := strings.ToLower(str(r, "mode"))
+		if mode == "dual" || strings.HasPrefix(mode, "dual_") {
 			return "hedge", nil
 		}
 	}
