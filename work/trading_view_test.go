@@ -293,9 +293,17 @@ func TestExchangeTradingKrakenGroupSharesTabButKeepsBothMarkets(t *testing.T) {
 	if !tt.HasText("现货") || !tt.HasText("USDT 永续") {
 		t.Fatal("Kraken group must offer both spot and perpetual markets")
 	}
-	// An API application link points at the official Kraken key page.
-	if label, url := apiApplyLink(trading.KrakenFutures); !strings.Contains(url, "kraken.com") || label == "" {
-		t.Fatalf("Kraken API link missing: %q %q", label, url)
+	// API application links point at the official key pages.
+	for ex, want := range map[trading.Exchange]string{
+		trading.OKX:           "https://www.okx.com/en-sg/okx-api",
+		trading.Bitget:        "https://www.bitget.com/promotion/bitget-api",
+		trading.Kraken:        "https://pro.kraken.com/app/settings/api",
+		trading.KrakenFutures: "https://pro.kraken.com/app/settings/api",
+	} {
+		label, url := apiApplyLink(ex)
+		if label == "" || url != want {
+			t.Fatalf("API link for %s: got %q %q, want %q", ex, label, url, want)
+		}
 	}
 }
 

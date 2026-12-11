@@ -209,9 +209,9 @@ func apiApplyLink(ex trading.Exchange) (string, string) {
 	case trading.Binance:
 		return "Binance API 管理", "https://www.binance.com/en/my/settings/api-management"
 	case trading.OKX:
-		return "OKX API 管理", "https://www.okx.com/account/my-api"
+		return "OKX API 管理", "https://www.okx.com/en-sg/okx-api"
 	case trading.Bitget:
-		return "Bitget API 管理", "https://www.bitget.com/en/account/api"
+		return "Bitget API 管理", "https://www.bitget.com/promotion/bitget-api"
 	case trading.Bybit:
 		return "Bybit API 管理", "https://bybit.com/my/account/api"
 	case trading.Gate:
@@ -221,7 +221,7 @@ func apiApplyLink(ex trading.Exchange) (string, string) {
 	case trading.Coinbase:
 		return "Coinbase API 管理", "https://www.coinbase.com/settings/api"
 	case trading.Kraken, trading.KrakenFutures:
-		return "Kraken API 管理", "https://www.kraken.com/u/settings/api"
+		return "Kraken API 管理", "https://pro.kraken.com/app/settings/api"
 	case trading.CoinbaseInt:
 		return "Coinbase International", "https://international.coinbase.com/"
 	}

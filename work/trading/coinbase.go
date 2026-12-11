@@ -1,7 +1,8 @@
 package trading
 
-// Coinbase Advanced Trade adapter (spot). Authentication is an ES256 JWT
-// built from the API key name (APIKey) and a PEM EC private key (Secret).
+// Coinbase Advanced Trade adapter (spot). Authentication is a JWT built from
+// the API key name (APIKey) and either a PEM EC key (ES256) or a base64
+// Ed25519 CDP key (EdDSA).
 // Coinbase Advanced does not offer the exchange-hosted hedge/perpetual
 // semantics OpenBar uses for futures, so perpetual accounts are rejected in
 // Config.Validate rather than silently downgraded.
@@ -10,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -64,33 +66,44 @@ type coinbaseOrder struct {
 func cbB64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 func coinbaseJWT(cfg Config, method, host, path string, now time.Time) (string, error) {
-	der, _ := pemDecodeBlock([]byte(cfg.Secret))
-	if der == nil {
-		return "", errors.New("Coinbase private key must be a PEM EC key")
-	}
-	key, e := parseECKey(der)
+	key, e := parseCoinbaseKey(cfg.Secret)
 	if e != nil {
 		return "", e
 	}
-	header := map[string]string{"alg": "ES256", "kid": cfg.APIKey, "typ": "JWT"}
 	// Coinbase's uri claim is "<METHOD> <host+path>" with no scheme and no
 	// query string. Both the "https://" prefix and a trailing "?..." make the
 	// token fail verification on every Advanced Trade request.
 	uri := method + " " + strings.TrimPrefix(host, "https://") + path
-	// This adapter authenticates with an API key name + PEM EC (P-256) key,
-	// i.e. Coinbase's Cloud/Advanced key, whose JWT uses iss=coinbase-cloud
-	// and aud=retail_rest_api_proxy. The cdp/cdp_service pair belongs to the
-	// separate EdDSA CDP keys and is rejected for this credential type.
-	nowUnix := now.Unix()
+
+	// New CDP keys use a base64 Ed25519 secret (32-byte seed + 32-byte public
+	// key) and the cdp/cdp_service JWT audience.
+	if key.ed != nil {
+		nonce := make([]byte, 12)
+		if _, e := rand.Read(nonce); e != nil {
+			return "", e
+		}
+		header := map[string]any{"alg": "EdDSA", "kid": cfg.APIKey, "typ": "JWT", "nonce": cbB64(nonce)}
+		payload := map[string]any{
+			"sub": cfg.APIKey, "iss": "cdp", "aud": []string{"cdp_service"},
+			"nbf": now.Unix(), "exp": now.Add(2 * time.Minute).Unix(), "uri": uri,
+		}
+		h, _ := json.Marshal(header)
+		p, _ := json.Marshal(payload)
+		unsigned := cbB64(h) + "." + cbB64(p)
+		return unsigned + "." + cbB64(ed25519.Sign(key.ed, []byte(unsigned))), nil
+	}
+
+	// Legacy/Advanced EC keys keep the original claims.
+	header := map[string]string{"alg": "ES256", "kid": cfg.APIKey, "typ": "JWT"}
 	payload := map[string]any{
 		"sub": cfg.APIKey, "iss": "coinbase-cloud", "nbf": now.Add(-30 * time.Second).Unix(),
-		"exp": now.Add(2 * time.Minute).Unix(), "iat": nowUnix,
+		"exp": now.Add(2 * time.Minute).Unix(), "iat": now.Unix(),
 		"aud": "retail_rest_api_proxy", "uri": uri,
 	}
 	h, _ := json.Marshal(header)
 	p, _ := json.Marshal(payload)
 	unsigned := cbB64(h) + "." + cbB64(p)
-	return jwtSign(unsigned, key)
+	return jwtSign(unsigned, key.ec)
 }
 
 // jwtSign signs a pre-built ES256 JWT with a P-256 key, producing a 64-byte
