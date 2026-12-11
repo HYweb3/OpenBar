@@ -3,6 +3,8 @@ package market
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
@@ -130,10 +132,10 @@ func dialTq(ctx context.Context, client *http.Client, user, pass string) (*tqCon
 	}
 	ws.SetReadLimit(-1) // a chart of ten thousand bars comes in one message
 	noFocus := strings.Contains(ns.MdURL, "/nfmd/") || strings.Contains(ns.MdURL, "free-api")
-	c := &tqConn{ws: ws, noFocus: noFocus, data: map[string]any{}, moved: make(chan struct{}), done: make(chan struct{}), quotes: map[string]int{}}
+	c := &tqConn{ws: ws, noFocus: noFocus, data: tqObject{}, moved: make(chan struct{}), done: make(chan struct{}), quotes: map[string]int{}}
 	go c.read()
 	go c.keepalive()
-	c.send(map[string]any{"aid": "peek_message"})
+	c.send(tqPeek)
 	return c, nil
 }
 
@@ -174,7 +176,7 @@ type tqConn struct {
 	ws      *websocket.Conn
 	noFocus bool // free-api's nfmd closes the socket if set_chart sends focus_datetime
 	mu      sync.Mutex
-	data    map[string]any
+	data    tqObject
 	moved   chan struct{}
 	done    chan struct{}
 	err     error // why it closed; nil while open
@@ -229,8 +231,13 @@ func (c *tqConn) send(v any) {
 	}
 }
 
+var tqPeek = json.RawMessage(`{"aid":"peek_message"}`)
+
 // read merges each rtn_data into the document and asks for the next.
 func (c *tqConn) read() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var timer *time.Timer
 	for {
 		_, b, err := c.ws.Read(context.Background())
 		if err != nil {
@@ -238,10 +245,10 @@ func (c *tqConn) read() {
 			return
 		}
 		var msg struct {
-			Aid  string           `json:"aid"`
-			Data []map[string]any `json:"data"`
+			Aid  string     `json:"aid"`
+			Data []tqObject `json:"data"`
 		}
-		if json.Unmarshal(b, &msg) != nil || msg.Aid != "rtn_data" {
+		if jsonv2.Unmarshal(b, &msg, json.DefaultOptionsV1()) != nil || msg.Aid != "rtn_data" {
 			continue
 		}
 		c.mu.Lock()
@@ -255,33 +262,72 @@ func (c *tqConn) read() {
 		close(c.moved)
 		c.moved = make(chan struct{})
 		c.mu.Unlock()
-		c.send(map[string]any{"aid": "peek_message"})
+		if timer == nil {
+			timer = time.AfterFunc(10*time.Second, cancel)
+		} else {
+			timer.Reset(10 * time.Second)
+		}
+		err = c.ws.Write(ctx, websocket.MessageText, tqPeek)
+		if !timer.Stop() {
+			err = context.DeadlineExceeded
+		}
+		if err != nil {
+			c.close(fmt.Errorf("tqsdk: %w", err))
+			return
+		}
 	}
 }
 
 // mergeDiff applies a DIFF change: objects merge into objects, null
 // deletes, anything else replaces.
-func mergeDiff(to, diff map[string]any) {
+func mergeDiff(to, diff tqObject) {
 	for k, v := range diff {
-		switch v := v.(type) {
-		case nil:
+		switch v.kind {
+		case 'n':
 			delete(to, k)
-		case map[string]any:
-			sub, ok := to[k].(map[string]any)
-			if !ok {
-				sub = map[string]any{}
-				to[k] = sub
+		case '{':
+			sub := to[k].object
+			if sub == nil {
+				sub = make(tqObject)
+				to[k] = tqValue{kind: '{', object: sub}
 			}
-			mergeDiff(sub, v)
+			mergeDiff(sub, v.object)
 		default:
 			to[k] = v
 		}
 	}
 }
 
+type tqObject map[string]tqValue
+
+// Only objects, numbers and booleans are queried. Keep the kind of other
+// replacements (including the missing-price string) without retaining them.
+type tqValue struct {
+	object tqObject
+	value  float64
+	kind   jsontext.Kind
+}
+
+func (v *tqValue) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = tqValue{kind: d.PeekKind()}
+	switch v.kind {
+	case '{':
+		return jsonv2.UnmarshalDecode(d, &v.object)
+	case '0':
+		t, err := d.ReadToken()
+		if err != nil {
+			return err
+		}
+		v.value, err = t.Float()
+		return err
+	default:
+		return d.SkipValue()
+	}
+}
+
 // watch calls see with the document, under the lock, now and after each
 // change, until it says it is done, ctx ends or the connection does.
-func (c *tqConn) watch(ctx context.Context, see func(data map[string]any) bool) error {
+func (c *tqConn) watch(ctx context.Context, see func(data tqObject) bool) error {
 	for {
 		c.mu.Lock()
 		if c.err != nil {
@@ -326,26 +372,26 @@ func (c *tqConn) subscribe(ids []string) (unsubscribe func()) {
 	return func() { change(-1) }
 }
 
-func tqAt(m map[string]any, path ...string) map[string]any {
+func tqAt(m tqObject, path ...string) tqObject {
 	for _, k := range path {
-		m, _ = m[k].(map[string]any)
+		m = m[k].object
 	}
 	return m
 }
 
 // num is a number of the document; NaN for the "-" DIFF sends for none.
-func num(v any) float64 {
-	if f, ok := v.(float64); ok {
-		return f
+func num(v tqValue) float64 {
+	if v.kind == '0' {
+		return v.value
 	}
 	return math.NaN()
 }
 
 // tqBars are a chart's bars, from left to right, as the document has them;
 // false while it does not have them all.
-func tqBars(data map[string]any, chart, sym string, dur int64) ([]Bar, bool) {
+func tqBars(data tqObject, chart, sym string, dur int64) ([]Bar, bool) {
 	ch := tqAt(data, "charts", chart)
-	if ch["ready"] != true || ch["more_data"] == true || data["mdhis_more_data"] == true {
+	if ch["ready"].kind != 't' || ch["more_data"].kind == 't' || data["mdhis_more_data"].kind == 't' {
 		return nil, false
 	}
 	left, right := num(ch["left_id"]), num(ch["right_id"])
@@ -355,8 +401,8 @@ func tqBars(data map[string]any, chart, sym string, dur int64) ([]Bar, bool) {
 	rows := tqAt(data, "klines", sym, strconv.FormatInt(dur, 10), "data")
 	var bars []Bar
 	for id := max(int(left), 0); id <= int(right); id++ {
-		r, ok := rows[strconv.Itoa(id)].(map[string]any)
-		if !ok {
+		r := rows[strconv.Itoa(id)].object
+		if r == nil {
 			return nil, false
 		}
 		if b := tqBar(r); b.T > 0 {
@@ -366,7 +412,7 @@ func tqBars(data map[string]any, chart, sym string, dur int64) ([]Bar, bool) {
 	return bars, true
 }
 
-func tqBar(r map[string]any) Bar {
+func tqBar(r tqObject) Bar {
 	b := Bar{T: int64(num(r["datetime"]) / 1e6), O: num(r["open"]), H: num(r["high"]), L: num(r["low"]), C: num(r["close"]), V: num(r["volume"])}
 	if math.IsNaN(b.O) || math.IsNaN(b.C) {
 		return Bar{}
@@ -423,7 +469,7 @@ func (t *TqSdk) Klines(ctx context.Context, symbol, interval string, end int64, 
 	c.send(req)
 	defer c.send(map[string]any{"aid": "set_chart", "chart_id": id, "ins_list": "", "duration": dur, "view_width": width})
 	var bars []Bar
-	err = c.watch(ctx, func(data map[string]any) (done bool) {
+	err = c.watch(ctx, func(data tqObject) (done bool) {
 		bars, done = tqBars(data, id, sym, dur)
 		return done
 	})
@@ -463,7 +509,7 @@ func (t *TqSdk) Stream(ctx context.Context, symbol, interval string, fn func(bar
 	c.send(map[string]any{"aid": "set_chart", "chart_id": id, "ins_list": sym, "duration": dur, "view_width": 2})
 	defer c.send(map[string]any{"aid": "set_chart", "chart_id": id, "ins_list": "", "duration": dur, "view_width": 2})
 	var last Bar
-	return c.watch(ctx, func(data map[string]any) bool {
+	return c.watch(ctx, func(data tqObject) bool {
 		bars, ok := tqBars(data, id, sym, dur)
 		if !ok {
 			return false
@@ -521,7 +567,7 @@ func (t *TqSdk) Watch(ctx context.Context, symbols []string, fn func(Ticker)) er
 		}
 	}))()
 	sent := map[string]Ticker{}
-	return c.watch(ctx, func(data map[string]any) bool {
+	return c.watch(ctx, func(data tqObject) bool {
 		for sym, id := range byTq {
 			q := tqAt(data, "quotes", sym)
 			tk := Ticker{Symbol: id, Last: num(q["last_price"]), Open: num(q["pre_settlement"])}

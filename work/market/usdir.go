@@ -38,11 +38,19 @@ func ParseUSList(data []byte) ([]Instrument, error) {
 	if rest == "" || !strings.HasPrefix(head, "Nasdaq Traded|Symbol|Security Name|") {
 		return nil, errors.New("not Nasdaq's list of symbols")
 	}
-	seen := map[string]bool{}
+	at := make(map[string]int)
 	out := make([]Instrument, 0, strings.Count(rest, "\n")+1+len(Popular))
 	for l := range strings.Lines(rest) {
-		f := strings.Split(strings.TrimRight(l, "\r\n"), "|")
-		if len(f) < 8 || f[7] == "Y" { // a test issue
+		var f [8]string
+		n := 0
+		for field := range strings.SplitSeq(strings.TrimRight(l, "\r\n"), "|") {
+			f[n] = field
+			n++
+			if n == len(f) {
+				break
+			}
+		}
+		if n < len(f) || f[7] == "Y" { // a test issue
 			continue
 		}
 		code, name := f[1], f[2]
@@ -50,18 +58,19 @@ func ParseUSList(data []byte) ([]Instrument, error) {
 			continue
 		}
 		code = strings.ReplaceAll(code, ".", "-")
-		if seen[code] {
+		if _, seen := at[code]; seen {
 			continue
 		}
-		id := "US:" + code // a string of its own; Code and Ticker are inside it
+		record := "US:" + code + shortName(name)
+		id := record[:3+len(code)]
 		code = id[3:]
-		seen[code] = true
-		out = append(out, Instrument{ID: id, Code: code, Ticker: code, Tick: 0.01, Name: strings.Clone(shortName(name))})
+		at[code] = len(out)
+		out = append(out, Instrument{ID: id, Code: code, Ticker: code, Tick: 0.01, Name: record[len(id):]})
 	}
 	if len(out) < 1000 {
 		return nil, fmt.Errorf("only %d symbols", len(out))
 	}
-	return WithPopular(out), nil
+	return withPopular(out, at), nil
 }
 
 // WithPopular marks the popular markets in list and adds those it lacks.
@@ -70,6 +79,10 @@ func WithPopular(list []Instrument) []Instrument {
 	for i, in := range list {
 		at[in.Code] = i
 	}
+	return withPopular(list, at)
+}
+
+func withPopular(list []Instrument, at map[string]int) []Instrument {
 	for r, p := range Popular {
 		i, ok := at[p.Code]
 		if !ok {
@@ -97,16 +110,14 @@ func other(code, name string) bool {
 	if _, class, ok := strings.Cut(code, "."); ok && strings.ContainsAny(class[:1], "WUR") {
 		return true
 	}
-	w := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return r == ' ' || r == ',' || r == '-' })
-	if len(w) == 0 {
-		return true
-	}
-	for _, x := range w {
+	var last string
+	for x := range strings.FieldsFuncSeq(strings.ToLower(name), func(r rune) bool { return r == ' ' || r == ',' || r == '-' }) {
+		last = x
 		if x == "warrant" || x == "warrants" || x == "unit" || x == "units" {
 			return true
 		}
 	}
-	return w[len(w)-1] == "right" || w[len(w)-1] == "rights"
+	return last == "" || last == "right" || last == "rights"
 }
 
 // shortName drops what Nasdaq's names say after the company: "Meta

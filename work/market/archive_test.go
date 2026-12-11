@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"testing"
 )
@@ -58,6 +59,42 @@ func TestDayTradesReadsArchives(t *testing.T) {
 			}
 			if u := "https://data.binance.vision/data/futures/um/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2026-12-08.zip"; !slices.Equal(asked, []string{u}) {
 				t.Fatalf("asked %v", asked)
+			}
+		})
+	}
+}
+
+func TestDayTradesRemovesDownload(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, dir)
+	}
+	for _, tc := range []struct {
+		name string
+		body []byte
+		ok   bool
+	}{
+		{"complete", zipped(t, "trades.csv", "1,2,3,4,5,6,false\n"), true},
+		{"invalid zip", []byte("incomplete"), false},
+		{"invalid row", zipped(t, "trades.csv", "1,2,x,4,5,6,false\n"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := Binance{HTTP: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(tc.body))}, nil
+			})}}
+			var count int
+			err := b.DayTrades(t.Context(), "BTCUSDT", 0, func(tr Trade) {
+				count++
+				entries, err := os.ReadDir(dir)
+				if err != nil || len(entries) != 1 || tr != (Trade{ID: 1, T: 6, Price: 2, Qty: 3, Buy: true}) {
+					t.Fatalf("download during decode: %v, %v, %+v", entries, err, tr)
+				}
+			})
+			if (err == nil) != tc.ok || (count == 1) != tc.ok {
+				t.Fatalf("%d rows, err %v", count, err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatalf("after return: %v, %v", files, err)
 			}
 		})
 	}

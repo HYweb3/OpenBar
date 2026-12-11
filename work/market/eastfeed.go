@@ -420,6 +420,7 @@ func (e Eastmoney) Stream(ctx context.Context, symbol, interval string, fn func(
 	if p.grouped() {
 		lmt = 200 // two days of 5 minutes and more: the newest whole groups
 	}
+	var delay pollDelay
 	for {
 		now := time.Now()
 		bars, err := orTencent(e, func() ([]Bar, error) {
@@ -435,10 +436,8 @@ func (e Eastmoney) Stream(ctx context.Context, symbol, interval string, fn func(
 		for _, b := range bars[max(len(bars)-2, 0):] {
 			fn(b, false, now.UnixMilli())
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(e.pace([]Instrument{in}, eastNow())):
+		if err := delay.wait(ctx, e.pace([]Instrument{in}, eastNow())); err != nil {
+			return err
 		}
 	}
 }
@@ -517,6 +516,7 @@ func (e Eastmoney) Watch(ctx context.Context, symbols []string, fn func(Ticker))
 			ins = append(ins, in)
 		}
 	}
+	var delay pollDelay
 	for {
 		got, err := e.Quotes(ctx, symbols)
 		if err != nil {
@@ -525,10 +525,8 @@ func (e Eastmoney) Watch(ctx context.Context, symbols []string, fn func(Ticker))
 		for _, t := range got {
 			fn(t)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(e.pace(ins, eastNow())):
+		if err := delay.wait(ctx, e.pace(ins, eastNow())); err != nil {
+			return err
 		}
 	}
 }

@@ -316,7 +316,11 @@ func (s *prices) pan(dy float32, m axis) {
 // or on a log scale 1, 2 and 5 of a decade, thinner or denser as they fit.
 // A log scale spanning little is near enough even to take even steps.
 func priceTicks(lo, hi float64, n int, log bool) []float64 {
-	var out []float64
+	var buf [16]float64
+	return appendPriceTicks(buf[:0], lo, hi, n, log)
+}
+
+func appendPriceTicks(out []float64, lo, hi float64, n int, log bool) []float64 {
 	if !log || lo <= 0 || float64(n)/math.Log10(hi/lo) > 12 {
 		step := niceStep(hi-lo, n)
 		for i := math.Ceil(lo / step); i*step <= hi; i++ {
@@ -325,6 +329,9 @@ func priceTicks(lo, hi float64, n int, log bool) []float64 {
 				v = 0
 			}
 			out = append(out, v)
+		}
+		if len(out) == 0 {
+			return nil
 		}
 		return out
 	}
@@ -351,6 +358,9 @@ func priceTicks(lo, hi float64, n int, log bool) []float64 {
 				out = append(out, p)
 			}
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -505,6 +515,11 @@ const minLabelGap = 72
 // labelled where it changes.
 // Where two labels crowd, the one marking the bigger change stays.
 func timeTicks(bars []market.Bar, from, to int, ivMs int64, spacing float32, loc *time.Location, clock12 bool) []tick {
+	var buf [32]tick
+	return appendTimeTicks(buf[:0], bars, from, to, ivMs, spacing, loc, clock12)
+}
+
+func appendTimeTicks(out []tick, bars []market.Bar, from, to int, ivMs int64, spacing float32, loc *time.Location, clock12 bool) []tick {
 	iv := ivMs / 1000
 	step := labelSteps[len(labelSteps)-1]
 	for _, s := range labelSteps {
@@ -513,7 +528,6 @@ func timeTicks(bars []market.Bar, from, to int, ivMs int64, spacing float32, loc
 			break
 		}
 	}
-	var out []tick
 	for i := max(from, 1); i <= to; i++ {
 		a, b := time.UnixMilli(bars[i-1].T).In(loc), time.UnixMilli(bars[i].T).In(loc)
 		if step.bucket(a) == step.bucket(b) {
@@ -528,7 +542,13 @@ func timeTicks(bars []market.Bar, from, to int, ivMs int64, spacing float32, loc
 		case a.YearDay() != b.YearDay():
 			t.level, t.text = 2, lang.F("%d日", b.Day())
 		default:
-			t.level, t.text = 1, clockText(b, clock12)
+			t.level = 1
+			if clock12 {
+				t.text = clockText(b, true)
+			} else {
+				i := 5 * (b.Hour()*60 + b.Minute())
+				t.text = minuteLabels[i : i+5]
+			}
 		}
 		if n := len(out); n > 0 && float32(i-out[n-1].i)*spacing < minLabelGap {
 			if t.level > out[n-1].level {
@@ -538,8 +558,22 @@ func timeTicks(bars []market.Bar, from, to int, ivMs int64, spacing float32, loc
 		}
 		out = append(out, t)
 	}
+	if len(out) == 0 {
+		return nil
+	}
 	return out
 }
+
+// All 24-hour clock labels share one immutable string (7,200 bytes).
+var minuteLabels = func() string {
+	var labels strings.Builder
+	labels.Grow(24 * 60 * 5)
+	var buf [5]byte
+	for minute := range 24 * 60 {
+		labels.Write(time.Unix(int64(minute)*60, 0).UTC().AppendFormat(buf[:0], "15:04"))
+	}
+	return labels.String()
+}()
 
 // A dayBreak is where a day begins among the bars: in bar i, frac of the way
 // from its open to its close.
@@ -554,17 +588,30 @@ type dayBreak struct {
 // opening at 20:00 is, is marked inside it; one in a gap of the data, at the
 // open of the bar after the gap.
 func dayBreaks(bars []market.Bar, from, to int, ivMs int64, dayOf func(int64) int64) []dayBreak {
-	var out []dayBreak
-	for i := max(from, 1); i <= min(to+1, len(bars)-1); i++ {
+	var buf [16]dayBreak
+	return appendDayBreaks(buf[:0], bars, from, to, ivMs, dayOf)
+}
+
+func appendDayBreaks(out []dayBreak, bars []market.Bar, from, to int, ivMs int64, dayOf func(int64) int64) []dayBreak {
+	first, last := max(from, 1), min(to+1, len(bars)-1)
+	if first > last {
+		return nil
+	}
+	previous := dayOf(bars[first-1].T)
+	for i := first; i <= last; i++ {
 		m := dayOf(bars[i].T)
-		if dayOf(bars[i-1].T) == m {
+		if previous == m {
 			continue
 		}
+		previous = m
 		if prev := bars[i-1].T; m > prev && m < prev+ivMs {
 			out = append(out, dayBreak{i - 1, float32(m-prev) / float32(ivMs)})
 		} else {
 			out = append(out, dayBreak{i, 0})
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

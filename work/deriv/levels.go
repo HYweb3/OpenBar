@@ -104,8 +104,12 @@ func BuildMap(bars []LevelBar, r Range, bins int) Map {
 	long, short := make([]float64, bins), make([]float64, bins)
 	span := r.Max - r.Min
 	prevOI := 0.0
+	if cols > 0 {
+		m.Times = make([]int64, cols)
+	}
+	occupied := 0
 	for c, b := range bars {
-		m.Times = append(m.Times, b.T)
+		m.Times[c] = b.T
 		// Price trading through a level liquidates what waits there: longs'
 		// below their entries, shorts' above.
 		if span > 0 && b.L > 0 && b.H > 0 {
@@ -145,18 +149,22 @@ func BuildMap(bars []LevelBar, r Range, bins int) Map {
 			prevOI = b.OI
 		}
 		for i := range bins {
-			m.Long[c*bins+i], m.Short[c*bins+i] = float32(long[i]), float32(short[i])
+			l, s := float32(long[i]), float32(short[i])
+			m.Long[c*bins+i], m.Short[c*bins+i] = l, s
+			if l+s > 0 {
+				occupied++
+			}
 		}
 	}
-	var cells []float64
+	cells := make([]float32, 0, occupied)
 	for i := range m.Long {
-		if v := float64(m.Long[i] + m.Short[i]); v > 0 {
+		if v := m.Long[i] + m.Short[i]; v > 0 {
 			cells = append(cells, v)
 		}
 	}
 	if len(cells) > 0 {
 		slices.Sort(cells)
-		m.Scale = cells[min(len(cells)-1, int(float64(len(cells))*0.99))]
+		m.Scale = float64(cells[min(len(cells)-1, int(float64(len(cells))*0.99))])
 	}
 	return m
 }
@@ -199,11 +207,17 @@ func SummarizeClusters(m Map, price float64, window int) Clusters {
 		switch {
 		case p > price && m.Short[off+b] > 0:
 			if n := pooled(m.Short, b); s.Above == nil || n > s.Above.Notional {
-				s.Above = &Cluster{Price: p, Notional: n}
+				if s.Above == nil {
+					s.Above = new(Cluster)
+				}
+				*s.Above = Cluster{Price: p, Notional: n}
 			}
 		case p < price && m.Long[off+b] > 0:
 			if n := pooled(m.Long, b); s.Below == nil || n > s.Below.Notional {
-				s.Below = &Cluster{Price: p, Notional: n, Long: true}
+				if s.Below == nil {
+					s.Below = new(Cluster)
+				}
+				*s.Below = Cluster{Price: p, Notional: n, Long: true}
 			}
 		}
 	}

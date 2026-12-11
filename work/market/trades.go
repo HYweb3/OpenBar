@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Trade is one of Binance's aggregate trades: the fills of one taker order
@@ -64,9 +65,12 @@ func parseAggTrades(body []byte) ([]Trade, error) {
 	return out, nil
 }
 
+var tradeEvents = sync.Pool{New: func() any { return new(aggTrade) }}
+
 func parseAggTradeEvent(data []byte) (Trade, error) {
-	var r aggTrade
-	if err := json.Unmarshal(data, &r); err != nil {
+	r := tradeEvents.Get().(*aggTrade)
+	defer func() { *r = aggTrade{}; tradeEvents.Put(r) }()
+	if err := json.Unmarshal(data, r); err != nil {
 		return Trade{}, err
 	}
 	if r.Type != "aggTrade" {
