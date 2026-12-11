@@ -340,6 +340,20 @@ func (c *Client) coinbaseIntOrders(ctx context.Context, symbol string, history b
 	default:
 		return nil, errors.New("Invalid Coinbase International orders response")
 	}
+	out := coinbaseIntDedupeOrders(rs)
+	// Coinbase International's Deribit-style order history can return an
+	// empty list even when the account has orders placed and cancelled
+	// minutes earlier (verified live with include_unfilled/include_old and
+	// explicit symbols; historical=true is rejected by the gateway). Open
+	// orders, trigger history and fills still work, so merge those sources
+	// instead of showing an empty order page.
+	if history && len(out) == 0 {
+		out = append(out, c.coinbaseIntRecentFallback(ctx, symbol)...)
+	}
+	return out, nil
+}
+
+func coinbaseIntDedupeOrders(rs []map[string]any) []Order {
 	var out []Order
 	seen := map[string]bool{}
 	for _, r := range rs {
@@ -354,7 +368,137 @@ func (c *Client) coinbaseIntOrders(ctx context.Context, symbol string, history b
 		seen[key] = true
 		out = append(out, o)
 	}
-	return out, nil
+	return out
+}
+
+// coinbaseIntTriggerOrder converts a get_trigger_order_history entry into the
+// same Order shape the order table uses. Trigger events have no client label
+// and carry the trigger order id rather than an order id.
+func coinbaseIntTriggerOrder(r map[string]any, symbol string) (Order, bool) {
+	id := firstText(r, "trigger_order_id", "order_id")
+	if id == "" {
+		return Order{}, false
+	}
+	sym := str(r, "instrument_name")
+	if symbol != "" && !strings.EqualFold(sym, symbol) {
+		return Order{}, false
+	}
+	typ := strings.ToLower(str(r, "order_type"))
+	upper := strings.ToUpper(id)
+	switch {
+	case strings.Contains(upper, "TPTS"):
+		typ = "take_market"
+	case strings.Contains(upper, "SLTS"):
+		typ = "stop_market"
+	case typ != "":
+		typ = "trigger_" + typ
+	}
+	o := Order{
+		ID:           id,
+		ClientID:     str(r, "label"),
+		Symbol:       sym,
+		Side:         coinbaseIntSide(str(r, "direction")),
+		Type:         typ,
+		Amount:       firstText(r, "amount", "contracts"),
+		Filled:       "0",
+		Price:        firstText(r, "trigger_price", "price"),
+		Status:       strings.ToLower(firstText(r, "order_state", "status")),
+		TriggerPrice: firstText(r, "trigger_price", "trigger_price_value"),
+		Time:         firstText(r, "timestamp", "last_update_timestamp"),
+		Algo:         true,
+	}
+	if o.Price == "" || o.Price == "0" || o.Price == "0.0" {
+		o.Price = str(r, "price")
+	}
+	return o, true
+}
+
+// coinbaseIntRecentFallback reads the three Coinbase International endpoints
+// that do return recent activity when order-history is empty: live open
+// orders, trigger (TP/SL) history and filled trades. Errors are ignored per
+// source so one unsupported endpoint never hides the others.
+func (c *Client) coinbaseIntRecentFallback(ctx context.Context, symbol string) []Order {
+	var out []Order
+	q := url.Values{}
+	method := "get_open_orders"
+	if symbol != "" {
+		method = "get_open_orders_by_instrument"
+		q.Set("instrument_name", symbol)
+	}
+	if v, e := c.coinbaseIntRequest(ctx, method, q, ""); e == nil {
+		switch x := v.(type) {
+		case []any:
+			out = append(out, coinbaseIntDedupeOrders(rows(x))...)
+		case map[string]any:
+			out = append(out, coinbaseIntDedupeOrders(rows(x["orders"]))...)
+		}
+	}
+
+	currency := "USDC"
+	if symbol != "" {
+		switch {
+		case strings.Contains(strings.ToUpper(symbol), "_USDT-"):
+			currency = "USDT"
+		case strings.Contains(strings.ToUpper(symbol), "_BTC-"):
+			currency = "BTC"
+		}
+	}
+	if v, e := c.coinbaseIntRequest(ctx, "get_trigger_order_history", url.Values{
+		"currency": {currency}, "count": {"100"},
+	}, ""); e == nil {
+		for _, r := range rows(obj(v)["entries"]) {
+			if o, ok := coinbaseIntTriggerOrder(r, symbol); ok {
+				out = append(out, o)
+			}
+		}
+	}
+
+	fillMethod := "get_user_trades_by_currency"
+	fq := url.Values{"currency": {currency}, "count": {"100"}}
+	if symbol != "" {
+		fillMethod = "get_user_trades_by_instrument"
+		fq = url.Values{"instrument_name": {symbol}, "count": {"100"}}
+	}
+	if v, e := c.coinbaseIntRequest(ctx, fillMethod, fq, ""); e == nil {
+		for _, r := range rows(obj(v)["trades"]) {
+			id := firstText(r, "order_id", "id")
+			if id == "" {
+				continue
+			}
+			amount := firstText(r, "amount", "contracts")
+			price := firstText(r, "price", "average_price")
+			typ := strings.ToLower(str(r, "order_type"))
+			out = append(out, Order{
+				ID:       id,
+				ClientID: str(r, "label"),
+				Symbol:   str(r, "instrument_name"),
+				Side:     coinbaseIntSide(str(r, "direction")),
+				Type:     typ,
+				Amount:   amount,
+				Filled:   amount,
+				Price:    price,
+				AvgPrice: price,
+				Status:   "filled",
+				Time:     firstText(r, "timestamp", "last_update_timestamp", "starbase_timestamp"),
+				Algo:     strings.Contains(typ, "stop") || strings.Contains(typ, "trigger"),
+			})
+		}
+	}
+
+	deduped := make([]Order, 0, len(out))
+	index := map[string]int{}
+	for _, o := range out {
+		key := o.ID + ":" + o.ClientID
+		if i, ok := index[key]; ok {
+			if o.Time != "" && (deduped[i].Time == "" || o.Time >= deduped[i].Time) {
+				deduped[i] = o
+			}
+			continue
+		}
+		index[key] = len(deduped)
+		deduped = append(deduped, o)
+	}
+	return deduped
 }
 
 func (c *Client) coinbaseIntPositions(ctx context.Context, symbol string) ([]Position, error) {
