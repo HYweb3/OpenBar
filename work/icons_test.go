@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -271,16 +272,130 @@ func TestStockLogos(t *testing.T) {
 	}
 }
 
-// A logo drawn in white (QQQ's) goes on a dark disc, the rest on white.
-func TestWhiteLogo(t *testing.T) {
-	if !whiteLogo(iconPNG(t, color.RGBA{255, 255, 255, 255})) || whiteLogo(iconPNG(t, magenta)) || whiteLogo([]byte("not a picture")) {
-		t.Fatal("told white logos wrong")
+// logoPNG is a w×h logo as a PNG: each pixel what at says.
+func logoPNG(t *testing.T, w, h int, at func(x, y int) color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.SetRGBA(x, y, at(x, y))
+		}
 	}
-	dir := t.TempDir()
-	f := &fakeBinance{icon: iconPNG(t, color.RGBA{250, 250, 250, 255})}
-	a := iconApp(dir, f)
-	if iconOf(a, "US:QQQ") == nil || !a.icons.light["US:QQQ"] {
-		t.Fatal("QQQ's white logo goes on white")
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// A stock's logo shows as a disc of its own: the color of the tile it came
+// on, no square left in it; a mark on nothing on white, or on dark when it
+// is drawn in white; the mark large in it, whatever room it came with.
+func TestLogoDiscs(t *testing.T) {
+	white, black := color.RGBA{255, 255, 255, 255}, color.RGBA{0, 0, 0, 255}
+	blue, red := color.RGBA{30, 160, 220, 255}, color.RGBA{230, 30, 20, 255}
+	none := color.RGBA{}
+	box := func(x, y, x0, x1 int) bool { return x >= x0 && x < x1 && y >= x0 && y < x1 }
+	for _, c := range []struct {
+		name       string
+		png        []byte
+		disc, mark color.RGBA
+	}{
+		{"a small mark on a white tile, as Equinix's", logoPNG(t, 250, 250, func(x, y int) color.RGBA {
+			if box(x, y, 110, 140) {
+				return black
+			}
+			return white
+		}), white, black},
+		{"white on a blue tile, as iShares'", logoPNG(t, 100, 100, func(x, y int) color.RGBA {
+			if box(x, y, 30, 70) {
+				return white
+			}
+			return blue
+		}), blue, white},
+		{"a rounded red tile on white, as PDD's", logoPNG(t, 128, 128, func(x, y int) color.RGBA {
+			if dx, dy := max(0, abs(x*2-127)/2-44), max(0, abs(y*2-127)/2-44); dx*dx+dy*dy > 20*20 {
+				return white
+			}
+			if box(x, y, 54, 74) {
+				return white
+			}
+			return red
+		}), red, white},
+		{"white on nothing, as Invesco's", logoPNG(t, 100, 100, func(x, y int) color.RGBA {
+			if box(x, y, 40, 60) {
+				return white
+			}
+			return none
+		}), logoDark, white},
+		{"black on nothing, as Tesla's", logoPNG(t, 100, 100, func(x, y int) color.RGBA {
+			if box(x, y, 45, 55) {
+				return black
+			}
+			return none
+		}), logoWhite, black},
+	} {
+		b, err := decodeLogo(c.png)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, _, _ := image.Decode(bytes.NewReader(c.png))
+		disc := logoDisc(img)
+		n := disc.Bounds().Dx()
+		if w, h := b.Size(); w != n || h != n || n != iconPixels {
+			t.Fatalf("%s: a disc %dx%d", c.name, w, h)
+		}
+		// Just inside the disc, at its top and on its diagonal where a
+		// square's corner would be: the disc's color.
+		r := float64(n) / 2
+		for _, p := range []image.Point{{n / 2, 3}, {int(r - (r-4)*0.7071), int(r - (r-4)*0.7071)}} {
+			if got := disc.RGBAAt(p.X, p.Y); !sameInk(got, c.disc) {
+				t.Errorf("%s: %v at %v, want the disc's %v", c.name, got, p, c.disc)
+			}
+		}
+		if got := disc.RGBAAt(0, 0); got.A != 0 {
+			t.Errorf("%s: the corner past the disc is %v", c.name, got)
+		}
+		// The mark spans most of the disc, its room cut off.
+		mid, span := disc.Bounds().Dy()/2, 0
+		for x := range n {
+			if sameInk(disc.RGBAAt(x, mid), c.mark) && !sameInk(c.mark, c.disc) {
+				span++
+			}
+		}
+		if span < n/2 {
+			t.Errorf("%s: the mark %d of %d pixels across", c.name, span, n)
+		}
+	}
+}
+
+// A perpetual on a stock wears the stock's logo, SK hynix's Korean shares
+// their US one's; one on gold the gold future's badge.
+func TestPerpLogos(t *testing.T) {
+	f := &fakeBinance{urls: map[string]string{}, icon: iconPNG(t, magenta)}
+	a := iconApp(t.TempDir(), f)
+	for _, s := range []market.Symbol{
+		{Name: "MUUSDT.P", Base: "MU", Quote: "USDT", Desc: "股票永续"},
+		{Name: "SKHYNIXUSDT.P", Base: "SKHYNIX", Quote: "USDT", Desc: "股票永续"},
+		{Name: "XAUUSDT.P", Base: "XAU", Quote: "USDT", Desc: "商品永续"},
+	} {
+		a.infos[s.Name] = s
+	}
+	a.set.Watch = []string{"MUUSDT.P", "SKHYNIXUSDT.P", "XAUUSDT.P"}
+	tt := newTester(a, false)
+	tt.Frame()
+	tt.Frame()
+	for _, code := range []string{"MU", "SKHY"} {
+		if !slices.Contains(f.got, market.StockLogo(code)) {
+			t.Errorf("%s's logo not asked for: %v", code, f.got)
+		}
+	}
+	watch := image.Rect(1320-watchW, topChrome, 1320, 820)
+	if n := count(tt.Image(), watch, magenta); n < 2*200 {
+		t.Errorf("%d logo pixels in the watchlist, want two discs'", n)
+	}
+	if !tt.HasText("Au") {
+		t.Error("gold's perpetual has no Au")
 	}
 }
 
