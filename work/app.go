@@ -98,30 +98,29 @@ type application struct {
 	clock                                 int64   // Binance's clock minus this machine's, ms
 
 	// The watchlist and the search.
-	infos     map[string]market.Symbol
-	quotes    map[string]market.Ticker
-	all       []market.Ticker
-	allState  int             // 0 not asked, 1 loading, 2 loaded, 3 failed
-	perps     []market.Ticker // every perpetual, for the search
-	perpState int             // as allState
-	others    []market.Ticker // the other exchanges' markets, for the search
-	funding   market.Funding  // the perpetual on the chart's, once in
-	fundingOf string          // whose funding is in funding
-	query     string          // what is typed in the search box
-	qb        searchBox       // the box's caret, selection and composition
-	stopWatch context.CancelFunc
-	icons     icons                          // the coins' icons
-	usFound   map[string][]market.Instrument // Yahoo's answers for US stocks, by query, until usList is in
-	usNames   map[string]string              // the stocks' names, from those answers
-	usAsking  string                         // the query being asked
-	zhFound   map[string][]market.Instrument // what Eastmoney's search found for queries in Chinese, by query
-	zhNames   map[string]string              // the US stocks' Chinese names, from those answers
-	zhAsking  string                         // the query being asked
-	usList    []market.Instrument            // the US stocks and ETFs, from Nasdaq's list
-	usByID    map[string]int                 // where in usList each ID is
-	usLoading bool
-	usFailed  time.Time // when the list last did not come
-	usFetch   func(context.Context) ([]byte, error)
+	infos      map[string]market.Symbol
+	quotes     map[string]market.Ticker
+	all        []market.Ticker
+	allState   int             // 0 not asked, 1 loading, 2 loaded, 3 failed
+	perps      []market.Ticker // every perpetual, for the search
+	perpState  int             // as allState
+	others     []market.Ticker // the other exchanges' markets, for the search
+	searchKind string          // the watchlist search's section shown whole, empty for every one
+	query      string          // what is typed in the search box
+	qb         searchBox       // the box's caret, selection and composition
+	stopWatch  context.CancelFunc
+	icons      icons                          // the coins' icons
+	usFound    map[string][]market.Instrument // Yahoo's answers for US stocks, by query, until usList is in
+	usNames    map[string]string              // the stocks' names, from those answers
+	usAsking   string                         // the query being asked
+	zhFound    map[string][]market.Instrument // what Eastmoney's search found for queries in Chinese, by query
+	zhNames    map[string]string              // the US stocks' Chinese names, from those answers
+	zhAsking   string                         // the query being asked
+	usList     []market.Instrument            // the US stocks and ETFs, from Nasdaq's list
+	usByID     map[string]int                 // where in usList each ID is
+	usLoading  bool
+	usFailed   time.Time // when the list last did not come
+	usFetch    func(context.Context) ([]byte, error)
 	// oandaList are the markets the OANDA account has, read with its token;
 	// oandaKinds is the section of the search each is filed under.
 	oandaList    []market.Instrument
@@ -152,6 +151,7 @@ type application struct {
 	paper                            paperForm           // the live paper trading bar's order being made
 	trading                          tradingState
 	realTrade                        realTradingState
+	autoAccounts                     map[string]*autoAccountState // strategy accounts, keyed by profile ID
 
 	searchIdx         int
 	searchReveal      bool
@@ -246,7 +246,7 @@ type application struct {
 	// skip flags; they are written back only when 确认 keeps the settings.
 	confirmAll, confirmBuy, confirmSell, confirmClose, confirmStop, confirmCancel bool
 	signalHookBefore                                                              bool
-	signalWebhookBefore                                                           string
+	signalWebhookBefore, signalMessageBefore                                      string
 	langBefore                                                                    string
 	lang                                                                          language
 	page                                                                          int
@@ -302,8 +302,24 @@ type application struct {
 
 	// Strategy → live auto trading: see strategy_live.go. The arm flag is
 	// per session only; seen holds the signal ids already mirrored.
-	autoTrade     autoTradeRuntime
-	tradeNotifyOn bool
+	autoTrade         autoTradeRuntime
+	autoRuns          []autoTradeRuntime // additional armed strategies (the primary is autoTrade)
+	autoOrders        []autoOrderLog     // persisted strategy-mirrored orders, newest first
+	autoOrdersLoaded  bool
+	autoOrdersErr     string
+	autoOrdersReadErr bool
+	autoArchiveDate   string         // selected dated archive, empty = active journal
+	autoArchiveOrders []autoOrderLog // rows loaded from the selected archive
+	autoArchiveErr    string         // archive failures warn only; they never block entries
+	autoHooks         []autoHookLog  // persisted webhook pushes, newest first
+	autoHooksLoaded   bool
+	autoHooksErr      string
+	autoHooksReadErr  bool
+	autoHookSeen      map[string]bool // signals already posted, deduped across frame and poll
+	autoTab           int             // active tab of the strategy auto-trade dialog
+	autoAddAccountID  string          // selected API account in the manager's add-strategy pane
+	autoAddInterval   string          // interval filter in that pane, "" = all
+	tradeNotifyOn     bool
 
 	// What leaves the window, main.go's: a desktop notification, text and
 	// a PNG put on the clipboard, and files saved where the user picks, name
@@ -343,7 +359,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		indAlertPrev:   map[int64]float64{},
 		indAlertSeen:   map[int64]bool{},
 		indAlertSeries: map[int64]*series{},
-		webhookHTTP:    &http.Client{Timeout: 10 * time.Second},
+		webhookHTTP:    &http.Client{Timeout: 15 * time.Second},
 		notifyDesktop:  func(string, string) {},
 		copyText:       func(string) {},
 		copyImage:      func([]byte) error { return errors.New("no clipboard") },
@@ -396,6 +412,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	a.symTab = -1
 	a.active, a.maxed = min(max(set.Active, 0), len(a.cells)-1), -1
 	a.cell = a.activeCell()
+	a.restoreAutoRuns()
 	a.post = func(fn func()) { post(func() { fn(); a.publishUI() }) }
 	return a
 }
@@ -419,11 +436,16 @@ func (a *application) start() {
 			a.lookup(ctx, refresh)
 		})
 	}
-	a.opening = true // the charts ask for their bars: nothing new to keep yet
-	for _, t := range a.tabs {
-		a.openTab(t)
+	// Load the tab on screen first. The other tabs' charts wait until it has
+	// its first bars: opening sixteen charts at once crowds the connection and
+	// holds back the four the user is actually looking at. A tab still loads
+	// the moment it is shown, through keepTabFed.
+	a.opening = true
+	if a.set.Tab >= 0 && a.set.Tab < len(a.tabs) {
+		a.openTab(a.tabs[a.set.Tab])
 	}
 	a.opening = false
+	a.openHiddenTabs()
 	a.watchQuotes()
 	a.loadAll()
 	a.loadPerps()
@@ -450,6 +472,43 @@ func (a *application) openTab(t *tab) {
 			continue
 		}
 		a.on(c, func() { a.open(c.symbol, c.interval) })
+	}
+}
+
+// hiddenTabDelay staggers the startup feeds of the tabs behind the one on
+// screen, letting the visible charts ask for their bars first.
+var hiddenTabDelay = 150 * time.Millisecond
+
+// openHiddenTabs feeds the tabs that were not on screen at startup, a little
+// apart, so their requests do not crowd out the tab the user sees first. Each
+// chart is checked when its turn comes: a tab the user has since switched to
+// is already fed by keepTabFed, and a chart whose market changed is left to
+// whatever the user did with it.
+func (a *application) openHiddenTabs() {
+	shown := a.set.Tab
+	var pending []*cell
+	for i, t := range a.tabs {
+		if i == shown {
+			continue
+		}
+		for _, c := range t.cells[:min(len(t.cells), layoutCells(t.Layout))] {
+			if c.symbol != "" && c.share == nil {
+				pending = append(pending, c)
+			}
+		}
+	}
+	for i, c := range pending {
+		a.spawn(func() {
+			// Stagger by a fraction of a second per chart, after the shown
+			// tab's first request has had time to go out.
+			time.Sleep(time.Duration(i+1) * hiddenTabDelay)
+			a.post(func() {
+				if c.share != nil || c.symbol == "" {
+					return // the user got here first
+				}
+				a.on(c, func() { a.open(c.symbol, c.interval) })
+			})
+		})
 	}
 }
 
@@ -550,6 +609,9 @@ func (a *application) current() settings {
 	}
 	a.set.Active = a.active
 	a.captureTab()
+	a.captureAutoRuns()
+	a.rememberRealStops()
+	a.rememberRealSize()
 	s := a.set
 	if a.editing {
 		s.Chart = a.before
@@ -579,7 +641,9 @@ func (a *application) open(sym, iv string) {
 	if beforeCompares > 0 && len(a.compares) == 0 {
 		a.restoreCompareScale()
 	}
-	a.save()
+	if !a.opening { // starting up: the settings on disk are already this
+		a.save()
+	}
 	a.loadCompares()
 	if a.cell == a.activeCell() {
 		a.syncOrderBook()
@@ -648,6 +712,14 @@ func (a *application) followFunding(ctx context.Context, f *sharedFeed, perp mar
 	}
 }
 
+// Startup asks the venue for a short first page so the chart appears in about
+// a second even when the connection is slow, then fetches the older bars in
+// the background. A full page up front can take ten seconds on a slow route.
+const (
+	firstPageBars = 300
+	fullPageBars  = 1000
+)
+
 // feed loads the newest page, then follows the live bar, reconnecting with a
 // growing pause and filling in what it missed meanwhile, for the cells f
 // feeds. A first page that does not come ends it, and the next cell to
@@ -656,7 +728,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 	if needInfo {
 		go a.lookup(ctx, []string{sym})
 	}
-	bars, err := feed.Klines(ctx, sym, iv, 0, 1000)
+	bars, err := feed.Klines(ctx, sym, iv, 0, firstPageBars)
 	if ctx.Err() != nil {
 		return
 	}
@@ -671,7 +743,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 				a.err = shorten(errText(err), 160)
 				return
 			}
-			a.feedPage, a.bars, a.atStart = page, page.bars, len(bars) < 1000
+			a.feedPage, a.bars, a.atStart = page, page.bars, len(bars) < firstPageBars
 			a.historyChanged()
 			if a.cell == a.activeCell() {
 				a.strategySignalHook()
@@ -872,7 +944,7 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		a.olderFailed = time.Now()
 		return
 	}
-	a.atStart = len(got) < 1000
+	a.atStart = len(got) < fullPageBars
 	if len(a.bars) > 0 {
 		got = got[:sort.Search(len(got), func(i int) bool { return got[i].T >= a.bars[0].T })]
 	}
@@ -1571,9 +1643,18 @@ func fetchOtherTickers(ctx context.Context, h *http.Client) ([]market.Ticker, er
 	}
 	wg.Wait()
 	var out []market.Ticker
+	seen := make(map[string]bool)
 	for i := range feeds {
 		if errs[i] == nil {
-			out = append(out, got[i]...)
+			for _, t := range got[i] {
+				// Hyperliquid's feed serves both names of its perpetual;
+				// keep one copy of a symbol in the search list.
+				if seen[t.Symbol] {
+					continue
+				}
+				seen[t.Symbol] = true
+				out = append(out, t)
+			}
 		}
 	}
 	if len(out) == 0 {
