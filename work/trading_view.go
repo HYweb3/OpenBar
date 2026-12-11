@@ -57,10 +57,11 @@ type tradingState struct {
 	SL, TP                                                            string
 	Balances                                                          []trading.Balance
 	Orders                                                            []trading.Order
+	OpenOrders                                                        []trading.Order
 	Positions                                                         []trading.Position
-	BalanceDone, OrderDone, PositionDone                              bool
-	AutoBalance, AutoOrders, AutoPositions                            bool
-	BalanceErr, OrderErr, PositionErr, Message                        string
+	BalanceDone, OrderDone, OpenOrderDone, PositionDone               bool
+	AutoBalance, AutoOrders, AutoOpenOrders, AutoPositions            bool
+	BalanceErr, OrderErr, OpenOrderErr, PositionErr, Message          string
 	Pending                                                           *tradeAction
 	identity                                                          tradingIdentity
 	resultIdentity                                                    tradingIdentity
@@ -119,10 +120,10 @@ func (a *application) stopTrading() {
 func (a *application) clearTradingResults() {
 	s := &a.trading
 	a.stopTrading()
-	s.Balances, s.Orders, s.Positions = nil, nil, nil
-	s.BalanceDone, s.OrderDone, s.PositionDone = false, false, false
-	s.AutoBalance, s.AutoOrders, s.AutoPositions = false, false, false
-	s.BalanceErr, s.OrderErr, s.PositionErr, s.Message = "", "", "", ""
+	s.Balances, s.Orders, s.OpenOrders, s.Positions = nil, nil, nil, nil
+	s.BalanceDone, s.OrderDone, s.OpenOrderDone, s.PositionDone = false, false, false, false
+	s.AutoBalance, s.AutoOrders, s.AutoOpenOrders, s.AutoPositions = false, false, false, false
+	s.BalanceErr, s.OrderErr, s.OpenOrderErr, s.PositionErr, s.Message = "", "", "", "", ""
 	s.Pending = nil
 	s.resultIdentity = tradingIdentity{}
 }
@@ -479,7 +480,7 @@ func tradingProfileLabel(c trading.Config) string {
 }
 
 func tradeQueryKind(tab string) bool {
-	return tab == "balances" || tab == "orders" || tab == "positions"
+	return tab == "balances" || tab == "orders" || tab == "openorders" || tab == "positions"
 }
 
 func (a *application) markTradeAutoQueried(kind string, on bool) {
@@ -489,6 +490,8 @@ func (a *application) markTradeAutoQueried(kind string, on bool) {
 		s.AutoBalance = on
 	case "orders":
 		s.AutoOrders = on
+	case "openorders":
+		s.AutoOpenOrders = on
 	case "positions":
 		s.AutoPositions = on
 	}
@@ -511,6 +514,8 @@ func (a *application) autoRefreshTradeTab(kind string) {
 		done, auto = s.BalanceDone, s.AutoBalance
 	case "orders":
 		done, auto = s.OrderDone, s.AutoOrders
+	case "openorders":
+		done, auto = s.OpenOrderDone, s.AutoOpenOrders
 	case "positions":
 		done, auto = s.PositionDone, s.AutoPositions
 	}
@@ -545,6 +550,8 @@ func (a *application) refreshTrading(kind string) {
 		s.Balances, s.BalanceErr, s.BalanceDone = nil, "", false
 	case "orders":
 		s.Orders, s.OrderErr, s.OrderDone = nil, "", false
+	case "openorders":
+		s.OpenOrders, s.OpenOrderErr, s.OpenOrderDone = nil, "", false
 	case "positions":
 		s.Positions, s.PositionErr, s.PositionDone = nil, "", false
 	}
@@ -559,6 +566,12 @@ func (a *application) refreshTrading(kind string) {
 			balances, e = client.Balances(ctx)
 		case "orders":
 			orders, e = client.Orders(ctx, id.OrderSymbol, id.History)
+		case "openorders":
+			// The open-orders page always shows every working order on this
+			// account: blank symbol (all instruments), history=false (only
+			// live orders). It deliberately ignores the order page's symbol
+			// filter and history checkbox.
+			orders, e = client.Orders(ctx, "", false)
 		case "positions":
 			positions, e = client.Positions(ctx, id.PositionSymbol)
 		}
@@ -577,6 +590,8 @@ func (a *application) refreshTrading(kind string) {
 				s.Balances, s.BalanceErr, s.BalanceDone = balances, message, true
 			case "orders":
 				s.Orders, s.OrderErr, s.OrderDone = orders, message, true
+			case "openorders":
+				s.OpenOrders, s.OpenOrderErr, s.OpenOrderDone = orders, message, true
 			case "positions":
 				s.Positions, s.PositionErr, s.PositionDone = positions, message, true
 			}
@@ -679,9 +694,10 @@ func (a *application) confirmTrade() {
 			// A confirmed action invalidates position/order snapshots even when its outcome is unknown.
 			// Keep the auto-query flags set so the already-open page does not race the write
 			// with a fresh query; the user can still press 刷新查询.
-			s.Orders, s.Positions = nil, nil
-			s.OrderDone, s.PositionDone = false, false
+			s.Orders, s.OpenOrders, s.Positions = nil, nil, nil
+			s.OrderDone, s.OpenOrderDone, s.PositionDone = false, false, false
 			a.markTradeAutoQueried("orders", true)
+			a.markTradeAutoQueried("openorders", true)
 			a.markTradeAutoQueried("positions", true)
 			s.resultIdentity = tradingIdentity{}
 		})
@@ -721,7 +737,7 @@ func (a *application) tradingDialog(c *ui.Context, t *ui.Theme, k palette) {
 					tradeEnvBadge(c, k, s.Config.Demo)
 				})
 				ui.Row(c).FillWidth().Gap(22).Children(func() {
-					for _, tab := range []tradeOption{{"config", "账户配置"}, {"balances", "余额"}, {"orders", "订单"}, {"positions", "持仓"}, {"place", "下单"}} {
+					for _, tab := range []tradeOption{{"config", "账户配置"}, {"balances", "余额"}, {"orders", "订单"}, {"openorders", "当前挂单"}, {"positions", "持仓"}, {"place", "下单"}} {
 						if tradeTab(c, t, k, "trade-tab-"+tab.id, lang.T(tab.label), s.Tab == tab.id, s.Busy && tab.id != s.Tab) {
 							s.Tab = tab.id
 							s.Pending = nil
@@ -1157,6 +1173,9 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 		if s.Tab == "orders" {
 			ui.Checkbox(c.Key("trade-history"), &s.History, lang.T("查询近期历史订单")).Disabled(s.Busy)
 		}
+		if s.Tab == "openorders" {
+			ui.Text(c, lang.T("显示全部品种的当前有效挂单")).FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+		}
 		ui.Box(c).Grow(1)
 		if ui.Button(c.Key("trade-refresh"), lang.T("刷新查询")).Disabled(s.Busy).Clicked() {
 			kind := s.Tab
@@ -1247,6 +1266,54 @@ func (a *application) tradeQueryView(c *ui.Context, t *ui.Theme, k palette) {
 				})
 				cell(10, func() {
 					if !s.History && ui.Button(c.Key("trade-cancel-"+strconv.Itoa(i)), lang.T("撤单")).Disabled(!s.Enabled || s.Busy).Clicked() {
+						a.tradeReviewUI(tradeAction{Kind: "cancel", Order: o})
+					}
+				})
+			})
+		}
+	case "openorders":
+		if queryErr(s.OpenOrderErr, len(s.OpenOrders) == 0) {
+			return
+		}
+		switch {
+		case !s.OpenOrderDone:
+			tradeEmpty(c, t, k, lang.T("正在查询账户数据，完成后自动显示；也可点刷新查询"))
+		case len(s.OpenOrders) == 0:
+			tradeEmpty(c, t, k, lang.T("当前没有有效挂单"))
+		default:
+			// Open orders have no realized PnL (nothing has closed), so the
+			// table omits that column and keeps the symbol, price and trigger
+			// columns wide enough for a live order's detail.
+			cols := []tradeCol{{"时间", 90, false}, {"品种", 132, false}, {"方向", 40, false}, {"类型", 46, false}, {"数量", 56, true}, {"已成交", 56, true},
+				{"价格", 64, true}, {"触发价", 60, true}, {"状态", 50, false}, {"", tradeButtonsW(c, t, "撤单"), true}}
+			tradeTable(c, t, k, "trade-openorder", cols, len(s.OpenOrders), func(i int, cell func(int, func())) {
+				o := s.OpenOrders[i]
+				cell(0, func() {
+					ui.Text(c, trading.OrderTimeCompact(o.Time)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().Tooltip(trading.OrderTimeText(o.Time))
+				})
+				cell(1, func() {
+					ui.Column(c).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, o.Symbol).FontSize(13).FontWeight(600).SingleLine()
+						ui.Text(c, o.ID).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(o.ID)
+						if o.ClientID != "" {
+							id := "Client ID: " + o.ClientID
+							ui.Text(c, id).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(id)
+						}
+					})
+				})
+				cell(2, func() { tradeCellText(c, tradeWord(o.Side), tradeSideInk(t, k, o.Side)) })
+				kind := tradeWord(o.Type)
+				if o.Algo {
+					kind = lang.T("条件订单")
+				}
+				cell(3, func() { tradeCellText(c, kind, t.Text) })
+				cell(4, func() { tradeCellText(c, o.Amount, t.Text) })
+				cell(5, func() { tradeCellText(c, o.Filled, t.TextMuted) })
+				cell(6, func() { tradeCellText(c, cmp.Or(o.Price, "—"), t.Text) })
+				cell(7, func() { tradeCellText(c, cmp.Or(o.TriggerPrice, "—"), t.Text) })
+				cell(8, func() { tradeCellText(c, o.Status, t.TextMuted) })
+				cell(9, func() {
+					if ui.Button(c.Key("trade-open-cancel-"+strconv.Itoa(i)), lang.T("撤单")).Disabled(!s.Enabled || s.Busy).Clicked() {
 						a.tradeReviewUI(tradeAction{Kind: "cancel", Order: o})
 					}
 				})

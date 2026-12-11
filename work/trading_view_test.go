@@ -24,6 +24,7 @@ type fakeTradingAPI struct {
 	leverages                         []trading.LeverageSetting
 	positionMode, positionSymbol      string
 	orderSymbol                       string
+	orderHistory                      bool
 	places, cancels, closes, protects int
 	request                           trading.OrderRequest
 	placeResult                       *trading.Order
@@ -33,8 +34,9 @@ type fakeTradingAPI struct {
 func (f *fakeTradingAPI) Balances(context.Context) ([]trading.Balance, error) {
 	return f.balances, f.err
 }
-func (f *fakeTradingAPI) Orders(_ context.Context, symbol string, _ bool) ([]trading.Order, error) {
+func (f *fakeTradingAPI) Orders(_ context.Context, symbol string, history bool) ([]trading.Order, error) {
 	f.orderSymbol = symbol
+	f.orderHistory = history
 	return f.orders, f.err
 }
 func (f *fakeTradingAPI) Positions(_ context.Context, symbol string) ([]trading.Position, error) {
@@ -747,5 +749,83 @@ func TestExchangeTradingPerpPositionShowsLiquidationPrice(t *testing.T) {
 	}
 	if !tt.HasText("61234.5") {
 		t.Fatal("perpetual position table did not show the liquidation price")
+	}
+}
+
+// The open-orders tab is a dedicated view of every working order on the
+// account. It must not inherit the order page's symbol filter or its history
+// checkbox: those would hide live orders or mix in fills.
+func TestOpenOrdersTabQueriesAllLiveOrders(t *testing.T) {
+	a, f := tradingTestApp()
+	f.orders = []trading.Order{{ID: "live-1", Symbol: "BTCUSDT", Side: "buy", Type: "limit", Amount: "0.01", Price: "80000", Status: "open"}}
+	// Deliberately poison the order page's filters; the open-orders page must
+	// ignore both.
+	a.trading.OrderSymbol = "ETHUSDT"
+	a.trading.History = true
+	a.trading.Tab = "openorders"
+	tt := newTester(a, true)
+	tt.Frame()
+	if !a.trading.OpenOrderDone || len(a.trading.OpenOrders) != 1 {
+		t.Fatalf("open-orders page did not auto-query: done=%v data=%+v", a.trading.OpenOrderDone, a.trading.OpenOrders)
+	}
+	if f.orderSymbol != "" {
+		t.Fatalf("open-orders page must query every symbol, asked for %q", f.orderSymbol)
+	}
+	if f.orderHistory {
+		t.Fatal("open-orders page must query live orders only (history=false)")
+	}
+	// A second frame must reuse the snapshot rather than re-query.
+	a.trading.OpenOrders = nil
+	tt.Frame()
+	if len(a.trading.OpenOrders) != 0 {
+		t.Fatal("open-orders page re-queried on the next frame")
+	}
+}
+
+// Cancelling from the open-orders page goes through the same review flow and
+// invalidates the open-orders snapshot, so a stale working order is not shown
+// after the cancel is submitted.
+func TestOpenOrdersTabCancelUsesReviewFlow(t *testing.T) {
+	a, f := tradingTestApp()
+	a.trading.Enabled = true
+	f.orders = []trading.Order{{ID: "live-cancel", Symbol: "BTCUSDT", Side: "sell", Type: "limit", Amount: "0.02", Price: "90000", Status: "open"}}
+	a.trading.Tab = "openorders"
+	tt := newTester(a, true)
+	click(t, tt, "刷新查询")
+	if !tt.HasText("当前挂单") && !tt.HasText("撤单") {
+		t.Fatalf("open-orders page did not render its table: %v", tt.Texts())
+	}
+	shot(t, tt, "exchange-open-orders-cancel")
+	click(t, tt, "撤单")
+	if a.trading.Pending == nil || a.trading.Pending.Kind != "cancel" || a.trading.Pending.Order.ID != "live-cancel" {
+		t.Fatalf("cancel did not open review for the working order: %+v", a.trading.Pending)
+	}
+	click(t, tt, "确认提交交易")
+	if f.cancels != 1 {
+		t.Fatalf("expected one cancel, got %d", f.cancels)
+	}
+	if a.trading.OpenOrderDone || len(a.trading.OpenOrders) != 0 {
+		t.Fatalf("cancel must invalidate the open-orders snapshot: done=%v data=%+v", a.trading.OpenOrderDone, a.trading.OpenOrders)
+	}
+	if !a.trading.AutoOpenOrders {
+		t.Fatal("cancel must keep the open-orders auto-query flag set")
+	}
+}
+
+// The open-orders page has its own snapshot: toggling the order page's history
+// filter must not wipe or overwrite it.
+func TestOpenOrdersStateIsIsolatedFromOrderPage(t *testing.T) {
+	a, f := tradingTestApp()
+	f.orders = []trading.Order{{ID: "live-2", Symbol: "BTCUSDT"}}
+	a.trading.Tab = "openorders"
+	tt := newTester(a, true)
+	tt.Frame()
+	if len(a.trading.OpenOrders) != 1 {
+		t.Fatal("open-orders snapshot missing")
+	}
+	a.trading.History = true
+	tt.Frame()
+	if len(a.trading.OpenOrders) != 1 {
+		t.Fatal("toggling the order page's history filter wiped the open-orders snapshot")
 	}
 }
