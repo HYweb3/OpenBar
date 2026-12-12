@@ -60,10 +60,19 @@ func cloneAutoSettings(src autoTradeSettings) autoTradeSettings {
 }
 
 // applyWorkspaceStrategy brings the template's strategy back with its charts.
-// The global auto-start opt-in is left alone and no run is armed: opening a
-// template must never send a real order by itself.
+// A template never touches a strategy that is already trading: replacing the
+// global settings would rebind an armed run mid-flight and could send an order
+// against the wrong chart or account. With nothing running, the template's
+// settings and run bindings are restored stopped, so opening it cannot place
+// an order by itself; the global auto-start opt-in is left as the user set it.
 func (a *application) applyWorkspaceStrategy(w workspace) {
 	if w.Auto == nil {
+		return
+	}
+	if len(a.runningAutoRuns()) != 0 {
+		reason := lang.T("有自动策略正在运行，已保留当前策略；模板中的策略未恢复，请先停止策略再打开模板")
+		a.autoAlert = reason
+		a.notify(reason, "")
 		return
 	}
 	saved := cloneAutoSettings(*w.Auto)

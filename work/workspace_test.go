@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -156,5 +157,50 @@ func TestSavedLayoutRestoresStrategy(t *testing.T) {
 	}
 	if a.autoTrade.On || a.autoTrade.IndID != 42 || !a.set.AutoTrade.AutoStart {
 		t.Fatalf("restored runtime %+v, autoStart %v", a.autoTrade, a.set.AutoTrade.AutoStart)
+	}
+}
+
+// Opening a saved template must never rebind a strategy that is already
+// trading: the charts change, the run keeps its account, symbol and settings,
+// and the user is told why the template's strategy was left alone.
+func TestSavedLayoutLeavesRunningStrategyAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		open func(*application, workspace)
+	}{
+		{"apply to current window", func(a *application, w workspace) { a.loadWorkspace(w) }},
+		{"open as a new tab", func(a *application, w workspace) { a.tabAddAs(w) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
+			a.file = filepath.Join(t.TempDir(), "settings.json")
+			a.set.AutoTrade.AutoStart = true
+			a.set.AutoTrade.IndID = 7
+			a.set.AutoTrade.Amount = "0.01"
+			a.autoTrade = autoTradeRuntime{RunID: "run-7", Key: "7|ETHUSDT|5m|acct",
+				IndID: 7, Symbol: "ETHUSDT", Interval: "5m", Strategy: "MA", On: true}
+			a.saveWorkspace("运行模板")
+			w := a.set.Workspaces[0]
+			if w.Auto == nil || w.Auto.IndID != 7 {
+				t.Fatalf("template did not keep the running strategy: %+v", w.Auto)
+			}
+			// The user changed the current strategy after saving the template.
+			a.set.AutoTrade.IndID = 9
+			a.set.AutoTrade.Amount = "0.02"
+			a.autoAlert, a.notices = "", nil
+			tc.open(a, w)
+			if a.set.AutoTrade.IndID != 9 || a.set.AutoTrade.Amount != "0.02" {
+				t.Fatalf("template overwrote the live strategy: %+v", a.set.AutoTrade)
+			}
+			if !a.autoTrade.On || a.autoTrade.IndID != 7 || a.autoTrade.Symbol != "ETHUSDT" {
+				t.Fatalf("template stopped or rebound the run: %+v", a.autoTrade)
+			}
+			if len(a.set.AutoTrade.Runs) == 0 || !a.set.AutoTrade.Runs[0].On {
+				t.Fatalf("template lost the running binding: %+v", a.set.AutoTrade.Runs)
+			}
+			if !strings.Contains(a.autoAlert, "已保留当前策略") || len(a.notices) == 0 {
+				t.Fatalf("no visible reason for skipping the template strategy: %q, %+v", a.autoAlert, a.notices)
+			}
+		})
 	}
 }
