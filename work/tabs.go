@@ -32,6 +32,9 @@ const (
 	trafficLightY = (tabBarHeight - 14) / 2
 )
 
+// The price and move a tab shows live in slots of a fixed width. Together
+// with tnum's equal-width digits, a tick changes a figure's digits but never
+// the tab's width, so the strip never jitters as markets move.
 // tabLabel is what tab i is called: the market it shows, or 标签 and its
 // number for one with no market at all. Nothing of it is the user's to type.
 func (a *application) tabLabel(i int) string {
@@ -358,22 +361,10 @@ func (a *application) tabSymbol(i int) string {
 	return cs[min(max(a.tabs[i].Active, 0), len(cs)-1)].Symbol
 }
 
-// tabSymbols are the markets the tabs show, the ones hidden too: their
-// quotes and day's opens are followed, so a tab coming up has its price and
-// move at once.
-func (a *application) tabSymbols() []string {
-	syms := make([]string, 0, len(a.tabs))
-	for i := range a.tabs {
-		if sym := a.tabSymbol(i); sym != "" {
-			syms = append(syms, sym)
-		}
-	}
-	return syms
-}
-
 // tabMove is what tab i's market last traded at, as the toolbar's headline
-// shows it for the tab shown, and its move since the day began; until that
-// open is in, the 24 hours', so the number does not come and go.
+// shows it for the tab shown, and the move the tab's strip writes beside it.
+// The move is the one since the day began; until that open is in, the 24
+// hours', so a tab never loses the number between two opens.
 func (a *application) tabMove(i int) (last, chg float64, ok, moved bool) {
 	sym := a.symbol
 	if i == a.set.Tab {
@@ -393,6 +384,19 @@ func (a *application) tabMove(i int) (last, chg float64, ok, moved bool) {
 		}
 	}
 	return last, chg, ok, moved
+}
+
+// tabSymbols are the markets the tabs show, the ones hidden too: their
+// quotes and day's opens are followed, so a tab coming up has its price and
+// move at once.
+func (a *application) tabSymbols() []string {
+	syms := make([]string, 0, len(a.tabs))
+	for i := range a.tabs {
+		if sym := a.tabSymbol(i); sym != "" {
+			syms = append(syms, sym)
+		}
+	}
+	return syms
 }
 
 // tabButton is tab i, as TradingView's: the tab shown is cut out of the strip
