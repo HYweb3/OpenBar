@@ -757,9 +757,9 @@ func TestScriptsOnEveryChart(t *testing.T) {
 	}
 }
 
-// The first page is short so the chart appears quickly. No extra fill
-// request is made at startup: older bars come only when the view scrolls
-// back, so sixteen charts opening at once do not double their requests.
+// The startup feed serves one full page of bars. No extra fill request is
+// made at startup: older bars come only when the view scrolls back, so
+// sixteen charts opening at once do not double their requests.
 type pagedStartupFeed struct {
 	market.Feed
 	first  []market.Bar
@@ -778,7 +778,7 @@ func (f *pagedStartupFeed) Stream(ctx context.Context, _, _ string, fn func(mark
 	return ctx.Err()
 }
 
-func TestStartupShowsShortFirstPageWithoutFill(t *testing.T) {
+func TestStartupShowsFirstPageWithoutFill(t *testing.T) {
 	a := testApp()
 	posts := make(chan func(), 8)
 	a.post = func(fn func()) { posts <- fn }
@@ -790,7 +790,7 @@ func TestStartupShowsShortFirstPageWithoutFill(t *testing.T) {
 	defer cancel()
 	go a.feed(ctx, f, ff, "ETHUSDT", "5m", false)
 
-	// The first post shows the short page and nothing else is fetched.
+	// The first post shows the full first page and nothing else is fetched.
 	(<-posts)()
 	if len(a.bars) != firstPageBars || a.atStart {
 		t.Fatalf("first page: %d bars, atStart %v", len(a.bars), a.atStart)
@@ -801,7 +801,7 @@ func TestStartupShowsShortFirstPageWithoutFill(t *testing.T) {
 	default:
 	}
 	if len(ff.limits) != 1 || ff.limits[0] != firstPageBars {
-		t.Fatalf("startup klines limits %v, want one short page", ff.limits)
+		t.Fatalf("startup klines limits %v, want one full first page", ff.limits)
 	}
 	for i := 1; i < len(a.bars); i++ {
 		if a.bars[i-1].T >= a.bars[i].T {

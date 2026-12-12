@@ -718,12 +718,14 @@ func (a *application) followFunding(ctx context.Context, f *sharedFeed, perp mar
 	}
 }
 
-// Startup asks the venue for a short first page so the chart appears in about
-// a second even when the connection is slow, then fetches the older bars in
-// the background. A full page up front can take ten seconds on a slow route.
+// Startup loads a full page of history up front so there is enough context to
+// inspect the chart immediately; older bars are still fetched in the
+// background as the view approaches the left edge. A shorter first page made
+// the chart appear a little sooner on slow routes but left too little history
+// to read, so the first page now matches the full page.
 const (
-	firstPageBars = 300
 	fullPageBars  = 1000
+	firstPageBars = fullPageBars
 	// olderReserve is the fewest bars of history kept ahead of the view's
 	// left edge: the previous page is fetched before panning or zooming can
 	// reach the first bar loaded. olderMaxAhead bounds that reserve when the
