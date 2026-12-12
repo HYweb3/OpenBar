@@ -126,8 +126,9 @@ func (a *application) tradePortfolioView(t *ui.Theme, k palette) {
 			tradeEmpty(t, k, lang.T("没有持仓"))
 			return
 		}
-		cols := []tradeCol{{"账户", 0, false}, {"品种", 150, false}, {"方向", 44, false}, {"数量", 70, true},
-			{"开仓价", 72, true}, {"标记价", 72, true}, {"强平价", 72, true}, {"未实现盈亏", 88, true}}
+		cols := []tradeCol{{"账户", 0, false}, {"品种", 150, false}, {"方向", 44, false}, {"数量", 58, true},
+			{"开仓价", 62, true}, {"标记价", 62, true}, {"强平价", 62, true}, {"未实现盈亏", 72, true},
+			{"", tradeButtonsW(t, "平仓"), true}}
 		tradeTable(t, k, "trade-portfolio", cols, len(s.AllPositionRows), func(i int, cell func(int, func())) {
 			r := s.AllPositionRows[i]
 			p := r.Position
@@ -154,6 +155,18 @@ func (a *application) tradePortfolioView(t *ui.Theme, k palette) {
 				ink = k.move(v)
 			}
 			cell(7, func() { tradeCellText(p.UnrealizedPnL, ink) })
+			cell(8, func() {
+				ui.Button(lang.T("平仓")).Key("trade-portfolio-close-" + strconv.Itoa(i)).Disabled(modelValue(a, func() bool { return !s.Enabled || s.Busy })).OnClick(func() {
+					a.tradeReviewUI(tradeAction{
+						Kind:       "close",
+						OwnAccount: true,
+						Position:   p,
+						Identity: tradingIdentity{
+							Config: r.Config, Symbol: p.Symbol, OrderSymbol: p.Symbol, PositionSymbol: p.Symbol,
+						},
+					})
+				})
+			})
 		})
 		totals := allPositionTotals(s.AllPositionRows)
 		if len(totals) > 0 {
@@ -171,7 +184,7 @@ func (a *application) tradePortfolioView(t *ui.Theme, k palette) {
 			})
 		}
 	})
-	ui.Text(lang.T("只读汇总；下单、撤单与止盈止损请到对应交易所账户的持仓页")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(820))
+	ui.Text(lang.T("平仓使用各持仓所属账户；下单、撤单与止盈止损请到对应交易所账户的持仓页")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(820))
 }
 
 type positionPnLTotal struct {

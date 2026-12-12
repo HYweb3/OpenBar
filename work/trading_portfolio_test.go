@@ -88,16 +88,8 @@ func TestAllPositionsAggregatesEverySavedAccount(t *testing.T) {
 	if !tt.HasText("未实现盈亏合计（按计价币）") {
 		t.Fatalf("missing PnL totals: %v", tt.Texts())
 	}
-	// The dialog footer mentions 平仓 in its safety hint; what matters is that
-	// nothing on this page can arm a cross-account order.
-	a.trading.Enabled = true
-	a.publishUI()
-	tt.Frame()
-	if err := tt.Click("平仓"); err == nil && a.trading.Pending != nil {
-		t.Fatal("overview triggered an order confirmation")
-	}
-	if a.trading.Pending != nil {
-		t.Fatal("overview must be read-only: cross-account actions belong on the account's own page")
+	if !tt.HasText("平仓使用各持仓所属账户") {
+		t.Fatalf("missing account-safety hint: %v", tt.Texts())
 	}
 
 	// A second frame and a manual refresh are the only ways to re-query.
@@ -149,6 +141,82 @@ func TestPositionQuoteAsset(t *testing.T) {
 		if got := positionQuoteAsset(symbol); got != want {
 			t.Errorf("quote(%q) = %q, want %q", symbol, got, want)
 		}
+	}
+}
+
+func portfolioCloseTestApp(t *testing.T) (*application, *ui.Tester, *portfolioFakeAPI, *portfolioFakeAPI) {
+	t.Helper()
+	profiles := []trading.Config{
+		{ID: "acct-bitget", Name: "Bitget持仓账户", Exchange: trading.Bitget, Market: trading.Perpetual, APIKey: "k1"},
+		{ID: "acct-binance", Name: "工具栏币安账户", Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "k2"},
+	}
+	bitget := &portfolioFakeAPI{fakeTradingAPI: &fakeTradingAPI{}, positions: []trading.Position{
+		{Symbol: "BTCUSDT", Side: "long", Amount: "0.01", UnrealizedPnL: "12.5"},
+	}}
+	binance := &portfolioFakeAPI{fakeTradingAPI: &fakeTradingAPI{}}
+	a, tt := portfolioTestApp(t, profiles, map[string]tradingAPI{
+		"acct-bitget": bitget, "acct-binance": binance,
+	})
+	// The toolbar points at a different account than the position's owner.
+	a.trading.Config = profiles[1]
+	a.trading.identity = a.trading.currentIdentity()
+	a.trading.Enabled = true
+	a.publishUI()
+	tt.Frame()
+	return a, tt, bitget, binance
+}
+
+// A close from the overview must use the account that holds the position,
+// never the toolbar's selected account, and must survive the confirmation.
+func TestPortfolioCloseUsesPositionAccount(t *testing.T) {
+	a, tt, bitget, binance := portfolioCloseTestApp(t)
+	if err := tt.Click("平仓"); err != nil {
+		t.Fatalf("close button unavailable: %v", err)
+	}
+	p := a.trading.Pending
+	if p == nil || p.Kind != "close" || !p.OwnAccount {
+		t.Fatalf("close did not open a cross-account review: %+v", p)
+	}
+	if p.Identity.Config.ID != "acct-bitget" {
+		t.Fatalf("close bound to toolbar account %q, want the position's Bitget account", p.Identity.Config.ID)
+	}
+	if !tt.HasText("Bitget持仓账户") {
+		t.Fatalf("confirmation does not name the position's account: %v", tt.Texts())
+	}
+	if err := tt.Click("确认提交交易"); err != nil {
+		t.Fatalf("confirm button unavailable: %v", err)
+	}
+	if bitget.closes != 1 {
+		t.Fatalf("position's account got %d closes, want 1", bitget.closes)
+	}
+	if binance.closes != 0 {
+		t.Fatalf("toolbar account got a close it never requested: %d", binance.closes)
+	}
+}
+
+// With 跳过平仓确认 the overview's button submits immediately.
+func TestPortfolioCloseSubmitsWhenConfirmationSkipped(t *testing.T) {
+	a, tt, bitget, binance := portfolioCloseTestApp(t)
+	a.set.OrderConfirm.SkipClose = true
+	if err := tt.Click("平仓"); err != nil {
+		t.Fatalf("close button unavailable: %v", err)
+	}
+	if a.trading.Pending != nil {
+		t.Fatal("skipped confirmation still left an action pending")
+	}
+	if bitget.closes != 1 || binance.closes != 0 {
+		t.Fatalf("close routed wrongly: bitget=%d binance=%d", bitget.closes, binance.closes)
+	}
+}
+
+func TestPortfolioCloseRequiresAccountIdentity(t *testing.T) {
+	a, _, bitget, _ := portfolioCloseTestApp(t)
+	a.reviewTrade(tradeAction{Kind: "close", Position: trading.Position{Symbol: "BTCUSDT"}})
+	if a.trading.Pending != nil {
+		t.Fatal("an unnamed cross-account action must never be armed")
+	}
+	if bitget.closes != 0 {
+		t.Fatal("an unnamed cross-account action must never reach an exchange")
 	}
 }
 

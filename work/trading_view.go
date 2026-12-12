@@ -40,7 +40,11 @@ type tradingIdentity struct {
 }
 
 type tradeAction struct {
-	Kind                       string
+	Kind string
+	// OwnAccount keeps the identity carried by the action (the all-positions
+	// overview knows which account a position belongs to). Without it the
+	// action is bound to the toolbar's current account, as before.
+	OwnAccount                 bool
 	Identity                   tradingIdentity
 	Request                    trading.OrderRequest
 	Order                      trading.Order
@@ -760,10 +764,18 @@ func (a *application) reviewTrade(action tradeAction) {
 	if s.Busy || !s.Enabled {
 		return
 	}
-	if action.Kind != "place" && s.resultIdentity != s.currentIdentity() {
-		return
+	if action.OwnAccount {
+		// A cross-account action must name its account; never fall back to
+		// the toolbar's selection, or a close would hit the wrong venue.
+		if strings.TrimSpace(action.Identity.Config.ID) == "" {
+			return
+		}
+	} else {
+		if action.Kind != "place" && s.resultIdentity != s.currentIdentity() {
+			return
+		}
+		action.Identity = s.currentIdentity()
 	}
-	action.Identity = s.currentIdentity()
 	s.Pending, s.Message = &action, ""
 }
 
@@ -784,7 +796,7 @@ func (a *application) confirmTrade() {
 	defer a.publishUI()
 	s := &a.trading
 	p := s.Pending
-	if p == nil || s.Busy || !s.Enabled || p.Identity != s.currentIdentity() {
+	if p == nil || s.Busy || !s.Enabled || (!p.OwnAccount && p.Identity != s.currentIdentity()) {
 		return
 	}
 	client, err := a.tradingClient(p.Identity.Config)
@@ -822,7 +834,7 @@ func (a *application) confirmTrade() {
 		}
 		a.post(func() {
 			defer a.publishUI()
-			if gen != s.gen || s.currentIdentity() != action.Identity {
+			if gen != s.gen || (!action.OwnAccount && s.currentIdentity() != action.Identity) {
 				return
 			}
 			s.Busy, s.stop = false, nil
@@ -855,6 +867,13 @@ func (a *application) confirmTrade() {
 			a.markTradeAutoQueried("orders", true)
 			a.markTradeAutoQueried("openorders", true)
 			a.markTradeAutoQueried("positions", true)
+			if action.OwnAccount {
+				// The overview's snapshot is a different account's view and
+				// just became stale; re-query it when the page opens again.
+				s.AllPositionRows, s.AllPositionErrs, s.AllPositionDone = nil, nil, false
+				a.markTradeAutoQueried("portfolio", false)
+				a.post(a.refreshAllPositions)
+			}
 			s.resultIdentity = tradingIdentity{}
 		})
 	})
