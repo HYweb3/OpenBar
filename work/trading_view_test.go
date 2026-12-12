@@ -865,6 +865,26 @@ func TestOpenOrdersStateIsIsolatedFromOrderPage(t *testing.T) {
 	}
 }
 
+func TestTradeConfigViewShowsOfficialApplyLink(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.trading.Tab = "config"
+	a.trading.Config.Exchange = trading.Gate
+	tt := newTester(a, true)
+	text := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"还没有 API Key？", "申请 API", "Gate API 管理"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("config view lost API apply link %q: %s", want, text)
+		}
+	}
+	a.trading.Config.Exchange = trading.OKX
+	a.publishUI()
+	tt.Frame()
+	text = strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(text, "OKX API 管理") || strings.Contains(text, "Gate API 管理") {
+		t.Fatalf("apply link did not follow the selected exchange: %s", text)
+	}
+}
+
 func TestTopExchangeTabPrefersSavedAccount(t *testing.T) {
 	a, _ := tradingTestApp()
 	a.trading.Profiles = []trading.Config{

@@ -456,16 +456,47 @@ func firstText(m map[string]any, keys ...string) string {
 	return ""
 }
 
-// OrderTimeText renders an exchange timestamp (epoch ms or RFC3339) as a local
-// date-time. It returns "—" when absent, so the history table stays aligned.
+// parseOrderTime accepts the timestamp shapes used by the adapters: integer
+// or fractional epoch seconds (Gate), epoch milliseconds, and RFC3339. Values
+// below 1e11 are seconds; current millisecond timestamps are above 1e12.
+func parseOrderTime(raw string) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	if ms, err := strconv.ParseInt(s, 10, 64); err == nil && ms > 0 {
+		if ms < 1e11 {
+			return time.Unix(ms, 0), true
+		}
+		return time.UnixMilli(ms), true
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil && f > 0 {
+		if f < 1e11 {
+			sec := int64(f)
+			ns := int64((f - float64(sec)) * 1e9)
+			if ns < 0 {
+				ns = 0
+			}
+			if ns >= 1e9 {
+				ns = 1e9 - 1
+			}
+			return time.Unix(sec, ns), true
+		}
+		return time.UnixMilli(int64(f)), true
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
+}
+
+// OrderTimeText renders an exchange timestamp as a local date-time. It
+// returns "—" when absent, so the history table stays aligned.
 func OrderTimeText(raw string) string {
 	if raw == "" {
 		return "—"
 	}
-	if ms, err := strconv.ParseInt(raw, 10, 64); err == nil && ms > 0 {
-		return time.UnixMilli(ms).Local().Format("2006-01-02 15:04:05")
-	}
-	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+	if t, ok := parseOrderTime(raw); ok {
 		return t.Local().Format("2006-01-02 15:04:05")
 	}
 	return raw
@@ -491,10 +522,7 @@ func OrderTimeCompact(raw string) string {
 	if raw == "" {
 		return "—"
 	}
-	if ms, err := strconv.ParseInt(raw, 10, 64); err == nil && ms > 0 {
-		return time.UnixMilli(ms).Local().Format("01-02 15:04:05")
-	}
-	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+	if t, ok := parseOrderTime(raw); ok {
 		return t.Local().Format("01-02 15:04:05")
 	}
 	return raw
@@ -503,10 +531,7 @@ func OrderTimeCompact(raw string) string {
 // OrderTimeValue returns the epoch milliseconds used to sort fills chronologically.
 // Unparseable or missing timestamps sort last, in their original order.
 func OrderTimeValue(raw string) int64 {
-	if ms, err := strconv.ParseInt(raw, 10, 64); err == nil && ms > 0 {
-		return ms
-	}
-	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+	if t, ok := parseOrderTime(raw); ok {
 		return t.UnixMilli()
 	}
 	return 0

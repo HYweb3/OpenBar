@@ -1161,6 +1161,12 @@ func (a *application) tradeConfigView(t *ui.Theme, k palette) {
 					a.tradeTextInput(k, "trade-passphrase", "API Passphrase", &s.Config.Passphrase, true, s.Busy).Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
 				})
 			}
+			if label, url := apiApplyLink(s.Config.Exchange); url != "" {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(5), mygostyle.Align(mygostyle.Center), mygostyle.Padding(4, 0, 0, 108)).Children(func() {
+					ui.Text(lang.T("还没有 API Key？")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+					ui.Link(lang.T("申请 API")+" · "+lang.T(label), url)
+				})
+			}
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(10), mygostyle.Padding(8, 0, 0, 0)).Children(func() {
 				ui.Box().Style(mygostyle.Grow(1))
 				ui.Button(lang.T("设为默认交易账户")).Key("trade-default-profile").Disabled(s.Busy).OnClick(func() {

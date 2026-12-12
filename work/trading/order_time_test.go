@@ -22,6 +22,24 @@ func TestOrderTimeText(t *testing.T) {
 	}
 }
 
+func TestOrderTimeParsesSecondsAndFractionalSeconds(t *testing.T) {
+	sec := time.Date(2026, 12, 12, 6, 26, 10, 0, time.Local).Unix()
+	if got, want := OrderTimeText(strconv.FormatInt(sec, 10)), time.Unix(sec, 0).Local().Format("2006-01-02 15:04:05"); got != want {
+		t.Fatalf("epoch seconds: got %q want %q", got, want)
+	}
+	frac := strconv.FormatFloat(float64(sec)+0.068, 'f', 3, 64)
+	when := time.Unix(sec, 68*1e6)
+	if got, want := OrderTimeText(frac), when.Local().Format("2006-01-02 15:04:05"); got != want {
+		t.Fatalf("fractional seconds: got %q want %q", got, want)
+	}
+	if got, want := OrderTimeCompact(frac), when.Local().Format("01-02 15:04:05"); got != want {
+		t.Fatalf("compact fractional seconds: got %q want %q", got, want)
+	}
+	if got, want := OrderTimeValue(frac), when.UnixMilli(); got != want {
+		t.Fatalf("fractional seconds value: got %d want %d", got, want)
+	}
+}
+
 func TestExchangeOrderParsesTime(t *testing.T) {
 	cases := []struct {
 		name  string
