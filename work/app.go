@@ -482,6 +482,8 @@ func (a *application) openHiddenTabs() {
 	}
 	for i, c := range pending {
 		a.spawn(func() {
+			// Stagger by a fraction of a second per chart, after the shown
+			// tab's first request has had time to go out.
 			time.Sleep(time.Duration(i+1) * hiddenTabDelay)
 			a.post(func() {
 				if c.share != nil || c.symbol == "" {
