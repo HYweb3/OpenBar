@@ -40,12 +40,13 @@ type tradingIdentity struct {
 }
 
 type tradeAction struct {
-	Kind     string
-	Identity tradingIdentity
-	Request  trading.OrderRequest
-	Order    trading.Order
-	Position trading.Position
-	SL, TP   string
+	Kind                       string
+	Identity                   tradingIdentity
+	Request                    trading.OrderRequest
+	Order                      trading.Order
+	Position                   trading.Position
+	SL, TP                     string
+	DisplayAmount, DisplayUnit string
 }
 
 // tradeRegion remounts its controls when their model projection changes.
@@ -143,6 +144,59 @@ func tradingAccountMode(cfg trading.Config) string {
 
 func sameTradingProfile(a, b trading.Config) bool {
 	return a.Exchange == b.Exchange && a.Market == b.Market && a.Demo == b.Demo && tradingAccountMode(a) == tradingAccountMode(b)
+}
+
+// tradingProfileGroup is the set of saved venues represented by one top tab.
+// Kraken spot and Kraken Futures, and Coinbase spot and Coinbase
+// International, share a tab but keep separate credentials on the wire.
+func tradingProfileGroup(ex trading.Exchange) []trading.Exchange {
+	switch {
+	case isKrakenGroup(ex):
+		return []trading.Exchange{trading.Kraken, trading.KrakenFutures}
+	case isCoinbaseGroup(ex):
+		return []trading.Exchange{trading.Coinbase, trading.CoinbaseInt}
+	default:
+		return []trading.Exchange{ex}
+	}
+}
+
+// preferredTradingProfile picks a saved account when the user taps a top
+// exchange tab. An exact venue/market/environment match wins; another saved
+// account on the same tab still wins over starting from empty credentials,
+// so switching back and forth never silently loses the user's accounts.
+func preferredTradingProfile(profiles []trading.Config, exchange trading.Exchange, market trading.Market, demo bool, accountMode string) (trading.Config, bool) {
+	group := tradingProfileGroup(exchange)
+	wantedMode := tradingAccountMode(trading.Config{Exchange: exchange, AccountMode: accountMode})
+	best, found := trading.Config{}, false
+	bestRank := -1
+	for _, p := range profiles {
+		inGroup := false
+		for _, ex := range group {
+			if p.Exchange == ex {
+				inGroup = true
+				break
+			}
+		}
+		if !inGroup {
+			continue
+		}
+		rank := 0
+		if p.Exchange == exchange && p.Market == market && p.Demo == demo && tradingAccountMode(p) == wantedMode {
+			rank = 5
+		} else if p.Market == market && p.Demo == demo && tradingAccountMode(p) == wantedMode {
+			rank = 4
+		} else if p.Exchange == exchange && p.Demo == demo {
+			rank = 3
+		} else if p.Demo == demo {
+			rank = 2
+		} else if p.Exchange == exchange {
+			rank = 1
+		}
+		if rank > bestRank {
+			best, bestRank, found = p, rank, true
+		}
+	}
+	return best, found
 }
 
 func (a *application) stopTrading() {
@@ -285,12 +339,32 @@ func apiApplyLink(ex trading.Exchange) (string, string) {
 	return "", ""
 }
 
+// chooseTradingProfile switches the concrete venue and market while keeping
+// the current credentials. Market/environment segments use this path: only
+// the top exchange tab prefers an already saved account for that venue.
 func (a *application) chooseTradingProfile(exchange trading.Exchange, market trading.Market, demo bool) {
 	s := &a.trading
 	cfg := trading.Config{Exchange: exchange, Market: trading.DefaultMarket(exchange, market), Demo: demo}
 	if exchange == trading.Bitget && s.Config.Exchange == trading.Bitget {
 		cfg.AccountMode = s.Config.AccountMode
 	}
+	a.selectTradingProfile(cfg)
+}
+
+func (a *application) chooseTradingProfileByTab(exchange trading.Exchange, market trading.Market, demo bool) {
+	s := &a.trading
+	accountMode := ""
+	if exchange == trading.Bitget && s.Config.Exchange == trading.Bitget {
+		accountMode = s.Config.AccountMode
+	}
+	// Search with the tab's raw market: a Kraken/Coinbase tab covers two
+	// venues, so DefaultMarket would collapse a perpetual tab to spot before
+	// we had a chance to restore its Futures/International account.
+	if saved, ok := preferredTradingProfile(s.Profiles, exchange, market, demo, accountMode); ok {
+		a.selectTradingProfile(saved)
+		return
+	}
+	cfg := trading.Config{Exchange: exchange, Market: trading.DefaultMarket(exchange, market), Demo: demo, AccountMode: accountMode}
 	a.selectTradingProfile(cfg)
 }
 
@@ -808,7 +882,7 @@ func (a *application) tradingDialog(t *ui.Theme, k palette) {
 							activeExchange = string(trading.Coinbase)
 						}
 						tradeSegments(t, k, "trade-exchange", exchanges, activeExchange, s.Busy, func(ex string) {
-							a.chooseTradingProfile(trading.Exchange(ex), s.Config.Market, s.Config.Demo)
+							a.chooseTradingProfileByTab(trading.Exchange(ex), s.Config.Market, s.Config.Demo)
 						})
 						ui.Box().Style(mygostyle.Grow(1))
 						ui.Text(tradingAccountName(s.Config)).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.MinWidth(0))
@@ -1354,8 +1428,12 @@ func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 						kind = lang.T("条件订单")
 					}
 					cell(3, func() { tradeCellText(kind, t.Text) })
-					cell(4, func() { tradeCellText(o.Amount, t.Text) })
-					cell(5, func() { tradeCellText(o.Filled, t.TextMuted) })
+					cell(4, func() {
+						tradeCellText(trading.BaseAmount(s.Config.Exchange, s.Config.Market, o.Symbol, o.Amount), t.Text)
+					})
+					cell(5, func() {
+						tradeCellText(trading.BaseAmount(s.Config.Exchange, s.Config.Market, o.Symbol, o.Filled), t.TextMuted)
+					})
 					cell(6, func() { tradeCellText(cmp.Or(trading.DisplayPrice(o), "—"), t.Text) })
 					cell(7, func() { tradeCellText(cmp.Or(o.TriggerPrice, "—"), t.Text) })
 					cell(8, func() { tradeCellText(o.Status, t.TextMuted) })
@@ -1408,8 +1486,12 @@ func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 						kind = lang.T("条件订单")
 					}
 					cell(3, func() { tradeCellText(kind, t.Text) })
-					cell(4, func() { tradeCellText(o.Amount, t.Text) })
-					cell(5, func() { tradeCellText(o.Filled, t.TextMuted) })
+					cell(4, func() {
+						tradeCellText(trading.BaseAmount(s.Config.Exchange, s.Config.Market, o.Symbol, o.Amount), t.Text)
+					})
+					cell(5, func() {
+						tradeCellText(trading.BaseAmount(s.Config.Exchange, s.Config.Market, o.Symbol, o.Filled), t.TextMuted)
+					})
 					cell(6, func() { tradeCellText(cmp.Or(trading.DisplayPrice(o), "—"), t.Text) })
 					cell(7, func() { tradeCellText(cmp.Or(o.TriggerPrice, "—"), t.Text) })
 					cell(8, func() { tradeCellText(o.Status, t.TextMuted) })
@@ -1444,7 +1526,9 @@ func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 					ui.Text(p.Symbol).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.SingleLine(true))
 				})
 				cell(1, func() { tradeCellText(tradeWord(p.Side), tradeSideInk(t, k, p.Side)) })
-				cell(2, func() { tradeCellText(p.Amount, t.Text) })
+				cell(2, func() {
+					tradeCellText(trading.BaseAmount(s.Config.Exchange, s.Config.Market, p.Symbol, p.Amount), t.Text)
+				})
 				cell(3, func() { tradeCellText(tradeWord(p.MarginMode), t.TextMuted) })
 				cell(4, func() { tradeCellText(p.EntryPrice, t.Text) })
 				cell(5, func() { tradeCellText(p.MarkPrice, t.Text) })
@@ -1489,6 +1573,125 @@ type tradeQueryState struct {
 	position                                            *trading.Position
 }
 
+// normalizeTradeQuoteKey maps venue spellings such as BTC-USDT-SWAP,
+// BTC_USDT and PF_XBTUSD onto the chart symbols used by the quote cache.
+func normalizeTradeQuoteKey(s string) string {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	s = strings.TrimPrefix(s, "PF_")
+	s = strings.TrimPrefix(s, "PI_")
+	s = strings.NewReplacer("-", "", "_", "", ":", "").Replace(s)
+	for _, suffix := range []string{"PERPETUAL", "SWAP", "PERP"} {
+		s = strings.TrimSuffix(s, suffix)
+	}
+	return s
+}
+
+func (a *application) tradeMarketPrice(symbol string) (float64, bool) {
+	if q, ok := a.quotes[strings.TrimSpace(symbol)]; ok && validPrice(q.Last) {
+		return q.Last, true
+	}
+	want := normalizeTradeQuoteKey(symbol)
+	for key, q := range a.quotes {
+		if normalizeTradeQuoteKey(key) == want && validPrice(q.Last) {
+			return q.Last, true
+		}
+	}
+	return 0, false
+}
+
+func tradeQuoteCurrency(symbol string) string {
+	s := normalizeTradeQuoteKey(symbol)
+	for _, cur := range []string{"USDC", "USDT", "USD"} {
+		if strings.HasSuffix(s, cur) {
+			return cur
+		}
+	}
+	return lang.T("计价币")
+}
+
+func trimDecimal(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '.'); i >= 0 {
+		frac := strings.TrimRight(s[i+1:], "0")
+		s = s[:i]
+		if frac != "" {
+			s += "." + frac
+		}
+	}
+	if s == "" || s == "-" {
+		return "0"
+	}
+	return s
+}
+
+// tradeOrderRequest builds the request from the API panel's user-facing
+// units. Users enter base coins or a quote-currency budget; only the wire
+// amount is converted to contract counts for venues that trade in contracts.
+// The display amount is kept separately so the confirmation never asks the
+// user to approve an opaque contract count.
+func (a *application) tradeOrderRequest() (trading.OrderRequest, string, string, error) {
+	s := &a.trading
+	cfg := s.Config
+	symbol := strings.TrimSpace(s.Symbol)
+	input := strings.TrimSpace(s.Amount)
+	unit := strings.TrimSpace(s.QuantityUnit)
+	if unit == "" {
+		unit = "base"
+	}
+	quoteUnit := unit == "quote"
+	r := trading.OrderRequest{Symbol: symbol, Side: s.Side, Type: s.Kind, Amount: input}
+	if cfg.Market == trading.Perpetual {
+		r.MarginMode, r.PositionSide = s.MarginMode, s.PositionSide
+	}
+	if s.Kind == "limit" {
+		r.Price = strings.TrimSpace(s.Price)
+	}
+	amount := input
+	displayUnit := lang.F("按基础币数量 · %s", trading.BaseSymbol(symbol))
+	spotMarketBuy := cfg.Market == trading.Spot && s.Side == "buy" && s.Kind == "market"
+	if quoteUnit && spotMarketBuy {
+		r.QuantityUnit = "quote"
+		r.Amount = input
+		return r, input, lang.F("按计价币金额 · %s", tradeQuoteCurrency(symbol)), nil
+	}
+	if quoteUnit {
+		px := r.Price
+		if s.Kind == "market" {
+			last, ok := a.tradeMarketPrice(symbol)
+			if !ok {
+				return trading.OrderRequest{}, "", "", errors.New(lang.F("无法获取 %s 的行情价，请改用限价或按基础币数量输入", symbol))
+			}
+			px = strconv.FormatFloat(last, 'f', -1, 64)
+		}
+		base, err := trading.QuoteToBaseAmount(cfg.Exchange, cfg.Market, symbol, input, px)
+		if err != nil {
+			return trading.OrderRequest{}, "", "", err
+		}
+		amount = base
+		displayUnit = lang.F("按计价币金额 · %s", tradeQuoteCurrency(symbol))
+	}
+	wire, err := trading.WireAmount(cfg.Exchange, cfg.Market, symbol, amount)
+	if err != nil {
+		return trading.OrderRequest{}, "", "", err
+	}
+	r.Amount, r.QuantityUnit = wire, "base"
+	// Bitget spot market buys are the one venue that rejects a base amount:
+	// convert the user's base coins with the market price before submission.
+	if cfg.Exchange == trading.Bitget && spotMarketBuy && !quoteUnit {
+		last, ok := a.tradeMarketPrice(symbol)
+		if !ok {
+			return trading.OrderRequest{}, "", "", errors.New(lang.F("无法获取 %s 的行情价，无法换算 Bitget 市价买入金额", symbol))
+		}
+		base, err := strconv.ParseFloat(wire, 64)
+		if err != nil || !validPrice(base) {
+			return trading.OrderRequest{}, "", "", errors.New("Invalid Bitget spot base amount")
+		}
+		r.Amount = trimDecimal(strconv.FormatFloat(base*last, 'f', 8, 64))
+		r.QuantityUnit = "quote"
+	}
+	return r, input, displayUnit, nil
+}
+
 func (a *application) tradeOrderView(t *ui.Theme, k palette) {
 	s := &a.trading
 	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MaxWidth(620), mygostyle.Gap(10)).Children(func() {
@@ -1505,29 +1708,24 @@ func (a *application) tradeOrderView(t *ui.Theme, k palette) {
 				a.publishUI()
 			})
 		})
-		spotMarketBuy := s.Config.Market == trading.Spot && s.Kind == "market" && s.Side == "buy"
-		if spotMarketBuy {
-			tradeField(t, "数量单位", func() {
-				units := []tradeOption{{"base", lang.T("按基础币数量")}, {"quote", lang.T("按计价币金额")}}
-				tradeSegments(t, k, "trade-unit", units, s.QuantityUnit, s.Busy, func(unit string) {
-					s.QuantityUnit = unit
-					a.publishUI()
-				})
+		tradeField(t, "数量单位", func() {
+			units := []tradeOption{{"base", lang.T("按基础币数量")}, {"quote", lang.T("按计价币金额")}}
+			tradeSegments(t, k, "trade-unit", units, s.QuantityUnit, s.Busy, func(unit string) {
+				s.QuantityUnit = unit
+				a.publishUI()
 			})
-		}
+		})
 		tradeField(t, "委托数量", func() {
 			a.tradeTextInput(k, "trade-amount", "委托数量", &s.Amount, false, s.Busy).Style(mygostyle.Width(200))
-			if s.Config.Market == trading.Perpetual && s.Config.Exchange == trading.OKX {
-				ui.Text(lang.T("OKX 永续数量单位为张，其他交易所为基础币数量。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0))
-			}
+			ui.Text(lang.F("基础币 %s，计价币 %s；永续会按交易所规则自动换算，无需输入张数。", trading.BaseSymbol(s.Symbol), tradeQuoteCurrency(s.Symbol))).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0))
 		})
 		if s.Kind == "limit" {
 			tradeField(t, "委托价格", func() {
 				a.tradeTextInput(k, "trade-price", "委托价格", &s.Price, false, s.Busy).Style(mygostyle.Width(200))
 			})
 		}
-		if spotMarketBuy && s.Config.Exchange == trading.Bitget {
-			ui.Text(lang.T("Bitget 现货市价买入须选择按计价币金额。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.amber), mygostyle.Padding(0, 0, 0, 108))
+		if s.Config.Market == trading.Spot && s.Kind == "market" && s.Side == "buy" && s.Config.Exchange == trading.Bitget {
+			ui.Text(lang.T("Bitget 现货市价买入按行情价自动换算为计价币金额提交。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.amber), mygostyle.Padding(0, 0, 0, 108))
 		}
 		if s.Config.Market == trading.Perpetual {
 			tradeField(t, "保证金模式", func() {
@@ -1548,17 +1746,13 @@ func (a *application) tradeOrderView(t *ui.Theme, k palette) {
 		}
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(12), mygostyle.Padding(8, 0, 0, 108), mygostyle.Align(mygostyle.Center)).Children(func() {
 			ui.PrimaryButton(lang.T("核对委托")).Key("trade-review").Disabled(modelValue(a, func() bool { return !s.Enabled || s.Busy })).OnClick(func() {
-				r := trading.OrderRequest{Symbol: strings.TrimSpace(s.Symbol), Side: s.Side, Type: s.Kind, Amount: strings.TrimSpace(s.Amount)}
-				if s.Config.Market == trading.Perpetual {
-					r.MarginMode, r.PositionSide = s.MarginMode, s.PositionSide
+				r, displayAmount, displayUnit, err := a.tradeOrderRequest()
+				if err != nil {
+					s.Message = err.Error()
+					a.publishUI()
+					return
 				}
-				if s.Kind == "limit" {
-					r.Price = strings.TrimSpace(s.Price)
-				}
-				if spotMarketBuy {
-					r.QuantityUnit = s.QuantityUnit
-				}
-				a.tradeReviewUI(tradeAction{Kind: "place", Request: r})
+				a.tradeReviewUI(tradeAction{Kind: "place", Request: r, DisplayAmount: displayAmount, DisplayUnit: displayUnit})
 			})
 			ui.Show(modelValue(a, func() bool { return !s.Enabled }), func() {
 				ui.Text(lang.T("先勾选下方的「本次会话启用交易」")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
@@ -1588,16 +1782,15 @@ func (a *application) tradeConfirmation(t *ui.Theme, k palette) {
 			switch p.Kind {
 			case "place":
 				r := p.Request
-				unit := lang.T("按基础币数量")
-				if r.QuantityUnit == "quote" {
+				amount, unit := r.Amount, lang.T("按基础币数量")
+				if p.DisplayAmount != "" {
+					amount, unit = p.DisplayAmount, p.DisplayUnit
+				} else if r.QuantityUnit == "quote" {
 					unit = lang.T("按计价币金额")
-				}
-				if cfg.Market == trading.Perpetual && cfg.Exchange == trading.OKX {
-					unit = lang.T("合约张数")
 				}
 				line("品种", r.Symbol, t.Text)
 				line("方向", tradeWord(r.Side)+" · "+tradeWord(r.Type), tradeSideInk(t, k, r.Side))
-				line("数量", r.Amount+" · "+unit, t.Text)
+				line("数量", amount+" · "+unit, t.Text)
 				if r.Price != "" {
 					line("价格", r.Price, t.Text)
 				}
@@ -1607,9 +1800,11 @@ func (a *application) tradeConfirmation(t *ui.Theme, k palette) {
 			case "cancel":
 				line("撤单", lang.F("撤销订单 %s · %s", p.Order.ID, p.Order.Symbol), t.Text)
 			case "close":
-				line("平仓", lang.F("市价平仓 %s · %s · 数量 %s", p.Position.Symbol, tradeWord(p.Position.Side), p.Position.Amount), t.Text)
+				amount := trading.BaseAmount(cfg.Exchange, cfg.Market, p.Position.Symbol, p.Position.Amount)
+				line("平仓", lang.F("市价平仓 %s · %s · 数量 %s", p.Position.Symbol, tradeWord(p.Position.Side), amount), t.Text)
 			case "protect":
-				line("止盈止损", lang.F("保护持仓 %s · %s · 数量 %s", p.Position.Symbol, tradeWord(p.Position.Side), p.Position.Amount), t.Text)
+				amount := trading.BaseAmount(cfg.Exchange, cfg.Market, p.Position.Symbol, p.Position.Amount)
+				line("止盈止损", lang.F("保护持仓 %s · %s · 数量 %s", p.Position.Symbol, tradeWord(p.Position.Side), amount), t.Text)
 				line("触发价", lang.F("止损 %s · 止盈 %s", p.SL, p.TP), t.Text)
 			}
 		})
