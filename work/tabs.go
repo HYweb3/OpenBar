@@ -25,16 +25,18 @@ type tab struct {
 const (
 	tabBarHeight = 40
 	tabHeight    = 34
-	tabWidth     = 168
+	tabWidth     = 220
 	tabRound     = 8 // the tab shown's top corners, and the curves into the toolbar
 	tabFade      = 14
+	tabMoveWidth = 58 // a right-hand slot for the move, clear of the ×
 	// trafficLightY has the 14 tall traffic lights halfway down the strip.
 	trafficLightY = (tabBarHeight - 14) / 2
 )
 
-// The price and move a tab shows live in slots of a fixed width. Together
-// with tnum's equal-width digits, a tick changes a figure's digits but never
-// the tab's width, so the strip never jitters as markets move.
+// The price a tab shows lives in a clipped slot; the move keeps its own
+// right-hand slot, so a long market name or price cannot push the move under
+// the ×. Together with tnum's equal-width digits, a tick changes a figure's
+// digits but never the tab's width, so the strip never jitters as markets move.
 // tabLabel is what tab i is called: the market it shows, or 标签 and its
 // number for one with no market at all. Nothing of it is the user's to type.
 func (a *application) tabLabel(i int) string {
@@ -498,47 +500,52 @@ func tabFoot(k palette, left bool) {
 	})
 }
 
-// tabText is what tab i reads: the market's name, then its price and move
-// in the move's colour, cut at the × and faded there.
+// tabText is what tab i reads: the market's name, then its price in a
+// clipped slot, then the move in its own slot in the move's colour. The move
+// is last so a long name or price fades out before it does.
 func (a *application) tabText(t *ui.Theme, k palette, i int, sym string) {
-	box := ui.Row().Key(fmt.Sprintf("tab-text-%d", i)).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.ClipX), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center))
-	ui.Watch(func() float32 { return box.Size().Get().Width }, func(w, _ float32) {
+	type prices struct {
+		last, change string
+		tint         mygostyle.Color
+	}
+	quote := modelValue(a, func() prices {
+		last, chg, ok, moved := a.tabMove(i)
+		if !ok {
+			return prices{}
+		}
+		value := prices{last: a.commaPrice(sym, last), tint: t.Text}
+		if moved {
+			value.change = fmt.Sprintf("%+.2f%%", chg*100)
+			value.tint = k.move(chg)
+		}
+		return value
+	})
+	box := ui.Row().Key(fmt.Sprintf("tab-text-%d", i)).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center))
+	head := ui.Row().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.ClipX), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center))
+	ui.Watch(func() float32 { return head.Size().Get().Width }, func(w, _ float32) {
 		if w <= tabFade {
-			box.Mask()
+			head.Mask()
 			return
 		}
-		box.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 90, From: mygostyle.Hex("#000000"), To: mygostyle.Transparent,
+		head.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 90, From: mygostyle.Hex("#000000"), To: mygostyle.Transparent,
 			Start: 1 - tabFade/w, End: 1}})
 	})
 	box.Children(func() {
-		base, _ := a.names(sym)
-		if sym == "" {
-			base = a.tabLabel(i)
-		}
-		fixedText(ui.Span{Text: base, Style: mygostyle.Of(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))})
-		type prices struct {
-			last, change string
-			tint         mygostyle.Color
-		}
-		quote := modelValue(a, func() prices {
-			last, chg, ok, moved := a.tabMove(i)
-			if !ok {
-				return prices{}
+		head.Children(func() {
+			base, _ := a.names(sym)
+			if sym == "" {
+				base = a.tabLabel(i)
 			}
-			value := prices{last: a.commaPrice(sym, last), tint: t.Text}
-			if moved {
-				value.change = fmt.Sprintf("%+.2f%%", chg*100)
-				value.tint = k.move(chg)
-			}
-			return value
-		})
-		show := func(get func() string) {
-			ui.Show(func() bool { return get() != "" }, func() {
-				ui.Text(get).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.TextColor(func() mygostyle.Color { return quote.Get().tint }))
+			fixedText(ui.Span{Text: base, Style: mygostyle.Of(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))})
+			ui.Show(func() bool { return quote.Get().last != "" }, func() {
+				ui.Text(func() string { return quote.Get().last }).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.TextColor(t.Text))
 			})
-		}
-		show(func() string { return quote.Get().last })
-		show(func() string { return quote.Get().change })
+		})
+		ui.Row().Style(mygostyle.Width(tabMoveWidth), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.End)).Children(func() {
+			ui.Show(func() bool { return quote.Get().change != "" }, func() {
+				ui.Text(func() string { return quote.Get().change }).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.TextColor(func() mygostyle.Color { return quote.Get().tint }))
+			})
+		})
 	})
 }
 

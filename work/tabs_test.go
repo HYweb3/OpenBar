@@ -742,6 +742,38 @@ func TestTabStripShowsTheMove(t *testing.T) {
 	}
 }
 
+// TestTabStripReservesTheMove: a long price and market name may fade, but the
+// day's move keeps its own slot, clear of the × and inside the tab.
+func TestTabStripReservesTheMove(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	a.tabAdd()
+	a.choose("ETHUSDT")
+	a.showTab(0)
+	a.quotes["BTCUSDT"] = market.Ticker{Symbol: "BTCUSDT", Open: 78000, Last: 79853}
+	a.post(func() { a.dayOpens["BTCUSDT"] = dayOpen{day: a.dayStart(time.Now()), price: 78000} })
+	tt.Frame()
+	tt.Frame()
+	tab, ok := tt.Find("显示标签 BTC")
+	if !ok {
+		t.Fatalf("no BTC tab among %q", tt.Texts())
+	}
+	if tab.W < tabWidth-2 {
+		t.Fatalf("the tab is %v wide, want at least %v", tab.W, tabWidth-2)
+	}
+	move, ok := tt.Find("+2.38%")
+	if !ok {
+		t.Fatalf("the tab shows %q", tt.Texts())
+	}
+	close, ok := tt.Find("关闭标签 BTC")
+	if !ok {
+		t.Fatalf("no close button among %q", tt.Texts())
+	}
+	if move.X < tab.X || move.X+move.W > close.X {
+		t.Fatalf("the move %+v ran out of the tab %+v or under the × %+v", move, tab, close)
+	}
+}
+
 // TestTabShownJoinsTheToolbar: the tab shown is the toolbar's colour down to
 // the strip's foot, its foot curving into the toolbar on both sides, while
 // the strip around it is a colour of its own, in both themes.
