@@ -2044,7 +2044,17 @@ func (a *application) postSignalAlert(key, symbol, interval string, e strategyEn
 	}
 	var cfg *autoRunCfg
 	if run != nil {
-		cfg = &run.Cfg
+		logCfg := run.Cfg
+		// A restored run is not armed until startup finishes, so its Cfg is
+		// empty while chart-frame webhooks can already fire. Resolve the
+		// account saved with the run for this audit row, otherwise the record
+		// names a blank " · 现货 · 实盘" instead of the run's real account.
+		if strings.TrimSpace(logCfg.Account.ID) == "" {
+			if resolved, err := a.runCfg(run); err == nil {
+				logCfg = resolved
+			}
+		}
+		cfg = &logCfg
 	}
 	if existing := a.autoOrderForSignal(id); existing == nil || isAutoPendingStatus(existing.Status) {
 		log := a.autoSignalLogBase(key, name, symbol, interval, cfg, sig)

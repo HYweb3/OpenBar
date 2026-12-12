@@ -144,6 +144,27 @@ func (a *application) autoAccountShortLabelForID(id string) string {
 	return lang.T("账户已移除")
 }
 
+// autoLogAccountLabel renders an audit row's account. Rows written before a
+// run was armed (chart-frame webhooks, or a restored run at startup) can carry
+// an empty config label like " · 现货 · 实盘"; recover the real account from
+// the run key's trailing profile id so the record still names it.
+func (a *application) autoLogAccountLabel(o autoOrderLog) string {
+	label := strings.TrimSpace(o.Account)
+	// An empty trading.Config renders as "· 现货 · 实盘" (name then market).
+	if label != "" && !strings.HasPrefix(label, "·") {
+		return label
+	}
+	parts := strings.Split(o.Key, "|")
+	if n := len(parts); n > 0 {
+		if id := strings.TrimSpace(parts[n-1]); id != "" {
+			if cfg, err := a.autoAccountByID(id); err == nil {
+				return tradingProfileLabel(cfg)
+			}
+		}
+	}
+	return label
+}
+
 func (a *application) autoAccountLabelForID(id string) string {
 	if strings.TrimSpace(id) == "" {
 		return lang.T("API 默认账户")
@@ -2283,8 +2304,8 @@ func (a *application) buildAutoOrdersView(t *ui.Theme, k palette) {
 						if o.Signal != "" {
 							sub += " · " + o.Signal
 						}
-						if o.Account != "" {
-							sub += " · " + o.Account
+						if acct := a.autoLogAccountLabel(o); acct != "" {
+							sub += " · " + acct
 						}
 						tipLines = append(tipLines, sub)
 						var statusText, statusLabel string
@@ -2465,7 +2486,7 @@ func (a *application) exportAutoOrdersCSV(rows []autoOrderLog) {
 		cumulativePnL := strconv.FormatFloat(cumulative[i], 'f', 8, 64)
 		row := []string{
 			o.Time, o.Symbol, o.Interval, o.Strategy, o.Signal, o.Sig, o.Action, o.Side,
-			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, fee, cumulativePnL, o.Account, o.Status, o.Params, o.SizeBasis,
+			fmtFloat(o.Amount), fmtFloat(o.Price), fmtFloat(o.Entry), pnl, currency, fee, cumulativePnL, a.autoLogAccountLabel(o), o.Status, o.Params, o.SizeBasis,
 			hookOn, o.HookState, hookStatus, hookPayload,
 		}
 		buf.WriteString(strings.Join(quoteCSVFields(row), ","))

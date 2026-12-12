@@ -839,6 +839,63 @@ func TestSignalWebhookCreatesAuditRecordWithoutOrder(t *testing.T) {
 	}
 }
 
+// A restored run is stopped and has no frozen Cfg yet, but a chart-frame
+// webhook can fire before startup arms it. The pending audit row must still
+// name the run's saved account instead of a blank " · 现货 · 实盘".
+func TestStandaloneWebhookNamesRestoredRunAccount(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	a.webhookHTTP, a.spawn = srv.Client(), func(fn func()) { fn() }
+	a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = true, srv.URL
+
+	// Arm once so the run is saved with a real account, then restore: the
+	// resumed run carries AccountID but no frozen Cfg and stays stopped.
+	a.armAutoTrade()
+	a.set.AutoTrade.AutoStart = true
+	a.set = a.current()
+	a.restoreAutoRuns()
+	run := a.autoState()
+	if run == nil || run.On || run.AccountID != "acct" {
+		t.Fatalf("restored run not stopped with saved account: %+v", run)
+	}
+	if strings.TrimSpace(run.Cfg.Account.ID) != "" {
+		t.Fatalf("restored run unexpectedly has a frozen config: %+v", run.Cfg)
+	}
+
+	bars := a.cells[0].live()
+	sig := pine.StrategySignal{Time: bars[len(bars)-1].T, Kind: "entry", ID: "L", Side: 1,
+		Price: 100, SL: math.NaN(), TP: math.NaN()}
+	a.postSignalAlert(run.Key, run.Symbol, run.Interval, a.autoRunEntry(run), sig, sig.Time)
+	if len(a.autoOrders) != 1 {
+		t.Fatalf("signal audit rows = %d, want 1", len(a.autoOrders))
+	}
+	want := tradingProfileLabel(trading.Config{ID: "acct", Name: "acct", Market: trading.Perpetual})
+	if got := a.autoOrders[0].Account; got != want {
+		t.Fatalf("pending row account = %q, want %q", got, want)
+	}
+}
+
+// Old webhook rows carry a blank exchange label but their run key still ends
+// in the account id. Both the records tab and the CSV must show that account.
+func TestAutoLogAccountLabelRecoversFromKey(t *testing.T) {
+	a, _ := multiAuto(t)
+	run := a.autoState()
+	key := autoRunKeyForAccount(run.IndID, run.Symbol, run.Interval, "acct")
+	blank := autoOrderLog{Key: key, Account: " · 现货 · 实盘"}
+	want := tradingProfileLabel(trading.Config{ID: "acct", Name: "acct", Market: trading.Perpetual})
+	if got := a.autoLogAccountLabel(blank); got != want {
+		t.Fatalf("blank-label row account = %q, want %q", got, want)
+	}
+	good := autoOrderLog{Key: key, Account: "已保存账户"}
+	if got := a.autoLogAccountLabel(good); got != "已保存账户" {
+		t.Fatalf("explicit account was overwritten: %q", got)
+	}
+}
+
 // Hook results survive a restart and are matched back to their signal id.
 func TestAutoHookLogPersistence(t *testing.T) {
 	dir := t.TempDir()
