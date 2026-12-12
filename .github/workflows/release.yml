@@ -62,7 +62,7 @@ jobs:
         run: go test -count=1 ./...
 
       - name: Install pinned mygo CLI
-        run: go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.11
+        run: go install github.com/egoist/mygo/cmd/mygo@v0.11.1
 
       - name: Build signed artifacts
         env:
