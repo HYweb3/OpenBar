@@ -205,7 +205,7 @@ func TestFriendlyTradeErrorForBitgetModeMismatch(t *testing.T) {
 	}
 }
 
-func TestExchangeTradingOpensFromToolsAndMasksCredentials(t *testing.T) {
+func TestExchangeTradingOpensFromToolsShowsAPIKeyAndMasksSecret(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
 	click(t, tt, "工具")
@@ -213,17 +213,39 @@ func TestExchangeTradingOpensFromToolsAndMasksCredentials(t *testing.T) {
 	if !a.trading.Open || !a.modalOpen() {
 		t.Fatal("exchange modal did not own keyboard focus")
 	}
-	a.trading.Config.APIKey = "private-key-do-not-show"
+	a.trading.Config.APIKey = "public-key-should-show"
 	a.trading.Config.Secret = "private-secret-do-not-show"
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
-	for _, text := range tt.Texts() {
-		if strings.Contains(text, "do-not-show") {
-			t.Fatalf("credential appeared in rendered text: %q", text)
-		}
+	text := strings.Join(tt.Texts(), "\n")
+	if strings.Contains(text, "private-secret-do-not-show") {
+		t.Fatalf("API Secret leaked into rendered text: %s", text)
 	}
 	if _, ok := tt.Find("API Secret"); !ok {
 		t.Fatal("missing password control")
+	}
+	focusField := func(name string) {
+		r, ok := tt.Find(name)
+		if !ok {
+			t.Fatalf("missing field %q", name)
+		}
+		tt.ClickAt(testPoint(r.X+120, r.Y+r.H/2))
+		if !tt.TextInputState().Active {
+			t.Fatalf("field %q did not take focus", name)
+		}
+	}
+	focusField("API Key")
+	tt.SetClipboard("")
+	tt.Command("selectAll")
+	if !tt.Command("copy") || !strings.Contains(tt.Clipboard(), "public-key-should-show") {
+		t.Fatalf("API Key must be selectable and copyable in plaintext, clipboard=%q", tt.Clipboard())
+	}
+	focusField("API Secret")
+	tt.SetClipboard("")
+	tt.Command("selectAll")
+	if tt.Command("copy") || strings.Contains(tt.Clipboard(), "private-secret-do-not-show") {
+		t.Fatalf("API Secret must stay masked and uncopyable, clipboard=%q", tt.Clipboard())
 	}
 	if a.trading.Enabled {
 		t.Fatal("trading enabled on open")
