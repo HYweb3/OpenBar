@@ -43,8 +43,10 @@ type realAction struct {
 	NotifyCustom bool
 	// AutoDone reports the exchange result to the run that mirrored this
 	// order. It runs on the UI thread; a run only counts an order that was
-	// actually submitted, and records the reason when it was not.
-	AutoDone func(err error, message string)
+	// actually submitted, and records the reason when it was not. Order is the
+	// venue's reply (with its reported fill) so a spot run can track exactly
+	// what the strategy bought and later sell only that part.
+	AutoDone func(order trading.Order, err error, message string)
 }
 
 type realProtectionIntent struct {
@@ -761,6 +763,43 @@ func (a *application) confirmAutoTrade() {
 	a.submitRealAction(action)
 }
 
+// spotEntryFill looks up a spot buy's fill when the placement reply did not
+// carry one. Some venues acknowledge a market buy before reporting the base
+// quantity; without this the strategy would own no coins and an exit could
+// never sell them. A read failure simply leaves the fill at zero — the run
+// then refuses to sell coins it cannot prove it bought.
+func spotEntryFill(client tradingAPI, action realAction, o trading.Order) trading.Order {
+	if !action.Auto || action.Kind != "entry" || action.Identity.Config.Market != trading.Spot ||
+		action.Request.Side != "buy" || realValue(o.Filled) > 0 {
+		return o
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	open, _ := client.Orders(ctx, action.Request.Symbol, false)
+	done, _ := client.Orders(ctx, action.Request.Symbol, true)
+	for _, list := range [][]trading.Order{open, done} {
+		for _, found := range list {
+			same := action.Request.ClientID != "" && found.ClientID == action.Request.ClientID ||
+				o.ID != "" && found.ID == o.ID
+			if !same || realValue(found.Filled) <= 0 {
+				continue
+			}
+			if o.ID == "" {
+				o.ID = found.ID
+			}
+			if o.Amount == "" {
+				o.Amount = found.Amount
+			}
+			o.Filled = found.Filled
+			if o.Status == "" {
+				o.Status = found.Status
+			}
+			return o
+		}
+	}
+	return o
+}
+
 // submitRealAction sends an already-reviewed action. Every failure path calls
 // fail, so one rejected order cannot stall later orders or strategy runs.
 func (a *application) submitRealAction(action realAction) {
@@ -770,19 +809,20 @@ func (a *application) submitRealAction(action realAction) {
 	fail := func(msg string) {
 		s.Message = msg
 		if action.Auto && action.AutoDone != nil {
-			action.AutoDone(errors.New(msg), msg)
+			action.AutoDone(trading.Order{}, errors.New(msg), msg)
 		}
 	}
 	// Manual orders must match the active chart's identity. Strategy orders
 	// carry the run's own frozen account; switching the toolbar account must
 	// not retarget them. Require the account itself ready and still valid.
+	spotExit := action.Kind == "close" && action.Identity.Config.Market == trading.Spot && action.Request.Side != ""
 	if action.Auto {
-		// A close is sized from the position itself: a failed balance query
-		// must not stop a risk-reducing exit. Entries still require the fresh
-		// balance they were sized from, and every auto order needs the frozen
-		// account to still be the one on file.
+		// A perpetual close is sized from the position itself: a failed
+		// balance query must not stop a risk-reducing exit. A spot close is a
+		// sell of the strategy's own coins, capped by the current available
+		// balance, so it needs the same fresh account as an entry.
 		if !a.realTrade.On || !a.autoAccountStillValid(action.Identity.Config) ||
-			action.Kind != "close" && !a.autoAccountReady(action.Identity.Config) {
+			(action.Kind != "close" || spotExit) && !a.autoAccountReady(action.Identity.Config) {
 			fail(lang.T("自动交易账户未就绪或启动时的账户已变更，订单未提交"))
 			return
 		}
@@ -797,7 +837,7 @@ func (a *application) submitRealAction(action realAction) {
 		return
 	}
 	ext, ok := client.(entryTradingAPI)
-	if (action.Kind == "entry" || action.Kind == "protect") && !ok {
+	if (action.Kind == "entry" || action.Kind == "protect" || spotExit) && !ok {
 		fail(lang.T("交易客户端不支持此操作"))
 		return
 	}
@@ -849,17 +889,29 @@ func (a *application) submitRealAction(action realAction) {
 	a.spawn(func() {
 		defer cancel()
 		var result trading.EntryResult
+		var report trading.Order
 		var orders []trading.Order
 		var e error
 		switch action.Kind {
 		case "entry":
 			result, e = ext.PlaceEntry(ctx, action.Request, action.SL, action.TP)
+			if e == nil {
+				result.Order = spotEntryFill(client, action, result.Order)
+			}
+			report = result.Order
 			orders = append(orders, result.Order)
 			orders = append(orders, result.Protection...)
 		case "close":
-			var o trading.Order
-			o, e = client.Close(ctx, action.Position)
-			orders = append(orders, o)
+			if spotExit {
+				result, e = ext.PlaceEntry(ctx, action.Request, "", "")
+				report = result.Order
+				orders = append(orders, result.Order)
+			} else {
+				var o trading.Order
+				o, e = client.Close(ctx, action.Position)
+				report = o
+				orders = append(orders, o)
+			}
 		case "protect":
 			orders, e = ext.ReplaceProtection(ctx, action.Position, action.Old, action.SL, action.TP)
 		case "cancel":
@@ -894,7 +946,7 @@ func (a *application) submitRealAction(action realAction) {
 			}
 			s.Message = message
 			if action.Auto && action.AutoDone != nil {
-				action.AutoDone(e, message)
+				action.AutoDone(report, e, message)
 			}
 			if intentID != "" {
 				for i := range s.Journal.Intents {

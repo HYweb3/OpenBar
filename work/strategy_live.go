@@ -168,12 +168,6 @@ func (a *application) armAutoTrade() {
 		return
 	}
 	account := runCfg.Account
-	// A spot account has no position to close on an exit signal, so the
-	// bridge would only ever buy.
-	if account.Market != trading.Perpetual {
-		at.Error = lang.T("策略自动交易仅支持永续合约账户：现货无法按平仓信号卖出")
-		return
-	}
 	// The auto account must be able to trade the armed chart. Its exchange
 	// symbol is spelled differently (BTCUSDT.P on the chart, BTC-USDT-SWAP
 	// at OKX). The toolbar may be bound to a different market: it no longer
@@ -486,7 +480,10 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		at.Error = lang.F("订单列表刷新失败，已按最新持仓继续下单，请核对旧保护单：%s", st.OrderErr)
 		at.ClosingSide, at.ClosingOrders, at.ClosingAt = 0, nil, time.Time{}
 	}
-	if at.OpeningSide != 0 {
+	// Spot has no perpetual position to confirm: exposure is the strategy's
+	// own filled balance, which the success callback records, and a fresh
+	// account refresh is already required before the next sell.
+	if id.Config.Market == trading.Perpetual && at.OpeningSide != 0 {
 		p := autoPosition(st.Positions, id, at.OpeningSide)
 		if p == nil || math.Abs(realValue(p.Amount))+max(1e-12, at.OpeningAmount*1e-9) < at.OpeningAmount {
 			at.Error = lang.T("开仓已提交，等待交易所持仓确认后继续处理信号")
@@ -495,7 +492,7 @@ func (a *application) pollOneAuto(at *autoTradeRuntime) {
 		at.OpeningSide, at.OpeningAmount = 0, 0
 		at.Error = ""
 	}
-	if at.ClosingSide != 0 {
+	if id.Config.Market == trading.Perpetual && at.ClosingSide != 0 {
 		if autoPosition(st.Positions, id, at.ClosingSide) != nil {
 			if !at.ClosingAt.IsZero() && time.Since(at.ClosingAt) > autoCloseGuardTimeout {
 				reason := lang.T("平仓后持仓无法确认，已解除等待；请人工核对，后续信号按新收盘价处理")
@@ -768,6 +765,10 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 		a.autoSignalFailure(at, sig, action, at.Symbol, lang.T("策略出现空头信号，但允许做空未开启"))
 		return
 	}
+	if sig.Side < 0 && cfg.Account.Market == trading.Spot {
+		a.autoSignalFailure(at, sig, action, at.Symbol, lang.T("现货账户不支持做空，空头信号未下单"))
+		return
+	}
 	id, err := a.autoIdentityFor(at)
 	if err != nil {
 		a.autoSignalFailure(at, sig, action, at.Symbol, err.Error())
@@ -807,8 +808,10 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 	}
 	logAmt := qtyOf(s.AutoPending.Request.Amount)
 	openingAmount := logAmt
-	if p := autoPosition(st.Positions, id, sig.Side); p != nil {
-		openingAmount += math.Abs(realValue(p.Amount))
+	if id.Config.Market == trading.Perpetual {
+		if p := autoPosition(st.Positions, id, sig.Side); p != nil {
+			openingAmount += math.Abs(realValue(p.Amount))
+		}
 	}
 	// Market orders carry no limit price in the request. Record the run's
 	// quoted price (the same one used to size the order) instead of zero.
@@ -834,7 +837,7 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 		at.Session = realClientID()
 	}
 	runID, key, session := at.RunID, at.Key, at.Session
-	s.AutoPending.AutoDone = func(err error, message string) {
+	s.AutoPending.AutoDone = func(order trading.Order, err error, message string) {
 		run := a.autoResultRun(runID, key, session, at)
 		if err != nil {
 			a.pauseUncertainAutoExposure(id, err, message)
@@ -846,6 +849,12 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 			return
 		}
 		a.invalidateAutoAccount(id.Config)
+		// A spot buy's exposure is the base quantity the venue reports as
+		// filled, never the quote spend or a balance snapshot. Only that many
+		// coins may be sold on an exit signal.
+		if id.Config.Market == trading.Spot && side == "buy" {
+			a.addAutoSpotFill(id.Config, id.Symbol, realValue(order.Filled))
+		}
 		log.Status = ""
 		if run == nil {
 			a.appendAutoOrder(log)
@@ -854,7 +863,11 @@ func (a *application) autoEntry(at *autoTradeRuntime, sig pine.StrategySignal) {
 		run.Error = ""
 		run.Orders++
 		run.Entries++
-		run.OpeningSide, run.OpeningAmount = sig.Side, openingAmount
+		if id.Config.Market == trading.Perpetual {
+			run.OpeningSide, run.OpeningAmount = sig.Side, openingAmount
+		} else {
+			run.OpeningSide, run.OpeningAmount = 0, 0
+		}
 		run.LastAt = time.Now()
 		run.LastMessage = lang.F("已提交 %s 信号%s请求 %s", sig.ID, action, id.Symbol)
 		a.appendAutoOrder(log)
@@ -1025,14 +1038,18 @@ func (a *application) autoOrderAmount(cfg *autoRunCfg, st *autoAccountState, sym
 	if free <= 0 {
 		return "", lang.T("可用计价币余额不足，无法按百分比下单")
 	}
-	money := func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) + " USDT" }
+	quote := autoSpotQuote(symbol)
+	if quote == "" {
+		quote = "USDT"
+	}
+	money := func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) + " " + quote }
 	// Label the balance by its real meaning: on perpetual accounts "free" is
 	// the exchange's max available-to-open margin for the symbol's mode, not
 	// the wallet balance. Venues that do not report that figure use the wallet
 	// amount and must be labelled as such.
 	freeLabel := lang.T("可用余额")
 	if st.Config.Market == trading.Perpetual {
-		freeLabel = balanceModeLabel(st.Balances, "USDT", autoMarginMode(st, symbol))
+		freeLabel = balanceModeLabel(st.Balances, quote, autoMarginMode(st, symbol))
 	}
 	lev, levKnown := 1.0, false
 	levText := "1"
@@ -1047,6 +1064,9 @@ func (a *application) autoOrderAmount(cfg *autoRunCfg, st *autoAccountState, sym
 			levText = leverageText(lev)
 		}
 	}
+	// Bitget spot market buys take a quote spend, not a base amount. That
+	// path needs no price; every other spot entry and every perpetual does.
+	spotQuoteUnit := st.Config.Market == trading.Spot && st.Config.Exchange == trading.Bitget
 	px := realValue(price)
 	if px <= 0 {
 		for _, p := range st.Positions {
@@ -1056,8 +1076,14 @@ func (a *application) autoOrderAmount(cfg *autoRunCfg, st *autoAccountState, sym
 			}
 		}
 	}
-	if px <= 0 {
+	if px <= 0 && !spotQuoteUnit {
 		return "", lang.T("无法取得价格，无法按百分比下单")
+	}
+	if st.Config.Market == trading.Spot {
+		if spotQuoteUnit {
+			return floorText(free * pct), lang.F("按可用余额 %s × %s 估算的计价币金额", money(free), sizeText(pct))
+		}
+		return floorText(free * pct / px), lang.F("按可用 %s × %s ÷ 市价估算为 %s 基础币", money(free), sizeText(pct), floorText(free*pct/px))
 	}
 	if st.Config.Market == trading.Perpetual {
 		amount, unitKey, notional, err := trading.PercentAmount(st.Config.Exchange, symbol, px, free, pct, lev)
@@ -1073,7 +1099,7 @@ func (a *application) autoOrderAmount(cfg *autoRunCfg, st *autoAccountState, sym
 		}
 		return amount, lang.F("%s%s %s × %s × 杠杆 %s ÷ 市价估算为 %s %s（约 %s）", lang.T("按"), freeLabel, money(free), sizeText(pct), levText, amount, unit, money(notional))
 	}
-	amount := floorText(free * pct * lev / px)
+	amount := floorText(free * pct / px)
 	return amount, lang.F("%s%s %s × %s × 杠杆 %s ÷ 市价估算为 %s %s", lang.T("按"), freeLabel, money(free), sizeText(pct), levText, amount, lang.T("基础币"))
 }
 
@@ -1098,6 +1124,13 @@ func (a *application) reviewAutoEntry(at *autoTradeRuntime, id realIdentity, st 
 	if st.Config.Market == trading.Perpetual {
 		r.PositionSide = autoEntryPositionSide(st, side, false)
 		r.MarginMode = autoMarginMode(st, id.Symbol)
+	} else {
+		// Spot has no exchange-hosted protective orders. Bitget also reads a
+		// spot market buy's amount as quote spend, so mark that unit here.
+		sl, tp = "", ""
+		if side == "buy" && st.Config.Exchange == trading.Bitget {
+			r.QuantityUnit = "quote"
+		}
 	}
 	s.AutoPending = &realAction{Kind: "entry", Identity: id, Request: r, SL: sl, TP: tp, SizeNote: note,
 		Auto: true, RunID: at.RunID, RunKey: at.Key, Strategy: at.Strategy, Interval: at.Interval,
@@ -1139,7 +1172,9 @@ func positionSideInt(p trading.Position, fallback int) int {
 // autoExit closes the live position on the side the strategy closed: a
 // hedge account may hold both. When the script's simulated side and the real
 // account have diverged, a single actual position on this symbol is closed
-// instead of claiming there is no exposure.
+// instead of claiming there is no exposure. A spot run instead sells only the
+// base coins its own entries actually bought, never the account's pre-existing
+// balance.
 func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 	s := &a.realTrade
 	id, err := a.autoIdentityFor(at)
@@ -1151,28 +1186,57 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 		a.requeueAutoSignal(at, sig, lang.T("上一笔订单处理中，等待结果"))
 		return
 	}
-	// A close uses the position's own size, not the account balance, so a
-	// balance outage must never stop an exit.
-	st := a.autoAccountStateFor(id.Config)
-	pos := autoPositionForExit(st.Positions, id, sig.Side)
-	if pos == nil {
-		a.autoSignalFailure(at, sig, lang.T("平仓"), id.Symbol, lang.F("策略出现平仓信号，但实盘 %s 没有持仓", id.Symbol))
+	spot := id.Config.Market == trading.Spot
+	if spot && sig.Side < 0 {
+		a.autoSignalFailure(at, sig, lang.T("平仓"), id.Symbol, lang.T("现货账户不支持做空，空头平仓信号未下单"))
 		return
+	}
+	st := a.autoAccountStateFor(id.Config)
+	var pos *trading.Position
+	var request trading.OrderRequest
+	var sellQty float64
+	if spot {
+		available := 0.0
+		if holding, ok := autoSpotHolding(st, id.Symbol); ok {
+			available = realValue(holding.Free)
+		}
+		qty, amount, reason := autoSpotSellAmount(id.Config, id.Symbol, a.autoSpotOwned(id.Config, id.Symbol), available)
+		if reason != "" {
+			a.autoSignalFailure(at, sig, lang.T("平仓"), id.Symbol, reason)
+			return
+		}
+		sellQty, request = qty, trading.OrderRequest{Symbol: id.Symbol, Side: "sell", Type: "market", Amount: amount}
+		mark := a.autoPrice(at)
+		pos = &trading.Position{Symbol: id.Symbol, Side: "long", Amount: amount,
+			MarkPrice: strconv.FormatFloat(mark, 'f', -1, 64)}
+	} else {
+		// A perpetual close uses the position's own size, not the account
+		// balance, so a balance outage must never stop an exit.
+		pos = autoPositionForExit(st.Positions, id, sig.Side)
+		if pos == nil {
+			a.autoSignalFailure(at, sig, lang.T("平仓"), id.Symbol, lang.F("策略出现平仓信号，但实盘 %s 没有持仓", id.Symbol))
+			return
+		}
 	}
 	closeSide := positionSideInt(*pos, sig.Side)
 	// Old protection orders belong to the run's market and to this account.
 	old := []trading.Order{}
-	for _, o := range st.Orders {
-		if realProtectiveOrder(o, *pos) {
-			old = append(old, o)
+	if !spot {
+		for _, o := range st.Orders {
+			if realProtectiveOrder(o, *pos) {
+				old = append(old, o)
+			}
 		}
 	}
 	// reviewRealPosition fills Pending from the toolbar identity; build the
 	// close action directly for the run's identity instead.
-	s.AutoPending = &realAction{Kind: "close", Identity: id, Position: *pos, Old: old,
+	s.AutoPending = &realAction{Kind: "close", Identity: id, Position: *pos, Request: request, Old: old,
 		Auto: true, RunID: at.RunID, RunKey: at.Key, Strategy: at.Strategy, Interval: at.Interval,
 		Notify: notifySettings{On: at.Cfg.NotifyOn, Webhook: at.Cfg.NotifyWebhook}, NotifyCustom: at.Cfg.NotifyCustom}
 	logAmt, logPrice := qtyOf(s.AutoPending.Position.Amount), priceOf(s.AutoPending.Position.MarkPrice)
+	if logPrice <= 0 {
+		logPrice = sig.Price
+	}
 	entry, side := priceOf(pos.EntryPrice), pos.Side
 	pnlQty, pnlKnown := logAmt, true
 	if id.Config.Exchange == trading.OKX {
@@ -1200,7 +1264,7 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 		at.Session = realClientID()
 	}
 	runID, key, session := at.RunID, at.Key, at.Session
-	s.AutoPending.AutoDone = func(err error, message string) {
+	s.AutoPending.AutoDone = func(order trading.Order, err error, message string) {
 		run := a.autoResultRun(runID, key, session, at)
 		if err != nil {
 			a.pauseUncertainAutoExposure(id, err, message)
@@ -1216,6 +1280,16 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 			return
 		}
 		a.invalidateAutoAccount(id.Config)
+		if spot {
+			// Only the filled part leaves the strategy's ledger. If the
+			// venue did not report a fill, use the submitted amount so the
+			// run never keeps a quantity it may already have sold.
+			sold := sellQty
+			if filled := realValue(order.Filled); filled > 0 && filled < sold {
+				sold = filled
+			}
+			a.reduceAutoSpotFill(id.Config, id.Symbol, sold)
+		}
 		log.Status = ""
 		if run == nil {
 			a.appendAutoOrder(log)
@@ -1223,8 +1297,12 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 		}
 		run.Error = ""
 		run.Orders++
-		run.ClosingSide, run.ClosingAt = closeSide, time.Now()
-		run.ClosingOrders = old
+		if !spot {
+			run.ClosingSide, run.ClosingAt = closeSide, time.Now()
+			run.ClosingOrders = old
+		} else {
+			run.ClosingSide, run.ClosingOrders, run.ClosingAt = 0, nil, time.Time{}
+		}
 		run.LastAt = time.Now()
 		run.LastMessage = lang.F("已提交 %s 信号平仓请求 %s", sig.ID, pos.Symbol)
 		a.appendAutoOrder(log)
@@ -1587,9 +1665,6 @@ func (a *application) signalLiveAmountFor(key string, sig pine.StrategySignal, e
 		cfg = a.snapshotAutoRunCfg()
 		cfg.Account = account
 	}
-	if cfg.Account.Market != trading.Perpetual {
-		return 0, false, false
-	}
 	id, err := realChartSymbol(cfg.Account, symbol)
 	if err != nil {
 		return 0, false, true
@@ -1601,6 +1676,13 @@ func (a *application) signalLiveAmountFor(key string, sig pine.StrategySignal, e
 	if sig.Kind != "entry" {
 		if st == nil {
 			return 0, false, true
+		}
+		if cfg.Account.Market == trading.Spot {
+			owned := a.autoSpotOwned(cfg.Account, id)
+			if holding, ok := autoSpotHolding(st, id); ok {
+				owned = math.Min(owned, realValue(holding.Free))
+			}
+			return owned, owned > 0, true
 		}
 		identity := realIdentity{Config: cfg.Account, Symbol: id, Chart: symbol}
 		pos := autoPositionForExit(st.Positions, identity, sig.Side)
