@@ -699,6 +699,24 @@ func TestSettingsConfirmsFollowTheirSwitch(t *testing.T) {
 	}
 }
 
+// The trade page's auto-start switch is off until the user turns it on.
+func TestSettingsTradeAutoStartSwitch(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	openSettings(t, tt, "交易")
+	if !tt.HasText("随软件启动自动运行策略") {
+		t.Fatalf("auto-start switch missing from the trade page: %v", tt.Texts())
+	}
+	if a.set.AutoTrade.AutoStart {
+		t.Fatal("auto-start must default to off")
+	}
+	click(t, tt, "随软件启动自动运行策略")
+	tt.Frame()
+	if !a.set.AutoTrade.AutoStart {
+		t.Fatal("clicking the switch did not enable auto-start")
+	}
+}
+
 // What goes together is on one page: the window's look on 外观, the time the
 // axes tell on 坐标, the legend with the chart's lines on 图表.
 func TestSettingsPagesGroupTheirSettings(t *testing.T) {

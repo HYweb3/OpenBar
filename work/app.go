@@ -460,6 +460,9 @@ func (a *application) start() {
 	a.watchScripts()
 	a.watchSync()
 	a.resumeRealTradingProtection()
+	// Opt-in only: re-arm the runs saved as live, after charts and account
+	// polls are wired. Post it so the first frame shows their restored state.
+	a.post(a.autoStartRuns)
 	if a.set.LocalAPI {
 		a.syncLocalAPI()
 	}

@@ -193,9 +193,14 @@ type notifySettings struct {
 }
 
 // autoTradeSettings is the strategy → live bridge's persisted configuration.
-// On stays off until the user arms it for the session: a saved On must never
-// start placing real orders on its own after a restart.
+// By default a saved On never starts placing real orders on its own after a
+// restart: the user opts in with AutoStart in Settings → Trade to keep runs
+// armed across launches.
 type autoTradeSettings struct {
+	// AutoStart is the explicit opt-in that persists armed runs and re-arms
+	// them at the next launch. The zero value keeps the safe default: every
+	// run comes back stopped and must be armed by hand.
+	AutoStart  bool    `json:",omitempty"`
 	IndID      int64   `json:",omitempty"` // the strategy's chart indicator id
 	AccountID  string  `json:",omitempty"` // saved API profile used by auto runs; blank follows the toolbar only at arm time
 	SizeMode   string  `json:",omitempty"` // "percent" or "fixed"
@@ -211,16 +216,16 @@ type autoTradeSettings struct {
 	SignalWebhook string `json:",omitempty"`
 	SignalMessage string `json:",omitempty"` // message template, {{placeholders}} filled on send
 
-	// Runs keeps the manager's bindings across a restart. The armed flag,
-	// account credentials, per-run parameters and poll cursors are not stored:
-	// a restored run is always stopped until the user arms it again.
+	// Runs keeps the manager's bindings across a restart. Account credentials,
+	// per-run parameters and poll cursors are not stored. The armed flag is
+	// stored only while AutoStart is on; otherwise runs come back stopped.
 	Runs []autoRunState `json:",omitempty"`
 }
 
-// autoRunState is the durable binding of an autoTradeRuntime. The armed flag,
-// credentials, per-run parameters and transient poll state are deliberately
-// absent: a restart never re-arms a run, and the user must arm it again with
-// the account and settings they want at that time.
+// autoRunState is the durable binding of an autoTradeRuntime. Credentials,
+// per-run parameters and transient poll state are deliberately absent. On is
+// kept only while autoTradeSettings.AutoStart is on: the user has to opt in
+// before a restart may re-arm a real-money strategy.
 type autoRunState struct {
 	RunID       string           `json:",omitempty"` // stable binding id for in-flight callbacks
 	Key         string           `json:",omitempty"`
@@ -233,6 +238,7 @@ type autoRunState struct {
 	LastAt      time.Time        `json:",omitzero"`
 	LastMessage string           `json:",omitempty"`
 	Primary     bool             `json:",omitempty"`
+	On          bool             `json:",omitempty"` // armed when saved; restored only with AutoStart enabled
 	AccountID   string           `json:",omitempty"` // selected API account; blank runs migrate to the default account
 	Edit        *autoRunSettings `json:",omitempty"` // per-run settings for the next arm; credentials are never stored
 }

@@ -702,6 +702,10 @@ func (a *application) tradePage(t *ui.Theme, k palette) {
 		})
 	}
 
+	section(t, "策略自动交易")
+	sectionNote(t, "打开后，软件启动时自动打开真实交易工具栏，并重新运行上次处于启动状态的策略（使用当前保存的账户和参数）；默认关闭，每次启动所有策略保持停止。")
+	a.checkRow(&a.set.AutoTrade.AutoStart, "随软件启动自动运行策略", nil)
+
 	section(t, "策略信号通知")
 	sectionNote(t, "启用的策略在新收盘 K 线出现信号时，向指定地址发送一条 TradingView 风格的 JSON 警报。")
 	a.checkRow(&a.set.AutoTrade.SignalHook, "启用策略信号 Webhook", nil)

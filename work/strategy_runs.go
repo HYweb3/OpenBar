@@ -1278,17 +1278,19 @@ func (a *application) lastAutoHook(key string) *autoHookLog {
 }
 
 // captureAutoRuns stores the manager's bindings into settings for the next
-// start. The armed flag, credentials and per-run parameters are never stored:
-// a restart must not place real orders on its own, and the user re-arms each
-// run with the account and settings they want at that time.
+// start. Credentials and per-run parameters are never stored. The armed flag
+// is stored only when the user opted in with Settings → Trade → auto-start:
+// otherwise a restart must never place real orders on its own, and the user
+// re-arms each run with the account and settings they want at that time.
 func (a *application) captureAutoRuns() {
+	keepOn := a.set.AutoTrade.AutoStart
 	runs := make([]autoRunState, 0, len(a.autoRuns)+1)
 	if a.autoTrade.Key != "" || a.autoTrade.Strategy != "" || a.autoTrade.On {
 		at := a.autoTrade
 		runs = append(runs, autoRunState{
 			RunID: at.RunID, Key: at.Key, IndID: at.IndID, Symbol: at.Symbol, Interval: at.Interval,
 			Strategy: at.Strategy, Native: at.Native, Orders: at.Orders,
-			LastAt: at.LastAt, LastMessage: at.LastMessage, Primary: true,
+			LastAt: at.LastAt, LastMessage: at.LastMessage, Primary: true, On: keepOn && at.On,
 			AccountID: a.autoRunAccountID(&at), Edit: at.Edit,
 		})
 	}
@@ -1296,16 +1298,17 @@ func (a *application) captureAutoRuns() {
 		runs = append(runs, autoRunState{
 			RunID: r.RunID, Key: r.Key, IndID: r.IndID, Symbol: r.Symbol, Interval: r.Interval,
 			Strategy: r.Strategy, Native: r.Native,
-			Orders: r.Orders, LastAt: r.LastAt, LastMessage: r.LastMessage,
+			Orders: r.Orders, LastAt: r.LastAt, LastMessage: r.LastMessage, On: keepOn && r.On,
 			AccountID: a.autoRunAccountID(&r), Edit: r.Edit,
 		})
 	}
 	a.set.AutoTrade.Runs = runs
 }
 
-// restoreAutoRuns rebuilds the manager's bindings from settings. Every run
-// comes back stopped, with no account or parameters: startRun arms it again
-// using the current settings, and only then can it mirror an order.
+// restoreAutoRuns rebuilds the manager's bindings from settings. Runs come
+// back stopped: when the user opted in, those saved as armed are marked for
+// autoStartRuns, which re-arms them once startup is done. Credentials and
+// parameters still come from the account selected on this machine.
 func (a *application) restoreAutoRuns() {
 	a.autoTrade = autoTradeRuntime{}
 	a.autoRuns = nil
@@ -1329,7 +1332,8 @@ func (a *application) restoreAutoRuns() {
 			AccountID: accountID, IndID: st.IndID, Symbol: st.Symbol, Interval: st.Interval,
 			Strategy: st.Strategy, Native: st.Native, Orders: st.Orders,
 			LastAt: st.LastAt, LastMessage: lang.T("已停止"),
-			Edit: st.Edit, Seen: map[string]bool{}, resync: true,
+			AutoStartPending: a.set.AutoTrade.AutoStart && st.On,
+			Edit:             st.Edit, Seen: map[string]bool{}, resync: true,
 		}
 		if st.Primary {
 			a.autoTrade = run
@@ -1337,6 +1341,51 @@ func (a *application) restoreAutoRuns() {
 			a.autoRuns = append(a.autoRuns, run)
 		}
 	}
+}
+
+// autoStartRuns re-arms the runs that were live when the app closed. It is a
+// no-op unless the user explicitly opted in with Settings → Trade → auto
+// start, and it runs once after startup has wired charts and account polls.
+func (a *application) autoStartRuns() {
+	if !a.set.AutoTrade.AutoStart {
+		return
+	}
+	var pending []*autoTradeRuntime
+	if a.autoTrade.AutoStartPending {
+		pending = append(pending, &a.autoTrade)
+	}
+	for i := range a.autoRuns {
+		if a.autoRuns[i].AutoStartPending {
+			pending = append(pending, &a.autoRuns[i])
+		}
+	}
+	for _, run := range pending {
+		run.AutoStartPending = false
+	}
+	if len(pending) == 0 {
+		return
+	}
+	// A run cannot trade with the live bar closed. Opening it here also starts
+	// the poll that checks signals and refreshes the run's isolated account.
+	if !a.realTrade.On {
+		a.toggleRealTrading()
+	}
+	if !a.realTrade.On {
+		reason := strings.TrimSpace(a.realTrade.Message)
+		if reason == "" {
+			reason = lang.T("真实交易工具栏未打开，无法启动")
+		}
+		for _, run := range pending {
+			run.Error = reason
+			run.LastMessage = reason
+		}
+		a.publishUI()
+		return
+	}
+	for _, run := range pending {
+		a.armRun(run)
+	}
+	a.publishUI()
 }
 
 // autoLogBelongsToRun reports whether an order record was mirrored by run.
@@ -1596,6 +1645,7 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	// Entries are the cap counter. Leaving a previous session's value behind
 	// would make a freshly started run refuse every new position forever.
 	run.On, run.Error, run.Wait, run.Orders, run.Entries = true, "", "", 0, 0
+	run.AutoStartPending = false // any manual arm consumes the startup request
 	run.Session, run.ClosingSide, run.ClosingAt = realClientID(), 0, time.Time{}
 	run.Halted = false
 	run.HaltClientID, run.HaltChecking, run.HaltChecked = "", false, time.Time{}
@@ -2535,6 +2585,7 @@ func (a *application) addCandidate(cand autoTradeRuntime) {
 }
 
 func (a *application) stopRun(run *autoTradeRuntime) {
+	run.AutoStartPending = false // a manually stopped run must not be re-armed at launch
 	if run == &a.autoTrade || (run.Key == a.autoTrade.Key && a.autoTrade.Key != "") {
 		a.autoTrade.On = false
 		a.autoTrade.Queue = nil

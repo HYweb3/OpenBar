@@ -1909,3 +1909,68 @@ func TestAddStrategyIntervalFilter(t *testing.T) {
 		t.Fatalf("unavailable period kept: %q", a.autoAddInterval)
 	}
 }
+
+// Auto-start is opt-in: by default an armed run is never saved as armed, so a
+// restart cannot place real orders on its own.
+func TestAutoStartOptInPersistsArmedState(t *testing.T) {
+	a, _ := multiAuto(t)
+	run := a.autoState()
+	a.armAutoTrade()
+	if !run.On {
+		t.Fatalf("run was not armed: %s", run.Error)
+	}
+	saved := a.current()
+	if len(saved.AutoTrade.Runs) == 0 || saved.AutoTrade.Runs[0].On {
+		t.Fatalf("armed state persisted without opt-in: %+v", saved.AutoTrade.Runs)
+	}
+	a.set.AutoTrade.AutoStart = true
+	saved = a.current()
+	if len(saved.AutoTrade.Runs) == 0 || !saved.AutoTrade.Runs[0].On {
+		t.Fatalf("opt-in did not persist armed state: %+v", saved.AutoTrade.Runs)
+	}
+}
+
+// With the switch on, a run saved as armed comes back pending and is armed
+// once at startup; the pending flag is consumed, so it never re-arms twice.
+func TestAutoStartArmsSavedRunsAtLaunch(t *testing.T) {
+	a, _ := multiAuto(t)
+	run := a.autoState()
+	a.armAutoTrade()
+	if !run.On {
+		t.Fatalf("run was not armed: %s", run.Error)
+	}
+	a.set.AutoTrade.AutoStart = true
+	a.set = a.current()
+	a.restoreAutoRuns()
+	restored := a.autoState()
+	if restored.On || !restored.AutoStartPending {
+		t.Fatalf("restored run should be pending, not armed: on=%v pending=%v", restored.On, restored.AutoStartPending)
+	}
+	if !a.realTrade.On {
+		t.Fatal("test setup: the live bar must be open")
+	}
+	a.autoStartRuns()
+	if !restored.On || restored.AutoStartPending {
+		t.Fatalf("auto start did not arm the run: %s", restored.Error)
+	}
+	a.stopRun(restored)
+	a.autoStartRuns()
+	if restored.On {
+		t.Fatal("a consumed auto-start flag re-armed the run")
+	}
+}
+
+// Without opt-in a saved run stays stopped even though the live bar is open.
+func TestAutoStartOffKeepsRestoredRunsStopped(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	if !a.autoState().On {
+		t.Fatalf("run was not armed: %s", a.autoState().Error)
+	}
+	a.set = a.current()
+	a.restoreAutoRuns()
+	a.autoStartRuns()
+	if a.autoState().On || a.autoState().AutoStartPending {
+		t.Fatal("a run came back armed without auto-start opt-in")
+	}
+}

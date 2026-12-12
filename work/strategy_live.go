@@ -70,50 +70,51 @@ type autoRunSettings struct {
 }
 
 type autoTradeRuntime struct {
-	RunID         string           // stable identity of the binding; survives key changes from editing the account
-	Key           string           // unique id: indID|symbol|interval|accountID
-	Session       string           // distinguishes a restarted run from an older in-flight request
-	AccountID     string           // API account selected for this run; blank migrates to the default account
-	IndID         int64            // strategy indicator id this run follows
-	Native        string           // exchange-native symbol of Symbol, for orders
-	Identity      realIdentity     // account identity used when this run trades
-	Cfg           autoRunCfg       // frozen parameters and account for this run
-	Edit          *autoRunSettings // per-run settings for the next arm; nil uses the global settings
-	EditOpen      bool             // inline editor shown in the manager
-	EditDraft     autoRunSettings  // editor's working copy; cancelled edits never touch Edit
-	EditMax       string           // max-orders text input in the inline editor
-	Halted        bool             // ambiguous exchange write; auto-reconciled when the exchange is reachable
-	HaltClientID  string           // client id of the write awaiting reconciliation
-	HaltConfig    trading.Config   // account the uncertain write was sent to
-	HaltSymbol    string           // exchange-native symbol of that write
-	HaltChecked   time.Time        // last automatic reconciliation attempt
-	HaltChecking  bool             // reconciliation in flight
-	On            bool             // armed for this session, never persisted
-	Dialog        bool             // settings dialog open
-	Symbol        string           // chart symbol the armed strategy runs on
-	Interval      string           // chart interval it runs on
-	Strategy      string           // display name
-	LastBarT      int64            // newest closed bar already checked
-	Seen          map[string]bool  // signal keys mirrored, deduped across frames
-	Queue         []pine.StrategySignal
-	ClosingSide   int       // accepted close must disappear from refreshed positions before another order
-	ClosingAt     time.Time // when the close was accepted; the guard expires after autoCloseGuardTimeout
-	ClosingOrders []trading.Order
-	OpeningSide   int
-	OpeningAmount float64   // observed position must include the accepted entry before another order
-	QueueUntil    time.Time // the queue is dropped unsent after this
-	PolledAt      time.Time // last poll; a longer gap means bars closed unwatched
-	resync        bool      // skip to the newest closed bar without trading
-	Orders        int       // exchange-accepted requests this session, entries and exits
-	Entries       int       // exchange-accepted entries; MaxOrders caps only these
-	Error         string    // last reason a signal was not mirrored
-	Wait          string    // why a queued signal is waiting for the account, shown in the manager
-	LastAt        time.Time // last mirrored signal
-	LastMessage   string    // short status for the toolbar
-	SizeMenu      bool      // size menu open
-	AccountMenu   bool      // API account menu open
-	NotifyMenu    bool      // notification menu open
-	StrategyMenu  bool      // strategy picker open
+	RunID            string           // stable identity of the binding; survives key changes from editing the account
+	Key              string           // unique id: indID|symbol|interval|accountID
+	Session          string           // distinguishes a restarted run from an older in-flight request
+	AccountID        string           // API account selected for this run; blank migrates to the default account
+	IndID            int64            // strategy indicator id this run follows
+	Native           string           // exchange-native symbol of Symbol, for orders
+	Identity         realIdentity     // account identity used when this run trades
+	Cfg              autoRunCfg       // frozen parameters and account for this run
+	Edit             *autoRunSettings // per-run settings for the next arm; nil uses the global settings
+	EditOpen         bool             // inline editor shown in the manager
+	EditDraft        autoRunSettings  // editor's working copy; cancelled edits never touch Edit
+	EditMax          string           // max-orders text input in the inline editor
+	Halted           bool             // ambiguous exchange write; auto-reconciled when the exchange is reachable
+	HaltClientID     string           // client id of the write awaiting reconciliation
+	HaltConfig       trading.Config   // account the uncertain write was sent to
+	HaltSymbol       string           // exchange-native symbol of that write
+	HaltChecked      time.Time        // last automatic reconciliation attempt
+	HaltChecking     bool             // reconciliation in flight
+	On               bool             // armed for this session; persisted only with AutoStart enabled
+	AutoStartPending bool             // restored from settings at launch, armed once by autoStartRuns
+	Dialog           bool             // settings dialog open
+	Symbol           string           // chart symbol the armed strategy runs on
+	Interval         string           // chart interval it runs on
+	Strategy         string           // display name
+	LastBarT         int64            // newest closed bar already checked
+	Seen             map[string]bool  // signal keys mirrored, deduped across frames
+	Queue            []pine.StrategySignal
+	ClosingSide      int       // accepted close must disappear from refreshed positions before another order
+	ClosingAt        time.Time // when the close was accepted; the guard expires after autoCloseGuardTimeout
+	ClosingOrders    []trading.Order
+	OpeningSide      int
+	OpeningAmount    float64   // observed position must include the accepted entry before another order
+	QueueUntil       time.Time // the queue is dropped unsent after this
+	PolledAt         time.Time // last poll; a longer gap means bars closed unwatched
+	resync           bool      // skip to the newest closed bar without trading
+	Orders           int       // exchange-accepted requests this session, entries and exits
+	Entries          int       // exchange-accepted entries; MaxOrders caps only these
+	Error            string    // last reason a signal was not mirrored
+	Wait             string    // why a queued signal is waiting for the account, shown in the manager
+	LastAt           time.Time // last mirrored signal
+	LastMessage      string    // short status for the toolbar
+	SizeMenu         bool      // size menu open
+	AccountMenu      bool      // API account menu open
+	NotifyMenu       bool      // notification menu open
+	StrategyMenu     bool      // strategy picker open
 	// The signal webhook is independent of arming: it follows the strategy
 	// on the chart even when no live orders are mirrored.
 	SignalT    int64
