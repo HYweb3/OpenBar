@@ -396,12 +396,22 @@ func (a *application) zoomShortcuts() {
 // the top bar and the market's detail show them: the market's now, in a
 // replay too.
 func (a *application) lastPrice() (last, from, chg float64, ok, moved bool) {
-	q, hasQ := a.quotes[a.symbol]
+	return a.lastPriceFrom(a.activeCell(), a.symbol)
+}
+
+// lastPriceFrom reads the price of sym from c's own bars. UI readers must not
+// use the application's embedded cell here: a background feed runs with a.cell
+// temporarily pointing at a hidden tab, so a.global-symbol read would put
+// that tab's price into the panel of the chart the user is looking at.
+func (a *application) lastPriceFrom(c *cell, sym string) (last, from, chg float64, ok, moved bool) {
+	q, hasQ := a.quotes[sym]
 	last, ok = q.Last, hasQ
-	if bars := a.live(); len(bars) > 0 && (!hasQ || a.fresherThanQuote(bars[len(bars)-1])) {
-		last, ok = bars[len(bars)-1].C, true
+	if c != nil {
+		if bars := c.live(); len(bars) > 0 && (!hasQ || a.fresherThanQuoteOf(sym, c.interval, bars[len(bars)-1])) {
+			last, ok = bars[len(bars)-1].C, true
+		}
 	}
-	chg, moved = a.change(a.symbol, q)
+	chg, moved = a.change(sym, q)
 	return last, q.Last / (1 + chg), chg, ok, moved && hasQ
 }
 
@@ -412,16 +422,25 @@ func (a *application) lastPrice() (last, from, chg float64, ok, moved bool) {
 // its day at 317.18), and its pre-market's and after-hours' bars are not
 // its regular price.
 func (a *application) fresherThanQuote(b market.Bar) bool {
-	if a.rth() {
+	return a.fresherThanQuoteOf(a.symbol, a.interval, b)
+}
+
+// fresherThanQuoteOf is fresherThanQuote for an explicit symbol and interval.
+// It is what price readers use when the embedded cell belongs to a feed that
+// is updating another chart.
+func (a *application) fresherThanQuoteOf(sym, iv string, b market.Bar) bool {
+	ivPeriod, _ := intervalOf(iv)
+	ms := ivPeriod.ms
+	if strings.HasPrefix(sym, "CME:") && a.set.FuturesRTH && ms < 86_400_000 {
 		return false
 	}
-	if !market.IsUSStock(a.symbol) {
+	if !market.IsUSStock(sym) {
 		return true
 	}
-	if _, ext := a.extQuote(a.symbol); ext {
+	if _, ext := a.extQuote(sym); ext {
 		return false
 	}
-	return a.intervalMs() >= 86_400_000 || market.USSession(b.T) == market.SessionRegular
+	return ms >= 86_400_000 || market.USSession(b.T) == market.SessionRegular
 }
 
 // headline is the market's code on the top bar: a click

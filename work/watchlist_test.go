@@ -416,6 +416,66 @@ func TestWatchDetail(t *testing.T) {
 	}
 }
 
+// A hidden tab's stream must not put its price into the detail panel under
+// the chart's market. The stream updates quotes while a.cell is temporarily
+// that hidden chart; the panel reads from the active chart and its own symbol.
+func TestWatchDetailKeepsTheShownMarketWhenAHiddenTabStreams(t *testing.T) {
+	a := testApp()
+	a.set.Chart.WatchDetail = true
+	a.set.Watch = []string{"BTCUSDT", "ETHUSDT"}
+	tt := newTester(a, true)
+	a.tabAdd()
+	a.choose("ETHUSDT")
+	a.showTab(0)
+	tt.Frame()
+	tt.Frame()
+	active, hidden := a.activeCell(), a.tabs[1].cells[0]
+	if active.symbol != "BTCUSDT" || hidden.symbol != "ETHUSDT" {
+		t.Fatalf("charts: shown %q, hidden %q; want BTC and ETH", active.symbol, hidden.symbol)
+	}
+
+	const btcLast, ethLast = 81234.56, 4321.25
+	active.bars[len(active.bars)-1].C = btcLast
+	a.quotes["BTCUSDT"] = market.Ticker{Symbol: "BTCUSDT", Open: 79000, Last: btcLast}
+	if len(hidden.bars) == 0 {
+		hidden.bars = fakeBars(10, 3_600_000)
+	}
+	hidden.bars[len(hidden.bars)-1].C = ethLast
+	a.quotes["ETHUSDT"] = market.Ticker{Symbol: "ETHUSDT", Open: 4000, Last: ethLast}
+	a.publishUI()
+	a.refreshWatch()
+	tt.Frame()
+	tt.Frame()
+
+	count := func(want string) (n int) {
+		for _, got := range tt.Texts() {
+			if got == want {
+				n++
+			}
+		}
+		return n
+	}
+	wantBTC, wantETH := a.commaPrice("BTCUSDT", btcLast), a.commaPrice("ETHUSDT", ethLast)
+	beforeBTC, beforeETH := count(wantBTC), count(wantETH)
+	if beforeBTC == 0 || beforeETH == 0 {
+		t.Fatalf("the detail and watchlist did not show both prices: BTC %q x%d, ETH %q x%d; %q",
+			wantBTC, beforeBTC, wantETH, beforeETH, tt.Texts())
+	}
+
+	// This is what the stream does for every bar on the hidden chart.
+	a.post(func() { a.on(hidden, func() { a.refreshWatch() }) })
+	tt.Frame()
+	tt.Frame()
+	if got := count(wantBTC); got != beforeBTC {
+		t.Fatalf("the hidden tab changed the shown market's price from %d to %d rows: %q",
+			beforeBTC, got, tt.Texts())
+	}
+	if got := count(wantETH); got != beforeETH {
+		t.Fatalf("the hidden tab's price leaked into the detail: %d -> %d rows: %q",
+			beforeETH, got, tt.Texts())
+	}
+}
+
 // The watchlist's header picks its columns of numbers, from its menu or a
 // right click, and its edges drag them wider; both are kept, turnover then
 // sorting as the others do, until the menu puts them back.

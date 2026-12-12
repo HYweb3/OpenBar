@@ -182,7 +182,7 @@ func (a *application) notesDialog(t *ui.Theme, k palette) {
 					ui.Text(base).Style(mygostyle.FontSize(14), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
 					ui.Text(a.after(cl.symbol)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
 				}).Style(mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Shrink(1))
-				if last, _, _, ok, _ := a.lastPrice(); ok {
+				if last, _, _, ok, _ := a.lastPriceFrom(cl, cl.symbol); ok {
 					ui.Text(a.commaPrice(cl.symbol, last)).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(500), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
 				}
 				if iv, ok := intervalOf(cl.interval); ok {

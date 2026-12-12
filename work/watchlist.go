@@ -988,11 +988,15 @@ func (a *application) watchDetail(t *ui.Theme, k palette) {
 				}
 				read := func() detail {
 					var d detail
-					d.desc = a.describe(a.symbol)
+					// m is this panel's market, fixed when the panel was built.
+					// Read from the active chart explicitly: refreshWatch also runs
+					// while a feed has a.cell on a hidden tab, and a global read
+					// there would show that tab's price under this market's name.
+					d.desc = a.describe(m.symbol)
 					d.status, d.ink = a.streamState(t, k)
-					d.last, d.from, _, d.ok, d.moved = a.lastPrice()
+					d.last, d.from, _, d.ok, d.moved = a.lastPriceFrom(a.activeCell(), m.symbol)
 					copy(d.stats[:], a.detailStats(d.from, d.moved))
-					d.ext, d.extended = a.extQuote(a.symbol)
+					d.ext, d.extended = a.extQuote(m.symbol)
 					return d
 				}
 				data := modelValue(a, read)

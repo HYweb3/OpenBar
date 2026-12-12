@@ -771,13 +771,18 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 						a.strategySignalHook()
 					}
 					liveBars = a.live()
-					// The watchlist's quote keeps up with the chart's newest bar.
-					if q, ok := a.quotes[sym]; ok && bar.T == liveBars[len(liveBars)-1].T && a.fresherThanQuote(bar) {
-						q.Last = bar.C
-						a.quotes[sym] = q
-						a.refreshWatch()
-					}
 				})
+				// Refresh once, after a.each has restored the embedded cell.
+				// Doing it inside a.each ran every UI reader while a.cell was
+				// a hidden tab, which made the market detail show that tab's
+				// price; it also repeated the whole UI refresh for every
+				// chart sharing the feed.
+				if q, ok := a.quotes[sym]; ok && len(liveBars) > 0 &&
+					bar.T == liveBars[len(liveBars)-1].T && a.fresherThanQuoteOf(sym, iv, bar) {
+					q.Last = bar.C
+					a.quotes[sym] = q
+					a.refreshWatch()
+				}
 				a.onPrice(sym, bar.C)
 				if len(liveBars) > 0 {
 					a.checkIndicatorAlerts(sym, iv, liveBars, closed)
