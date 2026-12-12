@@ -88,27 +88,29 @@ func (a *application) tradingModal(key string, dismiss func(), stillOpen func() 
 }
 
 type tradingState struct {
-	Open, Enabled, Busy                                               bool
-	Config                                                            trading.Config
-	Profiles                                                          []trading.Config
-	Symbol, OrderSymbol, PositionSymbol, Tab                          string
-	History                                                           bool
-	Side, Kind, Amount, Price, MarginMode, PositionSide, QuantityUnit string
-	SL, TP                                                            string
-	Balances                                                          []trading.Balance
-	Orders                                                            []trading.Order
-	OpenOrders                                                        []trading.Order
-	Positions                                                         []trading.Position
-	BalanceDone, OrderDone, OpenOrderDone, PositionDone               bool
-	AutoBalance, AutoOrders, AutoOpenOrders, AutoPositions            bool
-	BalanceErr, OrderErr, OpenOrderErr, PositionErr, Message          string
-	Pending                                                           *tradeAction
-	identity                                                          tradingIdentity
-	resultIdentity                                                    tradingIdentity
-	gen                                                               int
-	operation                                                         string
-	stop                                                              context.CancelFunc
-	makeClient                                                        func(trading.Config, *http.Client) (tradingAPI, error)
+	Open, Enabled, Busy                                                      bool
+	Config                                                                   trading.Config
+	Profiles                                                                 []trading.Config
+	Symbol, OrderSymbol, PositionSymbol, Tab                                 string
+	History                                                                  bool
+	Side, Kind, Amount, Price, MarginMode, PositionSide, QuantityUnit        string
+	SL, TP                                                                   string
+	Balances                                                                 []trading.Balance
+	Orders                                                                   []trading.Order
+	OpenOrders                                                               []trading.Order
+	Positions                                                                []trading.Position
+	AllPositionRows                                                          []allPositionRow
+	AllPositionErrs                                                          []string
+	BalanceDone, OrderDone, OpenOrderDone, PositionDone, AllPositionDone     bool
+	AutoBalance, AutoOrders, AutoOpenOrders, AutoPositions, AutoAllPositions bool
+	BalanceErr, OrderErr, OpenOrderErr, PositionErr, Message                 string
+	Pending                                                                  *tradeAction
+	identity                                                                 tradingIdentity
+	resultIdentity                                                           tradingIdentity
+	gen                                                                      int
+	operation                                                                string
+	stop                                                                     context.CancelFunc
+	makeClient                                                               func(trading.Config, *http.Client) (tradingAPI, error)
 }
 
 func (s *tradingState) currentIdentity() tradingIdentity {
@@ -214,8 +216,9 @@ func (a *application) clearTradingResults() {
 	s := &a.trading
 	a.stopTrading()
 	s.Balances, s.Orders, s.OpenOrders, s.Positions = nil, nil, nil, nil
-	s.BalanceDone, s.OrderDone, s.OpenOrderDone, s.PositionDone = false, false, false, false
-	s.AutoBalance, s.AutoOrders, s.AutoOpenOrders, s.AutoPositions = false, false, false, false
+	s.AllPositionRows, s.AllPositionErrs = nil, nil
+	s.BalanceDone, s.OrderDone, s.OpenOrderDone, s.PositionDone, s.AllPositionDone = false, false, false, false, false
+	s.AutoBalance, s.AutoOrders, s.AutoOpenOrders, s.AutoPositions, s.AutoAllPositions = false, false, false, false, false
 	s.BalanceErr, s.OrderErr, s.OpenOrderErr, s.PositionErr, s.Message = "", "", "", "", ""
 	s.Pending = nil
 	s.resultIdentity = tradingIdentity{}
@@ -602,7 +605,7 @@ func tradingProfileLabel(c trading.Config) string {
 }
 
 func tradeQueryKind(tab string) bool {
-	return tab == "balances" || tab == "orders" || tab == "openorders" || tab == "positions"
+	return tab == "balances" || tab == "orders" || tab == "openorders" || tab == "positions" || tab == "portfolio"
 }
 
 func (a *application) markTradeAutoQueried(kind string, on bool) {
@@ -616,6 +619,8 @@ func (a *application) markTradeAutoQueried(kind string, on bool) {
 		s.AutoOpenOrders = on
 	case "positions":
 		s.AutoPositions = on
+	case "portfolio":
+		s.AutoAllPositions = on
 	}
 }
 
@@ -640,11 +645,18 @@ func (a *application) autoRefreshTradeTab(kind string) {
 		done, auto = s.OpenOrderDone, s.AutoOpenOrders
 	case "positions":
 		done, auto = s.PositionDone, s.AutoPositions
+	case "portfolio":
+		done, auto = s.AllPositionDone, s.AutoAllPositions
 	}
 	if done || auto {
 		return
 	}
 	a.markTradeAutoQueried(kind, true)
+	if kind == "portfolio" {
+		// The overview spans every saved account, not the toolbar's identity.
+		a.post(a.refreshAllPositions)
+		return
+	}
 	a.post(func() { a.refreshTrading(kind) })
 }
 
@@ -890,7 +902,7 @@ func (a *application) tradingDialog(t *ui.Theme, k palette) {
 						tradeEnvBadge(k, s.Config.Demo)
 					})
 					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(22)).Children(func() {
-						for _, tab := range []tradeOption{{"config", "账户配置"}, {"balances", "余额"}, {"orders", "订单"}, {"openorders", "当前挂单"}, {"positions", "持仓"}, {"place", "下单"}} {
+						for _, tab := range []tradeOption{{"config", "账户配置"}, {"balances", "余额"}, {"orders", "订单"}, {"openorders", "当前挂单"}, {"positions", "持仓"}, {"place", "下单"}, {"portfolio", "全部持仓"}} {
 							tab := tab
 							tradeTab(t, k, "trade-tab-"+tab.id, lang.T(tab.label), s.Tab == tab.id, s.Busy && tab.id != s.Tab).OnClick(func() {
 								s.Tab = tab.id
@@ -916,6 +928,8 @@ func (a *application) tradingDialog(t *ui.Theme, k palette) {
 							a.tradeConfigView(t, k)
 						case "place":
 							a.tradeOrderView(t, k)
+						case "portfolio":
+							a.tradePortfolioView(t, k)
 						default:
 							a.tradeQueryView(t, k)
 						}
