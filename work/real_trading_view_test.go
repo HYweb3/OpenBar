@@ -1042,6 +1042,67 @@ func TestRealTradingBarDraggable(t *testing.T) {
 	}
 }
 
+// The live bar floats over the chart like the paper bar: its grip can drop it
+// anywhere in the window, flush against the price axis on the right and the
+// chart edges on the left/top. It used to reserve a fixed 900px lane, so the
+// content-sized bar could never reach the right edge (a dead strip remained).
+func TestRealTradingBarMovesAnywhere(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.set.DrawTools = false
+	s := &a.realTrade
+	s.On = true
+	s.Symbol, s.Chart = "BTCUSDT", "BTCUSDT"
+	s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	s.Kind, s.Amount = "market", "0.001"
+	s.Updated = time.Now()
+	s.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}
+
+	tt := newTester(a, true)
+	tt.Resize(1320, 820)
+	tt.Frame()
+	tt.Frame()
+	drag := func(dx, dy float32) {
+		g, ok := tt.Find("拖动真实交易工具栏")
+		if !ok {
+			t.Fatal("no drag grip on the live bar")
+		}
+		x0, y0 := center(g)
+		tt.MoveTo(testPoint(x0, y0))
+		tt.Frame()
+		tt.Press(testPoint(x0, y0), 0)
+		tt.Frame()
+		for k := float32(1); k <= 10; k++ {
+			tt.MoveTo(testPoint(x0+dx*k/10, y0+dy*k/10))
+			tt.Frame()
+		}
+		tt.Release(testPoint(x0+dx, y0+dy))
+		tt.Frame()
+		tt.Frame()
+	}
+
+	// Pull far to the bottom-right: the bar's right edge reaches the price
+	// axis and its bottom edge the time axis, with no dead strip.
+	drag(3000, 3000)
+	bar, _ := tt.Find("真实交易工具栏")
+	if got := bar.X + bar.W; abs32(got-(chartLeft(a)+a.plotW)) > 2 {
+		t.Fatalf("bar right edge = %.1f, want price axis at %.1f", got, chartLeft(a)+a.plotW)
+	}
+	if a.set.RealBarX <= 0.5 || a.set.RealBarY < 1 {
+		t.Fatalf("drag to bottom-right not persisted: %v, %v", a.set.RealBarX, a.set.RealBarY)
+	}
+	if got := loadSettings(a.file); got.RealBarX != a.set.RealBarX || got.RealBarY != a.set.RealBarY {
+		t.Fatalf("position not saved: %v, %v", got.RealBarX, got.RealBarY)
+	}
+
+	// Pull far to the top-left: it reaches the chart's top-left corner.
+	drag(-6000, -6000)
+	bar, _ = tt.Find("真实交易工具栏")
+	if abs32(bar.X-chartLeft(a)) > 2 || abs32(bar.Y-chartTop(a)) > 2 {
+		t.Fatalf("bar pulled to top-left sits at %.1f, %.1f, want %.1f, %.1f", bar.X, bar.Y, chartLeft(a), chartTop(a))
+	}
+}
+
 // The bar is a single line now: the old status line moved to the right of
 // the controls, so its height stays within one lane.
 func TestRealTradingBarSingleLine(t *testing.T) {
