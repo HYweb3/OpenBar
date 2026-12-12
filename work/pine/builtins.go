@@ -840,7 +840,7 @@ func init() {
 			}
 		}),
 
-		"timestamp": {params: []string{"year", "month", "day", "hour", "minute", "second"}, compile: compileTimestamp},
+		"timestamp": {params: []string{"timezone", "year", "month", "day", "hour", "minute", "second"}, compile: compileTimestamp},
 		"timeframe.change": {params: []string{"timeframe"}, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
 			if !given(a[0]) || a[0].k != kStr {
 				return cx{}, errAt(x.t, "timeframe.change 的周期要是文字，如 \"D\"")
@@ -1186,6 +1186,34 @@ func (m *Machine) tick() float64 {
 	return 0.01
 }
 
+// minContract is syminfo.mincontract: the smallest order unit of the symbol.
+// Strategies use it to round position sizes down to a tradable lot. Where the
+// host gives no exchange size rule, one is the safe floor: it never asks for
+// a fraction an exchange could reject.
+func (m *Machine) minContract() float64 {
+	if m.env.MinContract > 0 {
+		return m.env.MinContract
+	}
+	return 1
+}
+
+// fgColor and bgColor are chart.fg_color / chart.bg_color. The host fills
+// them from the active chart theme; where it gives none, use the light
+// theme's ink and paper so a table using them stays readable.
+func (m *Machine) fgColor() float64 {
+	if m.env.FgColor != 0 {
+		return float64(m.env.FgColor)
+	}
+	return float64(colors["black"])
+}
+
+func (m *Machine) bgColor() float64 {
+	if m.env.BgColor != 0 {
+		return float64(m.env.BgColor)
+	}
+	return float64(colors["white"])
+}
+
 func (m *Machine) dayOf(t int64) int64 {
 	root := m.root()
 	root.usedDay = true
@@ -1225,9 +1253,7 @@ func compileTimeFn(closeTime bool) func(c *compiler, a []cx, x *callX) (cx, erro
 				if sess := strings.TrimSpace(sessFn(m)); sess != "" {
 					loc := m.env.Loc
 					if tzFn != nil {
-						if tz, err := time.LoadLocation(tzFn(m)); err == nil {
-							loc = tz
-						}
+						loc = pineLocation(tzFn(m), loc)
 					}
 					if !inSession(time.UnixMilli(bt).In(loc), sess) {
 						return nan
@@ -1329,16 +1355,124 @@ func timePart(t time.Time, part string) float64 {
 	return float64(w)
 }
 
+// pineLocation resolves a Pine Script time-zone string to a Go location. Pine
+// accepts IANA names (America/New_York), UTC/GMT, and offsets such as GMT+8,
+// GMT-5 or GMT+5:30. An empty or unrecognized name falls back to the chart's
+// own zone so a bad zone never breaks the script.
+func pineLocation(spec string, fallback *time.Location) *time.Location {
+	s := strings.TrimSpace(spec)
+	if s == "" {
+		return fallback
+	}
+	upper := strings.ToUpper(s)
+	if upper == "UTC" || upper == "GMT" {
+		return time.UTC
+	}
+	body := ""
+	if strings.HasPrefix(upper, "GMT") {
+		body = strings.TrimSpace(s[len("GMT"):])
+	} else if strings.HasPrefix(upper, "UTC") {
+		body = strings.TrimSpace(s[len("UTC"):])
+	}
+	if body != "" && (body[0] == '+' || body[0] == '-') {
+		sign := 1
+		if body[0] == '-' {
+			sign = -1
+		}
+		body = body[1:]
+		hh, mm := 0, 0
+		if i := strings.IndexByte(body, ':'); i >= 0 {
+			hh, _ = strconv.Atoi(strings.TrimSpace(body[:i]))
+			mm, _ = strconv.Atoi(strings.TrimSpace(body[i+1:]))
+		} else {
+			hh, _ = strconv.Atoi(strings.TrimSpace(body))
+		}
+		if hh >= 0 && hh <= 14 && mm >= 0 && mm < 60 {
+			return time.FixedZone(s, sign*(hh*3600+mm*60))
+		}
+	}
+	if loc, err := time.LoadLocation(s); err == nil {
+		return loc
+	}
+	return fallback
+}
+
+// parsePineDate reads the single-string overload of timestamp(), such as
+// "01 Jan 2024 00:00 +0000" or "2024-01-01T00:00:00+08:00". Strings with an
+// explicit offset keep it; strings without one are read in loc (the chart's
+// zone), as TradingView does.
+func parsePineDate(s string, loc *time.Location) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, false
+	}
+	withZone := []string{
+		"02 Jan 2006 15:04:05 -0700", "02 Jan 2006 15:04 -0700", "02 Jan 2006 15:04 -07:00",
+		time.RFC3339, "2006-01-02 15:04:05 -0700", "2006-01-02 15:04:05 -07:00",
+	}
+	for _, layout := range withZone {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	noZone := []string{
+		"02 Jan 2006 15:04:05", "02 Jan 2006 15:04", "2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02",
+	}
+	for _, layout := range noZone {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
 func compileTimestamp(c *compiler, a []cx, x *callX) (cx, error) {
+	// Three overloads:
+	//   timestamp("01 Jan 2024 00:00 +0000")              a single date string
+	//   timestamp(year, month, day, hour, minute, second) chart's zone
+	//   timestamp(timezone, year, month, day, hour, minute, second)
+	if given(a[0]) && a[0].k == kStr && !given(a[1]) {
+		dateFn := a[0].s
+		return numX(func(m *Machine) float64 {
+			t, ok := parsePineDate(dateFn(m), m.env.Loc)
+			if !ok {
+				return nan
+			}
+			return float64(t.UnixMilli())
+		}), nil
+	}
+	// Arguments bind into seven slots (timezone first), so re-base the date
+	// fields when a zone or named arguments shift them by one.
+	off := 0
+	var tzFn func(*Machine) string
 	if given(a[0]) && a[0].k == kStr {
-		return cx{}, errAt(x.t, "OpenBar 的 timestamp 不支持时区参数")
+		tzFn = a[0].s
+		off = 1
+	} else {
+		for _, arg := range x.args {
+			if arg.name != "" {
+				off = 1
+				break
+			}
+		}
 	}
-	if err := need(x, a, []string{"year", "month", "day"}, "year", "month", "day"); err != nil {
-		return cx{}, err
+	for i, name := range []string{"year", "month", "day"} {
+		v := a[off+i]
+		if !given(v) {
+			return cx{}, errAt(x.t, "%s 少了参数 %s", x.fn, name)
+		}
+		if v.k != kFloat {
+			return cx{}, errAt(v.tok, "%s 的参数 %s 要是数值", x.fn, name)
+		}
 	}
-	h, mi, s := or(a[3], 0), or(a[4], 0), or(a[5], 0)
+	y, mo, d := a[off], a[off+1], a[off+2]
+	h, mi, s := or(a[off+3], 0), or(a[off+4], 0), or(a[off+5], 0)
 	return numX(func(m *Machine) float64 {
-		t := time.Date(int(a[0].f(m)), time.Month(int(a[1].f(m))), int(a[2].f(m)), int(h.f(m)), int(mi.f(m)), int(s.f(m)), 0, m.env.Loc)
+		loc := m.env.Loc
+		if tzFn != nil {
+			loc = pineLocation(tzFn(m), loc)
+		}
+		t := time.Date(int(y.f(m)), time.Month(int(mo.f(m))), int(d.f(m)), int(h.f(m)), int(mi.f(m)), int(s.f(m)), 0, loc)
 		return float64(t.UnixMilli())
 	}), nil
 }
