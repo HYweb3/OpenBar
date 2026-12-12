@@ -21,10 +21,35 @@ type LotSpec struct {
 // BTC-USDT-SWAP -> BTC.
 func BaseSymbol(symbol string) string {
 	s := strings.ToUpper(strings.TrimSpace(symbol))
+	// Coinbase International instruments: BTC-PERPETUAL / BTC_USDC-PERPETUAL
+	// and the legacy BTC-USD-PERP spelling all reduce to BTC.
+	if strings.HasSuffix(s, "-PERPETUAL") {
+		s = strings.TrimSuffix(s, "-PERPETUAL")
+		return strings.TrimSuffix(s, "_USDC")
+	}
+	if i := strings.Index(s, "-USD-PERP"); i > 0 {
+		return s[:i]
+	}
+	// Coinbase Advanced Trade spot pairs: BTC-USDC / BTC-USD / BTC-USDT.
+	if i := strings.LastIndex(s, "-"); i > 0 {
+		switch s[i:] {
+		case "-USDC", "-USD", "-USDT":
+			return s[:i]
+		}
+	}
+	// Kraken Derivatives symbols: PF_XBTUSD / PI_XBTUSD -> XBT.
+	if strings.HasPrefix(s, "PF_") || strings.HasPrefix(s, "PI_") {
+		s = strings.TrimPrefix(strings.TrimPrefix(s, "PF_"), "PI_")
+		return strings.TrimSuffix(s, "USD")
+	}
 	s = strings.TrimSuffix(s, "-USDT-SWAP")
 	s = strings.TrimSuffix(s, "-USDT")
 	s = strings.TrimSuffix(s, "USDT")
 	s = strings.TrimSuffix(s, "-SWAP")
+	// Hyperliquid spot pairs are USDC-quoted: PURRUSDC -> PURR.
+	if strings.HasSuffix(s, "USDC") && len(s) > len("USDC") {
+		return strings.TrimSuffix(s, "USDC")
+	}
 	return s
 }
 
@@ -65,6 +90,51 @@ var lotSpecs = map[Exchange]map[string]LotSpec{
 		"DOGE": {Step: 1, MinQty: 1, MinNotional: 5},
 		"ADA":  {Step: 1, MinQty: 1, MinNotional: 5},
 		"TRX":  {Step: 1, MinQty: 1, MinNotional: 5},
+	},
+	// Bybit V5 linear: qty is base coins, verified from /v5/market/instruments-info.
+	Bybit: {
+		"BTC":  {Step: 0.001, MinQty: 0.001, MinNotional: 5},
+		"ETH":  {Step: 0.01, MinQty: 0.01, MinNotional: 5},
+		"SOL":  {Step: 0.01, MinQty: 0.01, MinNotional: 5},
+		"XRP":  {Step: 0.1, MinQty: 0.1, MinNotional: 5},
+		"DOGE": {Step: 1, MinQty: 1, MinNotional: 5},
+	},
+	// Gate USDT futures: qty is contract count (Face = quanto_multiplier).
+	Gate: {
+		"BTC":  {Step: 1, MinQty: 1, Face: 0.0001, Contracts: true},
+		"ETH":  {Step: 1, MinQty: 1, Face: 0.01, Contracts: true},
+		"SOL":  {Step: 1, MinQty: 1, Face: 1, Contracts: true},
+		"XRP":  {Step: 1, MinQty: 1, Face: 10, Contracts: true},
+		"DOGE": {Step: 1, MinQty: 1, Face: 10, Contracts: true},
+	},
+	// Hyperliquid: qty is base coins; szDecimals from /info meta.
+	Hyperliquid: {
+		"PURR": {Step: 1, MinQty: 1, MinNotional: 1},
+		"BTC":  {Step: 0.00001, MinQty: 0.00001, MinNotional: 10},
+		"ETH":  {Step: 0.0001, MinQty: 0.0001, MinNotional: 10},
+		"SOL":  {Step: 0.01, MinQty: 0.01, MinNotional: 10},
+	},
+	// Coinbase International (Deribit gateway): inverse contracts quote in
+	// USD while USDC linear contracts take base coins. The size rules below
+	// are expressed in base coins and verified from the instrument meta.
+	CoinbaseInt: {
+		"BTC":  {Step: 0.0001, MinQty: 0.0001, MinNotional: 10},
+		"ETH":  {Step: 0.001, MinQty: 0.001, MinNotional: 10},
+		"SOL":  {Step: 0.01, MinQty: 0.01, MinNotional: 10},
+		"XRP":  {Step: 0.1, MinQty: 0.1, MinNotional: 10},
+		"DOGE": {Step: 1, MinQty: 1, MinNotional: 10},
+	},
+	// Kraken Derivatives PF_ perpetuals are base-coin sized. The public
+	// instrument metadata reports contractSize=1 (one unit of base coin), and
+	// a live 0.0001 XBT order was accepted with ~40 USD free margin while a
+	// 1 XBT order was rejected for insufficient funds. These are base units,
+	// not contract counts with a hidden face value.
+	KrakenFutures: {
+		"XBT":  {Step: 0.0001, MinQty: 0.0001},
+		"ETH":  {Step: 0.01, MinQty: 0.01},
+		"SOL":  {Step: 0.1, MinQty: 0.1},
+		"XRP":  {Step: 1, MinQty: 1},
+		"DOGE": {Step: 100, MinQty: 100},
 	},
 }
 

@@ -106,6 +106,10 @@ func modelValue[T comparable](a *application, read func() T) *ui.Signal[T] {
 	return value
 }
 func (a *application) publishUI() {
+	if a.trading.Open {
+		a.syncTradingIdentity()
+		a.autoRefreshTradeTab(a.trading.Tab)
+	}
 	for _, publish := range a.uiReaders {
 		publish()
 	}

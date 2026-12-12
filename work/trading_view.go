@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -31,9 +32,11 @@ type tradingAPI interface {
 }
 
 type tradingIdentity struct {
-	Config  trading.Config
-	Symbol  string
-	History bool
+	Config         trading.Config
+	Symbol         string
+	OrderSymbol    string
+	PositionSymbol string
+	History        bool
 }
 
 type tradeAction struct {
@@ -87,15 +90,17 @@ type tradingState struct {
 	Open, Enabled, Busy                                               bool
 	Config                                                            trading.Config
 	Profiles                                                          []trading.Config
-	Symbol, Tab                                                       string
+	Symbol, OrderSymbol, PositionSymbol, Tab                          string
 	History                                                           bool
 	Side, Kind, Amount, Price, MarginMode, PositionSide, QuantityUnit string
 	SL, TP                                                            string
 	Balances                                                          []trading.Balance
 	Orders                                                            []trading.Order
+	OpenOrders                                                        []trading.Order
 	Positions                                                         []trading.Position
-	BalanceDone, OrderDone, PositionDone                              bool
-	BalanceErr, OrderErr, PositionErr, Message                        string
+	BalanceDone, OrderDone, OpenOrderDone, PositionDone               bool
+	AutoBalance, AutoOrders, AutoOpenOrders, AutoPositions            bool
+	BalanceErr, OrderErr, OpenOrderErr, PositionErr, Message          string
 	Pending                                                           *tradeAction
 	identity                                                          tradingIdentity
 	resultIdentity                                                    tradingIdentity
@@ -106,7 +111,24 @@ type tradingState struct {
 }
 
 func (s *tradingState) currentIdentity() tradingIdentity {
-	return tradingIdentity{s.Config, strings.TrimSpace(s.Symbol), s.History}
+	return tradingIdentity{
+		Config:         s.Config,
+		Symbol:         strings.TrimSpace(s.Symbol),
+		OrderSymbol:    strings.TrimSpace(s.OrderSymbol),
+		PositionSymbol: strings.TrimSpace(s.PositionSymbol),
+		History:        s.History,
+	}
+}
+
+// friendlyTradeError turns a venue's raw rejection into an action the user can
+// take in this panel. Bitget 40084 means the API key belongs to a classic
+// account while the profile is set to unified (or vice versa).
+func friendlyTradeError(e error) string {
+	var api *trading.APIError
+	if errors.As(e, &api) && api.Exchange == trading.Bitget && api.Code == "40084" {
+		return lang.F("Bitget 账户模式不匹配：这组 API 属于经典账户，请把此账户的账户模式改为 Classic（经典）后重试。原始返回：%s", api.Message)
+	}
+	return e.Error()
 }
 
 func tradingAccountMode(cfg trading.Config) string {
@@ -137,9 +159,10 @@ func (a *application) stopTrading() {
 func (a *application) clearTradingResults() {
 	s := &a.trading
 	a.stopTrading()
-	s.Balances, s.Orders, s.Positions = nil, nil, nil
-	s.BalanceDone, s.OrderDone, s.PositionDone = false, false, false
-	s.BalanceErr, s.OrderErr, s.PositionErr, s.Message = "", "", "", ""
+	s.Balances, s.Orders, s.OpenOrders, s.Positions = nil, nil, nil, nil
+	s.BalanceDone, s.OrderDone, s.OpenOrderDone, s.PositionDone = false, false, false, false
+	s.AutoBalance, s.AutoOrders, s.AutoOpenOrders, s.AutoPositions = false, false, false, false
+	s.BalanceErr, s.OrderErr, s.OpenOrderErr, s.PositionErr, s.Message = "", "", "", "", ""
 	s.Pending = nil
 	s.resultIdentity = tradingIdentity{}
 }
@@ -170,6 +193,7 @@ func (a *application) openTrading() {
 	if s.Config.Exchange == "" {
 		s.Config = trading.Config{Exchange: trading.Binance, Market: trading.Spot, Demo: true}
 		s.Symbol, s.Side, s.Kind = "BTCUSDT", "buy", "market"
+		s.PositionSymbol = "" // the positions page starts unfiltered and shows every market
 		s.MarginMode, s.PositionSide, s.QuantityUnit = "cross", "net", "base"
 	}
 	s.Open, s.Enabled, s.Tab = true, false, "config"
@@ -207,9 +231,63 @@ func (a *application) closeTrading() {
 	a.trading.Pending = nil
 }
 
+// Kraken spot and Kraken Futures perpetual are two separate venues in the
+// trading layer (different hosts, credentials and signatures), but they share
+// one tab in the UI to save header space. The market choice decides which
+// concrete exchange enum is active; each keeps its own saved credentials.
+func isKrakenGroup(ex trading.Exchange) bool {
+	return ex == trading.Kraken || ex == trading.KrakenFutures
+}
+
+func krakenGroupExchange(market trading.Market) trading.Exchange {
+	if market == trading.Perpetual {
+		return trading.KrakenFutures
+	}
+	return trading.Kraken
+}
+
+// Coinbase Advanced Trade spot and Coinbase International perpetuals are
+// separate venues with separate credentials, but share one Coinbase tab.
+func isCoinbaseGroup(ex trading.Exchange) bool {
+	return ex == trading.Coinbase || ex == trading.CoinbaseInt
+}
+
+func coinbaseGroupExchange(market trading.Market) trading.Exchange {
+	if market == trading.Perpetual {
+		return trading.CoinbaseInt
+	}
+	return trading.Coinbase
+}
+
+// apiApplyLink returns the official API-key management page for an exchange.
+// Kraken spot and Futures use the same Kraken key page.
+func apiApplyLink(ex trading.Exchange) (string, string) {
+	switch ex {
+	case trading.Binance:
+		return "Binance API 管理", "https://www.binance.com/en/my/settings/api-management"
+	case trading.OKX:
+		return "OKX API 管理", "https://www.okx.com/en-sg/okx-api"
+	case trading.Bitget:
+		return "Bitget API 管理", "https://www.bitget.com/promotion/bitget-api"
+	case trading.Bybit:
+		return "Bybit API 管理", "https://bybit.com/my/account/api"
+	case trading.Gate:
+		return "Gate API 管理", "https://www.gate.io/myaccount/apiv3"
+	case trading.Hyperliquid:
+		return "Hyperliquid API Wallet", "https://app.hyperliquid.xyz/"
+	case trading.Coinbase:
+		return "Coinbase API 管理", "https://www.coinbase.com/settings/api"
+	case trading.Kraken, trading.KrakenFutures:
+		return "Kraken API 管理", "https://pro.kraken.com/app/settings/api"
+	case trading.CoinbaseInt:
+		return "Coinbase International", "https://international.coinbase.com/"
+	}
+	return "", ""
+}
+
 func (a *application) chooseTradingProfile(exchange trading.Exchange, market trading.Market, demo bool) {
 	s := &a.trading
-	cfg := trading.Config{Exchange: exchange, Market: market, Demo: demo}
+	cfg := trading.Config{Exchange: exchange, Market: trading.DefaultMarket(exchange, market), Demo: demo}
 	if exchange == trading.Bitget && s.Config.Exchange == trading.Bitget {
 		cfg.AccountMode = s.Config.AccountMode
 	}
@@ -230,15 +308,32 @@ func (a *application) selectTradingProfile(cfg trading.Config) {
 			break
 		}
 	}
+	// A profile saved before a market restriction was added must not keep an
+	// impossible combination such as Hyperliquid spot or Kraken perpetual.
+	cfg.Market = trading.DefaultMarket(cfg.Exchange, cfg.Market)
 	s.Config = cfg
 	if cfg.Exchange == trading.OKX {
 		s.Symbol = "BTC-USDT"
 		if cfg.Market == trading.Perpetual {
 			s.Symbol = "BTC-USDT-SWAP"
 		}
+	} else if cfg.Exchange == trading.Gate {
+		s.Symbol = "BTC_USDT"
+	} else if cfg.Exchange == trading.Coinbase {
+		s.Symbol = "BTC-USDC"
+	} else if cfg.Exchange == trading.Kraken {
+		s.Symbol = "XBTUSD"
+	} else if cfg.Exchange == trading.CoinbaseInt {
+		s.Symbol = "BTC_USDC-PERPETUAL"
+	} else if cfg.Exchange == trading.KrakenFutures {
+		s.Symbol = "PF_XBTUSD"
+	} else if cfg.Exchange == trading.Hyperliquid && cfg.Market == trading.Spot {
+		// Hyperliquid's tradable spot book is USDC-quoted (PURR/USDC).
+		s.Symbol = "PURRUSDC"
 	} else {
 		s.Symbol = "BTCUSDT"
 	}
+	s.PositionSymbol = ""
 	s.PositionSide, s.QuantityUnit = "net", "base"
 	a.syncTradingIdentity()
 }
@@ -372,6 +467,20 @@ func brokerName(e trading.Exchange) string {
 		return "OKX"
 	case trading.Bitget:
 		return "Bitget"
+	case trading.Bybit:
+		return "Bybit"
+	case trading.Gate:
+		return "Gate"
+	case trading.Hyperliquid:
+		return "Hyperliquid"
+	case trading.Coinbase:
+		return "Coinbase"
+	case trading.Kraken:
+		return "Kraken"
+	case trading.CoinbaseInt:
+		return "Coinbase Int"
+	case trading.KrakenFutures:
+		return "Kraken Futures"
 	}
 	return string(e)
 }
@@ -418,6 +527,53 @@ func tradingProfileLabel(c trading.Config) string {
 	return tradingAccountName(c) + " · " + tradingAccountKind(c)
 }
 
+func tradeQueryKind(tab string) bool {
+	return tab == "balances" || tab == "orders" || tab == "openorders" || tab == "positions"
+}
+
+func (a *application) markTradeAutoQueried(kind string, on bool) {
+	s := &a.trading
+	switch kind {
+	case "balances":
+		s.AutoBalance = on
+	case "orders":
+		s.AutoOrders = on
+	case "openorders":
+		s.AutoOpenOrders = on
+	case "positions":
+		s.AutoPositions = on
+	}
+}
+
+// autoRefreshTradeTab queries a balance/order/position page once when it is
+// first opened for the current account. Manual refresh and an account switch
+// still work; a failed automatic query is retried the next time the page opens.
+func (a *application) autoRefreshTradeTab(kind string) {
+	if !tradeQueryKind(kind) {
+		return
+	}
+	s := &a.trading
+	if s.Busy || s.Pending != nil {
+		return
+	}
+	var done, auto bool
+	switch kind {
+	case "balances":
+		done, auto = s.BalanceDone, s.AutoBalance
+	case "orders":
+		done, auto = s.OrderDone, s.AutoOrders
+	case "openorders":
+		done, auto = s.OpenOrderDone, s.AutoOpenOrders
+	case "positions":
+		done, auto = s.PositionDone, s.AutoPositions
+	}
+	if done || auto {
+		return
+	}
+	a.markTradeAutoQueried(kind, true)
+	a.post(func() { a.refreshTrading(kind) })
+}
+
 func (a *application) refreshTrading(kind string) {
 	defer a.publishUI()
 	a.syncTradingIdentity()
@@ -429,18 +585,22 @@ func (a *application) refreshTrading(kind string) {
 	client, err := a.tradingClient(id.Config)
 	if err != nil {
 		s.Message = err.Error()
+		a.markTradeAutoQueried(kind, false)
 		return
 	}
 	a.stopTrading()
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	s.stop, s.Busy = cancel, true
 	s.operation = kind
+	a.markTradeAutoQueried(kind, true)
 	gen := s.gen
 	switch kind {
 	case "balances":
 		s.Balances, s.BalanceErr, s.BalanceDone = nil, "", false
 	case "orders":
 		s.Orders, s.OrderErr, s.OrderDone = nil, "", false
+	case "openorders":
+		s.OpenOrders, s.OpenOrderErr, s.OpenOrderDone = nil, "", false
 	case "positions":
 		s.Positions, s.PositionErr, s.PositionDone = nil, "", false
 	}
@@ -454,9 +614,15 @@ func (a *application) refreshTrading(kind string) {
 		case "balances":
 			balances, e = client.Balances(ctx)
 		case "orders":
-			orders, e = client.Orders(ctx, id.Symbol, id.History)
+			orders, e = client.Orders(ctx, id.OrderSymbol, id.History)
+		case "openorders":
+			// The open-orders page always shows every working order on this
+			// account: blank symbol (all instruments), history=false (only
+			// live orders). It deliberately ignores the order page's symbol
+			// filter and history checkbox.
+			orders, e = client.Orders(ctx, "", false)
 		case "positions":
-			positions, e = client.Positions(ctx, id.Symbol)
+			positions, e = client.Positions(ctx, id.PositionSymbol)
 		}
 		a.post(func() {
 			defer a.publishUI()
@@ -466,13 +632,16 @@ func (a *application) refreshTrading(kind string) {
 			s.Busy, s.stop = false, nil
 			message := ""
 			if e != nil {
-				message = e.Error()
+				message = friendlyTradeError(e)
+				a.markTradeAutoQueried(kind, false)
 			}
 			switch kind {
 			case "balances":
 				s.Balances, s.BalanceErr, s.BalanceDone = balances, message, true
 			case "orders":
 				s.Orders, s.OrderErr, s.OrderDone = orders, message, true
+			case "openorders":
+				s.OpenOrders, s.OpenOrderErr, s.OpenOrderDone = orders, message, true
 			case "positions":
 				s.Positions, s.PositionErr, s.PositionDone = positions, message, true
 			}
@@ -576,8 +745,13 @@ func (a *application) confirmTrade() {
 				}
 			}
 			// A confirmed action invalidates position/order snapshots even when its outcome is unknown.
-			s.Orders, s.Positions = nil, nil
-			s.OrderDone, s.PositionDone = false, false
+			// Keep the auto-query flags set so the already-open page does not race the write
+			// with a fresh query; the user can still press 刷新查询.
+			s.Orders, s.OpenOrders, s.Positions = nil, nil, nil
+			s.OrderDone, s.OpenOrderDone, s.PositionDone = false, false, false
+			a.markTradeAutoQueried("orders", true)
+			a.markTradeAutoQueried("openorders", true)
+			a.markTradeAutoQueried("positions", true)
 			s.resultIdentity = tradingIdentity{}
 		})
 	})
@@ -590,6 +764,7 @@ func (a *application) tradingDialog(t *ui.Theme, k palette) {
 		return
 	}
 	a.syncTradingIdentity()
+	a.autoRefreshTradeTab(s.Tab)
 	size := c.Size()
 	a.tradingModal("trade-dialog", a.closeTrading, func() bool { return s.Open }, func(backdrop, panel ui.Element) {
 		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
@@ -603,8 +778,19 @@ func (a *application) tradingDialog(t *ui.Theme, k palette) {
 				// The exchange, the account it is on, and the pages.
 				ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(0, 24, 0, 24), mygostyle.Gap(12), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
 					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
-						exchanges := []tradeOption{{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)}}
-						tradeSegments(t, k, "trade-exchange", exchanges, string(s.Config.Exchange), s.Busy, func(ex string) {
+						exchanges := []tradeOption{
+							{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)},
+							{string(trading.Bitget), brokerName(trading.Bitget)}, {string(trading.Bybit), brokerName(trading.Bybit)},
+							{string(trading.Gate), brokerName(trading.Gate)}, {string(trading.Hyperliquid), brokerName(trading.Hyperliquid)},
+							{string(trading.Coinbase), brokerName(trading.Coinbase)}, {string(trading.Kraken), brokerName(trading.Kraken)},
+						}
+						activeExchange := string(s.Config.Exchange)
+						if isKrakenGroup(s.Config.Exchange) {
+							activeExchange = string(trading.Kraken)
+						} else if isCoinbaseGroup(s.Config.Exchange) {
+							activeExchange = string(trading.Coinbase)
+						}
+						tradeSegments(t, k, "trade-exchange", exchanges, activeExchange, s.Busy, func(ex string) {
 							a.chooseTradingProfile(trading.Exchange(ex), s.Config.Market, s.Config.Demo)
 						})
 						ui.Box().Style(mygostyle.Grow(1))
@@ -613,11 +799,13 @@ func (a *application) tradingDialog(t *ui.Theme, k palette) {
 						tradeEnvBadge(k, s.Config.Demo)
 					})
 					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(22)).Children(func() {
-						for _, tab := range []tradeOption{{"config", "账户配置"}, {"balances", "余额"}, {"orders", "订单"}, {"positions", "持仓"}, {"place", "下单"}} {
+						for _, tab := range []tradeOption{{"config", "账户配置"}, {"balances", "余额"}, {"orders", "订单"}, {"openorders", "当前挂单"}, {"positions", "持仓"}, {"place", "下单"}} {
+							tab := tab
 							tradeTab(t, k, "trade-tab-"+tab.id, lang.T(tab.label), s.Tab == tab.id, s.Busy && tab.id != s.Tab).OnClick(func() {
 								s.Tab = tab.id
 								s.Pending = nil
 								a.publishUI()
+								a.autoRefreshTradeTab(tab.id)
 							})
 						}
 					})
@@ -923,6 +1111,28 @@ func (a *application) tradeAccountRow(t *ui.Theme, k palette, p trading.Config, 
 	return row.Disabled(a.trading.Busy || chosen)
 }
 
+func tradeSymbolExample(cfg trading.Config) string {
+	example := "BTCUSDT"
+	switch cfg.Exchange {
+	case trading.OKX:
+		example = "BTC-USDT"
+		if cfg.Market == trading.Perpetual {
+			example = "BTC-USDT-SWAP"
+		}
+	case trading.Gate:
+		example = "BTC_USDT"
+	case trading.Coinbase:
+		example = "BTC-USDC"
+	case trading.Kraken:
+		example = "XBTUSD"
+	case trading.CoinbaseInt:
+		example = "BTC_USDC-PERPETUAL"
+	case trading.KrakenFutures:
+		example = "PF_XBTUSD"
+	}
+	return example
+}
+
 // tradeSymbolInput is the exchange's own code of the market asked about, with
 // an example of how the exchange writes it.
 func (a *application) tradeSymbolInput(t *ui.Theme, k palette) {
@@ -938,11 +1148,33 @@ func (a *application) tradeSymbolInput(t *ui.Theme, k palette) {
 	ui.Text(lang.F("代码示例：%s", example)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 }
 
+// tradeOrderSymbolInput filters the order page. It starts empty: a blank
+// field means every instrument the venue is willing to return.
+func (a *application) tradeOrderSymbolInput(t *ui.Theme, k palette) {
+	s := &a.trading
+	example := tradeSymbolExample(s.Config)
+	orderSymbolSig := ui.NewSignal(s.OrderSymbol)
+	ui.TextInput(orderSymbolSig).OnChange(func() { s.OrderSymbol = orderSymbolSig.Peek() }).Placeholder(lang.T("留空查询所有订单")).Key("trade-order-symbol").
+		Style(mygostyle.Width(200), mygostyle.Height(30), mygostyle.FontSize(12), mygostyle.Background(k.field)).Label(lang.T("订单品种筛选"))
+	ui.Text(lang.F("留空查询所有订单；填写交易所原生品种代码则只显示该标的，如 %s", example)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+}
+
+// tradePositionSymbolInput filters only the positions page. An empty field
+// queries every open position instead of one native symbol.
+func (a *application) tradePositionSymbolInput(t *ui.Theme, k palette) {
+	s := &a.trading
+	posSymbolSig := ui.NewSignal(s.PositionSymbol)
+	ui.TextInput(posSymbolSig).OnChange(func() { s.PositionSymbol = posSymbolSig.Peek() }).Placeholder(lang.T("留空查询全部持仓")).Key("trade-position-symbol").
+		Style(mygostyle.Width(200), mygostyle.Height(30), mygostyle.FontSize(12), mygostyle.Background(k.field)).Label(lang.T("持仓品种筛选"))
+	ui.Text(lang.T("留空显示所有持仓；填写交易所原生品种代码则只显示该标的")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+}
+
 // tradeWords are the exchanges' words for sides, order types and margin, as
 // the dialog shows them.
 var tradeWords = map[string]string{
 	"buy": "买入", "sell": "卖出", "long": "多", "short": "空", "net": "单向", "both": "单向",
 	"market": "市价", "limit": "限价", "cross": "全仓", "crossed": "全仓", "isolated": "逐仓",
+	"stop_market": "止损市价", "take_market": "止盈市价", "stop_limit": "止损限价", "take_limit": "止盈限价", "tpsl": "止盈止损",
 }
 
 func tradeWord(s string) string {
@@ -1015,21 +1247,32 @@ func tradeEmpty(t *ui.Theme, k palette, text string) {
 func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 	s := &a.trading
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
-		if s.Tab != "balances" {
+		switch s.Tab {
+		case "positions":
+			a.tradePositionSymbolInput(t, k)
+		case "orders":
+			a.tradeOrderSymbolInput(t, k)
+		case "place":
 			a.tradeSymbolInput(t, k)
 		}
 		if s.Tab == "orders" {
 			historyValue := ui.NewSignal(s.History)
 			ui.Checkbox(historyValue, lang.T("查询近期历史订单")).OnChange(func() { s.History = historyValue.Peek(); a.syncTradingIdentity(); a.publishUI() }).Key("trade-history").Disabled(s.Busy)
 		}
+		if s.Tab == "openorders" {
+			ui.Text(lang.T("显示全部品种的当前有效挂单")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.MinWidth(0))
+		}
 		ui.Box().Style(mygostyle.Grow(1))
+		if s.Tab == "orders" {
+			ui.Button(lang.T("导出 Excel")).Key("trade-export-excel").Disabled(s.Busy || len(s.Orders) == 0).Label(lang.T("把当前查询到的订单导出为 Excel 文件")).OnClick(func() { a.post(func() { a.exportExchangeAPIOrdersExcel() }) })
+		}
 		ui.Button(lang.T("刷新查询")).Key("trade-refresh").Disabled(s.Busy).OnClick(func() {
 			kind := s.Tab
 			a.refreshTrading(kind)
 		})
 	})
 	tradeRegion(a, func() tradeQueryState {
-		return tradeQueryState{s.BalanceDone, s.OrderDone, s.PositionDone, s.BalanceErr, s.OrderErr, s.PositionErr, firstTradeRow(s.Balances), firstTradeRow(s.Orders), firstTradeRow(s.Positions)}
+		return tradeQueryState{s.BalanceDone, s.OrderDone, s.OpenOrderDone, s.PositionDone, s.BalanceErr, s.OrderErr, s.OpenOrderErr, s.PositionErr, firstTradeRow(s.Balances), firstTradeRow(s.Orders), firstTradeRow(s.OpenOrders), firstTradeRow(s.Positions)}
 	}, func() {
 		queryErr := func(err string, none bool) bool {
 			if err == "" {
@@ -1070,11 +1313,15 @@ func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 			case len(s.Orders) == 0:
 				tradeEmpty(t, k, lang.T("没有订单"))
 			default:
-				cols := []tradeCol{{"品种", 0, false}, {"方向", 44, false}, {"类型", 64, false}, {"数量", 76, true}, {"已成交", 76, true},
-					{"价格", 88, true}, {"触发价", 80, true}, {"状态", 72, false}, {"", tradeButtonsW(t, "撤单"), true}}
+				pnlByOrder := computeRealStats(s.Config.Exchange, s.Orders, 0, 0).PnLByOrder
+				cols := []tradeCol{{"时间", 90, false}, {"品种", 132, false}, {"方向", 40, false}, {"类型", 46, false}, {"数量", 56, true}, {"已成交", 56, true},
+					{"价格", 64, true}, {"触发价", 60, true}, {"状态", 50, false}, {"盈亏", 64, true}, {"", tradeButtonsW(t, "撤单"), true}}
 				tradeTable(t, k, "trade-order", cols, len(s.Orders), func(i int, cell func(int, func())) {
 					o := s.Orders[i]
 					cell(0, func() {
+						ui.Text(trading.OrderTimeCompact(o.Time)).Style(mygostyle.FontSize(11.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true)).Tooltip(trading.OrderTimeText(o.Time))
+					})
+					cell(1, func() {
 						ui.Column().Style(mygostyle.MinWidth(0), mygostyle.Gap(2)).Children(func() {
 							ui.Text(o.Symbol).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.SingleLine(true))
 							ui.Text(o.ID).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true)).Tooltip(o.ID)
@@ -1084,23 +1331,75 @@ func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 							}
 						})
 					})
-					cell(1, func() { tradeCellText(tradeWord(o.Side), tradeSideInk(t, k, o.Side)) })
+					cell(2, func() { tradeCellText(tradeWord(o.Side), tradeSideInk(t, k, o.Side)) })
 					kind := tradeWord(o.Type)
 					if o.Algo {
 						kind = lang.T("条件订单")
 					}
-					cell(2, func() { tradeCellText(kind, t.Text) })
-					cell(3, func() { tradeCellText(o.Amount, t.Text) })
-					cell(4, func() { tradeCellText(o.Filled, t.TextMuted) })
-					cell(5, func() { tradeCellText(cmp.Or(o.Price, "—"), t.Text) })
-					cell(6, func() { tradeCellText(cmp.Or(o.TriggerPrice, "—"), t.Text) })
-					cell(7, func() { tradeCellText(o.Status, t.TextMuted) })
-					cell(8, func() {
+					cell(3, func() { tradeCellText(kind, t.Text) })
+					cell(4, func() { tradeCellText(o.Amount, t.Text) })
+					cell(5, func() { tradeCellText(o.Filled, t.TextMuted) })
+					cell(6, func() { tradeCellText(cmp.Or(trading.DisplayPrice(o), "—"), t.Text) })
+					cell(7, func() { tradeCellText(cmp.Or(o.TriggerPrice, "—"), t.Text) })
+					cell(8, func() { tradeCellText(o.Status, t.TextMuted) })
+					cell(9, func() {
+						if v, ok := pnlByOrder[o.ID]; ok && v != 0 {
+							tradeCellText(fmt.Sprintf("%+.6g", v), k.move(v))
+						} else {
+							tradeCellText("—", t.TextMuted)
+						}
+					})
+					cell(10, func() {
 						if !s.History {
 							ui.Button(lang.T("撤单")).Key("trade-cancel-" + strconv.Itoa(i)).Disabled(modelValue(a, func() bool { return !s.Enabled || s.Busy })).OnClick(func() {
 								a.tradeReviewUI(tradeAction{Kind: "cancel", Order: o})
 							})
 						}
+					})
+				})
+			}
+		case "openorders":
+			if queryErr(s.OpenOrderErr, len(s.OpenOrders) == 0) {
+				return
+			}
+			switch {
+			case !s.OpenOrderDone:
+				tradeEmpty(t, k, lang.T("点击刷新查询账户数据"))
+			case len(s.OpenOrders) == 0:
+				tradeEmpty(t, k, lang.T("当前没有有效挂单"))
+			default:
+				cols := []tradeCol{{"时间", 90, false}, {"品种", 132, false}, {"方向", 40, false}, {"类型", 46, false}, {"数量", 56, true}, {"已成交", 56, true},
+					{"价格", 64, true}, {"触发价", 60, true}, {"状态", 50, false}, {"", tradeButtonsW(t, "撤单"), true}}
+				tradeTable(t, k, "trade-openorder", cols, len(s.OpenOrders), func(i int, cell func(int, func())) {
+					o := s.OpenOrders[i]
+					cell(0, func() {
+						ui.Text(trading.OrderTimeCompact(o.Time)).Style(mygostyle.FontSize(11.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true)).Tooltip(trading.OrderTimeText(o.Time))
+					})
+					cell(1, func() {
+						ui.Column().Style(mygostyle.MinWidth(0), mygostyle.Gap(2)).Children(func() {
+							ui.Text(o.Symbol).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.SingleLine(true))
+							ui.Text(o.ID).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true)).Tooltip(o.ID)
+							if o.ClientID != "" {
+								id := "Client ID: " + o.ClientID
+								ui.Text(id).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true)).Tooltip(id)
+							}
+						})
+					})
+					cell(2, func() { tradeCellText(tradeWord(o.Side), tradeSideInk(t, k, o.Side)) })
+					kind := tradeWord(o.Type)
+					if o.Algo {
+						kind = lang.T("条件订单")
+					}
+					cell(3, func() { tradeCellText(kind, t.Text) })
+					cell(4, func() { tradeCellText(o.Amount, t.Text) })
+					cell(5, func() { tradeCellText(o.Filled, t.TextMuted) })
+					cell(6, func() { tradeCellText(cmp.Or(trading.DisplayPrice(o), "—"), t.Text) })
+					cell(7, func() { tradeCellText(cmp.Or(o.TriggerPrice, "—"), t.Text) })
+					cell(8, func() { tradeCellText(o.Status, t.TextMuted) })
+					cell(9, func() {
+						ui.Button(lang.T("撤单")).Key("trade-open-cancel-" + strconv.Itoa(i)).Disabled(modelValue(a, func() bool { return !s.Enabled || s.Busy })).OnClick(func() {
+							a.tradeReviewUI(tradeAction{Kind: "cancel", Order: o})
+						})
 					})
 				})
 			}
@@ -1120,8 +1419,8 @@ func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 				tradeEmpty(t, k, lang.T("没有持仓"))
 				return
 			}
-			cols := []tradeCol{{"品种", 0, false}, {"方向", 48, false}, {"数量", 84, true}, {"保证金", 56, false}, {"开仓价", 96, true},
-				{"标记价", 96, true}, {"未实现盈亏", 96, true}, {"", tradeButtonsW(t, "平仓", "设置止盈止损"), true}}
+			cols := []tradeCol{{"品种", 0, false}, {"方向", 44, false}, {"数量", 72, true}, {"保证金", 52, false}, {"开仓价", 80, true},
+				{"标记价", 80, true}, {"强平价", 80, true}, {"未实现盈亏", 80, true}, {"", tradeButtonsW(t, "平仓", "设置止盈止损"), true}}
 			tradeTable(t, k, "trade-position", cols, len(s.Positions), func(i int, cell func(int, func())) {
 				p := s.Positions[i]
 				cell(0, func() {
@@ -1132,12 +1431,13 @@ func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 				cell(3, func() { tradeCellText(tradeWord(p.MarginMode), t.TextMuted) })
 				cell(4, func() { tradeCellText(p.EntryPrice, t.Text) })
 				cell(5, func() { tradeCellText(p.MarkPrice, t.Text) })
+				cell(6, func() { tradeCellText(cmp.Or(p.LiquidationPrice, "—"), t.TextMuted) })
 				pnl := t.Text
 				if v, err := strconv.ParseFloat(p.UnrealizedPnL, 64); err == nil && v != 0 {
 					pnl = k.move(v)
 				}
-				cell(6, func() { tradeCellText(p.UnrealizedPnL, pnl) })
-				cell(7, func() {
+				cell(7, func() { tradeCellText(p.UnrealizedPnL, pnl) })
+				cell(8, func() {
 					ui.Row().Style(mygostyle.Gap(6)).Children(func() {
 						ui.Button(lang.T("平仓")).Key("trade-close-" + strconv.Itoa(i)).Disabled(modelValue(a, func() bool { return !s.Enabled || s.Busy })).OnClick(func() {
 							a.tradeReviewUI(tradeAction{Kind: "close", Position: p})
@@ -1165,11 +1465,11 @@ func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 }
 
 type tradeQueryState struct {
-	balanceDone, orderDone, positionDone bool
-	balanceErr, orderErr, positionErr    string
-	balance                              *trading.Balance
-	order                                *trading.Order
-	position                             *trading.Position
+	balanceDone, orderDone, openOrderDone, positionDone bool
+	balanceErr, orderErr, openOrderErr, positionErr     string
+	balance                                             *trading.Balance
+	order, openOrder                                    *trading.Order
+	position                                            *trading.Position
 }
 
 func (a *application) tradeOrderView(t *ui.Theme, k palette) {

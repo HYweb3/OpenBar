@@ -34,6 +34,20 @@ func (c *Client) AccountLeverages(ctx context.Context, symbol string) ([]Leverag
 		return c.binanceLeverages(ctx, symbol)
 	case OKX:
 		return c.okxLeverages(ctx, symbol)
+	case Bybit:
+		return c.bybitLeverages(ctx, symbol)
+	case Gate:
+		return c.gateLeverages(ctx, symbol)
+	case Hyperliquid:
+		return c.hlLeverages(ctx, symbol)
+	case Coinbase:
+		return c.coinbaseLeverages(ctx, symbol)
+	case Kraken:
+		return c.krakenLeverages(ctx, symbol)
+	case CoinbaseInt:
+		return c.coinbaseIntLeverages(ctx, symbol)
+	case KrakenFutures:
+		return c.krakenFuturesLeverages(ctx, symbol)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaLeverages(ctx, symbol)

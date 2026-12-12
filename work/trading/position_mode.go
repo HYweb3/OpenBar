@@ -23,6 +23,18 @@ func (c *Client) PositionMode(ctx context.Context) (string, error) {
 			return "hedge", nil
 		}
 		return "net", nil
+	case Bybit:
+		return c.bybitPositionMode(ctx)
+	case Gate:
+		return c.gatePositionMode(ctx)
+	case Hyperliquid:
+		return "net", nil // Hyperliquid uses one-way positions only
+	case Coinbase, Kraken:
+		return "net", nil
+	case CoinbaseInt:
+		return c.coinbaseIntPositionMode(ctx)
+	case KrakenFutures:
+		return "net", nil // Kraken Derivatives uses one-way positions
 	case OKX:
 		v, e := c.request(ctx, "GET", "/api/v5/account/config", nil, nil, "")
 		if e != nil {
