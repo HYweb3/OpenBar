@@ -205,15 +205,15 @@ type Shape struct {
 // Env is what a script knows of the chart it runs on.
 type Env struct {
 	Tick        float64 // syminfo.mintick
-	MinContract float64 // syminfo.mincontract, the exchange's minimum order unit
-	FgColor     uint32  // chart.fg_color, packed RGBA; zero uses the light default
-	BgColor     uint32  // chart.bg_color, packed RGBA; zero uses the light default
 	Ticker      string
 	IntervalMs  int64
 	Period      string // timeframe.period: "1", "60", "240", "D", "W"
 	Loc         *time.Location
 	DayOf       func(t int64) int64 // which trading day the bar opening at t is in
 	LastClosed  bool                // whether the newest bar is complete
+	MinContract float64             // syminfo.mincontract: minimum order unit for auto-trade sizing
+	FgColor     uint32              // chart.fg_color, packed RGBA; zero uses the light default
+	BgColor     uint32              // chart.bg_color, packed RGBA; zero uses the light default
 }
 
 // Machine runs a script on bars and holds what it worked out.
