@@ -52,10 +52,18 @@ func (h Hyperliquid) ws() string {
 func (h Hyperliquid) id(coin string) string { return hyperliquidPrefix + coin + "USDC.P" }
 
 // code is Hyperliquid's coin for an OpenBar market id. Coins are
-// case-sensitive: kPEPE is not KPEPE.
+// case-sensitive: kPEPE is not KPEPE. Saved charts and watchlists predating
+// the USDC rename still carry BASEUSDT.P; accept that legacy quote too or
+// candles and quotes for those markets would fail with a 500.
 func (h Hyperliquid) code(id string) string {
 	c := strings.TrimSuffix(strings.TrimPrefix(id, hyperliquidPrefix), ".P")
-	return strings.TrimSuffix(c, "USDC")
+	if strings.HasSuffix(c, "USDC") && len(c) > len("USDC") {
+		return strings.TrimSuffix(c, "USDC")
+	}
+	if strings.HasSuffix(c, "USDT") && len(c) > len("USDT") {
+		return strings.TrimSuffix(c, "USDT")
+	}
+	return c
 }
 
 // call posts an /info request and reads its JSON answer into result.
@@ -448,8 +456,16 @@ func (h Hyperliquid) Stream(ctx context.Context, symbol, interval string, fn fun
 // carries the day's open and volume with the mid, as /info's contexts do.
 func (h Hyperliquid) Watch(ctx context.Context, symbols []string, fn func(Ticker)) error {
 	subs := make([]any, 0, len(symbols))
+	// Echo the subscribed name back on a pushed quote: a legacy BASEUSDT.P
+	// watch row must receive its price under that same key, not the canonical
+	// BASEUSDC.P name, or the price cell stays "--".
+	names := make(map[string]string, len(symbols))
 	for _, s := range symbols {
-		subs = append(subs, hyperliquidSubscribe(map[string]string{"type": "activeAssetCtx", "coin": h.code(s)}))
+		coin := h.code(s)
+		subs = append(subs, hyperliquidSubscribe(map[string]string{"type": "activeAssetCtx", "coin": coin}))
+		if _, ok := names[coin]; !ok {
+			names[coin] = s
+		}
 	}
 	err := subscribe(ctx, h.HTTP, h.ws(), subs, hyperliquidPing, func(data []byte) error {
 		var m hyperliquidFrame
@@ -471,7 +487,11 @@ func (h Hyperliquid) Watch(ctx context.Context, symbols []string, fn func(Ticker
 		if last == "" || c.PrevDayPx == "" || c.QuoteVol == "" {
 			return nil
 		}
-		t, err := ticker(h.id(pushed.Coin), c.PrevDayPx, last, c.QuoteVol)
+		name := names[pushed.Coin]
+		if name == "" {
+			name = h.id(pushed.Coin)
+		}
+		t, err := ticker(name, c.PrevDayPx, last, c.QuoteVol)
 		if err == nil {
 			fn(t)
 		}
