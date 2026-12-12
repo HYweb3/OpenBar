@@ -46,6 +46,30 @@ func TestHeikinAshiBars(t *testing.T) {
 	}
 }
 
+// A REST refetch can correct a middle bar without changing the first, last or
+// count. The revision must still invalidate the transformed display series.
+func TestDisplayBarsInvalidatedByMiddleBarRevision(t *testing.T) {
+	a := testApp()
+	a.set.Chart.Type = "heikin"
+	a.bars = barsOfCloses(1, 2, 3, 4, 5, 6, 7, 8)
+	a.cell.barDirtyFrom = -1 // the first frame has consumed setup changes
+	before, _ := a.displayBars()
+	if len(before) != len(a.bars) {
+		t.Fatalf("display bars = %d, raw bars = %d", len(before), len(a.bars))
+	}
+
+	a.bars[3].C = 50
+	a.markBarsChanged(3)
+	after, _ := a.displayBars()
+	if math.Abs(after[3].C-before[3].C) < 1e-9 {
+		t.Fatalf("middle bar still stale: got %v, was %v", after[3].C, before[3].C)
+	}
+	if a.dispCache.rev != a.barRev || a.dispCache.dirtyFrom != 3 || a.barDirtyFrom != 3 {
+		t.Fatalf("cache not tied to revision: rev=%d/%d dirty=%d/%d",
+			a.dispCache.rev, a.barRev, a.dispCache.dirtyFrom, a.barDirtyFrom)
+	}
+}
+
 func TestRenkoBars(t *testing.T) {
 	if bricks, sz := renkoBars(nil, 0); bricks != nil || sz != 0 {
 		t.Fatalf("empty input: got %v, %v", bricks, sz)

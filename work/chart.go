@@ -964,17 +964,33 @@ func midnights(loc *time.Location) func(int64) int64 {
 // merge puts got into have by open time, replacing bars it already has, and
 // reports how many went past the end.
 func merge(have, got []market.Bar) ([]market.Bar, int) {
+	out, added, _ := mergeChanged(have, got)
+	return out, added
+}
+
+// mergeChanged is merge with the earliest index it modified, so callers can
+// invalidate bar-derived caches from that bar on.
+func mergeChanged(have, got []market.Bar) ([]market.Bar, int, int) {
 	added := 0
+	from := -1
+	mark := func(i int) {
+		if from < 0 || i < from {
+			from = i
+		}
+	}
 	for _, b := range got {
 		n := len(have)
 		switch {
 		case n == 0 || b.T > have[n-1].T:
+			mark(n)
 			have = append(have, b)
 			added++
 		case b.T == have[n-1].T:
+			mark(n - 1)
 			have[n-1] = b
 		default:
 			i := sort.Search(n, func(i int) bool { return have[i].T >= b.T })
+			mark(i)
 			if have[i].T == b.T {
 				have[i] = b
 			} else {
@@ -982,5 +998,5 @@ func merge(have, got []market.Bar) ([]market.Bar, int) {
 			}
 		}
 	}
-	return have, added
+	return have, added, from
 }

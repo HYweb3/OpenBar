@@ -394,6 +394,8 @@ type displayBarCache struct {
 	typ         string
 	renkoBox    float64
 	gen, n      int
+	rev         uint64 // raw-bar revision; catches middle-bar corrections
+	dirtyFrom   int    // earliest raw index changed in that revision
 	first, last market.Bar
 	bars        []market.Bar
 	brickSize   float64
@@ -414,7 +416,8 @@ func (a *application) displayBars() ([]market.Bar, float64) {
 	box := a.set.Chart.RenkoBox
 	first, last := a.bars[0], a.bars[n-1]
 	c := &a.dispCache
-	if c.typ == typ && c.renkoBox == box && c.gen == a.gen && c.n == n && c.first == first && c.last == last && len(c.bars) > 0 {
+	if c.typ == typ && c.renkoBox == box && c.gen == a.gen && c.rev == a.barRev &&
+		c.n == n && c.first == first && c.last == last && len(c.bars) > 0 {
 		return c.bars, c.brickSize
 	}
 	var out []market.Bar
@@ -424,7 +427,8 @@ func (a *application) displayBars() ([]market.Bar, float64) {
 	} else {
 		out, brick = renkoBars(a.bars, box)
 	}
-	*c = displayBarCache{typ: typ, renkoBox: box, gen: a.gen, n: n, first: first, last: last, bars: out, brickSize: brick}
+	*c = displayBarCache{typ: typ, renkoBox: box, gen: a.gen, rev: a.barRev, dirtyFrom: a.barDirtyFrom,
+		n: n, first: first, last: last, bars: out, brickSize: brick}
 	return out, brick
 }
 
@@ -439,6 +443,16 @@ func (a *application) barsTag(brickSize float64) string {
 	default:
 		return ""
 	}
+}
+
+// dirtyDisplayFrom maps the earliest changed raw bar to the display series an
+// indicator reads. Heikin Ashi keeps indices; Renko rebuilds from the start
+// because one raw bar can change the brick sequence before it.
+func (a *application) dirtyDisplayFrom(rawFrom int, bars []market.Bar) int {
+	if rawFrom <= 0 || a.set.Chart.Type == "renko" || len(bars) == 0 {
+		return 0
+	}
+	return min(rawFrom, len(bars)-1)
 }
 
 // rawBarIndex maps an index in displayBars back to an index in a.bars.

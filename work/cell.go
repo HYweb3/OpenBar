@@ -34,6 +34,8 @@ type cell struct {
 	dpi              float32 // the device pixels a DIP is, as the last frame drew it
 	bounds           ui.Rect // the chart in the window, as the last frame had it
 	gen              int
+	barRev           uint64 // grows on every bars change, including middle-bar corrections
+	barDirtyFrom     int    // earliest raw bar changed in this revision, -1 when clean
 	ctx              context.Context
 	stop             context.CancelFunc
 	share            *sharedFeed // the feed bringing its bars
@@ -131,8 +133,27 @@ func newCell(cs chartSettings, st style) *cell {
 		symbol: cs.Symbol, interval: cs.Interval, indicators: cs.Indicators, compares: compares,
 		indCollapsed: cs.IndCollapsed, compareAutoPct: cs.CompareAutoPct,
 		view: defaultView(), scaleMode: st.Scale, homeShown: float32(st.RightBars),
-		series: map[int64]*series{}, paneViews: map[int64]*paneView{}, textBox: map[int64]ui.Rect{},
+		barDirtyFrom: -1,
+		series:       map[int64]*series{}, paneViews: map[int64]*paneView{}, textBox: map[int64]ui.Rect{},
 	}
+}
+
+// markBarsChanged records a change to the raw bars. from is the earliest raw
+// index affected; 0 means everything moved (a reset, a prepended page, a new
+// market). The revision is what invalidates caches, the index lets incremental
+// work restart no earlier than necessary.
+func (c *cell) markBarsChanged(from int) {
+	if from < 0 {
+		from = 0
+	}
+	if c.barDirtyFrom < 0 || from < c.barDirtyFrom {
+		c.barDirtyFrom = from
+	}
+	c.barRev++
+}
+
+func (a *application) markBarsChanged(from int) {
+	a.cell.markBarsChanged(from)
 }
 
 // saved is what the settings keep of the cell.

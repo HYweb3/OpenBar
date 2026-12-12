@@ -756,3 +756,95 @@ func TestScriptsOnEveryChart(t *testing.T) {
 		t.Fatalf("deleted, still on charts %v", got)
 	}
 }
+
+// The first page is short so the chart appears quickly. No extra fill
+// request is made at startup: older bars come only when the view scrolls
+// back, so sixteen charts opening at once do not double their requests.
+type pagedStartupFeed struct {
+	market.Feed
+	first  []market.Bar
+	ends   []int64
+	limits []int
+}
+
+func (f *pagedStartupFeed) Klines(_ context.Context, _, _ string, end int64, limit int) ([]market.Bar, error) {
+	f.limits = append(f.limits, limit)
+	f.ends = append(f.ends, end)
+	return slices.Clone(f.first), nil
+}
+
+func (f *pagedStartupFeed) Stream(ctx context.Context, _, _ string, fn func(market.Bar, bool, int64)) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestStartupShowsShortFirstPageWithoutFill(t *testing.T) {
+	a := testApp()
+	posts := make(chan func(), 8)
+	a.post = func(fn func()) { posts <- fn }
+	a.spawn = func(fn func()) { go fn() }
+	a.on(a.cell, func() { a.open("ETHUSDT", "5m") })
+	f := a.cell.share
+	ff := &pagedStartupFeed{first: fakeBars(firstPageBars, 300_000)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go a.feed(ctx, f, ff, "ETHUSDT", "5m", false)
+
+	// The first post shows the short page and nothing else is fetched.
+	(<-posts)()
+	if len(a.bars) != firstPageBars || a.atStart {
+		t.Fatalf("first page: %d bars, atStart %v", len(a.bars), a.atStart)
+	}
+	select {
+	case fn := <-posts:
+		fn() // a stream/reconnect post may follow; still no klines request
+	default:
+	}
+	if len(ff.limits) != 1 || ff.limits[0] != firstPageBars {
+		t.Fatalf("startup klines limits %v, want one short page", ff.limits)
+	}
+	for i := 1; i < len(a.bars); i++ {
+		if a.bars[i-1].T >= a.bars[i].T {
+			t.Fatalf("bars out of order at %d", i)
+		}
+	}
+}
+
+// At startup only the tab on screen is fed. The tabs behind it are staggered
+// so their bars come after the visible chart's first request, and a chart the
+// user reached first is left alone.
+func TestOpenHiddenTabsStaggersBehindTheShownTab(t *testing.T) {
+	before := hiddenTabDelay
+	hiddenTabDelay = 0
+	t.Cleanup(func() { hiddenTabDelay = before })
+
+	a := testApp()
+	// A second tab with its own chart, and the first tab shown. Leave its
+	// chart unfed, as it would be at startup before the staggered load.
+	quickTab(a)
+	a.on(a.activeCell(), func() { a.open("ETHUSDT", "4h") })
+	a.showTab(0)
+	hidden := a.tabs[1].cells[0]
+	hidden.share = nil
+	if hidden.symbol != "ETHUSDT" {
+		t.Fatalf("hidden chart market: %s", hidden.symbol)
+	}
+	var jobs []func()
+	a.spawn = func(fn func()) { jobs = append(jobs, fn) }
+	a.post = func(fn func()) { fn() }
+	a.openHiddenTabs()
+	if len(jobs) != 1 {
+		t.Fatalf("one hidden chart, %d staggered jobs", len(jobs))
+	}
+	jobs[0]()
+	if hidden.share == nil {
+		t.Fatal("the hidden tab's chart was not fed")
+	}
+
+	// Already fed: nothing scheduled for it.
+	jobs = nil
+	a.openHiddenTabs()
+	if len(jobs) != 0 {
+		t.Fatalf("a fed chart was scheduled again: %d jobs", len(jobs))
+	}
+}

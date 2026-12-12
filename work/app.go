@@ -419,11 +419,16 @@ func (a *application) start() {
 			a.lookup(ctx, refresh)
 		})
 	}
-	a.opening = true // the charts ask for their bars: nothing new to keep yet
-	for _, t := range a.tabs {
-		a.openTab(t)
+	// Load the tab on screen first. The other tabs' charts wait until it has
+	// its first bars: opening sixteen charts at once crowds the connection and
+	// holds back the four the user is actually looking at. A tab still loads
+	// the moment it is shown, through keepTabFed.
+	a.opening = true
+	if a.set.Tab >= 0 && a.set.Tab < len(a.tabs) {
+		a.openTab(a.tabs[a.set.Tab])
 	}
 	a.opening = false
+	a.openHiddenTabs()
 	a.watchQuotes()
 	a.loadAll()
 	a.loadPerps()
@@ -450,6 +455,41 @@ func (a *application) openTab(t *tab) {
 			continue
 		}
 		a.on(c, func() { a.open(c.symbol, c.interval) })
+	}
+}
+
+// hiddenTabDelay staggers the startup feeds of the tabs behind the one on
+// screen, letting the visible charts ask for their bars first.
+var hiddenTabDelay = 150 * time.Millisecond
+
+// openHiddenTabs feeds the tabs that were not on screen at startup, a little
+// apart, so their requests do not crowd out the tab the user sees first. Each
+// chart is checked when its turn comes: a tab the user has since switched to
+// is already fed by keepTabFed, and a chart whose market changed is left to
+// whatever the user did with it.
+func (a *application) openHiddenTabs() {
+	shown := a.set.Tab
+	var pending []*cell
+	for i, t := range a.tabs {
+		if i == shown {
+			continue
+		}
+		for _, c := range t.cells[:min(len(t.cells), layoutCells(t.Layout))] {
+			if c.symbol != "" && c.share == nil {
+				pending = append(pending, c)
+			}
+		}
+	}
+	for i, c := range pending {
+		a.spawn(func() {
+			time.Sleep(time.Duration(i+1) * hiddenTabDelay)
+			a.post(func() {
+				if c.share != nil || c.symbol == "" {
+					return // the user got here first
+				}
+				a.on(c, func() { a.open(c.symbol, c.interval) })
+			})
+		})
 	}
 }
 
@@ -567,6 +607,7 @@ func (a *application) open(sym, iv string) {
 	}
 	a.symbol, a.interval = sym, iv
 	a.bars, a.loading, a.older, a.atStart, a.err, a.stream, a.drag = nil, true, false, false, "", connecting, dragNone
+	a.markBarsChanged(0)
 	a.replay, a.ruler, a.glide = replayState{}, ruler{}, glide{} // a replay is of the bars it cut
 	a.scale = prices{}
 	clear(a.paneViews)
@@ -579,7 +620,9 @@ func (a *application) open(sym, iv string) {
 	if beforeCompares > 0 && len(a.compares) == 0 {
 		a.restoreCompareScale()
 	}
-	a.save()
+	if !a.opening { // starting up: the settings on disk are already this
+		a.save()
+	}
 	a.loadCompares()
 	if a.cell == a.activeCell() {
 		a.syncOrderBook()
@@ -648,6 +691,14 @@ func (a *application) followFunding(ctx context.Context, f *sharedFeed, perp mar
 	}
 }
 
+// Startup asks the venue for a short first page so the chart appears in about
+// a second even when the connection is slow, then fetches the older bars in
+// the background. A full page up front can take ten seconds on a slow route.
+const (
+	firstPageBars = 300
+	fullPageBars  = 1000
+)
+
 // feed loads the newest page, then follows the live bar, reconnecting with a
 // growing pause and filling in what it missed meanwhile, for the cells f
 // feeds. A first page that does not come ends it, and the next cell to
@@ -656,7 +707,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 	if needInfo {
 		go a.lookup(ctx, []string{sym})
 	}
-	bars, err := feed.Klines(ctx, sym, iv, 0, 1000)
+	bars, err := feed.Klines(ctx, sym, iv, 0, firstPageBars)
 	if ctx.Err() != nil {
 		return
 	}
@@ -671,7 +722,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 				a.err = shorten(errText(err), 160)
 				return
 			}
-			a.feedPage, a.bars, a.atStart = page, page.bars, len(bars) < 1000
+			a.feedPage, a.bars, a.atStart = page, page.bars, len(bars) < firstPageBars
 			a.historyChanged()
 			if a.cell == a.activeCell() {
 				a.strategySignalHook()
@@ -872,7 +923,7 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		a.olderFailed = time.Now()
 		return
 	}
-	a.atStart = len(got) < 1000
+	a.atStart = len(got) < fullPageBars
 	if len(a.bars) > 0 {
 		got = got[:sort.Search(len(got), func(i int) bool { return got[i].T >= a.bars[0].T })]
 	}

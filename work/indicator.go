@@ -514,7 +514,8 @@ type series struct {
 	env        string // what the script knew of the chart
 	barsTag    string // derived series key (e.g. "heikin", "renko:<size>")
 	gen, n     int
-	rev        int64 // a live kind's data's, as it was worked out from
+	barRev     uint64 // raw-bar revision the values were worked out from
+	rev        int64  // a live kind's data's, as it was worked out from
 	obi        obiRange
 	first      int64
 	prev, last market.Bar // the bars before and at the newest one it had
@@ -533,11 +534,19 @@ type obiRange struct {
 // a is the app whose chart a live kind reads, nil where there is none (an
 // alert's bars): its values are then NaN.
 func (s *series) update(k *indKind, params []float64, src string, bars []market.Bar, gen int, env pine.Env, envKey string, a *application) {
+	s.updateRev(k, params, src, bars, gen, env, envKey, 0, -1, a)
+}
+
+// updateRev is update with the chart's raw-bar revision and the earliest raw
+// index it changed. A revision bump means even a middle bar moved, which the
+// old first/last/prev check cannot see; a script's stateful VM restarts fully,
+// built-ins restart at the corrected index.
+func (s *series) updateRev(k *indKind, params []float64, src string, bars []market.Bar, gen int, env pine.Env, envKey string, barRev uint64, dirtyFrom int, a *application) {
 	n := len(bars)
 	from := 0
-	var rev int64
+	var liveRev int64
 	if k.live != nil && a != nil {
-		rev = k.live.rev(a)
+		liveRev = k.live.rev(a)
 	}
 	var obi obiRange
 	if k.key == "obi" && a != nil {
@@ -545,13 +554,20 @@ func (s *series) update(k *indKind, params []float64, src string, bars []market.
 			obi = f.obiRange()
 		}
 	}
-	if s.kind == k.key && s.src == src && slices.Equal(s.params, params) && s.gen == gen && s.n > 0 && n >= s.n &&
+	if s.kind == k.key && (k.live == nil || n == s.n) && s.src == src && slices.Equal(s.params, params) && s.gen == gen && s.n > 0 && n >= s.n &&
 		s.script == k.script && (k.script == nil || s.env == envKey) &&
 		bars[0].T == s.first && bars[s.n-1].T == s.last.T && (s.n < 2 || bars[s.n-2] == s.prev) {
-		if s.rev == rev && s.obi == obi && n == s.n && bars[n-1] == s.last {
+		if s.barRev == barRev && s.rev == liveRev && s.obi == obi && n == s.n && bars[n-1] == s.last {
 			return
 		}
 		switch {
+		case s.barRev != barRev && (k.script != nil || k.broken != ""):
+			from = 0 // Pine's arrays, objects and strategy state need a fresh run
+		case s.barRev != barRev:
+			from = dirtyFrom
+			if from <= 0 || from >= s.n {
+				from = 0
+			}
 		case k.live == nil:
 			from = s.n - 1
 		case obi.feed != nil && obi.feed == s.obi.feed && obi.base == s.obi.base && obi.first == s.obi.first && len(a.bars) == n && &bars[0] == &a.bars[0]:
@@ -569,7 +585,7 @@ func (s *series) update(k *indKind, params []float64, src string, bars []market.
 				s.out = nil
 			}
 		}
-		s.remember(k, params, src, bars, gen, from)
+		s.remember(k, params, src, bars, gen, barRev, liveRev, from)
 		s.script, s.env = k.script, envKey
 		return
 	}
@@ -601,12 +617,11 @@ func (s *series) update(k *indKind, params []float64, src string, bars []market.
 			k.live.fill(a, bars, params, s.out)
 		}
 	}
-	s.rev = rev
-	s.remember(k, params, src, bars, gen, from)
+	s.remember(k, params, src, bars, gen, barRev, liveRev, from)
 }
 
 // remember keeps what the values were worked out from.
-func (s *series) remember(k *indKind, params []float64, src string, bars []market.Bar, gen, from int) {
+func (s *series) remember(k *indKind, params []float64, src string, bars []market.Bar, gen int, barRev uint64, liveRev int64, from int) {
 	n := len(bars)
 	if n > 0 {
 		s.first, s.last = bars[0].T, bars[n-1]
@@ -614,7 +629,7 @@ func (s *series) remember(k *indKind, params []float64, src string, bars []marke
 	if n > 1 {
 		s.prev = bars[n-2]
 	}
-	s.kind, s.src, s.params, s.gen, s.n, s.from = k.key, src, append(s.params[:0], params...), gen, n, from
+	s.kind, s.src, s.params, s.gen, s.barRev, s.rev, s.n, s.from = k.key, src, append(s.params[:0], params...), gen, barRev, liveRev, n, from
 }
 
 // at is plot j's value at bar i, NaN for none.

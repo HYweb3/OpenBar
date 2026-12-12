@@ -258,6 +258,67 @@ func TestSeriesUpdatesOnlyTheTail(t *testing.T) {
 	}
 }
 
+// A corrected middle bar keeps the first, last and length unchanged. The raw
+// revision must still restart built-ins from the dirty index so they agree
+// with a fresh series.
+func TestSeriesRevisionRecomputesMiddleBar(t *testing.T) {
+	k, _ := kindOf("ma")
+	params := []float64{3}
+	bars := barsOfCloses(1, 2, 3, 4, 5, 6, 7, 8)
+
+	var s series
+	s.updateRev(k, params, "", bars, 1, pine.Env{}, "", 1, -1, nil)
+	before := append([]float64(nil), s.out[0]...)
+
+	bars[4].C = 50
+	s.updateRev(k, params, "", bars, 1, pine.Env{}, "", 2, 4, nil)
+	if s.from != 4 {
+		t.Fatalf("middle correction restarted at %d, want 4", s.from)
+	}
+	if math.Abs(s.out[0][4]-before[4]) < 1e-9 {
+		t.Fatalf("middle value not recomputed: got %v, was %v", s.out[0][4], before[4])
+	}
+	var fresh series
+	fresh.updateRev(k, params, "", bars, 1, pine.Env{}, "", 2, -1, nil)
+	same(t, "MA after middle correction", s.out[0], fresh.out[0], 0)
+}
+
+// Pine scripts keep arrays, objects and strategy state across a tail recompute.
+// A raw-bar revision must restart the VM from bar zero, or signal counts drift
+// between the chart and a background run.
+func TestSeriesRevisionRestartsPineVM(t *testing.T) {
+	sc, err := pine.Compile(`//@version=6
+strategy("Revision", overlay = true, default_qty_type = strategy.fixed, default_qty_value = 1)
+if bar_index == 4
+    strategy.entry("L", strategy.long)
+if bar_index == 9
+    strategy.entry("S", strategy.short)
+plot(strategy.position_size)
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := scriptKind("test", sc, "", "")
+	bars := fakeBars(20, 60_000)
+
+	var s series
+	s.updateRev(&k, nil, "", bars, 1, pine.Env{}, "", 1, -1, nil)
+	bars[3].C *= 1.1
+	s.updateRev(&k, nil, "", bars, 1, pine.Env{}, "", 2, 3, nil)
+	if s.from != 0 {
+		t.Fatalf("Pine VM restarted at %d, want 0", s.from)
+	}
+	var fresh series
+	fresh.updateRev(&k, nil, "", bars, 1, pine.Env{}, "", 2, -1, nil)
+	if s.vm == nil || s.vm.Strategy == nil || fresh.vm == nil || fresh.vm.Strategy == nil {
+		t.Fatal("strategy result missing")
+	}
+	if len(s.vm.Strategy.Signals) != len(fresh.vm.Strategy.Signals) {
+		t.Fatalf("signals = %d after correction, fresh = %d",
+			len(s.vm.Strategy.Signals), len(fresh.vm.Strategy.Signals))
+	}
+}
+
 // Working out every kind on 3000 bars takes a few milliseconds; a tick of
 // the newest bar a few microseconds.
 func TestIndicatorsAreQuick(t *testing.T) {

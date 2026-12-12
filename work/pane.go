@@ -192,7 +192,7 @@ func (a *application) seriesFor(ind *indicator) *series {
 		s.barsTag = tag
 	}
 	env, key := a.pineEnv()
-	s.update(k, ind.Params, ind.Source, bars, a.gen, env, key, a)
+	s.updateRev(k, ind.Params, ind.Source, bars, a.gen, env, key, a.barRev, a.dirtyDisplayFrom(a.barDirtyFrom, bars), a)
 	return s
 }
 
