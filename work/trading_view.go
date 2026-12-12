@@ -584,8 +584,25 @@ func (a *application) refreshTrading(kind string) {
 	id := s.currentIdentity()
 	client, err := a.tradingClient(id.Config)
 	if err != nil {
+		// A client the credentials cannot build is a finished answer, not a
+		// failed auto-query to retry on the next frame. Leaving auto clear
+		// here re-posts refreshTrading from publishUI forever, which spins
+		// the main thread on win.Update until the app hangs. Mark the page
+		// done with the error so it shows once and stays put; closing and
+		// reopening the dialog, or an account switch, clears the flags and
+		// allows a retry.
+		a.markTradeAutoQueried(kind, true)
 		s.Message = err.Error()
-		a.markTradeAutoQueried(kind, false)
+		switch kind {
+		case "balances":
+			s.Balances, s.BalanceErr, s.BalanceDone = nil, err.Error(), true
+		case "orders":
+			s.Orders, s.OrderErr, s.OrderDone = nil, err.Error(), true
+		case "openorders":
+			s.OpenOrders, s.OpenOrderErr, s.OpenOrderDone = nil, err.Error(), true
+		case "positions":
+			s.Positions, s.PositionErr, s.PositionDone = nil, err.Error(), true
+		}
 		return
 	}
 	a.stopTrading()
