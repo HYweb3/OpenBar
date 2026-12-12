@@ -83,12 +83,13 @@ type autoFakeAPI struct {
 	sent   []string
 	places []trading.OrderRequest
 	closes []trading.Position
+	fill   string // venue-reported base fill for the next placement
 }
 
 func (f *autoFakeAPI) PlaceEntry(_ context.Context, r trading.OrderRequest, sl, tp string) (trading.EntryResult, error) {
 	f.sent = append(f.sent, "entry "+r.Side+" "+r.Amount+" sl="+sl)
 	f.places = append(f.places, r)
-	return trading.EntryResult{Order: trading.Order{ID: "entry-1", ClientID: r.ClientID}}, nil
+	return trading.EntryResult{Order: trading.Order{ID: "entry-1", ClientID: r.ClientID, Filled: f.fill}}, nil
 }
 
 // rejectingAutoAPI models an exchange that refuses an order: the run must not
@@ -448,8 +449,8 @@ func TestAutoTradeArmingGuards(t *testing.T) {
 	a.open("BTCUSDT", "1h")
 	bind(trading.Config{Exchange: trading.Binance, Market: trading.Spot}, "BTCUSDT")
 	a.armAutoTrade()
-	if a.autoState().On {
-		t.Fatal("armed on a spot account, which cannot follow exits")
+	if !a.autoState().On {
+		t.Fatalf("spot account did not arm: %q", a.autoState().Error)
 	}
 }
 
@@ -1715,5 +1716,151 @@ func TestNonStrategyIndicatorPausesRun(t *testing.T) {
 	}
 	if !strings.Contains(at.Error, "非策略") {
 		t.Fatalf("pause reason = %q", at.Error)
+	}
+}
+
+// liveSpotAuto is liveAuto for a spot account that already holds 1 BTC before
+// the strategy buys anything. The fake venue reports fills so exits can be
+// checked against the strategy's own quantity rather than the whole balance.
+func liveSpotAuto(t *testing.T) (*application, *pine.StrategyResult, *autoFakeAPI) {
+	t.Helper()
+	a := testApp()
+	a.open("BTCUSDT", "1h")
+	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(600, 3_600_000), true, live
+	a.addIndicator(kindOfMust(t, "strat_ma_cross"))
+	res := &pine.StrategyResult{Signals: []pine.StrategySignal{}}
+	a.set.AutoTrade.IndID = a.indicators[0].ID
+	a.set.AutoTrade.SizeMode = "fixed"
+	a.set.AutoTrade.Amount = "0.1"
+	a.set.AutoTrade.AllowShort = false
+	a.trading.Profiles = []trading.Config{{
+		ID: "spot-acct", Name: "spot-acct", Default: true, Exchange: trading.Binance,
+		Market: trading.Spot, APIKey: "key", Secret: "secret",
+	}}
+	s := &a.realTrade
+	s.On, s.Kind, s.QuantityUnit = true, "market", "base"
+	id, err := a.realIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.bindRealIdentity(id)
+	s.Balances = []trading.Balance{
+		{Asset: "USDT", Total: "1000", Free: "900"},
+		{Asset: "BTC", Total: "1", Free: "1"},
+	}
+	s.Updated = time.Now()
+	at := a.autoState()
+	at.On, at.Symbol, at.Interval = true, a.symbol, a.interval
+	at.Cfg, at.Identity, at.PolledAt = a.snapshotAutoRunCfg(), id, time.Now()
+	st := a.autoAccountStateFor(id.Config)
+	st.Balances, st.Updated = s.Balances, time.Now()
+	f := &autoFakeAPI{}
+	f.balances = s.Balances
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.realTrade.schedule = func(context.Context, func()) {}
+	return a, res, f
+}
+
+func spotSignal(kind string, side int, last market.Bar) pine.StrategySignal {
+	return pine.StrategySignal{Time: last.T, Kind: kind, ID: "S", Side: side, Price: last.O}
+}
+
+func TestAutoSpotExitSellsOnlyStrategyFills(t *testing.T) {
+	a, _, f := liveSpotAuto(t)
+	f.fill = "0.1"
+	at := a.autoState()
+	last := closeLastBar(a)
+	a.autoEntry(at, spotSignal("entry", 1, last))
+	if got := a.autoSpotOwned(at.Cfg.Account, "BTCUSDT"); math.Abs(got-0.1) > 1e-9 {
+		t.Fatalf("owned after entry = %v, want the reported 0.1 fill", got)
+	}
+	// The account now holds the original 1 BTC plus the strategy's 0.1 BTC.
+	st := a.autoAccountStateFor(at.Cfg.Account)
+	st.Balances = []trading.Balance{{Asset: "USDT", Free: "900"}, {Asset: "BTC", Total: "1.1", Free: "1.1"}}
+	st.Updated = time.Now()
+	f.places = nil
+	a.autoExit(at, spotSignal("exit", 1, last))
+	if len(f.places) != 1 {
+		t.Fatalf("exit placed %d orders, want 1", len(f.places))
+	}
+	if r := f.places[0]; r.Side != "sell" || r.Amount != "0.100" {
+		t.Fatalf("exit order = %+v, want a 0.100 base sell", r)
+	}
+	if got := a.autoSpotOwned(at.Cfg.Account, "BTCUSDT"); got != 0 {
+		t.Fatalf("owned after exit = %v, want 0", got)
+	}
+}
+
+func TestAutoSpotExitCapsAtAvailableBalanceAndFloorsToStep(t *testing.T) {
+	a, _, f := liveSpotAuto(t)
+	at := a.autoState()
+	last := closeLastBar(a)
+	// The ledger believes 0.1234 BTC was bought, but only 0.1235 is still
+	// available: the sell must be capped, then rounded down to 0.001.
+	a.addAutoSpotFill(at.Cfg.Account, "BTCUSDT", 0.1234)
+	st := a.autoAccountStateFor(at.Cfg.Account)
+	st.Balances = []trading.Balance{{Asset: "BTC", Total: "0.1235", Free: "0.1235"}}
+	st.Updated = time.Now()
+	a.autoExit(at, spotSignal("exit", 1, last))
+	if len(f.places) != 1 || f.places[0].Amount != "0.123" {
+		t.Fatalf("exit order = %+v, want a floored 0.123 base sell", f.places)
+	}
+	if got := a.autoSpotOwned(at.Cfg.Account, "BTCUSDT"); math.Abs(got-0.0004) > 1e-9 {
+		t.Fatalf("owned after partial sell = %v, want the unfilled dust 0.0004", got)
+	}
+}
+
+func TestAutoSpotNeverSellsPreExistingBalanceWithoutFills(t *testing.T) {
+	a, _, f := liveSpotAuto(t)
+	at := a.autoState()
+	last := closeLastBar(a)
+	a.autoExit(at, spotSignal("exit", 1, last))
+	if len(f.places) != 0 {
+		t.Fatalf("sold coins with no strategy fill: %+v", f.places)
+	}
+	if !strings.Contains(at.Error, "账户原有余额") {
+		t.Fatalf("failure reason = %q, want a no-owned-balance explanation", at.Error)
+	}
+}
+
+func TestAutoSpotRejectsShortEntry(t *testing.T) {
+	a, _, f := liveSpotAuto(t)
+	at := a.autoState()
+	at.Cfg.AllowShort = true
+	last := closeLastBar(a)
+	a.autoEntry(at, spotSignal("entry", -1, last))
+	if len(f.places) != 0 {
+		t.Fatalf("spot short was submitted: %+v", f.places)
+	}
+	if !strings.Contains(at.Error, "不支持做空") {
+		t.Fatalf("failure reason = %q, want a spot short explanation", at.Error)
+	}
+}
+
+func TestAutoSpotPercentUsesQuoteAsset(t *testing.T) {
+	a, _, _ := liveSpotAuto(t)
+	at := a.autoState()
+	at.Cfg.SizeMode, at.Cfg.SizePct = "percent", 0.5
+	st := a.autoAccountStateFor(at.Cfg.Account)
+	st.Balances = []trading.Balance{{Asset: "USDC", Total: "1000", Free: "1000"}}
+	st.Updated = time.Now()
+	amount, note := a.autoOrderAmount(&at.Cfg, st, "BTCUSDC", "20000")
+	if amount != "0.025000" {
+		t.Fatalf("spot amount = %q, want 0.025000 from the USDC balance", amount)
+	}
+	if !strings.Contains(note, "USDC") {
+		t.Fatalf("size note = %q, want the real quote asset", note)
+	}
+}
+
+func TestSpotEntryFillReconcilesPlacementReply(t *testing.T) {
+	f := &autoFakeAPI{}
+	f.orders = []trading.Order{{ID: "entry-1", ClientID: "ob1", Filled: "0.25", Status: "filled"}}
+	action := realAction{Kind: "entry", Auto: true, Identity: realIdentity{Config: trading.Config{Market: trading.Spot}},
+		Request: trading.OrderRequest{Symbol: "BTCUSDT", Side: "buy", ClientID: "ob1"}}
+	got := spotEntryFill(f, action, trading.Order{ID: "entry-1", ClientID: "ob1"})
+	if got.Filled != "0.25" {
+		t.Fatalf("reconciled fill = %q, want 0.25", got.Filled)
 	}
 }

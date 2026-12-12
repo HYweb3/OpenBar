@@ -152,6 +152,7 @@ type application struct {
 	trading                          tradingState
 	realTrade                        realTradingState
 	autoAccounts                     map[string]*autoAccountState // strategy accounts, keyed by profile ID
+	autoSpotFills                    map[string]float64           // base coins bought by strategy runs, keyed by account and symbol
 
 	searchIdx         int
 	searchReveal      bool
