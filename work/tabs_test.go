@@ -754,6 +754,7 @@ func TestTabStripReservesTheMove(t *testing.T) {
 	a.post(func() { a.dayOpens["BTCUSDT"] = dayOpen{day: a.dayStart(time.Now()), price: 78000} })
 	tt.Frame()
 	tt.Frame()
+	shot(t, tt, "tab-move-right")
 	tab, ok := tt.Find("显示标签 BTC")
 	if !ok {
 		t.Fatalf("no BTC tab among %q", tt.Texts())
@@ -764,6 +765,9 @@ func TestTabStripReservesTheMove(t *testing.T) {
 	move, ok := tt.Find("+2.38%")
 	if !ok {
 		t.Fatalf("the tab shows %q", tt.Texts())
+	}
+	if move.X < tab.X+tab.W/2 {
+		t.Fatalf("the move %+v is not on the right of the tab %+v", move, tab)
 	}
 	close, ok := tt.Find("关闭标签 BTC")
 	if !ok {

@@ -521,16 +521,16 @@ func (a *application) tabText(t *ui.Theme, k palette, i int, sym string) {
 		return value
 	})
 	box := ui.Row().Key(fmt.Sprintf("tab-text-%d", i)).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center))
-	head := ui.Row().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.ClipX), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center))
-	ui.Watch(func() float32 { return head.Size().Get().Width }, func(w, _ float32) {
-		if w <= tabFade {
-			head.Mask()
-			return
-		}
-		head.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 90, From: mygostyle.Hex("#000000"), To: mygostyle.Transparent,
-			Start: 1 - tabFade/w, End: 1}})
-	})
 	box.Children(func() {
+		head := ui.Row().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.ClipX), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center))
+		ui.Watch(func() float32 { return head.Size().Get().Width }, func(w, _ float32) {
+			if w <= tabFade {
+				head.Mask()
+				return
+			}
+			head.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 90, From: mygostyle.Hex("#000000"), To: mygostyle.Transparent,
+				Start: 1 - tabFade/w, End: 1}})
+		})
 		head.Children(func() {
 			base, _ := a.names(sym)
 			if sym == "" {
