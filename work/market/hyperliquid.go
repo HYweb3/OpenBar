@@ -206,11 +206,84 @@ type hyperliquidAssetCtx struct {
 	QuoteVol  string `json:"dayNtlVlm"`
 }
 
-// metaAndAssetCtxs reads the universe and its contexts together. The two
+// hyperliquidMetaSet is one perp dex's universe and its contexts. HIP-3
+// builders such as xyz have their own dex, and their wire coins are prefixed
+// ("xyz:XYZ100") so they stay distinct from first-dex symbols.
+type hyperliquidMetaSet struct {
+	Dex      string
+	Universe []hyperliquidInstrument
+	Contexts []hyperliquidAssetCtx
+}
+
+// hyperliquidSplitCoin separates a HIP-3 dex prefix from the asset name.
+// First-dex coins have no prefix.
+func hyperliquidSplitCoin(coin string) (dex, name string) {
+	if i := strings.IndexByte(coin, ':'); i >= 0 {
+		return coin[:i], coin[i+1:]
+	}
+	return "", coin
+}
+
+// hyperliquidCoin prefixes an asset with its dex unless the venue already
+// returned the full coin.
+func hyperliquidCoin(dex, name string) string {
+	if dex == "" || strings.Contains(name, ":") {
+		return name
+	}
+	return dex + ":" + name
+}
+
+// perpDexs lists the first perp dex ("") and every builder-deployed dex.
+func (h Hyperliquid) perpDexs(ctx context.Context) ([]string, error) {
+	var rows []json.RawMessage
+	if err := h.call(ctx, map[string]any{"type": "perpDexs"}, &rows); err != nil {
+		return nil, err
+	}
+	dexs := []string{""}
+	for _, row := range rows {
+		var d struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(row, &d); err != nil || d.Name == "" {
+			continue
+		}
+		if !slices.Contains(dexs, d.Name) {
+			dexs = append(dexs, d.Name)
+		}
+	}
+	return dexs, nil
+}
+
+// perpMetas reads every perp dex. A failed builder dex must not hide the
+// first dex's markets, so only the first dex is fatal.
+func (h Hyperliquid) perpMetas(ctx context.Context) ([]hyperliquidMetaSet, error) {
+	dexs, err := h.perpDexs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]hyperliquidMetaSet, 0, len(dexs))
+	for i, dex := range dexs {
+		universe, ctxs, err := h.metaAndAssetCtxs(ctx, dex)
+		if err != nil {
+			if i == 0 {
+				return nil, err
+			}
+			continue
+		}
+		out = append(out, hyperliquidMetaSet{Dex: dex, Universe: universe, Contexts: ctxs})
+	}
+	return out, nil
+}
+
+// metaAndAssetCtxs reads one dex's universe and contexts together. The two
 // arrays are index-aligned, as Hyperliquid documents.
-func (h Hyperliquid) metaAndAssetCtxs(ctx context.Context) ([]hyperliquidInstrument, []hyperliquidAssetCtx, error) {
+func (h Hyperliquid) metaAndAssetCtxs(ctx context.Context, dex string) ([]hyperliquidInstrument, []hyperliquidAssetCtx, error) {
+	req := map[string]any{"type": "metaAndAssetCtxs"}
+	if dex != "" {
+		req["dex"] = dex
+	}
 	var pair []json.RawMessage
-	if err := h.call(ctx, map[string]any{"type": "metaAndAssetCtxs"}, &pair); err != nil {
+	if err := h.call(ctx, req, &pair); err != nil {
 		return nil, nil, err
 	}
 	if len(pair) != 2 {
@@ -305,25 +378,29 @@ func (h Hyperliquid) Symbols(ctx context.Context, names ...string) ([]Symbol, er
 	if h.Spot {
 		return h.spotSymbols(ctx, names...)
 	}
-	universe, ctxs, err := h.metaAndAssetCtxs(ctx)
+	metas, err := h.perpMetas(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("hyperliquid symbols: %w", err)
 	}
-	syms := make([]Symbol, 0, len(universe))
-	for i, a := range universe {
-		if a.Delisted || strings.HasPrefix(a.Name, "@") || strings.Contains(a.Name, ":") {
-			continue
+	syms := make([]Symbol, 0, len(metas))
+	for _, meta := range metas {
+		for i, a := range meta.Universe {
+			if a.Delisted || strings.HasPrefix(a.Name, "@") {
+				continue
+			}
+			coin := hyperliquidCoin(meta.Dex, a.Name)
+			_, base := hyperliquidSplitCoin(coin)
+			px := 0.0
+			if i < len(meta.Contexts) {
+				px, _ = strconv.ParseFloat(firstOf(meta.Contexts[i].MidPx, meta.Contexts[i].MarkPx, meta.Contexts[i].PrevDayPx), 64)
+			}
+			syms = append(syms, Symbol{
+				Name:  h.id(coin),
+				Base:  base,
+				Quote: "USDC",
+				Tick:  hyperliquidTick(px, a.Decimals),
+			})
 		}
-		px := 0.0
-		if i < len(ctxs) {
-			px, _ = strconv.ParseFloat(firstOf(ctxs[i].MidPx, ctxs[i].MarkPx, ctxs[i].PrevDayPx), 64)
-		}
-		syms = append(syms, Symbol{
-			Name:  h.id(a.Name),
-			Base:  a.Name,
-			Quote: "USDC",
-			Tick:  hyperliquidTick(px, a.Decimals),
-		})
 	}
 	if len(names) == 0 {
 		return syms, nil
@@ -387,26 +464,28 @@ func (h Hyperliquid) Tickers(ctx context.Context) ([]Ticker, error) {
 	if h.Spot {
 		return h.spotTickers(ctx)
 	}
-	universe, ctxs, err := h.metaAndAssetCtxs(ctx)
+	metas, err := h.perpMetas(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("hyperliquid tickers: %w", err)
 	}
-	out := make([]Ticker, 0, len(universe))
-	for i, a := range universe {
-		if a.Delisted || strings.HasPrefix(a.Name, "@") || strings.Contains(a.Name, ":") || i >= len(ctxs) {
-			continue
-		}
-		c := ctxs[i]
-		last := firstOf(c.MidPx, c.MarkPx, c.PrevDayPx)
-		if last == "" || c.PrevDayPx == "" || c.QuoteVol == "" {
-			continue
-		}
-		t, err := ticker(h.id(a.Name), c.PrevDayPx, last, c.QuoteVol)
-		if err != nil {
-			return nil, err
-		}
-		if t.QuoteVolume > 0 {
-			out = append(out, t)
+	out := make([]Ticker, 0, len(metas))
+	for _, meta := range metas {
+		for i, a := range meta.Universe {
+			if a.Delisted || strings.HasPrefix(a.Name, "@") || i >= len(meta.Contexts) {
+				continue
+			}
+			c := meta.Contexts[i]
+			last := firstOf(c.MidPx, c.MarkPx, c.PrevDayPx)
+			if last == "" || c.PrevDayPx == "" || c.QuoteVol == "" {
+				continue
+			}
+			t, err := ticker(h.id(hyperliquidCoin(meta.Dex, a.Name)), c.PrevDayPx, last, c.QuoteVol)
+			if err != nil {
+				return nil, err
+			}
+			if t.QuoteVolume > 0 {
+				out = append(out, t)
+			}
 		}
 	}
 	return out, nil
@@ -444,12 +523,13 @@ func (h Hyperliquid) Funding(ctx context.Context, symbol string) (Funding, error
 	if h.Spot {
 		return Funding{}, fmt.Errorf("hyperliquid spot %s has no funding", symbol)
 	}
-	universe, ctxs, err := h.metaAndAssetCtxs(ctx)
+	coin := h.code(symbol)
+	dex, name := hyperliquidSplitCoin(coin)
+	universe, ctxs, err := h.metaAndAssetCtxs(ctx, dex)
 	if err != nil {
 		return Funding{}, fmt.Errorf("hyperliquid funding: %w", err)
 	}
-	coin := h.code(symbol)
-	i := slices.IndexFunc(universe, func(a hyperliquidInstrument) bool { return a.Name == coin })
+	i := slices.IndexFunc(universe, func(a hyperliquidInstrument) bool { return a.Name == coin || a.Name == name })
 	if i < 0 || i >= len(ctxs) {
 		return Funding{}, fmt.Errorf("hyperliquid funding: no %s", symbol)
 	}
