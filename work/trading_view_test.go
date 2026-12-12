@@ -131,6 +131,35 @@ func TestTradeQueryTabsAutoRefresh(t *testing.T) {
 	}
 }
 
+// A saved account whose credentials cannot build a client must not spin the
+// main loop. The client error used to clear the auto flag while leaving the
+// page's done flag false, so publishUI re-posted refreshTrading forever,
+// flooding win.Update / CFRunLoopWakeUp until the UI hung (seen after
+// switching between several accounts).
+func TestTradeQueryClientErrorDoesNotRepost(t *testing.T) {
+	a := testApp()
+	a.trading.Open, a.trading.Tab = true, "balances"
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) {
+		return nil, errors.New("invalid API key")
+	}
+	posts := 0
+	a.post = func(fn func()) {
+		posts++
+		if posts > 16 { // stop the recursion so the test reports, not crashes
+			return
+		}
+		fn()
+		a.publishUI()
+	}
+	a.publishUI()
+	if posts > 3 {
+		t.Fatalf("client error re-posted the query %d times; the main loop would never drain", posts)
+	}
+	if !a.trading.BalanceDone || a.trading.BalanceErr == "" {
+		t.Fatalf("client error was not shown on the page: done=%v err=%q", a.trading.BalanceDone, a.trading.BalanceErr)
+	}
+}
+
 func TestPositionsFilterQueriesOnlySelectedSymbol(t *testing.T) {
 	a, f := tradingTestApp()
 	a.trading.Tab = "positions"
