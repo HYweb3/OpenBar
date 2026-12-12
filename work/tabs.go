@@ -307,17 +307,22 @@ func (a *application) tabAddBlank() {
 	a.tabAdds(tabSettings{Sync: a.set.Sync, Charts: []chartSettings{{Interval: a.interval}}})
 }
 
-// tabAdd asks for the market a tab as the one shown shows: 快速创建, the quick
-// way, its charts made once one is picked.
+// tabAdd copies the tab shown in one step: layout, splits, every chart's
+// symbol, interval and indicators, and the strategy bound to the chart. The
+// saved strategy settings are global, so they stay as they are; no second
+// market pick is needed because every chart already names one.
 func (a *application) tabAdd() {
 	a.captureTab()
-	a.tabAdds(a.tabShown())
+	a.addTab(a.tabShown())
 }
 
-// tabAddAs asks for the market a tab made from the saved layout w shows.
+// tabAddAs opens a tab from the saved template w at once: its charts already
+// name every market, so there is no second market pick, and its strategy is
+// restored alongside them.
 func (a *application) tabAddAs(w workspace) {
 	a.captureTab()
-	a.tabAdds(a.tabFrom(w))
+	a.applyWorkspaceStrategy(w)
+	a.addTab(a.tabFrom(w))
 }
 
 // tabAdds asks for the market the new tab ts shows, and makes the tab once one
@@ -567,15 +572,14 @@ func (a *application) tabAddButton(t *ui.Theme, k palette) {
 }
 
 // tabAddMenu asks what a new tab starts as: a blank chart in the default
-// layout, 快速创建 with the tab shown's layout and charts, or the layout and
-// charts of one the user saved. The market is asked next, either way.
+// layout, 快速创建 copying the tab shown whole, or a saved template.
 func (a *application) tabAddMenu(t *ui.Theme, k palette) {
 	ui.Column().Style(mygostyle.Width(286), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 		a.tabStartItem(t, k, "tab-blank", "全新空白图表", "默认空白图表，随后选品种", "", func() {
 			a.setPopup(&a.tabMenu, false)
 			a.tabAddBlank()
 		})
-		a.tabStartItem(t, k, "tab-quick", "快速创建", "沿用当前标签的布局和图表", a.set.Layout, func() {
+		a.tabStartItem(t, k, "tab-quick", "快速创建", "复制当前标签的标的、周期、指标和策略，直接新建", a.set.Layout, func() {
 			a.setPopup(&a.tabMenu, false)
 			a.tabAdd()
 		})
@@ -640,7 +644,7 @@ func (a *application) tabsMenu(t *ui.Theme, k palette) {
 				a.tabsSub, a.layoutMenu = false, false
 				a.tabAddBlank()
 			})
-			a.tabStartItem(t, k, "menu-tab-quick", "快速创建", "沿用当前标签的布局和图表", a.set.Layout, func() {
+			a.tabStartItem(t, k, "menu-tab-quick", "快速创建", "复制当前标签的标的、周期、指标和策略，直接新建", a.set.Layout, func() {
 				a.tabsSub, a.layoutMenu = false, false
 				a.tabAdd()
 			})

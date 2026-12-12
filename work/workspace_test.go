@@ -62,7 +62,7 @@ func TestSavedLayout(t *testing.T) {
 	a.on(a.cells[1], func() { a.addIndicator(k) })
 	tt := newTester(a, true)
 	click(t, tt, "选择布局")
-	click(t, tt, "把现在的布局和每个图表存下来")
+	click(t, tt, "把当前布局和每个图表的标的、周期、指标、策略一起存下来")
 	shot(t, tt, "layout-naming")
 	click(t, tt, "保存")
 	shot(t, tt, "saved-layouts")
@@ -98,7 +98,7 @@ func TestSavedLayout(t *testing.T) {
 	if !a.layoutMenu {
 		click(t, tt, "选择布局")
 	}
-	click(t, tt, "把现在的布局和每个图表存下来")
+	click(t, tt, "把当前布局和每个图表的标的、周期、指标、策略一起存下来")
 	shot(t, tt, "layout-overwrite")
 	click(t, tt, "覆盖")
 	if len(a.set.Workspaces) != 1 || a.set.Workspaces[0].Charts[1].Symbol != "SOLUSDT" {
@@ -125,5 +125,36 @@ func TestSaveFailureShows(t *testing.T) {
 	tt.Frame()
 	if a.saveErr != "" || tt.HasText("设置没存上") {
 		t.Fatal("the notice stays after the settings saved")
+	}
+}
+
+// A saved template carries the strategy with its charts: its indicator,
+// parameters and run bindings come back stopped, never armed by the click.
+func TestSavedLayoutRestoresStrategy(t *testing.T) {
+	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.set.AutoTrade.AutoStart = true
+	a.set.AutoTrade.IndID = 42
+	a.set.AutoTrade.SizeMode = "fixed"
+	a.set.AutoTrade.Amount = "0.01"
+	a.autoTrade = autoTradeRuntime{RunID: "run-1", Key: "42|BTCUSDT|1h|acct",
+		IndID: 42, Symbol: "BTCUSDT", Interval: "1h", Strategy: "MA", On: true}
+	a.saveWorkspace("策略模板")
+	if w := a.set.Workspaces[0]; w.Auto == nil || w.Auto.IndID != 42 || w.Auto.Amount != "0.01" || len(w.Auto.Runs) != 1 {
+		t.Fatalf("template did not keep the strategy: %+v", w.Auto)
+	}
+	a.set.AutoTrade.IndID = 0
+	a.set.AutoTrade.Amount = ""
+	a.set.AutoTrade.Runs = nil
+	a.autoTrade = autoTradeRuntime{}
+	a.loadWorkspace(a.set.Workspaces[0])
+	if a.set.AutoTrade.IndID != 42 || a.set.AutoTrade.SizeMode != "fixed" || a.set.AutoTrade.Amount != "0.01" {
+		t.Fatalf("strategy settings not restored: %+v", a.set.AutoTrade)
+	}
+	if len(a.set.AutoTrade.Runs) != 1 || a.set.AutoTrade.Runs[0].On {
+		t.Fatalf("restored runs must be stopped: %+v", a.set.AutoTrade.Runs)
+	}
+	if a.autoTrade.On || a.autoTrade.IndID != 42 || !a.set.AutoTrade.AutoStart {
+		t.Fatalf("restored runtime %+v, autoStart %v", a.autoTrade, a.set.AutoTrade.AutoStart)
 	}
 }

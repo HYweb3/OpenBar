@@ -29,6 +29,10 @@ type workspace struct {
 	Active int
 	Sync   syncSettings
 	Splits [][]float64 `json:",omitempty"` // the layout's, as dragged
+	// Auto is the strategy bound to this template: its indicator, parameters,
+	// signal alerts and run bindings. Old layouts have none and keep the
+	// settings they had. Runs are always restored stopped.
+	Auto *autoTradeSettings `json:",omitempty"`
 }
 
 // cloneChart is cs sharing nothing with it.
@@ -39,6 +43,36 @@ func cloneChart(cs chartSettings) chartSettings {
 	}
 	cs.Compares = slices.Clone(cs.Compares)
 	return cs
+}
+
+// cloneAutoSettings copies a strategy's saved settings with its run bindings,
+// sharing no edit record with the template's source.
+func cloneAutoSettings(src autoTradeSettings) autoTradeSettings {
+	out := src
+	out.Runs = slices.Clone(src.Runs)
+	for i := range out.Runs {
+		if e := out.Runs[i].Edit; e != nil {
+			copy := *e
+			out.Runs[i].Edit = &copy
+		}
+	}
+	return out
+}
+
+// applyWorkspaceStrategy brings the template's strategy back with its charts.
+// The global auto-start opt-in is left alone and no run is armed: opening a
+// template must never send a real order by itself.
+func (a *application) applyWorkspaceStrategy(w workspace) {
+	if w.Auto == nil {
+		return
+	}
+	saved := cloneAutoSettings(*w.Auto)
+	saved.AutoStart = a.set.AutoTrade.AutoStart
+	for i := range saved.Runs {
+		saved.Runs[i].On = false
+	}
+	a.set.AutoTrade = saved
+	a.restoreAutoRuns()
 }
 
 // fixKept fits what a damaged file holds: no name, a name kept twice (the
@@ -134,8 +168,10 @@ func (a *application) saveWorkspace(name string) {
 		return
 	}
 	n := a.shownCells()
+	a.captureAutoRuns()
+	auto := cloneAutoSettings(a.set.AutoTrade)
 	w := workspace{Name: name, Layout: a.set.Layout, Active: min(a.active, n-1), Sync: a.set.Sync,
-		Splits: slices.Clone(a.set.Splits[a.layoutID()])}
+		Splits: slices.Clone(a.set.Splits[a.layoutID()]), Auto: &auto}
 	for _, c := range a.cells[:n] {
 		w.Charts = append(w.Charts, cloneChart(c.saved()))
 	}
@@ -154,6 +190,7 @@ func (a *application) loadWorkspace(w workspace) {
 	for _, cs := range w.Charts {
 		a.cells = append(a.cells, newCell(cloneChart(cs), a.set.Chart))
 	}
+	a.applyWorkspaceStrategy(w)
 	a.set.Layout, a.set.Sync, a.set.Workspace, a.maxed = w.Layout, w.Sync, w.Name, -1
 	a.setSplitsOf(a.layoutID(), w.Splits)
 	a.active = w.Active
@@ -271,10 +308,10 @@ func (a *application) workspaces(t *ui.Theme, k palette) {
 func (a *application) workspaceRows(t *ui.Theme, k palette) {
 	ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Margin(6, 0), mygostyle.Background(k.line))
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 6, 4, 6), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
-		ui.Text(lang.T("保存的布局")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+		ui.Text(lang.T("保存的布局模板")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
 		ui.Box().Style(mygostyle.Grow(1)) // the button at the end, level with each layout's + and ×
 		if !a.wsNaming {
-			ui.Button(lang.T("保存当前布局")).Label(lang.T("把现在的布局和每个图表存下来")).OnClick(func() {
+			ui.Button(lang.T("保存布局模板")).Label(lang.T("把当前布局和每个图表的标的、周期、指标、策略一起存下来")).OnClick(func() {
 				// The one opened last, to save it again as it is now; else a new one.
 				name := a.set.Workspace
 				if name == "" {
@@ -298,7 +335,7 @@ func (a *application) workspaceRows(t *ui.Theme, k palette) {
 		})
 	}
 	if len(a.set.Workspaces) == 0 && !a.wsNaming {
-		ui.Text(lang.T("存下布局、每个图表的品种、周期和指标，以后一点就回来。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 6, 4, 6), mygostyle.MaxWidth(300))
+		ui.Text(lang.T("存下布局、每个图表的标的、周期、指标和策略，用模板打开时一次到位。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 6, 4, 6), mygostyle.MaxWidth(300))
 	}
 	for i, w := range a.set.Workspaces {
 		root, _ := layoutOf(w.Layout)

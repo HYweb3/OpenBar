@@ -94,23 +94,19 @@ func TestTabsFromTheMenu(t *testing.T) {
 	click(t, tt, "选择布局")
 	click(t, tt, "新标签页")
 	click(t, tt, "快速创建")
-	if len(a.tabs) != 1 || !a.symSearch || a.pendTab == nil {
-		t.Fatalf("快速创建 before a pick: %d tabs, search %v, pending %v",
-			len(a.tabs), a.symSearch, a.pendTab != nil)
-	}
-	a.choose("ETHUSDT")
-	if len(a.tabs) != 2 || a.set.Tab != 1 {
-		t.Fatalf("after 新建标签: %d tabs, showing %d", len(a.tabs), a.set.Tab)
+	if len(a.tabs) != 2 || a.set.Tab != 1 || a.symSearch || a.pendTab != nil {
+		t.Fatalf("快速创建 did not copy at once: %d tabs, showing %d, search %v, pending %v",
+			len(a.tabs), a.set.Tab, a.symSearch, a.pendTab != nil)
 	}
 	tt.Frame()
 	tt.Frame()
-	if a.symbol != "ETHUSDT" || a.tabs[1].cells[0].symbol != "ETHUSDT" {
-		t.Fatalf("the market picked: %s, the tab's %s", a.symbol, a.tabs[1].cells[0].symbol)
+	if a.symbol != "BTCUSDT" || a.tabs[1].cells[0].symbol != "BTCUSDT" {
+		t.Fatalf("the copied market: %s, the tab's %s", a.symbol, a.tabs[1].cells[0].symbol)
 	}
 	if !tt.HasText("BTC") || !tt.HasText("ETH") {
 		t.Fatal("the strip does not show both markets")
 	}
-	if r, ok := tt.Find("关闭标签 ETH"); !ok || r.Y+r.H > tabBarHeight {
+	if r, ok := tt.Find("关闭标签 BTC"); !ok || r.Y+r.H > tabBarHeight {
 		t.Fatalf("the strip's × is not at the window's top: %+v", r)
 	}
 	shot(t, tt, "tabs")
@@ -547,10 +543,9 @@ func TestTabsBehindKeepTheFeed(t *testing.T) {
 	}
 }
 
-// quickTab adds a tab as 快速创建 does, the market of the tab shown picked.
+// quickTab adds a tab as 快速创建 does, copying the tab shown at once.
 func quickTab(a *application) {
 	a.tabAdd()
-	a.choose(a.symbol)
 }
 
 // TestNewTabKeepsTheLayout: 快速创建 comes with the layout and the charts of
@@ -576,7 +571,6 @@ func TestNewTabFromASavedLayout(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
 	a.saveWorkspace("我的布局 1")
 	a.tabAddAs(a.set.Workspaces[0])
-	a.choose(a.symbol)
 	if a.set.Layout != "2h" || len(a.cells) != 2 {
 		t.Fatalf("用保存的布局: layout %q, %d charts", a.set.Layout, len(a.cells))
 	}
@@ -588,9 +582,8 @@ func TestNewTabFromASavedLayout(t *testing.T) {
 	}
 }
 
-// TestTabAddFromSavedLayout: the + lists the saved layouts, and one of them
-// starts the tab in its layout, with the charts it kept, once its market is
-// picked.
+// TestTabAddFromSavedLayout: the + lists the saved templates, and picking one
+// opens its charts at once, with no second market pick.
 func TestTabAddFromSavedLayout(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
 	a.saveWorkspace("我的布局 1")
@@ -599,11 +592,10 @@ func TestTabAddFromSavedLayout(t *testing.T) {
 	tt := newTester(a, true)
 	click(t, tt, "新建标签")
 	click(t, tt, "用布局 我的布局 1 新建")
-	if len(a.tabs) != 1 || !a.symSearch || a.pendTab == nil {
-		t.Fatalf("用保存的布局 before a pick: %d tabs, search %v, pending %v",
+	if len(a.tabs) != 2 || a.symSearch || a.pendTab != nil {
+		t.Fatalf("用保存的布局 did not open at once: %d tabs, search %v, pending %v",
 			len(a.tabs), a.symSearch, a.pendTab != nil)
 	}
-	a.choose("ETHUSDT")
 	if len(a.tabs) != 2 || a.set.Tab != 1 || a.set.Layout != "2h" || len(a.cells) != 2 {
 		t.Fatalf("用保存的布局: %d tabs, showing %d, layout %q, %d charts",
 			len(a.tabs), a.set.Tab, a.set.Layout, len(a.cells))
@@ -616,9 +608,8 @@ func TestTabAddFromSavedLayout(t *testing.T) {
 	}
 }
 
-// TestTabsSavedFromTheMenu: each saved layout in the layout menu carries a +
-// that asks for the market first; the tab comes once one is picked, and a
-// search left makes none.
+// TestTabsSavedFromTheMenu: each saved template in the layout menu carries a
+// + that opens its tab at once, with the markets the template already keeps.
 func TestTabsSavedFromTheMenu(t *testing.T) {
 	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
 	a.saveWorkspace("我的布局 1")
@@ -641,29 +632,16 @@ func TestTabsSavedFromTheMenu(t *testing.T) {
 		t.Fatalf("the + and the × are %v apart", gap)
 	}
 	click(t, tt, "用布局 我的布局 1 新建")
-	if len(a.tabs) != 1 || !a.symSearch || a.pendTab == nil {
-		t.Fatalf("+ on a saved layout: %d tabs, search %v, pending %v, want the market first",
+	if len(a.tabs) != 2 || a.symSearch || a.pendTab != nil {
+		t.Fatalf("+ on a saved template: %d tabs, search %v, pending %v",
 			len(a.tabs), a.symSearch, a.pendTab != nil)
 	}
 	if a.layoutMenu {
 		t.Fatal("the layout menu stayed open")
 	}
-	tt.Key(0, ui.KeyEscape) // left without picking: no tab
-	tt.Frame()
-	tt.Frame()
-	if len(a.tabs) != 1 || a.pendTab != nil || a.symSearch {
-		t.Fatalf("a search left: %d tabs, pending %v, search %v",
-			len(a.tabs), a.pendTab != nil, a.symSearch)
-	}
-	click(t, tt, "选择布局")
-	click(t, tt, "用布局 我的布局 1 新建")
-	a.choose("SOLUSDT")
 	if len(a.tabs) != 2 || a.set.Tab != 1 || a.set.Layout != "2h" || len(a.cells) != 2 {
 		t.Fatalf("+ on a saved layout: %d tabs, showing %d, layout %q, %d charts",
 			len(a.tabs), a.set.Tab, a.set.Layout, len(a.cells))
-	}
-	if a.symbol != "SOLUSDT" {
-		t.Fatalf("the market picked: %q", a.symbol)
 	}
 	if c := a.cells[1]; c.symbol != "ETHUSDT" || c.interval != "5m" {
 		t.Fatalf("the saved chart: %s %s", c.symbol, c.interval)
@@ -709,16 +687,12 @@ func TestTabAddAsksFirst(t *testing.T) {
 	}
 	shot(t, tt, "tab-add-menu")
 	click(t, tt, "快速创建")
-	if len(a.tabs) != 1 || !a.symSearch || a.pendTab == nil || a.tabMenu {
-		t.Fatalf("快速创建 before a pick: %d tabs, search %v, pending %v, menu %v",
-			len(a.tabs), a.symSearch, a.pendTab != nil, a.tabMenu)
+	if len(a.tabs) != 2 || a.set.Layout != "2h" || len(a.cells) != 2 || a.symSearch || a.pendTab != nil || a.tabMenu {
+		t.Fatalf("快速创建: %d tabs, layout %q, %d charts, search %v, pending %v, menu %v",
+			len(a.tabs), a.set.Layout, len(a.cells), a.symSearch, a.pendTab != nil, a.tabMenu)
 	}
-	a.choose("ETHUSDT")
-	if len(a.tabs) != 2 || a.set.Layout != "2h" || len(a.cells) != 2 {
-		t.Fatalf("快速创建: %d tabs, layout %q, %d charts", len(a.tabs), a.set.Layout, len(a.cells))
-	}
-	if a.symbol != "ETHUSDT" {
-		t.Fatalf("the market picked: %q", a.symbol)
+	if a.symbol != "BTCUSDT" {
+		t.Fatalf("the copied market: %q", a.symbol)
 	}
 }
 
@@ -853,5 +827,23 @@ func TestTabsTakeTheTitleBar(t *testing.T) {
 	tt := newTester(testApp(), true)
 	if r, ok := tt.Find("图表设置"); !ok || r.X+r.W <= 1320-138 || r.Y < tabBarHeight {
 		t.Fatalf("the toolbar's settings button is at %+v, kept clear of the window's buttons", r)
+	}
+}
+
+// 快速创建 copies the whole tab in one step; the strategy settings belong to
+// the chart and stay as they were, with no market pick in between.
+func TestQuickTabCopiesStrategyAndCharts(t *testing.T) {
+	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
+	a.set.AutoTrade.IndID = 42
+	a.set.AutoTrade.Amount = "0.01"
+	quickTab(a)
+	if len(a.tabs) != 2 || a.symSearch || a.pendTab != nil {
+		t.Fatalf("quick tab: %d tabs, search %v, pending %v", len(a.tabs), a.symSearch, a.pendTab != nil)
+	}
+	if a.set.AutoTrade.IndID != 42 || a.set.AutoTrade.Amount != "0.01" {
+		t.Fatalf("quick tab lost the strategy: %+v", a.set.AutoTrade)
+	}
+	if c := a.cells[1]; c.symbol != "ETHUSDT" || c.interval != "5m" {
+		t.Fatalf("quick tab lost a chart: %s %s", c.symbol, c.interval)
 	}
 }
