@@ -320,6 +320,7 @@ type application struct {
 	autoAddAccountID  string          // selected API account in the manager's add-strategy pane
 	autoAddInterval   string          // interval filter in that pane, "" = all
 	autoScrollTop     bool            // scroll the auto-trade dialog body back to the top on the next build (e.g. after adding a strategy)
+	autoAlert         string          // last start/save refusal, shown prominently inside the auto-trade dialog
 	tradeNotifyOn     bool
 
 	// What leaves the window, main.go's: a desktop notification, text and

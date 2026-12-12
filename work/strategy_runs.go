@@ -1485,11 +1485,11 @@ func (a *application) autoParamsText(cfg *autoRunCfg) string {
 
 // autoRunStatus is a short human label for a run's state, for the manager.
 func (a *application) autoRunStatus(run *autoTradeRuntime) string {
+	if run.Error != "" {
+		return run.Error // keep a refusal visible after the banner is dismissed
+	}
 	if !run.On {
 		return lang.T("已停止")
-	}
-	if run.Error != "" {
-		return run.Error
 	}
 	if run.Wait != "" {
 		return run.Wait
@@ -1847,18 +1847,24 @@ func (a *application) autoRunEditor(t *ui.Theme, k palette, run *autoTradeRuntim
 				probe.AccountID, probe.Edit = saved.AccountID, &saved
 				if cfg, err := a.runCfg(&probe); err != nil {
 					run.LastMessage = err.Error()
+					a.autoAlert = lang.F("策略设置保存失败：%s", err.Error())
+					a.notify(a.autoAlert, "")
 					a.publishUI()
 				} else {
 					probe.Cfg = cfg // compare the new account, not the frozen old one
 					if clash := a.conflictingAutoRun(&probe, run); clash != nil {
 						// The account is now part of a run's identity: refuse a
 						// switch that would put two live runs on one position.
-						run.LastMessage = lang.F("账户 %s 的品种 %s 已有运行中的策略，请选择其他账户或先停止", tradingProfileLabel(cfg.Account), run.Symbol)
+						reason := lang.F("账户 %s 的品种 %s 已有运行中的策略，请选择其他账户或先停止", tradingProfileLabel(cfg.Account), run.Symbol)
+						run.LastMessage = reason
+						a.autoAlert = lang.F("策略设置保存失败：%s", reason)
+						a.notify(a.autoAlert, "")
 						a.publishUI()
 					} else {
 						run.AccountID = saved.AccountID
 						run.Key = autoRunKeyForAccount(run.IndID, run.Symbol, run.Interval, saved.AccountID)
 						run.Edit, run.EditOpen, run.AccountMenu = &saved, false, false
+						a.autoAlert = "" // saved cleanly
 						a.publishUI()
 						a.post(func() {
 							a.save()
@@ -2580,9 +2586,20 @@ func (a *application) allAutoRuns() []*autoTradeRuntime {
 // active chart are created only by armAutoTrade / addCandidate.
 func (a *application) startRun(run *autoTradeRuntime) {
 	if a.armRun(run) {
+		a.autoAlert = "" // a successful arm clears any previous refusal
 		a.notify(lang.F("策略自动交易已启动：%s", nonEmpty(run.Strategy, run.Symbol)), "")
 		a.save()
+		return
 	}
+	// armRun records the reason on the run for its status line, which is
+	// single-line and often truncated. Tell the user outright why the start
+	// was refused — duplicate symbol, missing chart, account error, etc.
+	reason := strings.TrimSpace(run.Error)
+	if reason == "" {
+		reason = lang.T("启动失败，请检查策略、账户与图表状态")
+	}
+	a.autoAlert = lang.F("策略自动交易启动失败：%s", reason)
+	a.notify(a.autoAlert, "")
 }
 
 // addCandidate creates a new run from a chart cell and arms it. This is a

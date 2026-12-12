@@ -2031,3 +2031,98 @@ func TestAutoStartOffKeepsRestoredRunsStopped(t *testing.T) {
 		t.Fatal("a run came back armed without auto-start opt-in")
 	}
 }
+
+// A refused start must say why on screen, not only in the run's single-line
+// status (which truncates and is easy to miss). Duplicate market is the common
+// case: a second strategy on the same account and symbol is refused.
+func TestStartRunNotifiesRefusal(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.armAutoTrade()
+	if !a.autoTrade.On {
+		t.Fatalf("primary did not arm: %s", a.autoTrade.Error)
+	}
+	dup := a.newAutoRunOn(a.set.AutoTrade.IndID+99, "duplicate", a.symbol, a.interval)
+	a.notices = nil
+	a.startRun(dup)
+	if dup.On {
+		t.Fatal("a second run on the same market was armed")
+	}
+	if !noticeHas(a, "策略自动交易启动失败") || !noticeHas(a, "已有运行中的策略") {
+		t.Fatalf("start refusal was not surfaced as a toast: %+v", a.notices)
+	}
+	// The toast sits under the modal's backdrop; the in-dialog banner must
+	// carry the full reason so the user can actually read it.
+	if !strings.Contains(a.autoAlert, "策略自动交易启动失败") || !strings.Contains(a.autoAlert, "已有运行中的策略") {
+		t.Fatalf("start refusal not in the in-dialog banner: %q", a.autoAlert)
+	}
+	if got := a.autoRunStatus(dup); !strings.Contains(got, "已有运行中的策略") {
+		t.Fatalf("stopped run hides the refusal in its status: %q", got)
+	}
+	// A later clean start clears the banner.
+	a.notices, a.autoAlert = nil, ""
+	a.startRun(&a.autoTrade)
+	if a.autoAlert != "" {
+		t.Fatalf("successful start left a stale banner: %q", a.autoAlert)
+	}
+}
+
+// A refused settings save must say why on screen. The reason used to go only
+// to LastMessage, which autoRunStatus hides for a stopped run — the editor
+// stops the run on open, so the user never saw the failure at all.
+func TestAutoRunEditorSaveNotifiesRefusal(t *testing.T) {
+	a, _ := multiAuto(t)
+	run := &a.autoTrade
+	run.IndID = a.set.AutoTrade.IndID
+	run.Symbol, run.Interval, run.AccountID = "BTCUSDT.P", "1h", "acct"
+	run.Key = autoRunKeyForAccount(run.IndID, run.Symbol, run.Interval, run.AccountID)
+	run.Strategy = "双均线交叉策略"
+	run.EditDraft = a.autoSettingsFor(run)
+	a.autoState().Dialog = true
+	a.autoTab = 1
+	tt := newTester(a, true)
+	tt.Frame()
+	click(t, tt, "编辑")
+	if !run.EditOpen {
+		t.Fatal("edit button did not open the editor")
+	}
+	// Point the draft at an account that no longer exists; saving must be
+	// refused with a visible reason, not silently kept open.
+	run.EditDraft.AccountID = "account-removed"
+	a.publishUI()
+	tt.Scroll(ui.Point{X: 400, Y: 400}, 0, 1200)
+	tt.Frame()
+	a.notices = nil
+	click(t, tt, "保存")
+	if !run.EditOpen {
+		t.Fatal("refused save should keep the editor open for correction")
+	}
+	if !noticeHas(a, "策略设置保存失败") || !noticeHas(a, "账户") {
+		t.Fatalf("save refusal was not surfaced as a toast: %+v", a.notices)
+	}
+	if !strings.Contains(a.autoAlert, "策略设置保存失败") || !strings.Contains(a.autoAlert, "账户") {
+		t.Fatalf("save refusal not in the in-dialog banner: %q", a.autoAlert)
+	}
+	// The banner is rendered inside the dialog, above the scroll body, so the
+	// modal backdrop cannot dim it the way it dims the chart toast.
+	if !tt.HasText("策略设置保存失败") {
+		t.Fatalf("in-dialog banner was not rendered")
+	}
+	if run.AccountID != "acct" {
+		t.Fatalf("refused save changed the account to %q", run.AccountID)
+	}
+}
+
+// The settings page's main start button uses armAutoTrade, a separate path
+// from startRun. Its refusals must reach the same in-dialog banner.
+func TestArmAutoTradeNotifiesRefusal(t *testing.T) {
+	a, _ := multiAuto(t)
+	a.realTrade.On = false // toolbar closed: armAutoTrade refuses
+	a.autoAlert = ""
+	a.armAutoTrade()
+	if !strings.Contains(a.autoAlert, "策略自动交易启动失败") || !strings.Contains(a.autoAlert, "真实交易工具栏") {
+		t.Fatalf("armAutoTrade refusal not in the banner: %q", a.autoAlert)
+	}
+	if !noticeHas(a, "策略自动交易启动失败") {
+		t.Fatalf("armAutoTrade refusal not in the toast: %+v", a.notices)
+	}
+}

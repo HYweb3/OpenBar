@@ -158,14 +158,21 @@ func (a *application) armAutoTrade() {
 	defer a.publishUI()
 	at := a.autoState()
 	global := &a.set.AutoTrade
+	// Every refusal lands both in the in-dialog banner and the chart toast.
+	// at.Error alone is a single truncated line in a stopped run's status.
+	refuse := func(reason string) {
+		at.Error = reason
+		a.autoAlert = lang.F("策略自动交易启动失败：%s", reason)
+		a.notify(a.autoAlert, "")
+	}
 	e, ok := a.autoStrategy()
 	if !ok || !a.realTrade.On {
-		at.Error = lang.T("请先选择策略，并打开真实交易工具栏")
+		refuse(lang.T("请先选择策略，并打开真实交易工具栏"))
 		return
 	}
 	runCfg, err := a.runCfg(at)
 	if err != nil {
-		at.Error = err.Error()
+		refuse(err.Error())
 		return
 	}
 	account := runCfg.Account
@@ -174,7 +181,7 @@ func (a *application) armAutoTrade() {
 	// at OKX). The toolbar may be bound to a different market: it no longer
 	// decides which account this run trades.
 	if _, err := realChartSymbol(account, a.symbol); err != nil {
-		at.Error = err.Error()
+		refuse(err.Error())
 		return
 	}
 	// Only this current-chart entry consumes the settings dialog's input
@@ -194,7 +201,7 @@ func (a *application) armAutoTrade() {
 	// Only a second run on the same account would share this position. A
 	// different API account may run the very same chart strategy independently.
 	if clash := a.conflictingAutoRun(candidate, at); clash != nil {
-		at.Error = lang.F("账户 %s 的品种 %s 已有运行中的策略，请先停止后再启动", tradingProfileLabel(account), a.symbol)
+		refuse(lang.F("账户 %s 的品种 %s 已有运行中的策略，请先停止后再启动", tradingProfileLabel(account), a.symbol))
 		return
 	}
 	// Starting a different strategy must not stop the one already running on
@@ -251,6 +258,7 @@ func (a *application) armAutoTrade() {
 		a.refreshAutoAccounts()
 	}
 	a.registerRun(at)
+	a.autoAlert = "" // armed cleanly
 	a.save()
 	a.notify(lang.T("策略自动交易已启动：只对新收盘的信号下单"), "")
 }
@@ -1335,6 +1343,16 @@ func (a *application) autoDialog(t *ui.Theme, k palette) {
 					a.autoTab = tabValue.Peek()
 					a.publishUI()
 				}).Key("auto-tabs")
+			})
+			// A refused start or save must be impossible to miss: the chart's
+			// toast sits under this modal's dimming backdrop, and the run row's
+			// status text is a single truncated line. Show the reason in-band,
+			// above the scroll body, wrapped and in the warning colour.
+			ui.Show(modelValue(a, func() bool { return a.autoAlert != "" }), func() {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(8, 22), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Background(k.down.Alpha(0.14)), mygostyle.BorderColor(k.down), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+					ui.Text(modelValue(a, func() string { return a.autoAlert })).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(k.downInk), mygostyle.Grow(1), mygostyle.MinWidth(0))
+					legendButton(t, k, "auto-alert-close", lang.T("关闭提示"), clearIcon).OnClick(func() { a.autoAlert = ""; a.publishUI() })
+				})
 			})
 			ui.Show(modelValue(a, func() bool { return a.autoTab == 0 }), func() {
 				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(44), mygostyle.NoShrink(true), mygostyle.Padding(0, 22), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
