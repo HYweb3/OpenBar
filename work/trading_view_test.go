@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/market"
 	"candle/trading"
 )
 
@@ -861,5 +862,90 @@ func TestOpenOrdersStateIsIsolatedFromOrderPage(t *testing.T) {
 	tt.Frame()
 	if len(a.trading.OpenOrders) != 1 {
 		t.Fatal("toggling the order page's history filter wiped the open-orders snapshot")
+	}
+}
+
+func TestTopExchangeTabPrefersSavedAccount(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.trading.Profiles = []trading.Config{
+		{ID: "binance-spot", Exchange: trading.Binance, Market: trading.Spot, Demo: false, APIKey: "binance-key", Secret: "s"},
+		{ID: "gate-perp", Exchange: trading.Gate, Market: trading.Perpetual, Demo: false, APIKey: "gate-key", Secret: "s"},
+		{ID: "coinbase-spot", Exchange: trading.Coinbase, Market: trading.Spot, Demo: false, APIKey: "cb-key", Secret: "s"},
+		{ID: "coinbaseint-perp", Exchange: trading.CoinbaseInt, Market: trading.Perpetual, Demo: false, APIKey: "cbi-key", Secret: "s"},
+		{ID: "krakenfut-perp", Exchange: trading.KrakenFutures, Market: trading.Perpetual, Demo: false, APIKey: "fut-key", Secret: "c2VjcmV0"},
+	}
+	a.trading.Config = a.trading.Profiles[0]
+
+	a.chooseTradingProfileByTab(trading.Gate, trading.Spot, false)
+	if a.trading.Config.ID != "gate-perp" || a.trading.Config.APIKey != "gate-key" {
+		t.Fatalf("Gate tab did not restore its saved account: %+v", a.trading.Config)
+	}
+
+	a.trading.Config = a.trading.Profiles[3]
+	a.chooseTradingProfileByTab(trading.Coinbase, trading.Perpetual, false)
+	if a.trading.Config.ID != "coinbaseint-perp" {
+		t.Fatalf("Coinbase tab did not keep its perpetual account: %+v", a.trading.Config)
+	}
+
+	a.trading.Config = a.trading.Profiles[0]
+	a.chooseTradingProfileByTab(trading.Kraken, trading.Perpetual, false)
+	if a.trading.Config.ID != "krakenfut-perp" {
+		t.Fatalf("Kraken tab did not find the saved Futures account: %+v", a.trading.Config)
+	}
+}
+
+func TestTradeOrderRequestUsesPanelUnits(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.trading.Config = trading.Config{Exchange: trading.Gate, Market: trading.Perpetual, Demo: false, APIKey: "k", Secret: "s"}
+	a.trading.Symbol, a.trading.Side, a.trading.Kind = "BTC_USDT", "buy", "limit"
+	a.trading.Price, a.trading.Amount, a.trading.QuantityUnit = "60000", "0.15", "base"
+
+	r, display, unit, err := a.tradeOrderRequest()
+	if err != nil || r.Amount != "1500" || r.QuantityUnit != "base" || display != "0.15" || !strings.Contains(unit, "BTC") {
+		t.Fatalf("base Gate order = %+v, %q, %q, %v", r, display, unit, err)
+	}
+
+	a.trading.Amount, a.trading.QuantityUnit = "9000", "quote"
+	r, display, unit, err = a.tradeOrderRequest()
+	if err != nil || r.Amount != "1500" || display != "9000" || !strings.Contains(unit, "USDT") {
+		t.Fatalf("limit quote Gate order = %+v, %q, %q, %v", r, display, unit, err)
+	}
+
+	a.trading.Kind = "market"
+	a.quotes["BTC_USDT"] = market.Ticker{Symbol: "BTC_USDT", Last: 60000}
+	r, _, _, err = a.tradeOrderRequest()
+	if err != nil || r.Amount != "1500" {
+		t.Fatalf("market quote Gate order = %+v, %v", r, err)
+	}
+
+	a.trading.Config = trading.Config{Exchange: trading.Binance, Market: trading.Spot, Demo: false, APIKey: "k", Secret: "s"}
+	a.trading.Symbol, a.trading.Kind, a.trading.Amount, a.trading.QuantityUnit = "BTCUSDT", "market", "100", "quote"
+	r, _, _, err = a.tradeOrderRequest()
+	if err != nil || r.Amount != "100" || r.QuantityUnit != "quote" {
+		t.Fatalf("spot market quote order must stay in quote units: %+v, %v", r, err)
+	}
+
+	a.trading.Config = trading.Config{Exchange: trading.Bitget, Market: trading.Spot, Demo: false, APIKey: "k", Secret: "s"}
+	a.trading.Amount, a.trading.QuantityUnit = "0.01", "base"
+	a.quotes["BTCUSDT"] = market.Ticker{Symbol: "BTCUSDT", Last: 60000}
+	r, _, _, err = a.tradeOrderRequest()
+	if err != nil || r.Amount != "600" || r.QuantityUnit != "quote" {
+		t.Fatalf("Bitget base market buy = %+v, %v", r, err)
+	}
+}
+
+func TestTradeConfirmationShowsUserAmountForContractVenue(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.trading.Enabled = true
+	a.reviewTrade(tradeAction{
+		Kind:          "place",
+		Request:       trading.OrderRequest{Symbol: "BTC_USDT", Side: "buy", Type: "limit", Amount: "1500", Price: "60000", QuantityUnit: "base"},
+		DisplayAmount: "0.15",
+		DisplayUnit:   "按基础币数量 · BTC",
+	})
+	tt := newTester(a, true)
+	text := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(text, "0.15 · 按基础币数量") || strings.Contains(text, "1500 ·") {
+		t.Fatalf("confirmation showed wire contracts instead of the user amount: %s", text)
 	}
 }

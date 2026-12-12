@@ -37,6 +37,13 @@ func BaseSymbol(symbol string) string {
 			return s[:i]
 		}
 	}
+	// Gate pairs use an underscore: BTC_USDT.
+	if i := strings.LastIndex(s, "_"); i > 0 {
+		switch s[i:] {
+		case "_USDC", "_USD", "_USDT":
+			return s[:i]
+		}
+	}
 	// Kraken Derivatives symbols: PF_XBTUSD / PI_XBTUSD -> XBT.
 	if strings.HasPrefix(s, "PF_") || strings.HasPrefix(s, "PI_") {
 		s = strings.TrimPrefix(strings.TrimPrefix(s, "PF_"), "PI_")
@@ -161,6 +168,98 @@ func FaceValue(symbol string) (float64, bool) {
 		return 0, false
 	}
 	return sp.Face, true
+}
+
+// baseLotStep returns the smallest step expressed in base coins. Contract
+// markets multiply the contract step by the face value; every other market
+// already quotes its step in base coins.
+func baseLotStep(ex Exchange, market Market, symbol string) (float64, bool) {
+	sp, ok := OrderSpec(ex, symbol)
+	if !ok {
+		return 0, false
+	}
+	if market == Perpetual && sp.Contracts {
+		return sp.Step * sp.Face, true
+	}
+	return sp.Step, true
+}
+
+// BaseAmount renders a wire size as base coins for the exchange-API panel.
+// Gate and OKX perpetuals report contract counts on the wire; showing those
+// numbers to a user who thinks in coins is misleading. Other markets pass
+// through unchanged.
+func BaseAmount(ex Exchange, market Market, symbol, wire string) string {
+	s := strings.TrimSpace(wire)
+	sp, ok := OrderSpec(ex, symbol)
+	if !ok || market != Perpetual || !sp.Contracts {
+		return s
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || v <= 0 {
+		return s
+	}
+	qty := FormatQty(v*sp.Face, sp.Step*sp.Face)
+	if i := strings.IndexByte(qty, '.'); i >= 0 {
+		qty = strings.TrimRight(qty, "0")
+		qty = strings.TrimSuffix(qty, ".")
+	}
+	return qty
+}
+
+// WireAmount converts a base-coin size from the exchange-API panel into the
+// quantity the venue expects. Base-unit venues keep base coins; Gate and OKX
+// perpetuals are rounded down to a whole contract lot.
+func WireAmount(ex Exchange, market Market, symbol, base string) (string, error) {
+	s := strings.TrimSpace(base)
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || v <= 0 {
+		return "", errors.New("Amount must be a positive decimal")
+	}
+	sp, ok := OrderSpec(ex, symbol)
+	if !ok {
+		return s, nil
+	}
+	if market == Perpetual && sp.Contracts {
+		contracts := FloorToStep(v/sp.Face, sp.Step)
+		if contracts <= 0 {
+			return "", ErrBelowMinQty
+		}
+		qty := FormatQty(contracts, sp.Step)
+		if i := strings.IndexByte(qty, '.'); i >= 0 {
+			qty = strings.TrimRight(qty, "0")
+			qty = strings.TrimSuffix(qty, ".")
+		}
+		return qty, nil
+	}
+	// Base-unit venues accept the decimal string the user entered; do not
+	// rewrite it into the lot precision or an already-reviewed order changes.
+	return s, nil
+}
+
+// QuoteToBaseAmount converts a quote-currency budget into base coins with the
+// supplied execution price. Limit orders pass their limit price; market
+// orders pass the latest market price supplied by the caller.
+func QuoteToBaseAmount(ex Exchange, market Market, symbol, quote, price string) (string, error) {
+	q, err := strconv.ParseFloat(strings.TrimSpace(quote), 64)
+	if err != nil || q <= 0 {
+		return "", errors.New("Quote amount must be a positive decimal")
+	}
+	px, err := strconv.ParseFloat(strings.TrimSpace(price), 64)
+	if err != nil || px <= 0 {
+		return "", errors.New("A positive price is required to convert a quote amount")
+	}
+	base := q / px
+	step, ok := baseLotStep(ex, market, symbol)
+	if ok {
+		base = FloorToStep(base, step)
+	}
+	if base <= 0 {
+		return "", ErrBelowMinQty
+	}
+	if ok {
+		return FormatQty(base, step), nil
+	}
+	return strconv.FormatFloat(base, 'f', 8, 64), nil
 }
 
 // FloorToStep rounds down to a multiple of step, keeping an order within its
