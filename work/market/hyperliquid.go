@@ -62,6 +62,9 @@ func (h Hyperliquid) id(coin string) string {
 
 // code is Hyperliquid's coin for an OpenBar market id. Coins are
 // case-sensitive: kPEPE is not KPEPE. Spot pairs wire "BASE/USDC".
+// Perpetual ids are normally BASEUSDC.P; older saved charts and watchlists
+// still carry BASEUSDT.P, so accept that legacy quote too or the venue would
+// get an unknown coin and answer 500 for both candles and quotes.
 func (h Hyperliquid) code(id string) string {
 	c := strings.TrimSuffix(strings.TrimPrefix(id, hyperliquidPrefix), ".P")
 	if h.Spot {
@@ -73,7 +76,13 @@ func (h Hyperliquid) code(id string) string {
 		}
 		return c
 	}
-	return strings.TrimSuffix(c, "USDC")
+	if strings.HasSuffix(c, "USDC") && len(c) > len("USDC") {
+		return strings.TrimSuffix(c, "USDC")
+	}
+	if strings.HasSuffix(c, "USDT") && len(c) > len("USDT") {
+		return strings.TrimSuffix(c, "USDT")
+	}
+	return c
 }
 
 // call posts an /info request and reads its JSON answer into result.
@@ -592,8 +601,17 @@ func (h Hyperliquid) Stream(ctx context.Context, symbol, interval string, fn fun
 // carries the day's open and volume with the mid, as /info's contexts do.
 func (h Hyperliquid) Watch(ctx context.Context, symbols []string, fn func(Ticker)) error {
 	subs := make([]any, 0, len(symbols))
+	// Keep the name the caller subscribed with. Saved watchlists can still
+	// carry the legacy BASEUSDT.P name for a perp whose canonical id is
+	// BASEUSDC.P; echoing back the canonical name would file the quote under
+	// a key nobody is watching, so the price would stay "--".
+	names := make(map[string]string, len(symbols))
 	for _, s := range symbols {
-		subs = append(subs, hyperliquidSubscribe(map[string]string{"type": "activeAssetCtx", "coin": h.code(s)}))
+		coin := h.code(s)
+		subs = append(subs, hyperliquidSubscribe(map[string]string{"type": "activeAssetCtx", "coin": coin}))
+		if _, ok := names[coin]; !ok {
+			names[coin] = s
+		}
 	}
 	err := subscribe(ctx, h.HTTP, h.ws(), subs, hyperliquidPing, func(data []byte) error {
 		var m hyperliquidFrame
@@ -615,7 +633,11 @@ func (h Hyperliquid) Watch(ctx context.Context, symbols []string, fn func(Ticker
 		if last == "" || c.PrevDayPx == "" || c.QuoteVol == "" {
 			return nil
 		}
-		t, err := ticker(h.id(pushed.Coin), c.PrevDayPx, last, c.QuoteVol)
+		name := names[pushed.Coin]
+		if name == "" {
+			name = h.id(pushed.Coin)
+		}
+		t, err := ticker(name, c.PrevDayPx, last, c.QuoteVol)
 		if err == nil {
 			fn(t)
 		}

@@ -1106,7 +1106,7 @@ func (a *application) tradeAccountRow(t *ui.Theme, k palette, p trading.Config, 
 				ui.Text(lang.T("默认")).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(k.accent), mygostyle.Background(k.accent.Alpha(0.12)), mygostyle.Padding(2, 6), mygostyle.Radius(4), mygostyle.NoShrink(true))
 			}
 		})
-		ui.Text(brokerName(p.Exchange)+" · "+tradingAccountKind(p)).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+		ui.Text(brokerName(p.Exchange)+" · "+tradingAccountKind(p)).Style(mygostyle.AlignSelf(mygostyle.Start), mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 	})
 	return row.Disabled(a.trading.Busy || chosen)
 }
