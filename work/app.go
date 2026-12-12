@@ -723,7 +723,27 @@ func (a *application) followFunding(ctx context.Context, f *sharedFeed, perp mar
 const (
 	firstPageBars = 300
 	fullPageBars  = 1000
+	// olderReserve is the fewest bars of history kept ahead of the view's
+	// left edge: the previous page is fetched before panning or zooming can
+	// reach the first bar loaded. olderMaxAhead bounds that reserve when the
+	// chart is zoomed so far out that a screen holds thousands of bars, so a
+	// single gesture cannot start an unbounded chain of page requests.
+	olderReserve  = 400
+	olderMaxAhead = 3000
 )
+
+// olderLookahead is how close the view's left edge must come to the first
+// loaded bar before the page before it is fetched. It grows with the bars in
+// sight: zoomed out, a whole screen of history is kept in reserve, so that
+// pulling the chart right or zooming out never runs into the start of the
+// loaded data while the page is still on its way.
+func (a *application) olderLookahead() int {
+	if a.plotW <= 0 || a.view.spacing <= 0 {
+		return olderReserve
+	}
+	visible := int(math.Ceil(float64(a.plotW / a.view.spacing)))
+	return min(olderMaxAhead, max(olderReserve, visible))
+}
 
 // feed loads the newest page, then follows the live bar, reconnecting with a
 // growing pause and filling in what it missed meanwhile, for the cells f
@@ -922,7 +942,7 @@ func (a *application) loadOlder() {
 	}
 	v := a.view
 	a.clampView(&v, a.plotW, n)
-	if from, _ := v.span(a.plotW, n); from > 200 {
+	if from, _ := v.span(a.plotW, n); from > a.olderLookahead() {
 		return
 	}
 	a.older = true

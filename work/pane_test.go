@@ -492,3 +492,43 @@ func TestCrossingFillAndZoomedOutGradientShowNoGaps(t *testing.T) {
 		t.Fatalf("right half of crossing fill uncolored: %v", got)
 	}
 }
+
+// The older-page reserve grows with what the chart shows, so zooming out or
+// pulling the chart right starts the previous page before the first loaded
+// bar, and a very wide view cannot start an unbounded chain of fetches.
+func TestOlderLookaheadScalesWithVisibleBars(t *testing.T) {
+	a := testApp()
+	a.plotW = 900
+	for _, c := range []struct {
+		spacing float32
+		want    int
+	}{
+		{spacing: 8, want: olderReserve},     // an ordinary screen, the reserve floor
+		{spacing: 0.5, want: 1800},           // zoomed out to 1800 bars in sight
+		{spacing: 0.05, want: olderMaxAhead}, // capped, however far it is zoomed out
+	} {
+		a.view = view{spacing: c.spacing, offset: 6}
+		if got := a.olderLookahead(); got != c.want {
+			t.Errorf("spacing %.2f: lookahead %d, want %d", c.spacing, got, c.want)
+		}
+	}
+}
+
+// At a wide zoom the left edge can still be hundreds of bars from the first
+// loaded one and the previous page is already on its way: the old fixed
+// 200-bar trigger would have waited until the chart ran out of history.
+func TestZoomedOutPanPrefetchesBeforeTheEdge(t *testing.T) {
+	a := testApp()
+	a.plotW = 900
+	a.bars = fakeBars(1000, 3_600_000)
+	a.atStart, a.older = false, false
+	a.view = view{spacing: 0.5, offset: 1600.5}
+	from, _ := a.view.span(a.plotW, len(a.bars))
+	if from <= 200 || from > a.olderLookahead() {
+		t.Fatalf("test setup: left edge %d outside the responsive window (200..%d)", from, a.olderLookahead())
+	}
+	a.loadOlder()
+	if !a.older {
+		t.Fatalf("pan at bar %d did not prefetch the older page (lookahead %d)", from, a.olderLookahead())
+	}
+}
