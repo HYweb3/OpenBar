@@ -1132,6 +1132,18 @@ func (a *application) tradeConfigView(t *ui.Theme, k palette) {
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(24), mygostyle.Align(mygostyle.Start)).Children(func() {
 		ui.Column().Style(mygostyle.Width(236), mygostyle.NoShrink(true), mygostyle.Gap(8)).Children(func() {
 			tradeHeading(t, "已保存的交易账户", "选择一个账户进行编辑；图表真实交易使用默认账户。")
+			ui.Button(lang.T("增加账户")).Key("trade-add-account-link").Disabled(s.Busy).Style(
+				mygostyle.Background(mygostyle.Transparent),
+				mygostyle.BorderWidth(0),
+				mygostyle.BorderColor(mygostyle.Transparent),
+				mygostyle.TextColor(k.accent),
+				mygostyle.FontSize(12),
+				mygostyle.Padding(0),
+				mygostyle.AlignSelf(mygostyle.Start),
+				mygostyle.Height(20),
+			).OnClick(func() {
+				a.newTradingProfile()
+			})
 			chosen, hasDefault := trading.DefaultConfig(s.Profiles)
 			if len(s.Profiles) == 0 {
 				ui.Text(lang.T("还没有账户，点下面的「新增 API 账户」开始。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(12), mygostyle.Radius(6), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Width(mygostyle.Fill))

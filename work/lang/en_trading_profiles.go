@@ -5,6 +5,7 @@ func init() {
 		"已保存的交易账户":  "Saved trading accounts",
 		"默认账户":      "Default account",
 		"新增 API 账户": "New API account",
+		"增加账户":      "Add account",
 		"设为默认交易账户":  "Use as default trading account",
 		"账户名称":      "Account name",
 		"选择一个账户进行编辑；图表真实交易使用默认账户。": "Select an account to edit; chart trading uses the default account.",
