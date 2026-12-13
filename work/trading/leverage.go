@@ -64,12 +64,27 @@ func leverageValue(s string) float64 {
 	return v
 }
 
+// NormalizeMarginMode gives exchanges' spellings one internal name. Bitget's
+// wire value is "crossed", while the rest of the app (and other venues) use
+// "cross". Comparing them literally used to drop the exchange-reported
+// leverage whenever a position carried Bitget's own spelling, so percent
+// sizing silently fell back to 1x.
+func NormalizeMarginMode(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "crossed", "cross":
+		return "cross"
+	case "isolated", "iso":
+		return "isolated"
+	}
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
 func appendLeverage(out []LeverageSetting, sym, mode, side, raw string) []LeverageSetting {
 	v := leverageValue(raw)
 	if sym == "" || v <= 0 {
 		return out
 	}
-	return append(out, LeverageSetting{Symbol: sym, MarginMode: mode, PositionSide: side, Value: v})
+	return append(out, LeverageSetting{Symbol: sym, MarginMode: NormalizeMarginMode(mode), PositionSide: side, Value: v})
 }
 
 func parseBinanceLeverage(rs []map[string]any, symbol string) []LeverageSetting {
@@ -156,6 +171,31 @@ func parseBitgetLeverage(v any, symbol string) []LeverageSetting {
 	out = appendLeverage(out, sym, "cross", "net", str(r, "crossedMarginLeverage"))
 	out = appendLeverage(out, sym, "isolated", "long", str(r, "isolatedLongLever"))
 	out = appendLeverage(out, sym, "isolated", "short", str(r, "isolatedShortLever"))
+	if len(out) != 0 {
+		return out
+	}
+	// Newer mix/account/account payloads carry one generic "leverage" with
+	// marginMode / holdSide instead of the three named fields. Accept both
+	// shapes: a parsing miss here used to size every flat account at 1x.
+	mode := NormalizeMarginMode(str(r, "marginMode"))
+	lev := firstText(r, "leverage")
+	if lev == "" {
+		return out
+	}
+	side := strings.ToLower(str(r, "holdSide"))
+	switch {
+	case mode == "cross":
+		out = appendLeverage(out, sym, "cross", "net", lev)
+	case mode == "isolated" && side == "long":
+		out = appendLeverage(out, sym, "isolated", "long", lev)
+	case mode == "isolated" && side == "short":
+		out = appendLeverage(out, sym, "isolated", "short", lev)
+	case mode == "isolated":
+		out = appendLeverage(out, sym, "isolated", "long", lev)
+		out = appendLeverage(out, sym, "isolated", "short", lev)
+	default:
+		out = appendLeverage(out, sym, "", "net", lev)
+	}
 	return out
 }
 
@@ -185,11 +225,7 @@ func parseUTALeverage(v any, symbol string) ([]LeverageSetting, error) {
 		if sym == "" || symbol != "" && sym != strings.ToUpper(symbol) {
 			continue
 		}
-		mode := strings.ToLower(str(r, "marginMode"))
-		if mode == "crossed" {
-			mode = "cross"
-		}
-		out = appendLeverage(out, sym, mode, "net", str(r, "leverage"))
+		out = appendLeverage(out, sym, NormalizeMarginMode(str(r, "marginMode")), "net", str(r, "leverage"))
 	}
 	return out, nil
 }

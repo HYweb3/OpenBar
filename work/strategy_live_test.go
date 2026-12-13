@@ -1751,3 +1751,26 @@ func TestNonStrategyIndicatorPausesRun(t *testing.T) {
 		t.Fatalf("pause reason = %q", at.Error)
 	}
 }
+
+// Bitget reports an open position's margin mode as "crossed" while its account
+// leverage setting is "cross". Comparing them literally dropped the exchange
+// leverage for a flat run and silently resized every entry to 1x.
+func TestAutoPercentSizingMatchesCrossedMarginMode(t *testing.T) {
+	a, _ := armedAuto(t)
+	run := a.autoState()
+	st := a.autoAccountStateFor(run.Cfg.Account)
+	run.Cfg.SizePct = 0.01
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "47400", Free: "47400"}}
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0", MarginMode: "crossed"}}
+	st.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 10}}
+	amount, note := a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
+	if got := realValue(amount); math.Abs(got-0.1) > 1e-9 {
+		t.Fatalf("crossed mode amount = %s (%v), want 0.1 at 10x", amount, got)
+	}
+	if strings.Contains(note, "未知") {
+		t.Fatalf("exchange leverage was ignored: %q", note)
+	}
+	if got := autoMarginMode(st, "BTCUSDT"); got != "cross" {
+		t.Fatalf("margin mode = %q, want cross", got)
+	}
+}

@@ -740,16 +740,22 @@ func (a *application) autoLeverage(st *autoAccountState, symbol string) (float64
 		}
 	}
 	mode := autoMarginMode(st, symbol)
+	var candidates []trading.LeverageSetting
 	for _, l := range st.AccountLeverages {
-		if !strings.EqualFold(l.Symbol, symbol) {
+		if !strings.EqualFold(l.Symbol, symbol) || l.Value <= 0 {
 			continue
 		}
-		if mode != "" && l.MarginMode != "" && !strings.EqualFold(mode, l.MarginMode) {
-			continue
-		}
-		if l.Value > 0 {
+		candidates = append(candidates, l)
+		if trading.NormalizeMarginMode(l.MarginMode) == mode {
 			return l.Value, true
 		}
+	}
+	// When the selected mode was not reported (or the venue only echoes one
+	// leverage for the symbol), that single figure is still better than
+	// pretending the account is at 1x. Two different mode figures must never
+	// be guessed between: the wrong one can double the intended exposure.
+	if len(candidates) == 1 {
+		return candidates[0].Value, true
 	}
 	if st.Config.Market == trading.Perpetual {
 		return 1, false
@@ -760,11 +766,11 @@ func (a *application) autoLeverage(st *autoAccountState, symbol string) (float64
 func autoMarginMode(st *autoAccountState, symbol string) string {
 	for _, p := range st.Positions {
 		if p.Symbol == symbol && p.MarginMode != "" {
-			return p.MarginMode
+			return trading.NormalizeMarginMode(p.MarginMode)
 		}
 	}
 	if st.MarginMode != "" {
-		return st.MarginMode
+		return trading.NormalizeMarginMode(st.MarginMode)
 	}
 	return "cross"
 }

@@ -99,3 +99,21 @@ func TestAccountLeveragesSpotIsEmpty(t *testing.T) {
 		t.Fatalf("spot leverage = %+v err = %v", got, err)
 	}
 }
+
+// Bitget's mix account response may carry a single generic leverage instead
+// of the three named fields. Missing it made flat accounts size at 1x.
+func TestParseBitgetGenericLeverage(t *testing.T) {
+	v := map[string]any{
+		"symbol":     "BTCUSDT",
+		"marginMode": "crossed",
+		"holdSide":   "net",
+		"leverage":   "10",
+	}
+	got := parseBitgetLeverage(v, "BTCUSDT")
+	if len(got) != 1 || got[0].MarginMode != "cross" || got[0].Value != 10 {
+		t.Fatalf("generic leverage = %+v", got)
+	}
+	if NormalizeMarginMode("CROSSED") != "cross" || NormalizeMarginMode("isolated") != "isolated" {
+		t.Fatal("margin mode normalization failed")
+	}
+}
