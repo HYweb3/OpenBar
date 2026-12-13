@@ -1131,18 +1131,22 @@ func (a *application) tradeConfigView(t *ui.Theme, k palette) {
 	s := &a.trading
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(24), mygostyle.Align(mygostyle.Start)).Children(func() {
 		ui.Column().Style(mygostyle.Width(236), mygostyle.NoShrink(true), mygostyle.Gap(8)).Children(func() {
-			tradeHeading(t, "已保存的交易账户", "选择一个账户进行编辑；图表真实交易使用默认账户。")
-			ui.Button(lang.T("增加账户")).Key("trade-add-account-link").Disabled(s.Busy).Style(
-				mygostyle.Background(mygostyle.Transparent),
-				mygostyle.BorderWidth(0),
-				mygostyle.BorderColor(mygostyle.Transparent),
-				mygostyle.TextColor(k.accent),
-				mygostyle.FontSize(12),
-				mygostyle.Padding(0),
-				mygostyle.AlignSelf(mygostyle.Start),
-				mygostyle.Height(20),
-			).OnClick(func() {
-				a.newTradingProfile()
+			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(3)).Children(func() {
+				ui.Text(lang.T("已保存的交易账户")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+					ui.Text(lang.T("选择一个账户进行编辑；图表真实交易使用默认账户。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0))
+					ui.Button(lang.T("增加账户")).Key("trade-add-account-link").Disabled(s.Busy).Style(
+						mygostyle.Background(mygostyle.Transparent),
+						mygostyle.BorderWidth(0),
+						mygostyle.BorderColor(mygostyle.Transparent),
+						mygostyle.TextColor(k.accent),
+						mygostyle.FontSize(12),
+						mygostyle.Padding(0),
+						mygostyle.NoShrink(true),
+					).OnClick(func() {
+						a.newTradingProfile()
+					})
+				})
 			})
 			chosen, hasDefault := trading.DefaultConfig(s.Profiles)
 			if len(s.Profiles) == 0 {
