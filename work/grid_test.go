@@ -2,7 +2,10 @@ package main
 
 import (
 	"math"
+	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
 	"candle/market"
@@ -248,5 +251,36 @@ func TestGridModeSwitchRebuildsFields(t *testing.T) {
 	}
 	if tt.HasText("回看根数") {
 		t.Fatalf("auto-only field should disappear after switch: %v", tt.Texts())
+	}
+}
+
+// The ladder must draw buys descending from just under the mid (买1 = highest
+// buy) down to the lower edge (买5 = lowest buy), mirroring the sell side.
+func TestGridDiagramBuyOrder(t *testing.T) {
+	a := testApp()
+	a.set.Grid = gridSettings{
+		RangeMode: gridManual, ManualLow: 80, ManualHigh: 120,
+		Step: 2, Levels: 5, SizeMode: gridPercent, SizePct: 0.02,
+	}
+	a.autoState().Dialog = true
+	a.autoTab = 3
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 660, Y: 500}, 0, 2400)
+	tt.Frame()
+	tt.Frame()
+	text := strings.Join(tt.Texts(), "\n")
+	// 买1 (nearest mid) must be 98 and appear above 买5 = 90.
+	i1, i5 := strings.Index(text, "买1"), strings.Index(text, "买5")
+	if i1 < 0 || i5 < 0 || i1 >= i5 {
+		t.Fatalf("buy labels out of order: 买1@%d 买5@%d\n%s", i1, i5, text)
+	}
+	if !strings.Contains(text, "98") || !strings.Contains(text, "90") {
+		t.Fatalf("buy prices missing: %s", text)
+	}
+	// The price right after 买1 should be 98, after 买5 should be 90.
+	if rest := text[i1+len("买1"):]; !strings.HasPrefix(strings.TrimLeft(rest, "\n"), "98") {
+		t.Fatalf("买1 is not 98: %q", rest[:min(len(rest), 20)])
 	}
 }

@@ -385,8 +385,12 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 					priceRow(lang.F("卖%d", i+1), gridSell, sells[i], liveSells[roundPriceForGrid(sells[i], r.Step)])
 				}
 				priceRow(lang.T("中线"), "", r.Mid, false)
-				for i := len(buys) - 1; i >= 0; i-- {
-					priceRow(lang.F("买%d", len(buys)-i), gridBuy, buys[i], liveBuys[roundPriceForGrid(buys[i], r.Step)])
+				// buys are built nearest-to-mid first, i.e. descending
+				// (98, 96, 94...). Draw them top-down in that order so 买1 sits
+				// just under the mid and the lowest rung hugs the lower edge —
+				// mirroring the sell ladder above.
+				for i := 0; i < len(buys); i++ {
+					priceRow(lang.F("买%d", i+1), gridBuy, buys[i], liveBuys[roundPriceForGrid(buys[i], r.Step)])
 				}
 				priceRow(lang.T("下沿"), "", r.Low, false)
 				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Padding(1, 6)).Children(func() {
