@@ -126,8 +126,8 @@ func (a *application) tradePortfolioView(t *ui.Theme, k palette) {
 			tradeEmpty(t, k, lang.T("没有持仓"))
 			return
 		}
-		cols := []tradeCol{{"账户", 0, false}, {"品种", 150, false}, {"方向", 44, false}, {"数量", 58, true}, {"杠杆", 48, true},
-			{"开仓价", 62, true}, {"标记价", 62, true}, {"强平价", 62, true}, {"未实现盈亏", 72, true},
+		cols := []tradeCol{{"账户", 0, false}, {"品种", 120, false}, {"方向", 40, false}, {"数量", 54, true}, {"杠杆", 42, true},
+			{"开仓价", 58, true}, {"标记价", 58, true}, {"强平价", 58, true}, {"未实现盈亏", 64, true},
 			{"", tradeButtonsW(t, "平仓"), true}}
 		tradeTable(t, k, "trade-portfolio", cols, len(s.AllPositionRows), func(i int, cell func(int, func())) {
 			r := s.AllPositionRows[i]

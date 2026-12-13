@@ -1341,7 +1341,11 @@ func tradeTable(t *ui.Theme, k palette, key string, cols []tradeCol, rows int, r
 		if w := cols[col].w; w > 0 {
 			box.Style(mygostyle.Width(w), mygostyle.Shrink(0))
 		} else {
-			box.Style(mygostyle.Grow(1))
+			// The leading elastic column carries the symbol/asset/account
+			// name. Give it a small floor so a narrow window (or one extra
+			// fixed column such as leverage) cannot collapse it to a sliver
+			// that ClipX renders empty.
+			box.Style(mygostyle.Grow(1), mygostyle.MinWidth(72))
 		}
 		if cols[col].num {
 			box.Style(mygostyle.Justify(mygostyle.End))
@@ -1568,8 +1572,8 @@ func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 				tradeEmpty(t, k, lang.T("没有持仓"))
 				return
 			}
-			cols := []tradeCol{{"品种", 0, false}, {"方向", 44, false}, {"数量", 72, true}, {"保证金", 52, false}, {"杠杆", 48, true}, {"开仓价", 80, true},
-				{"标记价", 80, true}, {"强平价", 80, true}, {"未实现盈亏", 80, true}, {"", tradeButtonsW(t, "平仓", "设置止盈止损"), true}}
+			cols := []tradeCol{{"品种", 0, false}, {"方向", 40, false}, {"数量", 62, true}, {"保证金", 46, false}, {"杠杆", 42, true}, {"开仓价", 68, true},
+				{"标记价", 68, true}, {"强平价", 72, true}, {"未实现盈亏", 72, true}, {"", tradeButtonsW(t, "平仓", "设置止盈止损"), true}}
 			tradeTable(t, k, "trade-position", cols, len(s.Positions), func(i int, cell func(int, func())) {
 				p := s.Positions[i]
 				cell(0, func() {
