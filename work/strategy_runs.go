@@ -2437,7 +2437,7 @@ func (a *application) buildAutoOrdersView(t *ui.Theme, k palette) {
 	}
 	ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(0, 28, 24, 16)).Children(func() {
 		// --- Order records ---
-		title := "策略自动交易订单记录"
+		title := "策略自动交易订单记录（含震荡网格）"
 		if a.autoArchiveDate != "" {
 			title = lang.F("%s 存档", a.autoArchiveDate)
 		}
@@ -2469,7 +2469,7 @@ func (a *application) buildAutoOrdersView(t *ui.Theme, k palette) {
 				}
 			})
 		}
-		sectionNote(t, lang.F("仅记录策略自动镜像的订单，按时间倒序；重启程序后仍保留。超过 %d 条时，较早的整日记录自动存入历史存档。", autoOrdersArchiveLimit))
+		sectionNote(t, lang.F("记录策略自动镜像与震荡网格挂单的订单，按时间倒序；重启程序后仍保留。网格订单按档位显示挂单/成交/撤销状态。超过 %d 条时，较早的整日记录自动存入历史存档。", autoOrdersArchiveLimit))
 		a.autoJournalWarning(t, k)
 		if len(rows) == 0 {
 			ui.Text(lang.T("暂无自动交易订单。")).Style(mygostyle.FontSize(12)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Padding(6, 0, 4, 0))

@@ -59,18 +59,76 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 		rule()
 		ui.Text(lang.T("品种与账户")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
 
-		// Symbol and interval inherit from the active chart when left blank.
+		// Symbol and interval are picked from a menu; the button always shows
+		// the current choice and updates in the same frame it is changed.
+		menuButton := func(key, emptyLabel, value, display string, open *bool, items []gridChoice, pick func(string)) {
+			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
+				ui.Button(modelValue(a, func() string {
+					if strings.TrimSpace(display) == "" {
+						return emptyLabel
+					}
+					return display
+				})).Key(key).Style(mygostyle.Height(32), mygostyle.FontSize(12.5)).OnClick(func() { *open = !*open; a.publishUI() })
+				ui.Show(modelValue(a, func() bool { return *open }), func() {
+					ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(2), mygostyle.Padding(4), mygostyle.Background(k.field), mygostyle.Radius(6)).Children(func() {
+						for _, it := range items {
+							it := it
+							paperChoice(t, k, key+"-"+it.value, it.label, it.value == value, g.On).OnClick(func() {
+								pick(it.value)
+								*open = false
+								a.save()
+								a.publishUI()
+							})
+						}
+					})
+				})
+			})
+		}
 		field("品种", func() {
-			v := ui.NewSignal(cfg.Symbol)
-			ui.TextInput(v).OnChange(func() { cfg.Symbol = v.Peek() }).Placeholder(lang.T("图表品种")).Key("grid-symbol").Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.Background(k.field)).Label(lang.T("品种"))
+			items := []gridChoice{{"", lang.T("跟随图表品种")}}
+			seen := map[string]bool{"": true}
+			if c := a.activeCell(); c != nil && strings.TrimSpace(c.symbol) != "" && !seen[c.symbol] {
+				items = append(items, gridChoice{c.symbol, c.symbol})
+				seen[c.symbol] = true
+			}
+			for _, sym := range a.watchedSymbols() {
+				if seen[sym] {
+					continue
+				}
+				items = append(items, gridChoice{sym, sym})
+				seen[sym] = true
+			}
+			if v := strings.TrimSpace(cfg.Symbol); v != "" && !seen[v] {
+				items = append(items, gridChoice{v, v})
+			}
+			menuButton("grid-symbol", lang.T("跟随图表品种"), cfg.Symbol, cfg.Symbol, &g.SymbolMenu, items, func(v string) { cfg.Symbol = v })
 		})
 		field("周期", func() {
-			v := ui.NewSignal(cfg.Interval)
-			ui.TextInput(v).OnChange(func() { cfg.Interval = v.Peek() }).Placeholder("1h").Key("grid-interval").Style(mygostyle.Width(120), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.Background(k.field)).Label(lang.T("周期"))
+			items := []gridChoice{{"", lang.T("跟随图表周期")}}
+			seen := map[string]bool{"": true}
+			for _, iv := range a.allIntervals() {
+				if seen[iv.key] {
+					continue
+				}
+				items = append(items, gridChoice{iv.key, iv.name()})
+				seen[iv.key] = true
+			}
+			if v := strings.TrimSpace(cfg.Interval); v != "" && !seen[v] {
+				label := v
+				if iv, ok := intervalOf(v); ok {
+					label = iv.name()
+				}
+				items = append(items, gridChoice{v, label})
+			}
+			currentLabel := cfg.Interval
+			if iv, ok := intervalOf(cfg.Interval); ok {
+				currentLabel = iv.name()
+			}
+			menuButton("grid-interval", lang.T("跟随图表周期"), cfg.Interval, currentLabel, &g.IntervalMenu, items, func(v string) { cfg.Interval = v })
 		})
 		field("账户", func() {
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
-				ui.Button(modelValue(a, func() string { return a.autoAccountLabelForID(cfg.AccountID) })).Key("grid-account").Style(mygostyle.Height(32), mygostyle.FontSize(12.5)).OnClick(func() { g.AccountMenu = !g.AccountMenu })
+				ui.Button(modelValue(a, func() string { return a.autoAccountLabelForID(cfg.AccountID) })).Key("grid-account").Style(mygostyle.Height(32), mygostyle.FontSize(12.5)).OnClick(func() { g.AccountMenu = !g.AccountMenu; a.publishUI() })
 				ui.Show(modelValue(a, func() bool { return g.AccountMenu }), func() {
 					ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(2), mygostyle.Padding(4), mygostyle.Background(k.field), mygostyle.Radius(6)).Children(func() {
 						paperChoice(t, k, "grid-account-default", lang.T("API 默认账户"), strings.TrimSpace(cfg.AccountID) == "", false).OnClick(func() { cfg.AccountID = ""; g.AccountMenu = false; a.save() })
@@ -218,13 +276,117 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 			}
 			ui.Text(modelValue(a, func() string { return lang.F("当前挂单 %d", a.grid.liveCount()) })).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Align(mygostyle.Center))
 		})
-		if g.Range.Valid {
-			ui.Text(modelValue(a, func() string {
-				return lang.F("生效区间 %s – %s，中线 %s，间隔 %s",
-					formatGridPrice(g.Range.Low, g.Range.Step), formatGridPrice(g.Range.High, g.Range.Step),
-					formatGridPrice(g.Range.Mid, g.Range.Step), formatGridPrice(g.Range.Step, g.Range.Step))
-			})).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted))
+		rule()
+		ui.Text(lang.T("区间与挂单示意图")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+		a.gridDiagram(t, k, cfg, s)
+	})
+}
+
+// gridDiagram draws the price ladder the grid will hang: range edges, mid,
+// each buy/sell level and the breakout lines, plus a short explanation. It
+// uses the live range when running and a preview otherwise, so the operator
+// can check the plan before arming real orders.
+func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings, s gridSettings) {
+	stateKey := modelValue(a, func() string {
+		c := a.activeCell()
+		sym, iv := "", ""
+		if c != nil {
+			sym, iv = c.symbol, c.interval
 		}
+		r := a.gridPreviewRange(*cfg)
+		return strconv.Itoa(len(a.grid.Orders)) + "|" + sym + "|" + iv + "|" +
+			formatGridPrice(r.Low, r.Step) + "|" + formatGridPrice(r.High, r.Step) + "|" +
+			formatGridPrice(r.Mid, r.Step) + "|" + formatGridPrice(r.Step, r.Step) + "|" +
+			a.grid.LowText + "|" + a.grid.HighText
+	})
+	ui.Dynamic(func() {
+		stateKey.Get()
+		r := a.gridPreviewRange(*cfg)
+		if !r.Valid || r.Step <= 0 {
+			ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(10, 12), mygostyle.Background(k.field), mygostyle.Radius(6)).Children(func() {
+				ui.Text(lang.T("尚未形成区间：请设置有效的手动上下沿，或等待自动识别到震荡行情后查看示意图。")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted))
+			})
+			return
+		}
+		buys, sells := gridPlanPrices(r, s.Levels)
+		liveBuys, liveSells := map[float64]bool{}, map[float64]bool{}
+		for _, o := range a.grid.Orders {
+			if o != nil && o.Status != "" && o.Slot != "h" {
+				p := roundPriceForGrid(o.Price, r.Step)
+				if o.Side == gridBuy {
+					liveBuys[p] = true
+				} else {
+					liveSells[p] = true
+				}
+			}
+		}
+
+		tag := func(text string, tint, ink mygostyle.Color, filled bool) {
+			bg := k.field
+			if filled {
+				bg = tint
+			}
+			ui.Box().Style(mygostyle.Padding(1, 6), mygostyle.Radius(4), mygostyle.Background(bg)).Children(func() {
+				ui.Text(text).Style(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.SingleLine(true))
+			})
+		}
+		priceRow := func(label, side string, price float64, filled bool) {
+			tint, ink := k.field, t.Text
+			if side == gridBuy {
+				tint, ink = k.up.Alpha(0.16), k.upInk
+			} else if side == gridSell {
+				tint, ink = k.down.Alpha(0.16), k.downInk
+			}
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(22), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Padding(1, 6), mygostyle.Background(k.bg), mygostyle.Radius(4)).Children(func() {
+				ui.Box().Style(mygostyle.Width(44)).Children(func() {
+					if side != "" {
+						tag(label, tint, ink, filled)
+					}
+				})
+				ui.Text(formatGridPrice(price, r.Step)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.SingleLine(true))
+				if filled {
+					ui.Text(lang.T("已挂单")).Style(mygostyle.FontSize(10), mygostyle.TextColor(t.TextMuted))
+				}
+			})
+		}
+
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(8, 10, 10, 10), mygostyle.Background(k.field), mygostyle.Radius(6)).Children(func() {
+			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(2)).Children(func() {
+				// Top-down: upper breakout, upper edge, sells (high to low), mid,
+				// buys (high to low), lower edge, lower breakout.
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Padding(1, 6)).Children(func() {
+					ui.Text(lang.T("上突破")).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.downInk), mygostyle.Width(44), mygostyle.SingleLine(true))
+					ui.Text(formatGridPrice(r.High+r.Step, r.Step)).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+				})
+				priceRow(lang.T("上沿"), "", r.High, false)
+				for i := len(sells) - 1; i >= 0; i-- {
+					priceRow(lang.F("卖%d", i+1), gridSell, sells[i], liveSells[roundPriceForGrid(sells[i], r.Step)])
+				}
+				priceRow(lang.T("中线"), "", r.Mid, false)
+				for i := len(buys) - 1; i >= 0; i-- {
+					priceRow(lang.F("买%d", len(buys)-i), gridBuy, buys[i], liveBuys[roundPriceForGrid(buys[i], r.Step)])
+				}
+				priceRow(lang.T("下沿"), "", r.Low, false)
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Padding(1, 6)).Children(func() {
+					ui.Text(lang.T("下突破")).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.downInk), mygostyle.Width(44), mygostyle.SingleLine(true))
+					ui.Text(formatGridPrice(r.Low-r.Step, r.Step)).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+				})
+			})
+		})
+
+		buysTxt, sellsTxt := []string{}, []string{}
+		for _, p := range buys {
+			buysTxt = append(buysTxt, formatGridPrice(p, r.Step))
+		}
+		for _, p := range sells {
+			sellsTxt = append(sellsTxt, formatGridPrice(p, r.Step))
+		}
+		ui.Text(modelValue(a, func() string {
+			return lang.F("区间 %s – %s，中线 %s，间隔 %s；买单 %s；卖单 %s。价格越过上突破或下突破即撤单停止。",
+				formatGridPrice(r.Low, r.Step), formatGridPrice(r.High, r.Step),
+				formatGridPrice(r.Mid, r.Step), formatGridPrice(r.Step, r.Step),
+				strings.Join(buysTxt, " / "), strings.Join(sellsTxt, " / "))
+		})).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
 	})
 }
 

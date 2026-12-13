@@ -141,3 +141,57 @@ func TestGridDefaults(t *testing.T) {
 		t.Fatal("a default step is required")
 	}
 }
+
+func TestGridPreviewRangeManual(t *testing.T) {
+	a := testApp()
+	a.set.Grid = gridSettings{RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, StepPct: 1}
+	r := a.gridPreviewRange(a.set.Grid)
+	if !r.Valid {
+		t.Fatal("manual bounds should preview a range")
+	}
+	if math.Abs(r.Mid-100) > 1e-9 || r.Step <= 0 {
+		t.Fatalf("preview mid/step wrong: %+v", r)
+	}
+	if r.Source != gridManual {
+		t.Fatalf("preview source = %q, want manual", r.Source)
+	}
+}
+
+func TestGridJournalUpsert(t *testing.T) {
+	a := testApp()
+	a.grid.Cfg = gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", Levels: 3}
+	a.grid.Range = gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true}
+	o := &gridOrder{Slot: "b1", ClientID: "obgb11", JournalSig: "obgb11", Side: gridBuy, Price: 98, Amount: "0.01"}
+	a.gridJournalOrder(o, "挂单已提交")
+	if len(a.autoOrders) != 1 {
+		t.Fatalf("first journal write produced %d rows: %+v", len(a.autoOrders), a.autoOrders)
+	}
+	if a.autoOrders[0].Sig != "obgb11" || a.autoOrders[0].Key != gridJournalKey {
+		t.Fatalf("journal key/sig wrong: %+v", a.autoOrders[0])
+	}
+	if a.autoOrders[0].Amount != 0.01 || a.autoOrders[0].Price != 98 {
+		t.Fatalf("journal amount/price wrong: %+v", a.autoOrders[0])
+	}
+	// A fill updates the same row, never appends a duplicate.
+	a.gridJournalOrder(o, "已成交")
+	if len(a.autoOrders) != 1 {
+		t.Fatalf("fill should upsert one row, got %d: %+v", len(a.autoOrders), a.autoOrders)
+	}
+	if a.autoOrders[0].Status != "已成交" {
+		t.Fatalf("status not updated: %q", a.autoOrders[0].Status)
+	}
+}
+
+func TestGridTabShowsDiagramAndPickers(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.autoTab = 3
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	for _, want := range []string{"跟随图表品种", "跟随图表周期", "区间与挂单示意图"} {
+		if !tt.HasText(want) {
+			t.Fatalf("grid tab missing %q: %v", want, tt.Texts())
+		}
+	}
+}

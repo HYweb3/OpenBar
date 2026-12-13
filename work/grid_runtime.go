@@ -91,18 +91,24 @@ func (a *application) gridCancelAll() {
 		return
 	}
 	st := a.autoAccountStateFor(g.Identity.Config)
+	liveByCID := map[string]trading.Order{}
+	for _, live := range st.Orders {
+		if strings.TrimSpace(live.ClientID) != "" {
+			liveByCID[live.ClientID] = live
+		}
+	}
 	for _, o := range g.Orders {
 		if o == nil {
 			continue
 		}
 		order := trading.Order{ID: o.ClientID, ClientID: o.ClientID, Symbol: g.Identity.Symbol}
-		for _, live := range st.Orders {
-			if live.ClientID == o.ClientID {
-				order = live
-				break
-			}
+		if live, ok := liveByCID[o.ClientID]; ok {
+			order = live
 		}
 		a.submitRealAction(realAction{Kind: "cancel", Identity: g.Identity, Order: order})
+		// Only rows that were actually journaled as live ladder orders need a
+		// cancel status; an order that never left a record stays as submitted.
+		a.gridJournalOrder(o, lang.T("已撤销"))
 	}
 }
 
@@ -255,6 +261,8 @@ func (a *application) gridReconcileFills(st *autoAccountState) {
 			continue
 		}
 		delete(g.Orders, cid)
+		// Gone from the open-order list: treat as filled and make it auditable.
+		a.gridJournalOrder(go_, lang.T("已成交"))
 		// A price fully through the ladder means the leg filled. Queue the
 		// opposite leg one step away; the next poll places it.
 		a.gridQueueOpposite(go_, ex)
@@ -355,6 +363,10 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 		ReduceOnly: o.ReduceOnly, ClientID: o.ClientID,
 	}
 	cid := o.ClientID
+	if strings.TrimSpace(o.JournalSig) == "" {
+		o.JournalSig = cid
+	}
+	a.gridJournalOrder(o, lang.T("挂单已提交，等待成交"))
 	a.submitRealAction(realAction{
 		Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true,
 		AutoDone: func(err error, message string) {
@@ -363,10 +375,71 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 					delete(a.grid.Orders, cid)
 				}
 				a.grid.Error = message
+				a.gridJournalOrder(o, message)
 			}
 		},
 	})
 	return true
+}
+
+// gridJournalOrder upserts one grid order into the shared auto-order journal
+// so every ladder order is auditable in the records tab and survives restart.
+// Sig is the stable client id, so a later fill/cancel updates the same row.
+func (a *application) gridJournalOrder(o *gridOrder, status string) {
+	g := &a.grid
+	sig := strings.TrimSpace(o.JournalSig)
+	if sig == "" {
+		sig = o.ClientID
+	}
+	if sig == "" {
+		return
+	}
+	action := lang.T("买入")
+	if o.Side == gridSell {
+		action = lang.T("卖出")
+	}
+	label := lang.F("震荡网格 · %s", o.Slot)
+	if o.ReduceOnly {
+		label = lang.F("震荡网格 · 补单")
+	}
+	if o.Slot == "h" {
+		label = lang.T("震荡网格 · 突破对冲")
+	}
+	log := autoOrderLog{
+		Key:      gridJournalKey,
+		Sig:      sig,
+		Strategy: label,
+		Signal:   o.Slot,
+		Action:   action,
+		Symbol:   g.Cfg.Symbol,
+		Interval: g.Cfg.Interval,
+		Amount:   realValue(o.Amount),
+		Price:    o.Price,
+		Account:  tradingProfileLabel(g.Identity.Config),
+		Status:   status,
+		Params:   a.gridJournalParams(),
+	}
+	a.appendAutoOrder(log)
+}
+
+// gridJournalParams is the settings snapshot attached to each grid order.
+func (a *application) gridJournalParams() string {
+	g := &a.grid
+	r := g.Range
+	if !r.Valid {
+		r = a.gridPreviewRange(g.Cfg)
+	}
+	step := r.Step
+	if step <= 0 {
+		step = g.Cfg.Step
+	}
+	price := formatGridPrice(step, step)
+	if g.Cfg.StepPct > 0 && g.Cfg.Step <= 0 {
+		price = lang.F("%s%%", strconv.FormatFloat(g.Cfg.StepPct, 'f', -1, 64))
+	}
+	return lang.F("区间 %s–%s，中线 %s，间隔 %s，%d 档",
+		formatGridPrice(r.Low, step), formatGridPrice(r.High, step),
+		formatGridPrice(r.Mid, step), price, g.Cfg.Levels)
 }
 
 // gridHandleBreakout cancels the ladder and, when enabled, opens an equal and
@@ -416,6 +489,11 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 		ClientID: gridClientID("h", g.seq+1),
 	}
 	a.submitRealAction(realAction{Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true})
+	hedgeOrder := &gridOrder{
+		Slot: "h", ClientID: req.ClientID, JournalSig: req.ClientID,
+		Side: side, Price: price, Amount: hedgeAmt, ReduceOnly: true,
+	}
+	a.gridJournalOrder(hedgeOrder, lang.T("突破对冲已提交"))
 	g.HedgeSide = side
 	a.gridStop(lang.F("价格 %s 突破区间，已按 %s 对冲净持仓并停止", formatGridPrice(price, g.Range.Step), hedgeAmt))
 }

@@ -49,6 +49,7 @@ type gridRange struct {
 type gridOrder struct {
 	Slot       string // "b1".., "s1".., "t" (opposite leg), "h" (hedge)
 	ClientID   string
+	JournalSig string // unique audit key (client id + nonce), survives restarts
 	Side       string // "buy" or "sell"
 	Price      float64
 	Amount     string
@@ -76,12 +77,20 @@ type gridRuntime struct {
 	Breached  bool
 	HedgeSide string
 	BreachAt  time.Time
-	Editing   bool
+	Editing     bool
 	AccountMenu bool
+	SymbolMenu  bool
+	IntervalMenu bool
 	// Draft text inputs; kept as strings so a partially typed number survives
 	// a rebuild and is validated only on start.
 	LowText, HighText, StepText, StepPctText string
 	SizePctText                              string
+}
+
+// gridChoice is one option in the symbol/interval picker menus.
+type gridChoice struct {
+	value string
+	label string
 }
 
 const (
@@ -91,8 +100,9 @@ const (
 	gridPercent  = "percent"
 	gridBuy      = "buy"
 	gridSell     = "sell"
-	gridMaxSlots = 64
+	gridMaxSlots  = 64
 	gridFillGrace = 8 * time.Second // wait for a new order to show up before judging a fill
+	gridJournalKey = "grid"         // groups grid rows in the shared auto-order journal
 )
 
 // gridClientID builds a stable, exchange-safe id for one grid slot. The obg
@@ -242,6 +252,27 @@ func gridOppositePrice(fillPrice, step float64, wasBuy bool) float64 {
 		return roundPriceForGrid(fillPrice+step, step)
 	}
 	return roundPriceForGrid(fillPrice-step, step)
+}
+
+// gridPreviewRange returns the band the UI draws. A running grid uses its
+// live range; a stopped one previews from manual bounds or, in auto mode, from
+// the active chart's closed bars, so the ladder can be checked before arming.
+// It never places orders and never mutates runtime state.
+func (a *application) gridPreviewRange(cfg gridSettings) gridRange {
+	if g := &a.grid; g.On && g.Range.Valid && g.Range.Step > 0 {
+		return g.Range
+	}
+	s := gridDefaults(cfg)
+	var r gridRange
+	if s.RangeMode == gridManual {
+		r, _ = gridManualRange(s.ManualLow, s.ManualHigh)
+	} else if c := a.activeCell(); c != nil {
+		r, _ = gridDetectRange(c.bars, s.Lookback, s.WidthPct)
+	}
+	if r.Valid {
+		gridResolveStep(&r, s)
+	}
+	return r
 }
 
 // gridLotSize resolves one order's amount from the frozen config and the
