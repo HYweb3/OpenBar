@@ -1863,10 +1863,11 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 
 // runNameText is a run's display name, marked when it is a background (chart
 // independent) strategy so it is obvious in the manager and order records.
+// The leading star makes background runs stand out at a glance in the list.
 func runNameText(run *autoTradeRuntime) string {
 	name := nonEmpty(run.Strategy, run.Symbol, run.Interval)
 	if run.Background {
-		return lang.T("后台") + " · " + name
+		return "★ " + lang.T("后台") + " · " + name
 	}
 	return name
 }

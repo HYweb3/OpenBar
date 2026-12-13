@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,6 +146,23 @@ func TestStopBackgroundRunStopsFeed(t *testing.T) {
 	}
 	if run.bg != nil {
 		t.Fatal("stopped run still holds a background feed")
+	}
+}
+
+// Background runs carry a leading star in the manager so they stand out.
+func TestBackgroundRunNameStar(t *testing.T) {
+	run := &autoTradeRuntime{Strategy: "EMA", Symbol: "BTCUSDT", Interval: "1h"}
+	plain := nonEmpty("EMA", "BTCUSDT", "1h")
+	if got := runNameText(run); got != plain {
+		t.Fatalf("unexpected chart run name: %q", got)
+	}
+	run.Background = true
+	got := runNameText(run)
+	if !strings.HasPrefix(got, "★ ") {
+		t.Fatalf("background run name lacks leading star: %q", got)
+	}
+	if !strings.HasSuffix(got, plain) {
+		t.Fatalf("background run name lost its identity: %q", got)
 	}
 }
 
