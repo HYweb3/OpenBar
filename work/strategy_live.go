@@ -75,6 +75,8 @@ type autoTradeRuntime struct {
 	Session          string           // distinguishes a restarted run from an older in-flight request
 	AccountID        string           // API account selected for this run; blank migrates to the default account
 	IndID            int64            // strategy indicator id this run follows
+	StratKind        string           // frozen strategy kind at arm time; signals never follow a later edit
+	StratParams      []float64        // frozen strategy parameters at arm time, so a layout/template cannot retarget a live run
 	Native           string           // exchange-native symbol of Symbol, for orders
 	Identity         realIdentity     // account identity used when this run trades
 	Cfg              autoRunCfg       // frozen parameters and account for this run
@@ -248,6 +250,7 @@ func (a *application) armAutoTrade() {
 	at.Symbol, at.Interval = a.symbol, a.interval
 	at.Strategy = lang.T(e.kind.name)
 	at.IndID, at.Key, at.AccountID = global.IndID, newKey, account.ID
+	a.freezeStrategy(at)
 	closed, _, baselineOK := a.runBarTimes(at)
 	at.LastBarT = closed
 	at.PolledAt, at.resync = time.Now(), !baselineOK

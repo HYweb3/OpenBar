@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -819,10 +820,11 @@ func (a *application) autoRunStrategyStillUsable(run *autoTradeRuntime) bool {
 // run's live data. Other runs recompute from their own bound chart.
 func (a *application) runResultSignals(run *autoTradeRuntime) []pine.StrategySignal {
 	// The active chart's VM is only the primary's source while it still
-	// carries the strategy this run was armed with. A later "apply to live"
-	// or picker change must not silently retarget an armed run to a different
-	// script: fall back to recomputing by the run's frozen indicator id.
-	if run == &a.autoTrade && a.symbol == run.Symbol && a.interval == run.Interval &&
+	// carries the exact strategy this run was armed with. A frozen run with a
+	// snapshot recomputes from its own parameters: a later layout load,
+	// template or picker change may have retargeted the chart's VM, and reusing
+	// it would silently trade a different script or parameter set.
+	if run == &a.autoTrade && run.StratKind == "" && a.symbol == run.Symbol && a.interval == run.Interval &&
 		!a.replay.active && a.autoRunCell(run) == a.cell && (run.IndID <= 0 || a.set.AutoTrade.IndID == run.IndID) {
 		if e, ok := a.autoStrategy(); ok && e.res != nil {
 			return e.res.Signals
@@ -842,37 +844,74 @@ func priceOf(s string) float64 {
 	return qtyOf(s)
 }
 
-// autoRunCell finds the chart a run is bound to. A run keeps trading while
-// its chart is on a hidden tab, so the search spans every tab, not just the
-// one on screen. When several charts share a market and interval, the run's
-// own indicator id decides which one it follows: a same-market chart with a
-// different strategy must not shadow the one that carries its script.
+// autoRunCell resolves the chart a run trades on. A run is bound by market,
+// interval and its strategy's indicator id. Indicator ids are chart-local, so
+// the same market with the same id can legitimately appear on more than one
+// chart — 快速创建 copies a whole tab with its strategy, and tabs kept while
+// hidden all hold their own cells. The run must survive those operations.
+//
+// Resolution is tab-aware. Charts in the tab currently shown come first: if
+// exactly one of them carries the bound strategy, that is the chart the user
+// is looking at and it drives the run. Hidden tabs are interchangeable copies
+// and are used only when the shown tab has none. A genuine conflict — two
+// charts in the SAME tab reusing the id — still pauses, because there is no
+// way to tell which script on screen the user meant to trade.
 func (a *application) autoRunCell(run *autoTradeRuntime) *cell {
 	if run == nil {
 		return nil
 	}
+	shown := make(map[*cell]bool, len(a.cells))
+	for _, cl := range a.cells {
+		shown[cl] = true
+	}
 	// Legacy runs without an indicator id use their market's first chart.
-	// Known ids must identify one chart; collisions pause instead of trading
-	// a different strategy that happens to reuse the same chart-local id.
-	var match *cell
+	if run.IndID <= 0 {
+		for _, cl := range a.cells {
+			if cl.symbol == run.Symbol && cl.interval == run.Interval {
+				return cl
+			}
+		}
+		for _, cl := range a.allCells() {
+			if cl.symbol == run.Symbol && cl.interval == run.Interval {
+				return cl
+			}
+		}
+		return nil
+	}
+	var inShown, hidden []*cell
 	for _, cl := range a.allCells() {
 		if cl.symbol != run.Symbol || cl.interval != run.Interval {
 			continue
 		}
-		if run.IndID <= 0 {
-			return cl
-		}
+		found := false
 		for i := range cl.indicators {
 			if cl.indicators[i].ID == run.IndID {
-				if match != nil && match != cl {
-					return nil
-				}
-				match = cl
+				found = true
 				break
 			}
 		}
+		if !found {
+			continue
+		}
+		if shown[cl] {
+			inShown = append(inShown, cl)
+		} else {
+			hidden = append(hidden, cl)
+		}
 	}
-	return match
+	// Two charts in the same tab with one id is an ambiguous script: pause.
+	if len(inShown) > 1 {
+		return nil
+	}
+	if len(inShown) == 1 {
+		return inShown[0]
+	}
+	// The run's chart is on a hidden tab (the user switched away). Any copy
+	// there carries the same bars and script, so pick one deterministically.
+	if len(hidden) > 0 {
+		return hidden[0]
+	}
+	return nil
 }
 
 // autoRunBars uses live data even while a chart replays historical bars. Its
@@ -959,13 +998,24 @@ func (a *application) runSignals(run *autoTradeRuntime) []pine.StrategySignal {
 	}
 	var script *pine.Script
 	var params []float64
-	for i := range cl.indicators {
-		ind := &cl.indicators[i]
-		if ind.ID != run.IndID {
-			continue
+	if run.StratKind != "" {
+		// A live run uses the script and inputs frozen at arm time. A later
+		// layout load, template or picker change may have retargeted this
+		// cell; the run must keep trading the strategy it was armed with.
+		if k, ok := kindOf(run.StratKind); ok && k.script != nil {
+			script, params = k.script, run.StratParams
 		}
-		if k, ok := kindOf(ind.Kind); ok && k.script != nil {
-			script, params = k.script, ind.Params
+	} else {
+		// Legacy runs (and runs built directly in tests) follow the chart's
+		// current strategy, as before.
+		for i := range cl.indicators {
+			ind := &cl.indicators[i]
+			if ind.ID != run.IndID {
+				continue
+			}
+			if k, ok := kindOf(ind.Kind); ok && k.script != nil {
+				script, params = k.script, ind.Params
+			}
 		}
 	}
 	if script == nil {
@@ -1629,6 +1679,30 @@ func (a *application) autoCandidates() []autoTradeRuntime {
 	return out
 }
 
+// freezeStrategy copies the bound chart's strategy definition into the run at
+// arm time. Signals for a live run are computed from this frozen script and
+// parameters, never from a cell that a later layout load, template or picker
+// change may have retargeted. The market's bars still come from the bound
+// chart; only the script and its inputs are pinned.
+func (a *application) freezeStrategy(run *autoTradeRuntime) {
+	run.StratKind, run.StratParams = "", nil
+	cl := a.autoRunCell(run)
+	if cl == nil {
+		return
+	}
+	for i := range cl.indicators {
+		ind := &cl.indicators[i]
+		if ind.ID != run.IndID {
+			continue
+		}
+		if k, ok := kindOf(ind.Kind); ok && strategyKindUsable(k) && k.script != nil {
+			run.StratKind = ind.Kind
+			run.StratParams = slices.Clone(ind.Params)
+		}
+		return
+	}
+}
+
 // armRun arms a run from the newest closed bar. Every run trades its own chart
 // market on the one connected account: the chart need not be the toolbar's
 // active one, as long as it maps to a native symbol on this exchange.
@@ -1669,6 +1743,7 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 		return false
 	}
 	run.Native, run.Identity = id.Symbol, id
+	a.freezeStrategy(run)
 	// Entries are the cap counter. Leaving a previous session's value behind
 	// would make a freshly started run refuse every new position forever.
 	run.On, run.Error, run.Wait, run.Orders, run.Entries = true, "", "", 0, 0

@@ -217,3 +217,133 @@ func TestAutoRunUnavailableFeedPausesAndResyncsWithoutBackfill(t *testing.T) {
 		})
 	}
 }
+
+// armBindingRun builds a genuinely armed run on the active chart, as the
+// dialog's 启动 button does, so its id, key and market match a real session.
+func armBindingRun(t *testing.T) *application {
+	t.Helper()
+	a, _ := armedAuto(t)
+	at := a.autoState()
+	at.IndID = a.set.AutoTrade.IndID
+	at.Symbol, at.Interval = a.symbol, a.interval
+	at.Key = autoRunKeyForAccount(at.IndID, a.symbol, a.interval, "acct")
+	a.armRun(at)
+	if !at.On {
+		t.Fatalf("could not arm run: %s", at.Error)
+	}
+	return a
+}
+
+// 快速创建 copies the shown tab — charts, indicators and the strategy — into
+// a new tab. The copy carries the same chart-local indicator id, so both tabs
+// hold a cell that matches the armed run. That must NOT read as an ambiguous
+// binding: the run keeps trading on whichever tab is shown, and never pauses
+// when the user switches between the original and its copy.
+func TestAutoRunSurvivesQuickTabCopyAndSwitch(t *testing.T) {
+	a := armBindingRun(t)
+	run := &a.autoTrade
+	if cl := a.autoRunCell(run); cl == nil {
+		t.Fatal("armed run has no bound chart")
+	}
+
+	a.tabAdd() // copies the shown tab, including the strategy, and shows the copy
+	if len(a.tabs) != 2 {
+		t.Fatalf("tabAdd made %d tabs, want 2", len(a.tabs))
+	}
+	for _, shown := range []int{1, 0, 1} {
+		a.showTab(shown)
+		a.pollOneAuto(run)
+		if !run.On {
+			t.Fatalf("switching to tab %d stopped the run: %s", shown, run.Error)
+		}
+		if run.Error != "" {
+			t.Fatalf("switching to tab %d paused the run: %s", shown, run.Error)
+		}
+		if cl := a.autoRunCell(run); cl == nil {
+			t.Fatalf("switching to tab %d lost the bound chart", shown)
+		}
+	}
+}
+
+// A run bound to a strategy on a HIDDEN tab must keep trading while another
+// tab is shown. The hidden tab's own cell is the source; a different tab with
+// a different market must not be borrowed.
+func TestAutoRunBindsToHiddenTabChartWhileAnotherShows(t *testing.T) {
+	a := armBindingRun(t)
+	run := &a.autoTrade
+	indID, sym, iv := run.IndID, run.Symbol, run.Interval
+
+	// Open a second tab on a different market and show it, hiding the bound one.
+	a.addTab(tabSettings{Charts: []chartSettings{{Symbol: "ETHUSDT.P", Interval: "4h"}}})
+	a.showTab(len(a.tabs) - 1)
+	a.loading, a.atStart, a.stream = false, true, live
+	// Give the new tab's chart the same indicator id but a different market.
+	a.addIndicator(kindOfMust(t, "strat_ma_cross"))
+	a.indicators[len(a.indicators)-1].ID = indID
+	a.cells[0].indicators = a.indicators
+
+	if cl := a.autoRunCell(run); cl == nil {
+		t.Fatal("hidden-tab binding was lost while another tab shows")
+	} else if cl.symbol != sym || cl.interval != iv {
+		t.Fatalf("run borrowed the shown tab's market %s/%s, want %s/%s", cl.symbol, cl.interval, sym, iv)
+	}
+	a.pollOneAuto(run)
+	if !run.On || run.Error != "" {
+		t.Fatalf("hidden-tab run paused while another tab shows: On=%v %s", run.On, run.Error)
+	}
+}
+
+// A live run computes signals from the strategy definition frozen at arm
+// time. Loading a layout, applying a template or editing the chart may change
+// the bound cell's script or inputs; the run must keep trading what it was
+// armed with instead of silently following the new parameters.
+func TestAutoRunSignalsUseFrozenStrategyParameters(t *testing.T) {
+	a := armBindingRun(t)
+	run := &a.autoTrade
+	if run.StratKind == "" || len(run.StratParams) == 0 {
+		t.Fatalf("arm did not freeze strategy: kind=%q params=%v", run.StratKind, run.StratParams)
+	}
+	frozen := append([]float64(nil), run.StratParams...)
+	before := a.runSignals(run)
+
+	// Retarget the bound chart's indicator inputs, as a layout/template load
+	// would, without stopping the run.
+	for i := range a.cells[0].indicators {
+		if a.cells[0].indicators[i].ID == run.IndID {
+			p := append([]float64(nil), a.cells[0].indicators[i].Params...)
+			p[0] += 100
+			a.cells[0].indicators[i].Params = p
+		}
+	}
+	after := a.runSignals(run)
+	if len(before) != len(after) {
+		t.Fatalf("retargeted inputs changed signal count: %d -> %d", len(before), len(after))
+	}
+	for i := range frozen {
+		if run.StratParams[i] != frozen[i] {
+			t.Fatalf("frozen parameters mutated: %v -> %v", frozen, run.StratParams)
+		}
+	}
+	if !run.On {
+		t.Fatal("retargeting the chart stopped the run")
+	}
+}
+
+// Two charts in the SAME tab reusing one indicator id remain a real conflict:
+// the run must pause rather than silently trade one of two different scripts.
+func TestAutoRunStillPausesOnSameTabIndicatorConflict(t *testing.T) {
+	a := armBindingRun(t)
+	run := &a.autoTrade
+	dup := newCell(a.cells[0].saved(), a.set.Chart)
+	dup.bars = a.cells[0].bars
+	dup.indicators[0].Params = []float64{15, 55}
+	a.cells = append([]*cell{dup}, a.cells...)
+
+	if cl := a.autoRunCell(run); cl != nil {
+		t.Fatal("same-tab conflicting binding selected an arbitrary chart")
+	}
+	a.pollOneAuto(run)
+	if run.Error == "" {
+		t.Fatal("same-tab conflicting binding did not pause the run")
+	}
+}
