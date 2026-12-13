@@ -1133,20 +1133,7 @@ func (a *application) tradeConfigView(t *ui.Theme, k palette) {
 		ui.Column().Style(mygostyle.Width(236), mygostyle.NoShrink(true), mygostyle.Gap(8)).Children(func() {
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(3)).Children(func() {
 				ui.Text(lang.T("已保存的交易账户")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
-				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
-					ui.Text(lang.T("选择一个账户进行编辑；图表真实交易使用默认账户。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0))
-					ui.Button(lang.T("增加账户")).Key("trade-add-account-link").Disabled(s.Busy).Style(
-						mygostyle.Background(mygostyle.Transparent),
-						mygostyle.BorderWidth(0),
-						mygostyle.BorderColor(mygostyle.Transparent),
-						mygostyle.TextColor(k.accent),
-						mygostyle.FontSize(12),
-						mygostyle.Padding(0),
-						mygostyle.NoShrink(true),
-					).OnClick(func() {
-						a.newTradingProfile()
-					})
-				})
+				ui.Text(lang.T("选择一个账户进行编辑；图表真实交易使用默认账户。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
 			})
 			chosen, hasDefault := trading.DefaultConfig(s.Profiles)
 			if len(s.Profiles) == 0 {
@@ -1220,6 +1207,9 @@ func (a *application) tradeConfigView(t *ui.Theme, k palette) {
 				ui.Box().Style(mygostyle.Grow(1))
 				ui.Button(lang.T("设为默认交易账户")).Key("trade-default-profile").Disabled(s.Busy).OnClick(func() {
 					a.setDefaultTradingProfile()
+				})
+				ui.Button(lang.T("增加账户")).Key("trade-add-account").Disabled(s.Busy).OnClick(func() {
+					a.newTradingProfile()
 				})
 				ui.PrimaryButton(lang.T("保存账户配置")).Key("trade-save").Disabled(s.Busy).OnClick(func() {
 					a.saveTradingProfile()
