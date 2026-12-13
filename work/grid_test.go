@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"candle/lang"
 	"candle/market"
 )
 
@@ -193,5 +194,59 @@ func TestGridTabShowsDiagramAndPickers(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("grid tab missing %q: %v", want, tt.Texts())
 		}
+	}
+}
+
+// The ladder's refresh key must fold in every setting that moves a price
+// level, otherwise editing a number leaves the diagram frozen at build time.
+func TestGridDiagramKeyTracksParams(t *testing.T) {
+	a := testApp()
+	cfg := gridSettings{RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, StepPct: 1, Levels: 3}
+	base := a.gridDiagramStateKey(&cfg)
+
+	cfg.Levels = 5
+	if got := a.gridDiagramStateKey(&cfg); got == base {
+		t.Fatal("changing levels did not change the diagram key")
+	}
+	cfg.Levels = 3
+	cfg.StepPct = 2
+	if got := a.gridDiagramStateKey(&cfg); got == base {
+		t.Fatal("changing step percent did not change the diagram key")
+	}
+	cfg.StepPct = 1
+	cfg.Step = 2
+	if got := a.gridDiagramStateKey(&cfg); got == base {
+		t.Fatal("changing absolute step did not change the diagram key")
+	}
+	cfg.Step = 0
+	cfg.ManualLow = 80
+	if got := a.gridDiagramStateKey(&cfg); got == base {
+		t.Fatal("changing manual lower bound did not change the diagram key")
+	}
+}
+
+// Switching the range mode must rebuild the conditional fields in the same
+// interaction: auto mode shows lookback, manual mode shows the hard bounds.
+func TestGridModeSwitchRebuildsFields(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.autoTab = 3
+	a.set.Grid.RangeMode = gridAuto
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("回看根数") {
+		t.Fatalf("auto mode should show lookback: %v", tt.Texts())
+	}
+	if err := tt.Click(lang.T("手动指定")); err != nil {
+		t.Fatalf("click manual mode: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("区间下沿") || !tt.HasText("区间上沿") {
+		t.Fatalf("manual mode should show bounds after switch: %v", tt.Texts())
+	}
+	if tt.HasText("回看根数") {
+		t.Fatalf("auto-only field should disappear after switch: %v", tt.Texts())
 	}
 }
