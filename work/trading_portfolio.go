@@ -126,7 +126,7 @@ func (a *application) tradePortfolioView(t *ui.Theme, k palette) {
 			tradeEmpty(t, k, lang.T("没有持仓"))
 			return
 		}
-		cols := []tradeCol{{"账户", 0, false}, {"品种", 150, false}, {"方向", 44, false}, {"数量", 58, true},
+		cols := []tradeCol{{"账户", 0, false}, {"品种", 150, false}, {"方向", 44, false}, {"数量", 58, true}, {"杠杆", 48, true},
 			{"开仓价", 62, true}, {"标记价", 62, true}, {"强平价", 62, true}, {"未实现盈亏", 72, true},
 			{"", tradeButtonsW(t, "平仓"), true}}
 		tradeTable(t, k, "trade-portfolio", cols, len(s.AllPositionRows), func(i int, cell func(int, func())) {
@@ -147,15 +147,16 @@ func (a *application) tradePortfolioView(t *ui.Theme, k palette) {
 			cell(3, func() {
 				tradeCellText(trading.BaseAmount(r.Config.Exchange, r.Config.Market, p.Symbol, p.Amount), t.Text)
 			})
-			cell(4, func() { tradeCellText(p.EntryPrice, t.Text) })
-			cell(5, func() { tradeCellText(p.MarkPrice, t.Text) })
-			cell(6, func() { tradeCellText(cmp.Or(p.LiquidationPrice, "—"), t.TextMuted) })
+			cell(4, func() { tradeCellText(tradeLeverageText(p.Leverage), t.Text) })
+			cell(5, func() { tradeCellText(p.EntryPrice, t.Text) })
+			cell(6, func() { tradeCellText(p.MarkPrice, t.Text) })
+			cell(7, func() { tradeCellText(cmp.Or(p.LiquidationPrice, "—"), t.TextMuted) })
 			ink := t.Text
 			if v, err := strconv.ParseFloat(p.UnrealizedPnL, 64); err == nil && v != 0 {
 				ink = k.move(v)
 			}
-			cell(7, func() { tradeCellText(p.UnrealizedPnL, ink) })
-			cell(8, func() {
+			cell(8, func() { tradeCellText(p.UnrealizedPnL, ink) })
+			cell(9, func() {
 				ui.Button(lang.T("平仓")).Key("trade-portfolio-close-" + strconv.Itoa(i)).Disabled(modelValue(a, func() bool { return !s.Enabled || s.Busy })).OnClick(func() {
 					a.tradeReviewUI(tradeAction{
 						Kind:       "close",

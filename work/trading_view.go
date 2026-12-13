@@ -1367,6 +1367,17 @@ func tradeCellText(text string, ink mygostyle.Color) {
 	ui.Text(text).Style(mygostyle.FontSize(12.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(ink), mygostyle.SingleLine(true))
 }
 
+// tradeLeverageText renders the exchange-reported leverage on a position row.
+// Spot positions and venues that omit the field show a dash rather than a
+// misleading 0x or 1x.
+func tradeLeverageText(s string) string {
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || v <= 0 {
+		return "—"
+	}
+	return leverageText(v)
+}
+
 // tradeEmpty is what a page shows with nothing to list.
 func tradeEmpty(t *ui.Theme, k palette, text string) {
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(96), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center), mygostyle.Radius(8), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Children(func() {
@@ -1557,7 +1568,7 @@ func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 				tradeEmpty(t, k, lang.T("没有持仓"))
 				return
 			}
-			cols := []tradeCol{{"品种", 0, false}, {"方向", 44, false}, {"数量", 72, true}, {"保证金", 52, false}, {"开仓价", 80, true},
+			cols := []tradeCol{{"品种", 0, false}, {"方向", 44, false}, {"数量", 72, true}, {"保证金", 52, false}, {"杠杆", 48, true}, {"开仓价", 80, true},
 				{"标记价", 80, true}, {"强平价", 80, true}, {"未实现盈亏", 80, true}, {"", tradeButtonsW(t, "平仓", "设置止盈止损"), true}}
 			tradeTable(t, k, "trade-position", cols, len(s.Positions), func(i int, cell func(int, func())) {
 				p := s.Positions[i]
@@ -1569,15 +1580,16 @@ func (a *application) tradeQueryView(t *ui.Theme, k palette) {
 					tradeCellText(trading.BaseAmount(s.Config.Exchange, s.Config.Market, p.Symbol, p.Amount), t.Text)
 				})
 				cell(3, func() { tradeCellText(tradeWord(p.MarginMode), t.TextMuted) })
-				cell(4, func() { tradeCellText(p.EntryPrice, t.Text) })
-				cell(5, func() { tradeCellText(p.MarkPrice, t.Text) })
-				cell(6, func() { tradeCellText(cmp.Or(p.LiquidationPrice, "—"), t.TextMuted) })
+				cell(4, func() { tradeCellText(tradeLeverageText(p.Leverage), t.Text) })
+				cell(5, func() { tradeCellText(p.EntryPrice, t.Text) })
+				cell(6, func() { tradeCellText(p.MarkPrice, t.Text) })
+				cell(7, func() { tradeCellText(cmp.Or(p.LiquidationPrice, "—"), t.TextMuted) })
 				pnl := t.Text
 				if v, err := strconv.ParseFloat(p.UnrealizedPnL, 64); err == nil && v != 0 {
 					pnl = k.move(v)
 				}
-				cell(7, func() { tradeCellText(p.UnrealizedPnL, pnl) })
-				cell(8, func() {
+				cell(8, func() { tradeCellText(p.UnrealizedPnL, pnl) })
+				cell(9, func() {
 					ui.Row().Style(mygostyle.Gap(6)).Children(func() {
 						ui.Button(lang.T("平仓")).Key("trade-close-" + strconv.Itoa(i)).Disabled(modelValue(a, func() bool { return !s.Enabled || s.Busy })).OnClick(func() {
 							a.tradeReviewUI(tradeAction{Kind: "close", Position: p})

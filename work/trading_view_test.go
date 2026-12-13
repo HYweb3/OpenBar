@@ -796,7 +796,7 @@ func TestExchangeTradingOrdersShowTimeAndPnL(t *testing.T) {
 func TestExchangeTradingPerpPositionShowsLiquidationPrice(t *testing.T) {
 	a, f := tradingTestApp()
 	a.trading.Config.Market = trading.Perpetual
-	f.positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.01", EntryPrice: "80000", MarkPrice: "80100", UnrealizedPnL: "1", LiquidationPrice: "61234.5", MarginMode: "cross"}}
+	f.positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.01", EntryPrice: "80000", MarkPrice: "80100", UnrealizedPnL: "1", LiquidationPrice: "61234.5", MarginMode: "cross", Leverage: "10"}}
 	a.trading.Tab = "positions"
 	tt := newTester(a, true)
 	click(t, tt, "刷新查询")
@@ -806,6 +806,9 @@ func TestExchangeTradingPerpPositionShowsLiquidationPrice(t *testing.T) {
 	}
 	if !tt.HasText("61234.5") {
 		t.Fatal("perpetual position table did not show the liquidation price")
+	}
+	if !tt.HasText("杠杆") || !tt.HasText("10x") {
+		t.Fatalf("perpetual position table missing leverage column/value: %v", tt.Texts())
 	}
 }
 

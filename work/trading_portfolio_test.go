@@ -54,7 +54,7 @@ func TestAllPositionsAggregatesEverySavedAccount(t *testing.T) {
 		{ID: "acct-spot", Name: "现货账户", Exchange: trading.Kraken, Market: trading.Spot, APIKey: "k3"},
 	}
 	binance := &portfolioFakeAPI{fakeTradingAPI: &fakeTradingAPI{}, positions: []trading.Position{
-		{Symbol: "BTCUSDT.P", Side: "long", Amount: "0.01", EntryPrice: "60000", MarkPrice: "61000", UnrealizedPnL: "12.5"},
+		{Symbol: "BTCUSDT.P", Side: "long", Amount: "0.01", EntryPrice: "60000", MarkPrice: "61000", UnrealizedPnL: "12.5", Leverage: "20"},
 	}}
 	bitget := &portfolioFakeAPI{fakeTradingAPI: &fakeTradingAPI{}, positions: []trading.Position{
 		{Symbol: "ETHUSDT", Side: "short", Amount: "1", UnrealizedPnL: "-3.25"},
@@ -84,6 +84,9 @@ func TestAllPositionsAggregatesEverySavedAccount(t *testing.T) {
 	}
 	if !tt.HasText("全部持仓") || !tt.HasText("币安账户") || !tt.HasText("Bitget账户") || !tt.HasText("BTCUSDT.P") {
 		t.Fatalf("overview does not show every account's position: %v", tt.Texts())
+	}
+	if !tt.HasText("杠杆") || !tt.HasText("20x") {
+		t.Fatalf("overview missing leverage column/value: %v", tt.Texts())
 	}
 	if !tt.HasText("未实现盈亏合计（按计价币）") {
 		t.Fatalf("missing PnL totals: %v", tt.Texts())
