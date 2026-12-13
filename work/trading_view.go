@@ -901,9 +901,9 @@ func (a *application) tradingDialog(t *ui.Theme, k palette) {
 				ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(0, 24, 0, 24), mygostyle.Gap(12), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
 					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
 						exchanges := []tradeOption{
-							{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.OKX), brokerName(trading.OKX)},
-							{string(trading.Bitget), brokerName(trading.Bitget)}, {string(trading.Bybit), brokerName(trading.Bybit)},
-							{string(trading.Gate), brokerName(trading.Gate)}, {string(trading.Hyperliquid), brokerName(trading.Hyperliquid)},
+							{string(trading.Binance), brokerName(trading.Binance)}, {string(trading.Hyperliquid), brokerName(trading.Hyperliquid)},
+							{string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)},
+							{string(trading.Bybit), brokerName(trading.Bybit)}, {string(trading.Gate), brokerName(trading.Gate)},
 							{string(trading.Coinbase), brokerName(trading.Coinbase)}, {string(trading.Kraken), brokerName(trading.Kraken)},
 						}
 						activeExchange := string(s.Config.Exchange)
