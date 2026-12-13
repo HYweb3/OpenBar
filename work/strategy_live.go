@@ -62,6 +62,16 @@ type autoRunSettings struct {
 	MaxOrders  int     `json:",omitempty"`
 	AccountID  string  `json:",omitempty"`
 
+	// Background makes a run independent of any chart tab: it keeps its own
+	// K-line feed and keeps trading even if its chart is closed or switched.
+	// A background run is always re-armed at launch, so it implies AutoStart
+	// for that run without depending on the global opt-in switch.
+	Background bool `json:",omitempty"`
+	// Frozen strategy definition, persisted so a background run can rebuild
+	// its script and parameters after a restart with no chart open.
+	BgKind   string    `json:",omitempty"`
+	BgParams []float64 `json:",omitempty"`
+
 	NotifyOn      bool   `json:",omitempty"`
 	NotifyWebhook string `json:",omitempty"`
 	SignalHook    bool   `json:",omitempty"`
@@ -77,6 +87,10 @@ type autoTradeRuntime struct {
 	IndID            int64            // strategy indicator id this run follows
 	StratKind        string           // frozen strategy kind at arm time; signals never follow a later edit
 	StratParams      []float64        // frozen strategy parameters at arm time, so a layout/template cannot retarget a live run
+	Background       bool             // runs on its own K-line feed, independent of chart tabs; implies auto-start
+	BgKind           string           // persisted strategy kind for background runs (no chart to read from)
+	BgParams         []float64        // persisted strategy params for background runs
+	bg               *backgroundFeed  // private K-line feed for a background run; nil while stopped
 	Native           string           // exchange-native symbol of Symbol, for orders
 	Identity         realIdentity     // account identity used when this run trades
 	Cfg              autoRunCfg       // frozen parameters and account for this run
@@ -234,6 +248,14 @@ func (a *application) armAutoTrade() {
 		at.RunID = realClientID()
 	}
 	at.Cfg = runCfg
+	// armAutoTrade always binds the current chart. A run previously armed as
+	// background must drop its private feed and flag so it cannot keep trading
+	// without a chart after this restart.
+	if at.bg != nil {
+		at.bg.stop()
+		at.bg = nil
+	}
+	at.Background = false
 	at.On, at.Error, at.Wait, at.Orders, at.Entries = true, "", "", 0, 0
 	at.Session, at.Halted = realClientID(), false
 	at.HaltClientID, at.HaltChecking, at.HaltChecked = "", false, time.Time{}
@@ -274,6 +296,10 @@ func (a *application) disarmAutoTrade() {
 	at.Queue = nil
 	at.Wait = ""
 	at.LastMessage = lang.T("已停止")
+	if at.bg != nil {
+		at.bg.stop()
+		at.bg = nil
+	}
 	// The settings page's stop button is the single "stop trading" switch a
 	// user expects: leaving extra runs armed here would keep placing orders
 	// after the dialog says everything is stopped.
@@ -282,6 +308,10 @@ func (a *application) disarmAutoTrade() {
 		a.autoRuns[i].Queue = nil
 		a.autoRuns[i].Wait = ""
 		a.autoRuns[i].LastMessage = lang.T("已停止")
+		if a.autoRuns[i].bg != nil {
+			a.autoRuns[i].bg.stop()
+			a.autoRuns[i].bg = nil
+		}
 	}
 	a.invalidateIdleAutoAccounts()
 	a.notify(lang.T("策略自动交易已全部停止"), "")

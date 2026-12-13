@@ -64,29 +64,30 @@ type application struct {
 	// TradingView keeps them, for a layout with more), and the one the
 	// toolbar acts on. cell is the one being built, drawn or handled.
 	*cell
-	cells       []*cell
-	active      int
-	maxed       int                      // the chart maximized, -1 for none
-	feeds       map[string]*sharedFeed   // by feedKey
-	compareFeed func(string) market.Feed // optional feed override for compare tests
-	cross       crossPoint               // where the crosshair is, this frame
-	splitHeld   string                   // the line between charts being dragged
-	layoutMenu  bool                     // the layout menu is open
-	tabMenu     bool                     // the menu a new tab starts from is open
-	tabMiddle   int                      // 1 + the tab the middle button went down on, 0 for none
-	tabsSub     bool                     // the layout menu shows the ways a new tab starts
-	pendTab     *tabSettings             // the tab the search makes once it picks a market
-	watchMenu   bool                     // the menu of where the watchlist goes is open
-	ivMenu      bool                     // the menu of every bar size is open
-	typeMenu    bool                     // the menu of chart types is open
-	zoneMenu    bool                     // the bottom bar's menu of time zones is open
-	shotMenu    bool                     // the snapshot's menu is open
-	toolsMenu   bool                     // the tools popover menu is open
-	pal         palette                  // the colors the last frame drew with, for a snapshot
-	ivq         ivQuick                  // the box a digit typed opens, to switch the bar size
-	ivNew       ivNew                    // the bar size being made at the foot of the menu of them
-	naming      naming                   // a list's or a section's name being typed
-	reveal      string                   // the market the watchlist scrolls to, stepped to by the keys
+	cells            []*cell
+	active           int
+	maxed            int                              // the chart maximized, -1 for none
+	feeds            map[string]*sharedFeed           // by feedKey
+	compareFeed      func(string) market.Feed         // optional feed override for compare tests
+	backgroundFeedFn func(sym, iv string) market.Feed // optional feed override for background-run tests
+	cross            crossPoint                       // where the crosshair is, this frame
+	splitHeld        string                           // the line between charts being dragged
+	layoutMenu       bool                             // the layout menu is open
+	tabMenu          bool                             // the menu a new tab starts from is open
+	tabMiddle        int                              // 1 + the tab the middle button went down on, 0 for none
+	tabsSub          bool                             // the layout menu shows the ways a new tab starts
+	pendTab          *tabSettings                     // the tab the search makes once it picks a market
+	watchMenu        bool                             // the menu of where the watchlist goes is open
+	ivMenu           bool                             // the menu of every bar size is open
+	typeMenu         bool                             // the menu of chart types is open
+	zoneMenu         bool                             // the bottom bar's menu of time zones is open
+	shotMenu         bool                             // the snapshot's menu is open
+	toolsMenu        bool                             // the tools popover menu is open
+	pal              palette                          // the colors the last frame drew with, for a snapshot
+	ivq              ivQuick                          // the box a digit typed opens, to switch the bar size
+	ivNew            ivNew                            // the bar size being made at the foot of the menu of them
+	naming           naming                           // a list's or a section's name being typed
+	reveal           string                           // the market the watchlist scrolls to, stepped to by the keys
 	// The symbol search over the charts: open, shown last frame, and whether
 	// it is adding a comparison overlay instead of switching the main symbol.
 	symSearch, symShown, symSearchCompare bool

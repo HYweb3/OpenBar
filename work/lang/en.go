@@ -2171,4 +2171,10 @@ var en = map[string]string{
 	"周期筛选 %s":        "Period filter %s",
 	"%s · 可添加策略（%d）": "%s · strategies to add (%d)",
 	"该周期暂无可添加策略，点「全部」查看其他周期。": "No strategies for this period. Tap All to see the others.",
+	"后台常驻运行": "Background resident run",
+	"开启后该策略独立于图表运行：切换标签、周期、标的、加载模板或删除图表都不影响它；软件启动时自动恢复运行。需重新启动该策略生效。": "When on, this strategy runs independently of any chart: switching tabs, periods or symbols, loading a template or deleting the chart will not affect it. It resumes automatically when the app starts. Restart the strategy to apply.",
+	"后台常驻":     "Background",
+	"启用后台常驻运行": "Enable background resident run",
+	"后台":       "Background",
+	"后台常驻 · %s / %s · 独立于图表运行，软件启动自动恢复": "Background · %s / %s · chart-independent, resumes at app start",
 }

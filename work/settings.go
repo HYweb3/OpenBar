@@ -241,6 +241,11 @@ type autoRunState struct {
 	On          bool             `json:",omitempty"` // armed when saved; restored only with AutoStart enabled
 	AccountID   string           `json:",omitempty"` // selected API account; blank runs migrate to the default account
 	Edit        *autoRunSettings `json:",omitempty"` // per-run settings for the next arm; credentials are never stored
+	// Background runs persist armed regardless of the global AutoStart switch
+	// and rebuild their script from BgKind/BgParams when no chart is open.
+	Background bool      `json:",omitempty"`
+	BgKind     string    `json:",omitempty"`
+	BgParams   []float64 `json:",omitempty"`
 }
 
 // chartSettings are a chart's: its market, its bars, its indicators and its comparisons.

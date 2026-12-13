@@ -798,7 +798,19 @@ func autoEntryPositionSide(st *autoAccountState, side string, reduceOnly bool) s
 // deleting it) must stop the run visibly instead of leaving it "running"
 // while silently producing no signals.
 func (a *application) autoRunStrategyStillUsable(run *autoTradeRuntime) bool {
-	if run == nil || run.IndID <= 0 {
+	if run == nil {
+		return true
+	}
+	if run.Background {
+		// A background run's strategy lives in its frozen definition, not on
+		// any chart, so deleting a chart can never invalidate it.
+		if run.StratKind == "" {
+			return true
+		}
+		k, ok := kindOf(run.StratKind)
+		return ok && strategyKindUsable(k) && k.script != nil
+	}
+	if run.IndID <= 0 {
 		return true // legacy runs follow the chart's current strategy
 	}
 	cl := a.autoRunCell(run)
@@ -914,11 +926,10 @@ func (a *application) autoRunCell(run *autoTradeRuntime) *cell {
 	return nil
 }
 
-// autoRunBars uses live data even while a chart replays historical bars. Its
-// transformation matches the chart VM, so changing focus cannot change a
-// strategy from synthetic candles to raw candles.
-func (a *application) autoRunBars(cl *cell) []market.Bar {
-	bars := cl.live()
+// transformAutoBars applies the chart's candle transformation to raw bars, so
+// a run's signals match what the strategy shows, whether the bars come from a
+// chart cell or a background feed.
+func (a *application) transformAutoBars(bars []market.Bar) []market.Bar {
 	switch a.set.Chart.Type {
 	case "heikin":
 		return heikinAshiBars(bars)
@@ -930,14 +941,38 @@ func (a *application) autoRunBars(cl *cell) []market.Bar {
 	}
 }
 
+// autoRunBars uses live data even while a chart replays historical bars. Its
+// transformation matches the chart VM, so changing focus cannot change a
+// strategy from synthetic candles to raw candles.
+func (a *application) autoRunBars(cl *cell) []market.Bar {
+	return a.transformAutoBars(cl.live())
+}
+
+// autoRunBarsFor returns the bars a run trades on and whether its source is
+// ready. A chart-bound run reads its bound cell's live bars; a background run
+// reads its private feed, which is independent of every chart tab.
+func (a *application) autoRunBarsFor(run *autoTradeRuntime) ([]market.Bar, bool) {
+	if run.Background {
+		raw := run.bg.snapshot()
+		if len(raw) == 0 {
+			return nil, false
+		}
+		return a.transformAutoBars(raw), true
+	}
+	cl := a.autoRunCell(run)
+	if cl == nil || cl.loading || cl.stream != live {
+		return nil, false
+	}
+	return a.autoRunBars(cl), true
+}
+
 // runBarTimes uses the same live bars as signal calculation, including when
 // the bound chart lives on a hidden tab or is displaying a historical replay.
 func (a *application) runBarTimes(run *autoTradeRuntime) (closed, prev int64, ok bool) {
-	cl := a.autoRunCell(run)
-	if cl == nil || cl.loading || cl.stream != live {
+	bars, ready := a.autoRunBarsFor(run)
+	if !ready {
 		return 0, 0, false
 	}
-	bars := a.autoRunBars(cl)
 	n := len(bars)
 	if n == 0 {
 		return 0, 0, false
@@ -988,12 +1023,8 @@ func (a *application) runPineEnv(run *autoTradeRuntime, bars []market.Bar) pine.
 // from that cell, not from whichever chart is active. Signals are the full
 // backtest's; the run's cursor picks only the newly closed ones.
 func (a *application) runSignals(run *autoTradeRuntime) []pine.StrategySignal {
-	cl := a.autoRunCell(run)
-	if cl == nil {
-		return nil
-	}
-	bars := a.autoRunBars(cl)
-	if len(bars) == 0 {
+	bars, ready := a.autoRunBarsFor(run)
+	if !ready || len(bars) == 0 {
 		return nil
 	}
 	var script *pine.Script
@@ -1005,9 +1036,14 @@ func (a *application) runSignals(run *autoTradeRuntime) []pine.StrategySignal {
 		if k, ok := kindOf(run.StratKind); ok && k.script != nil {
 			script, params = k.script, run.StratParams
 		}
-	} else {
+	} else if !run.Background {
 		// Legacy runs (and runs built directly in tests) follow the chart's
-		// current strategy, as before.
+		// current strategy, as before. A background run always has a frozen
+		// script, so it never reaches here.
+		cl := a.autoRunCell(run)
+		if cl == nil {
+			return nil
+		}
 		for i := range cl.indicators {
 			ind := &cl.indicators[i]
 			if ind.ID != run.IndID {
@@ -1021,7 +1057,15 @@ func (a *application) runSignals(run *autoTradeRuntime) []pine.StrategySignal {
 	if script == nil {
 		return nil
 	}
-	env := a.runPineEnv(run, cl.live())
+	// A background run has no chart cell; use its own bars for the Pine env
+	// so syminfo/timeframe still reflect the run's market and interval.
+	raw := bars
+	if !run.Background {
+		if cl := a.autoRunCell(run); cl != nil {
+			raw = cl.live()
+		}
+	}
+	env := a.runPineEnv(run, raw)
 	res := script.Run(nil, bars, params, 0, env).Strategy
 	if res == nil {
 		return nil
@@ -1361,22 +1405,28 @@ func (a *application) lastAutoHook(key string) *autoHookLog {
 // re-arms each run with the account and settings they want at that time.
 func (a *application) captureAutoRuns() {
 	keepOn := a.set.AutoTrade.AutoStart
+	// A background run persists its armed state regardless of the global
+	// AutoStart switch: enabling background mode is itself the opt-in to
+	// "run whenever the app starts".
+	armed := func(run *autoTradeRuntime) bool { return (keepOn || run.Background) && run.On }
 	runs := make([]autoRunState, 0, len(a.autoRuns)+1)
 	if a.autoTrade.Key != "" || a.autoTrade.Strategy != "" || a.autoTrade.On {
 		at := a.autoTrade
 		runs = append(runs, autoRunState{
 			RunID: at.RunID, Key: at.Key, IndID: at.IndID, Symbol: at.Symbol, Interval: at.Interval,
 			Strategy: at.Strategy, Native: at.Native, Orders: at.Orders,
-			LastAt: at.LastAt, LastMessage: at.LastMessage, Primary: true, On: keepOn && at.On,
+			LastAt: at.LastAt, LastMessage: at.LastMessage, Primary: true, On: armed(&at),
 			AccountID: a.autoRunAccountID(&at), Edit: at.Edit,
+			Background: at.Background, BgKind: at.BgKind, BgParams: slices.Clone(at.BgParams),
 		})
 	}
 	for _, r := range a.autoRuns {
 		runs = append(runs, autoRunState{
 			RunID: r.RunID, Key: r.Key, IndID: r.IndID, Symbol: r.Symbol, Interval: r.Interval,
 			Strategy: r.Strategy, Native: r.Native,
-			Orders: r.Orders, LastAt: r.LastAt, LastMessage: r.LastMessage, On: keepOn && r.On,
+			Orders: r.Orders, LastAt: r.LastAt, LastMessage: r.LastMessage, On: armed(&r),
 			AccountID: a.autoRunAccountID(&r), Edit: r.Edit,
+			Background: r.Background, BgKind: r.BgKind, BgParams: slices.Clone(r.BgParams),
 		})
 	}
 	a.set.AutoTrade.Runs = runs
@@ -1403,13 +1453,23 @@ func (a *application) restoreAutoRuns() {
 		if runID == "" {
 			runID = realClientID()
 		}
+		bgKind, bgParams := st.BgKind, st.BgParams
+		if !st.Background && st.Edit != nil && st.Edit.Background {
+			// Older saves may only carry the flag inside Edit.
+			bgKind, bgParams = st.Edit.BgKind, st.Edit.BgParams
+		}
+		background := st.Background || (st.Edit != nil && st.Edit.Background)
+		// A background run re-arms at launch on its own; other runs need the
+		// global AutoStart opt-in.
+		pending := (a.set.AutoTrade.AutoStart || background) && st.On
 		run := autoTradeRuntime{
 			RunID:     runID,
 			Key:       autoRunKeyForAccount(st.IndID, st.Symbol, st.Interval, accountID),
 			AccountID: accountID, IndID: st.IndID, Symbol: st.Symbol, Interval: st.Interval,
 			Strategy: st.Strategy, Native: st.Native, Orders: st.Orders,
 			LastAt: st.LastAt, LastMessage: lang.T("已停止"),
-			AutoStartPending: a.set.AutoTrade.AutoStart && st.On,
+			Background: background, BgKind: bgKind, BgParams: slices.Clone(bgParams),
+			AutoStartPending: pending,
 			Edit:             st.Edit, Seen: map[string]bool{}, resync: true,
 		}
 		if st.Primary {
@@ -1420,13 +1480,12 @@ func (a *application) restoreAutoRuns() {
 	}
 }
 
-// autoStartRuns re-arms the runs that were live when the app closed. It is a
-// no-op unless the user explicitly opted in with Settings → Trade → auto
-// start, and it runs once after startup has wired charts and account polls.
+// autoStartRuns re-arms the runs that were live when the app closed. Ordinary
+// runs need the user's opt-in via Settings → Trade → auto start; background
+// runs opt in by enabling background mode and re-arm regardless of that switch.
+// Only runs marked AutoStartPending at restore time are touched, so this runs
+// once after startup has wired charts and account polls.
 func (a *application) autoStartRuns() {
-	if !a.set.AutoTrade.AutoStart {
-		return
-	}
 	var pending []*autoTradeRuntime
 	if a.autoTrade.AutoStartPending {
 		pending = append(pending, &a.autoTrade)
@@ -1686,20 +1745,29 @@ func (a *application) autoCandidates() []autoTradeRuntime {
 // chart; only the script and its inputs are pinned.
 func (a *application) freezeStrategy(run *autoTradeRuntime) {
 	run.StratKind, run.StratParams = "", nil
-	cl := a.autoRunCell(run)
-	if cl == nil {
+	// A background run always uses its persisted, frozen definition. It never
+	// reads a chart, so a layout/template/picker change can never retarget it —
+	// even when its original chart is still open at arm time.
+	if run.Background {
+		if k, ok := kindOf(run.BgKind); ok && strategyKindUsable(k) && k.script != nil {
+			run.StratKind = run.BgKind
+			run.StratParams = slices.Clone(run.BgParams)
+		}
 		return
 	}
-	for i := range cl.indicators {
-		ind := &cl.indicators[i]
-		if ind.ID != run.IndID {
-			continue
+	cl := a.autoRunCell(run)
+	if cl != nil {
+		for i := range cl.indicators {
+			ind := &cl.indicators[i]
+			if ind.ID != run.IndID {
+				continue
+			}
+			if k, ok := kindOf(ind.Kind); ok && strategyKindUsable(k) && k.script != nil {
+				run.StratKind = ind.Kind
+				run.StratParams = slices.Clone(ind.Params)
+			}
+			break
 		}
-		if k, ok := kindOf(ind.Kind); ok && strategyKindUsable(k) && k.script != nil {
-			run.StratKind = ind.Kind
-			run.StratParams = slices.Clone(ind.Params)
-		}
-		return
 	}
 }
 
@@ -1743,7 +1811,29 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 		return false
 	}
 	run.Native, run.Identity = id.Symbol, id
+	if run.Background {
+		// The frozen strategy definition is stored in the per-run settings and
+		// persisted, so a restart with no chart open can still rebuild it.
+		if s := a.autoSettingsFor(run); s.BgKind != "" {
+			run.BgKind, run.BgParams = s.BgKind, slices.Clone(s.BgParams)
+		}
+		if k, ok := kindOf(run.BgKind); ok && strategyKindUsable(k) {
+			// Keep IndID intact: it is part of the run key and keeps order-log
+			// attribution and conflict detection stable across restarts. A
+			// background run simply never resolves through autoRunCell.
+			run.Strategy = lang.T(k.name)
+		}
+	}
 	a.freezeStrategy(run)
+	if run.Background {
+		// Start the private K-line feed before the first bar-time check. The
+		// first page is still on its way, so the run arms in resync until it
+		// lands, exactly like a chart cell loading its first page.
+		if run.bg != nil {
+			run.bg.stop()
+		}
+		run.bg = a.newBackgroundFeed(run.Symbol, run.Interval)
+	}
 	// Entries are the cap counter. Leaving a previous session's value behind
 	// would make a freshly started run refuse every new position forever.
 	run.On, run.Error, run.Wait, run.Orders, run.Entries = true, "", "", 0, 0
@@ -1769,6 +1859,16 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	a.registerRun(run)
 	a.refreshAutoAccounts()
 	return true
+}
+
+// runNameText is a run's display name, marked when it is a background (chart
+// independent) strategy so it is obvious in the manager and order records.
+func runNameText(run *autoTradeRuntime) string {
+	name := nonEmpty(run.Strategy, run.Symbol, run.Interval)
+	if run.Background {
+		return lang.T("后台") + " · " + name
+	}
+	return name
 }
 
 // runTimeText renders a run's last order time, or a dash.
@@ -1910,6 +2010,13 @@ func (a *application) autoRunEditor(t *ui.Theme, k palette, run *autoTradeRuntim
 			sig_run_EditDraft_SignalMessage := ui.NewSignal(run.EditDraft.SignalMessage)
 			ui.TextArea(sig_run_EditDraft_SignalMessage).Placeholder(defaultSignalMessage).OnChange(func() { run.EditDraft.SignalMessage = sig_run_EditDraft_SignalMessage.Peek() }).Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Height(72)).Style(mygostyle.FontSize(11)).Style(mygostyle.Background(k.field)).Key("run-signal-message-" + run.Key).Label(lang.T("信号消息模板"))
 		})
+		rule()
+		ui.Text(lang.T("后台常驻运行")).Style(mygostyle.FontSize(12)).Style(mygostyle.FontWeight(600)).Style(mygostyle.TextColor(t.Text))
+		ui.Text(lang.T("开启后该策略独立于图表运行：切换标签、周期、标的、加载模板或删除图表都不影响它；软件启动时自动恢复运行。需重新启动该策略生效。")).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(t.TextMuted))
+		field("后台常驻", func() {
+			sig_run_EditDraft_Background := ui.NewSignal(run.EditDraft.Background)
+			ui.Checkbox(sig_run_EditDraft_Background, lang.T("启用后台常驻运行")).OnChange(func() { run.EditDraft.Background = sig_run_EditDraft_Background.Peek() }).Key("run-background-" + run.Key).Style(mygostyle.Shrink(0))
+		})
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Gap(8)).Style(mygostyle.Align(mygostyle.Center)).Children(func() {
 			sig_run_EditDraft_AllowShort := ui.NewSignal(run.EditDraft.AllowShort)
 			ui.Checkbox(sig_run_EditDraft_AllowShort, lang.T("允许做空")).OnChange(func() { run.EditDraft.AllowShort = sig_run_EditDraft_AllowShort.Peek() }).Key("run-short-" + run.Key).Style(mygostyle.Shrink(0))
@@ -1945,6 +2052,12 @@ func (a *application) autoRunEditor(t *ui.Theme, k palette, run *autoTradeRuntim
 						run.AccountID = saved.AccountID
 						run.Key = autoRunKeyForAccount(run.IndID, run.Symbol, run.Interval, saved.AccountID)
 						run.Edit, run.EditOpen, run.AccountMenu = &saved, false, false
+						run.Background = saved.Background
+						// Pin the strategy definition so a background run keeps its
+						// script even after a restart with no chart open.
+						if saved.Background {
+							a.syncBackgroundDef(run, &saved)
+						}
 						a.autoAlert = "" // saved cleanly
 						a.publishUI()
 						a.post(func() {
@@ -2025,7 +2138,7 @@ func (a *application) autoManagerView(t *ui.Theme, k palette) {
 				ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Gap(0)).Children(func() {
 					ui.Row().Key("auto-run-" + run.Key).Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.MinHeight(44)).Style(mygostyle.Padding(6, 8)).Style(mygostyle.Gap(8)).Style(mygostyle.Align(mygostyle.Center)).Style(mygostyle.Background(k.field)).Style(mygostyle.Radius(6)).Children(func() {
 						ui.Column().Style(mygostyle.Grow(1)).Style(mygostyle.MinWidth(0)).Style(mygostyle.Gap(2)).Children(func() {
-							ui.Text(nonEmpty(run.Strategy, run.Symbol, run.Interval)).Style(mygostyle.FontSize(12.5)).Style(mygostyle.SingleLine(true))
+							ui.Text(runNameText(run)).Style(mygostyle.FontSize(12.5)).Style(mygostyle.SingleLine(true))
 							ink := t.TextMuted
 							if run.On {
 								ink = k.up
@@ -2488,7 +2601,10 @@ func (a *application) buildAutoOrdersView(t *ui.Theme, k palette) {
 		for _, run := range runs {
 			run := run
 			ui.Column().Key("auto-info-" + run.Key).Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(8, 10)).Style(mygostyle.Gap(3)).Style(mygostyle.Background(k.field)).Style(mygostyle.Radius(6)).Children(func() {
-				ui.Text(nonEmpty(run.Strategy, run.Symbol, run.Interval)).Style(mygostyle.FontSize(12)).Style(mygostyle.FontWeight(600))
+				ui.Text(runNameText(run)).Style(mygostyle.FontSize(12)).Style(mygostyle.FontWeight(600))
+				if run.Background {
+					ui.Text(lang.F("后台常驻 · %s / %s · 独立于图表运行，软件启动自动恢复", run.Symbol, run.Interval)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
+				}
 				ui.Text(lang.F("状态：%s · 运行标识：%s", a.autoRunStatus(run), run.Key)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
 				ui.Text(lang.F("设置参数：%s", a.autoParamsText(&run.Cfg))).Style(mygostyle.FontSize(10.5)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
 				hookOn, hookURL, messageTpl := a.signalAlertSettings(run.Key, a.autoRunEntry(run), run.Symbol, run.Interval)
@@ -2705,6 +2821,10 @@ func (a *application) addCandidate(cand autoTradeRuntime) {
 
 func (a *application) stopRun(run *autoTradeRuntime) {
 	run.AutoStartPending = false // a manually stopped run must not be re-armed at launch
+	if run.bg != nil {
+		run.bg.stop()
+		run.bg = nil
+	}
 	if run == &a.autoTrade || (run.Key == a.autoTrade.Key && a.autoTrade.Key != "") {
 		a.autoTrade.On = false
 		a.autoTrade.Queue = nil
