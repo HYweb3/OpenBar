@@ -32,6 +32,7 @@ type realAction struct {
 	SL, TP, SizeNote string
 	Covered          map[string]string
 	Auto             bool   // mirrored from a strategy signal, for the alert text
+	KeepClientID     bool   // grid orders carry a stable client id for slot tracking
 	RunID            string // stable run identity, for callbacks after an account edit
 	RunKey           string
 	Strategy         string
@@ -803,7 +804,9 @@ func (a *application) submitRealAction(action realAction) {
 	}
 	intentID := ""
 	if action.Kind == "entry" {
-		action.Request.ClientID = realClientID()
+		if !action.KeepClientID || strings.TrimSpace(action.Request.ClientID) == "" {
+			action.Request.ClientID = realClientID()
+		}
 		if action.Request.ClientID == "" {
 			fail(lang.T("无法生成订单编号"))
 			return

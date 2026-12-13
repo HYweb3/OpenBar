@@ -382,6 +382,7 @@ func (a *application) pollAutoTrade() {
 			a.pollOneAuto(run)
 		}
 	}
+	a.pollGrid()
 }
 
 // autoWriteBusy is true only while an exchange write is in flight or a
@@ -1372,7 +1373,7 @@ func (a *application) autoDialog(t *ui.Theme, k palette) {
 			dialogHeader(t, k, "策略自动交易", "关闭", func() { at.Dialog, at.StrategyMenu = false, false; a.publishUI(); a.save() })
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(38), mygostyle.NoShrink(true), mygostyle.Padding(0, 22, 6, 22)).Children(func() {
 				tabValue := ui.NewSignal(a.autoTab)
-				ui.Tabs(tabValue, lang.T("设置"), lang.T("运行管理"), lang.T("自动交易记录")).OnChange(func() {
+				ui.Tabs(tabValue, lang.T("设置"), lang.T("运行管理"), lang.T("自动交易记录"), lang.T("震荡网格")).OnChange(func() {
 					a.autoTab = tabValue.Peek()
 					a.publishUI()
 				}).Key("auto-tabs")
@@ -1422,6 +1423,7 @@ func (a *application) autoDialog(t *ui.Theme, k palette) {
 				})
 				ui.Show(modelValue(a, func() bool { return a.autoTab == 1 }), func() { a.autoManagerView(t, k) })
 				ui.Show(modelValue(a, func() bool { return a.autoTab == 2 }), func() { a.autoOrdersView(t, k) })
+				ui.Show(modelValue(a, func() bool { return a.autoTab == 3 }), func() { a.gridView(t, k) })
 				ui.Show(modelValue(a, func() bool { return a.autoTab == 0 }), func() {
 					ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(14, 22, 18, 22), mygostyle.Gap(10)).Children(func() {
 						ui.Text(lang.T("只对新收盘 K 线的信号下单。每次启动都需要重新点击「启动自动交易」，重启程序不会自动下单。")).

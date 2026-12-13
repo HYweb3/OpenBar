@@ -1774,3 +1774,19 @@ func TestAutoPercentSizingMatchesCrossedMarginMode(t *testing.T) {
 		t.Fatalf("margin mode = %q, want cross", got)
 	}
 }
+
+// The oscillation grid tab renders its controls without panicking and shows
+// the start action when nothing is running.
+func TestGridTabRenders(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.autoTab = 3
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	for _, want := range []string{"震荡网格", "震荡区间", "挂单设置", "启动与风控", "启动挂单"} {
+		if !tt.HasText(want) {
+			t.Fatalf("grid tab missing %q: %v", want, tt.Texts())
+		}
+	}
+}

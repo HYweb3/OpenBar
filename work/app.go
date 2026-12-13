@@ -305,6 +305,7 @@ type application struct {
 	// per session only; seen holds the signal ids already mirrored.
 	autoTrade         autoTradeRuntime
 	autoRuns          []autoTradeRuntime // additional armed strategies (the primary is autoTrade)
+	grid              gridRuntime        // oscillation range grid trader; see grid.go
 	autoOrders        []autoOrderLog     // persisted strategy-mirrored orders, newest first
 	autoOrdersLoaded  bool
 	autoOrdersErr     string
@@ -416,6 +417,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	a.active, a.maxed = min(max(set.Active, 0), len(a.cells)-1), -1
 	a.cell = a.activeCell()
 	a.restoreAutoRuns()
+	a.armGridAfterRestore()
 	a.post = func(fn func()) { post(func() { fn(); a.publishUI() }) }
 	return a
 }

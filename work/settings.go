@@ -156,6 +156,11 @@ type settings struct {
 	// API account. See strategy_live.go. The webhook is this machine's alone.
 	AutoTrade autoTradeSettings `json:",omitempty"`
 
+	// Grid is the oscillation/range grid trader. It keeps buy limit orders
+	// below the range mid and sell limit orders above it on a perpetual
+	// account, refilling the opposite side on each fill. See grid.go.
+	Grid gridSettings `json:",omitempty"`
+
 	// TradeNotify sends a desktop notification and an optional webhook for
 	// every live order's result. See strategy_live.go.
 	TradeNotify notifySettings `json:",omitempty"`
