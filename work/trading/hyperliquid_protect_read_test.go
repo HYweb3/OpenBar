@@ -33,6 +33,9 @@ func TestHLFrontendOpenOrderPlainIsNotProtection(t *testing.T) {
 	o := hlOrderFromInfo(map[string]any{
 		"oid": 8, "coin": "BTC", "side": "B", "sz": "0.01",
 		"limitPx": "59000", "orderType": "limit",
+		// Hyperliquid includes triggerPx:"0.0" and isTrigger:false on every
+		// ordinary resting limit. Neither is a trigger.
+		"isTrigger": false, "triggerPx": "0.0",
 	}, false)
 	if o.Algo || isProtectionType(o.Type) {
 		t.Fatalf("plain limit misidentified as protection: %+v", o)

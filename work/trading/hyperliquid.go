@@ -559,8 +559,11 @@ func hlOrderFromInfo(r map[string]any, history bool) Order {
 	// frontendOpenOrders marks resting TP/SL with isTrigger and triggerPx.
 	// Without this, a protective order read back as a plain limit (Algo=false)
 	// and ReplaceProtection could not match it, leaving a second stop on the
-	// venue.
-	if !history && (str(r, "isTrigger") == "true" || o.TriggerPrice != "") {
+	// venue. Ordinary limits carry triggerPx:"0.0", which is not a trigger.
+	if !history && !positive(o.TriggerPrice) {
+		o.TriggerPrice = ""
+	}
+	if !history && (str(r, "isTrigger") == "true" || positive(o.TriggerPrice)) {
 		o.Algo = true
 		if !isProtectionType(o.Type) {
 			o.Type = "stop_loss"
