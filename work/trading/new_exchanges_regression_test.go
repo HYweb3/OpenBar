@@ -255,8 +255,8 @@ func TestGateHistoryOrders(t *testing.T) {
 func TestCoinbaseHistoryOrders(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"GET /api/v3/brokerage/orders/historical/batch": func(r *http.Request) (int, string) {
-			if got := r.URL.Query().Get("product_id"); got != "BTC-USDC" {
-				t.Errorf("product_id = %q, want BTC-USDC", got)
+			if got := r.URL.Query().Get("product_ids"); got != "BTC-USDC" {
+				t.Errorf("product_ids = %q, want BTC-USDC", got)
 			}
 			if got := r.URL.Query().Get("order_status"); got != "" {
 				t.Errorf("order_status = %q, want empty for history", got)
