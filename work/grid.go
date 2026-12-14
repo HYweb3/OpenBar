@@ -54,8 +54,20 @@ type gridOrder struct {
 	Price      float64
 	Amount     string
 	ReduceOnly bool   // opposite legs flatten the opening fill, locking the spread
-	Status     string // "live" or "filling"
+	Status     string // "live", "filling" while history is checked
 	PlacedAt   time.Time
+	Submitted  bool      // false for a queued opposite leg awaiting its write
+	CheckAt    time.Time // last history verification attempt
+
+	// Pair fields describe the opening leg an opposite order closes. They let
+	// the audit record carry a realized P&L instead of a bare price.
+	PairSig    string
+	PairSide   string
+	PairPrice  float64
+	PairAmount float64
+	PnL        float64
+	Fee        float64
+	HasPnL     bool
 }
 
 // gridRuntime is the live, in-memory state of the grid engine. Only the
@@ -277,6 +289,31 @@ func (a *application) gridPreviewRange(cfg gridSettings) gridRange {
 		gridResolveStep(&r, s)
 	}
 	return r
+}
+
+// gridPositionTotals reads the grid account snapshot for one symbol. Both the
+// side and the venue's positionSide are checked so a hedge-mode short is not
+// mistaken for a long.
+func gridPositionTotals(id realIdentity, st *autoAccountState) (long, short float64) {
+	if st == nil {
+		return 0, 0
+	}
+	for _, p := range st.Positions {
+		if p.Symbol != id.Symbol {
+			continue
+		}
+		qty := realValue(p.Amount)
+		if qty <= 0 {
+			continue
+		}
+		side := strings.ToLower(p.Side + " " + p.PositionSide)
+		if strings.Contains(side, "short") || strings.Contains(side, "sell") {
+			short += qty
+		} else {
+			long += qty
+		}
+	}
+	return long, short
 }
 
 // gridLotSize resolves one order's amount from the frozen config and the

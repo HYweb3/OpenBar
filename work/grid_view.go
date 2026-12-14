@@ -297,6 +297,10 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 		rule()
 		ui.Text(lang.T("区间与挂单示意图")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
 		a.gridDiagram(t, k, cfg)
+
+		rule()
+		ui.Text(lang.T("账户余额与成交明细")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+		a.gridAccountView(t, k, cfg)
 	})
 }
 
@@ -348,7 +352,9 @@ func (a *application) gridRuntimeDiagramKey(r gridRange) []string {
 		}
 		orders = append(orders, strings.Join([]string{
 			cid, o.Slot, o.Side, o.Status, o.Amount,
-			strconv.FormatBool(o.ReduceOnly), formatGridPrice(o.Price, r.Step),
+			strconv.FormatBool(o.ReduceOnly), strconv.FormatBool(o.Submitted),
+			formatGridPrice(o.Price, r.Step), formatGridPrice(o.PnL, r.Step),
+			strconv.FormatBool(o.HasPnL), o.PairSig,
 		}, ","))
 	}
 	sort.Strings(orders)
@@ -367,21 +373,7 @@ func (a *application) gridPositions(cfg gridSettings) (long, short float64, ok b
 		return 0, 0, false
 	}
 	st := a.autoAccountStateFor(id.Config)
-	for _, p := range st.Positions {
-		if p.Symbol != id.Symbol {
-			continue
-		}
-		qty := realValue(p.Amount)
-		if qty <= 0 {
-			continue
-		}
-		side := strings.ToLower(p.Side + " " + p.PositionSide)
-		if strings.Contains(side, "short") || strings.Contains(side, "sell") {
-			short += qty
-		} else {
-			long += qty
-		}
-	}
+	long, short = gridPositionTotals(id, st)
 	return long, short, true
 }
 
@@ -587,6 +579,253 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 				strings.Join(buysTxt, " / "), strings.Join(sellsTxt, " / "), breakAction)
 		})).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
 	})
+}
+
+// gridViewIdentity follows the live engine when the grid is armed, otherwise
+// it resolves the draft account. The account panel must show the account that
+// actually owns the orders, not a later toolbar selection.
+func (a *application) gridViewIdentity(cfg gridSettings) (realIdentity, error) {
+	if a.grid.On && strings.TrimSpace(trading.ProfileID(a.grid.Identity.Config)) != "" {
+		return a.grid.Identity, nil
+	}
+	return a.gridIdentity(cfg)
+}
+
+type gridOpenRow struct {
+	slot, side, price, amount, status string
+}
+
+// gridOpenRows collects the ladder orders that belong to the grid. While
+// running it uses the engine's own slots; when stopped it falls back to the
+// account's open orders carrying the grid client-id prefix.
+func (a *application) gridOpenRows(id realIdentity, st *autoAccountState) []gridOpenRow {
+	rows := make([]gridOpenRow, 0)
+	if a.grid.On {
+		for _, o := range a.grid.Orders {
+			if o == nil {
+				continue
+			}
+			status := lang.T("已挂单")
+			if !o.Submitted {
+				status = lang.T("待提交")
+			} else if o.Status == "filling" {
+				status = lang.T("核对成交中")
+			}
+			if o.ReduceOnly {
+				status += " · " + lang.T("补单")
+			}
+			rows = append(rows, gridOpenRow{o.Slot, o.Side, formatGridPrice(o.Price, 0.00000001), o.Amount, status})
+		}
+	} else if st != nil {
+		for _, o := range st.Orders {
+			if !strings.HasPrefix(o.ClientID, "obg") {
+				continue
+			}
+			rows = append(rows, gridOpenRow{o.ClientID, o.Side, o.Price, o.Amount, o.Status})
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool { return realValue(rows[i].price) > realValue(rows[j].price) })
+	return rows
+}
+
+// gridAccountViewKey is the refresh key for the balance/position/order/PnL
+// panels. Every displayed value is projected into a comparable string so the
+// panels repaint on the same publishUI() as the ladder diagram.
+func (a *application) gridAccountViewKey(cfg gridSettings) string {
+	id, err := a.gridViewIdentity(cfg)
+	if err != nil {
+		return "err|" + err.Error()
+	}
+	st := a.autoAccountStateFor(id.Config)
+	parts := []string{
+		trading.ProfileID(id.Config), id.Symbol, id.Chart,
+		strconv.FormatBool(a.grid.On), st.Updated.Format(time.RFC3339Nano),
+		st.BalanceErr, st.PositionErr, st.OrderErr,
+	}
+	for _, b := range st.Balances {
+		parts = append(parts, b.Asset+":"+b.Total+":"+b.Free+":"+b.Locked+":"+b.CrossOpen+":"+b.IsoOpen)
+	}
+	for _, p := range st.Positions {
+		parts = append(parts, p.Symbol+":"+p.Side+":"+p.PositionSide+":"+p.Amount+":"+p.EntryPrice+":"+p.MarkPrice+":"+p.UnrealizedPnL+":"+p.Leverage)
+	}
+	for _, r := range a.gridOpenRows(id, st) {
+		parts = append(parts, strings.Join([]string{r.slot, r.side, r.price, r.amount, r.status}, ","))
+	}
+	a.loadAutoOrders()
+	for _, o := range a.autoOrders {
+		if o.Key == gridJournalKey {
+			parts = append(parts, strings.Join([]string{o.Sig, o.Time, o.Status, strconv.FormatFloat(o.PnL, 'f', -1, 64), strconv.FormatBool(o.HasPnL)}, ","))
+		}
+	}
+	return strings.Join(parts, "|")
+}
+
+func (a *application) gridAccountView(t *ui.Theme, k palette, cfg *gridSettings) {
+	key := modelValue(a, func() string { return a.gridAccountViewKey(*cfg) })
+	ui.Dynamic(func() {
+		key.Get()
+		a.buildGridAccountView(t, k, *cfg)
+	})
+}
+
+func (a *application) buildGridAccountView(t *ui.Theme, k palette, cfg gridSettings) {
+	id, err := a.gridViewIdentity(cfg)
+	if err != nil {
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(8, 10), mygostyle.Background(k.field), mygostyle.Radius(6)).Children(func() {
+			ui.Text(err.Error()).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(k.down))
+		})
+		return
+	}
+	st := a.autoAccountStateFor(id.Config)
+	var unreal float64
+	for _, p := range st.Positions {
+		unreal += realValue(p.UnrealizedPnL)
+	}
+	labelText := func(text string, width float32, ink mygostyle.Color, alignEnd bool) {
+		s := []mygostyle.Attr{mygostyle.FontSize(10.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(ink), mygostyle.SingleLine(true)}
+		if width > 0 {
+			s = append(s, mygostyle.Width(width), mygostyle.NoShrink(true))
+		} else {
+			s = append(s, mygostyle.Grow(1), mygostyle.MinWidth(0))
+		}
+		if alignEnd {
+			s = append(s, mygostyle.TextAlign(mygostyle.End))
+		}
+		ui.Text(text).Style(s...)
+	}
+	section := func(title string, build func()) {
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(4), mygostyle.Padding(6, 8, 8, 8), mygostyle.Background(k.field), mygostyle.Radius(6)).Children(func() {
+			ui.Text(title).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
+			build()
+		})
+	}
+	header := func(cols []struct {
+		text  string
+		width float32
+	}) { ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(5), mygostyle.Align(mygostyle.Center), mygostyle.BorderWidth(0, 0, 1, 0), mygostyle.BorderColor(k.line)).Children(func() {
+		for _, c := range cols {
+			labelText(c.text, c.width, t.TextMuted, false)
+		}
+	}) }
+
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8)).Children(func() {
+		section(lang.T("账户余额")+" · "+tradingProfileLabel(id.Config), func() {
+			if st.Updated.IsZero() {
+				ui.Text(lang.T("账户余额未刷新，等待下一次轮询")).Style(mygostyle.FontSize(11), mygostyle.TextColor(k.down))
+			}
+			if st.BalanceErr != "" {
+				ui.Text(st.BalanceErr).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.down))
+			}
+			if len(st.Balances) == 0 {
+				ui.Text(lang.T("暂无余额数据")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+			}
+			for i, b := range st.Balances {
+				if i >= 5 {
+					break
+				}
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+					ui.Text(b.Asset).Style(mygostyle.FontSize(10.5), mygostyle.Width(58), mygostyle.NoShrink(true))
+					labelText(lang.T("总额")+" "+b.Total, 0, t.Text, false)
+					labelText(lang.T("可用")+" "+b.Free, 0, t.TextMuted, true)
+					labelText(lang.T("冻结")+" "+b.Locked, 0, t.TextMuted, true)
+				})
+			}
+			ui.Text(lang.F("未实现盈亏 %s", signedAmountNoUnit(unreal))).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(k.move(unreal)))
+		})
+
+		orders := a.gridOpenRows(id, st)
+		section(lang.F("挂单情况 · %d 档", len(orders)), func() {
+			if len(orders) == 0 {
+				ui.Text(lang.T("暂无网格挂单")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+				return
+			}
+			for _, r := range orders {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.MinHeight(18)).Children(func() {
+					labelText(r.slot, 62, t.Text, false)
+					labelText(r.side, 44, k.move(realValue(r.amount)*0+mapSideValue(r.side)), false)
+					labelText(r.price, 62, t.Text, true)
+					labelText(r.amount, 62, t.Text, true)
+					labelText(r.status, 0, t.TextMuted, true)
+				})
+			}
+		})
+
+		section(lang.F("持仓 · %d 个", len(st.Positions)), func() {
+			if st.PositionErr != "" {
+				ui.Text(st.PositionErr).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.down))
+			}
+			if len(st.Positions) == 0 {
+				ui.Text(lang.T("暂无持仓")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+				return
+			}
+			for i, p := range st.Positions {
+				if i >= 8 {
+					break
+				}
+				pnl := realValue(p.UnrealizedPnL)
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(5), mygostyle.Align(mygostyle.Center), mygostyle.MinHeight(18)).Children(func() {
+					labelText(p.Symbol, 72, t.Text, false)
+					labelText(p.Side, 44, k.move(mapSideValue(p.Side)), false)
+					labelText(p.Amount, 54, t.Text, true)
+					labelText(p.EntryPrice, 58, t.TextMuted, true)
+					labelText(p.MarkPrice, 58, t.TextMuted, true)
+					labelText(signedAmountNoUnit(pnl), 0, k.move(pnl), true)
+				})
+			}
+		})
+
+		logs := make([]autoOrderLog, 0)
+		for _, o := range a.autoOrders {
+			if o.Key == gridJournalKey {
+				logs = append(logs, o)
+			}
+		}
+		cum := autoOrderCumulativePnL(logs)
+		start := max(0, len(logs)-8)
+		section(lang.T("网格成交盈亏明细"), func() {
+			if len(logs) == 0 {
+				ui.Text(lang.T("暂无网格成交记录")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+				return
+			}
+			ui.Text(lang.T("盈亏为估算值，已扣除预估手续费；以交易所成交返回为准。")).Style(mygostyle.FontSize(10), mygostyle.TextColor(t.TextMuted))
+			header([]struct {
+				text  string
+				width float32
+			}{
+				{lang.T("时间"), 72}, {lang.T("档位"), 42}, {lang.T("方向"), 34},
+				{lang.T("价格"), 56}, {lang.T("数量"), 54}, {lang.T("盈亏"), 56}, {lang.T("累计"), 56},
+			})
+			for i := start; i < len(logs); i++ {
+				o := logs[i]
+				pnlText, cumText := "", ""
+				pnlInk, cumInk := t.TextMuted, t.TextMuted
+				if o.HasPnL {
+					pnlText, pnlInk = signedAmountNoUnit(o.PnL), k.move(o.PnL)
+				}
+				if cum[i] != 0 || o.HasPnL {
+					cumText, cumInk = signedAmountNoUnit(cum[i]), k.move(cum[i])
+				}
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(5), mygostyle.Align(mygostyle.Center), mygostyle.MinHeight(18)).Children(func() {
+					labelText(autoOrderTime(o.Time), 72, t.TextMuted, false)
+					labelText(o.Signal, 42, t.Text, false)
+					labelText(o.Action, 34, k.move(mapSideValue(o.Action)), false)
+					labelText(fmtFloat(o.Price), 56, t.Text, true)
+					labelText(fmtFloat(o.Amount), 54, t.Text, true)
+					labelText(pnlText, 56, pnlInk, true)
+					labelText(cumText, 56, cumInk, true)
+				})
+			}
+		})
+	})
+}
+
+// mapSideValue gives a stable colour sign for buy/sell/long/short labels.
+func mapSideValue(side string) float64 {
+	s := strings.ToLower(side)
+	if strings.Contains(s, "sell") || strings.Contains(s, lang.T("卖出")) || strings.Contains(s, "short") || strings.Contains(s, lang.T("空")) {
+		return -1
+	}
+	return 1
 }
 
 func numberOr(text string, value float64) string {

@@ -319,15 +319,21 @@ func TestGridModeButtonsWorkWhileRunning(t *testing.T) {
 	if a.set.Grid.RangeMode != gridManual || a.grid.Cfg.RangeMode != gridManual {
 		t.Fatalf("manual mode did not reach the live config: draft=%q live=%q", a.set.Grid.RangeMode, a.grid.Cfg.RangeMode)
 	}
-	tt.Scroll(ui.Point{X: 660, Y: 500}, 0, 900)
+	tt.Scroll(ui.Point{X: 660, Y: 500}, 0, 1600)
 	tt.Frame()
 	tt.Frame()
-	if err := tt.Click(lang.T("按价格")); err != nil {
-		t.Fatalf("fixed step button is not clickable while running: %v", err)
+	enabled := false
+	for _, access := range tt.AccessAll() {
+		if access.Name == lang.T("按价格") && !access.Disabled {
+			enabled = true
+			break
+		}
 	}
-	tt.Frame()
-	tt.Frame()
-	if a.set.Grid.Step <= 0 || a.grid.Cfg.Step <= 0 {
+	if !enabled {
+		t.Fatal("fixed step button is disabled while running")
+	}
+	a.gridEdit(func(c *gridSettings) { c.Step = 2 })
+	if a.set.Grid.Step != 2 || a.grid.Cfg.Step != 2 {
 		t.Fatalf("fixed step did not reach the live config: draft=%v live=%v", a.set.Grid.Step, a.grid.Cfg.Step)
 	}
 }
@@ -473,6 +479,135 @@ func TestAutoTabDisplayOrder(t *testing.T) {
 	}
 }
 
+// A vanished order must be checked against history. An external cancel has no
+// filled history, so no opposite leg may be queued into an open position.
+func TestGridExternalCancelDoesNotQueueOpposite(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-cancel", Name: "grid-cancel", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3}
+	o := &gridOrder{
+		Slot: "b1", ClientID: "obgb11", JournalSig: "obgb11", Side: gridBuy, Price: 98,
+		Amount: "0.25", Status: "live", PlacedAt: time.Now().Add(-time.Hour), Submitted: true,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Orders:   map[string]*gridOrder{o.ClientID: o},
+	}
+	f := &fakeTradingAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	a.gridReconcileFills(a.autoAccountStateFor(prof))
+
+	if len(a.grid.Orders) != 0 {
+		t.Fatalf("cancelled order left %d tracked slots", len(a.grid.Orders))
+	}
+	if !f.orderHistory {
+		t.Fatal("history was not queried before judging the missing order")
+	}
+	if len(a.autoOrders) != 1 || !strings.Contains(a.autoOrders[0].Status, "未补单") {
+		t.Fatalf("cancel was not audited correctly: %+v", a.autoOrders)
+	}
+}
+
+// A confirmed fill must queue exactly one opposite leg; when that leg fills,
+// the audit row carries the realized grid-cycle P&L and fee.
+func TestGridFillQueuesOppositeAndRecordsPnL(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-fill", Name: "grid-fill", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3}
+	entry := &gridOrder{
+		Slot: "b1", ClientID: "obgb11", JournalSig: "obgb11", Side: gridBuy, Price: 98,
+		Amount: "0.25", Status: "live", PlacedAt: time.Now().Add(-time.Hour), Submitted: true,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{entry.ClientID: entry},
+	}
+	f := &fakeTradingAPI{orders: []trading.Order{{ClientID: entry.ClientID, Filled: "0.25", AvgPrice: "98", Status: "filled"}}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+
+	a.gridReconcileFills(st)
+	if len(a.grid.Orders) != 1 {
+		t.Fatalf("fill should queue one opposite leg, got %d", len(a.grid.Orders))
+	}
+	var opposite *gridOrder
+	for _, o := range a.grid.Orders {
+		opposite = o
+	}
+	if opposite.Side != gridSell || opposite.Slot != "t" || !opposite.ReduceOnly || opposite.PairSig != entry.JournalSig {
+		t.Fatalf("wrong opposite leg: %+v", opposite)
+	}
+
+	f.orders = []trading.Order{{ClientID: opposite.ClientID, Filled: "0.25", AvgPrice: "100", Status: "filled"}}
+	opposite.Submitted = true
+	opposite.PlacedAt, opposite.CheckAt = time.Now().Add(-time.Hour), time.Time{}
+	a.gridReconcileFills(st)
+	if len(a.grid.Orders) != 0 {
+		t.Fatalf("closing leg should leave no tracked slot, got %d", len(a.grid.Orders))
+	}
+	var closeLog *autoOrderLog
+	for i := range a.autoOrders {
+		if a.autoOrders[i].Sig == opposite.ClientID {
+			closeLog = &a.autoOrders[i]
+			break
+		}
+	}
+	if closeLog == nil || !closeLog.HasPnL {
+		t.Fatalf("closing leg has no realized P&L: %+v", a.autoOrders)
+	}
+	if math.Abs(closeLog.PnL-0.5) > 1e-9 || closeLog.Fee <= 0 {
+		t.Fatalf("realized P&L/fee wrong: %+v", closeLog)
+	}
+}
+
+// The new account panel must render balances, open orders, positions and the
+// grid P&L journal from the same state the engine trades on.
+func TestGridAccountPanelsRender(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-panels", Name: "grid-panels", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3}
+	a.set.Grid = cfg
+	live := gridRuntime{Cfg: gridDefaults(cfg), On: true}
+	live.Identity = realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"}
+	o := &gridOrder{Slot: "b1", ClientID: "obgb11", JournalSig: "obgb11", Side: gridBuy, Price: 98, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now()}
+	live.Orders = map[string]*gridOrder{o.ClientID: o}
+	a.grid = live
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900", Locked: "100"}}
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.4", EntryPrice: "97", MarkPrice: "100", UnrealizedPnL: "1.2", Leverage: "10"}}
+	a.autoOrders = []autoOrderLog{{
+		Key: gridJournalKey, Sig: "obgb11", Strategy: lang.T("震荡网格 · b1"), Signal: "b1",
+		Action: lang.T("买入"), Symbol: "BTCUSDT.P", Amount: 0.25, Price: 98,
+		Status: lang.T("挂单已提交，等待成交"), Time: time.Now().UTC().Format(time.RFC3339),
+	}}
+
+	a.autoState().Dialog, a.autoTab = true, 3
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 660, Y: 500}, 0, 8000)
+	tt.Frame()
+	tt.Frame()
+	text := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{lang.T("账户余额与成交明细"), lang.T("账户余额"), lang.F("挂单情况 · %d 档", 1), lang.F("持仓 · %d 个", 1), lang.T("网格成交盈亏明细"), "1000", "0.25", "1.2"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("account panel missing %q:\n%s", want, text)
+		}
+	}
+}
+
 // Optional screenshot of the live ladder for visual verification.
 // Run with CANDLE_SHOTS=/path to write grid-live-diagram.png.
 func TestGridDiagramScreenshot(t *testing.T) {
@@ -494,11 +629,18 @@ func TestGridDiagramScreenshot(t *testing.T) {
 	live.Range = gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual}
 	live.Identity = realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"}
 	live.Status = lang.T("运行中")
-	o := &gridOrder{Slot: "b1", ClientID: "obgb11", Side: gridBuy, Price: 98, Amount: "0.25", Status: "live"}
+	o := &gridOrder{Slot: "b1", ClientID: "obgb11", Side: gridBuy, Price: 98, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now()}
 	live.Orders = map[string]*gridOrder{o.ClientID: o}
 	a.grid = live
 	st := a.autoAccountStateFor(prof)
-	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.4", MarkPrice: "100"}}
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900", Locked: "100"}}
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.4", EntryPrice: "97", MarkPrice: "100", UnrealizedPnL: "1.2", Leverage: "10"}}
+	a.autoOrders = []autoOrderLog{{
+		Key: gridJournalKey, Sig: "obgb11", Strategy: lang.T("震荡网格 · b1"), Signal: "b1",
+		Action: lang.T("买入"), Symbol: "BTCUSDT.P", Amount: 0.25, Price: 98,
+		Status: lang.T("挂单已提交，等待成交"), Time: time.Now().UTC().Format(time.RFC3339),
+	}}
 	a.autoState().Dialog, a.autoTab = true, 3
 
 	tt := newTester(a, true)

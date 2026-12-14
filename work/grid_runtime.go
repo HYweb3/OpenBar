@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -169,6 +170,10 @@ func (a *application) gridApplyRunningSettings() {
 		if o == nil || o.Slot == "h" {
 			continue
 		}
+		if !o.Submitted {
+			delete(g.Orders, cid)
+			continue
+		}
 		// Keep a reduce-only opposite leg while it is still inside the band.
 		if o.ReduceOnly && r.Low <= o.Price && o.Price <= r.High {
 			continue
@@ -217,7 +222,16 @@ func (a *application) gridCancelAllWith(id realIdentity) {
 	if len(g.Orders) == 0 {
 		return
 	}
-	for _, o := range g.Orders {
+	for cid, o := range g.Orders {
+		if o == nil {
+			continue
+		}
+		if !o.Submitted {
+			// A queued opposite leg never reached the venue; dropping it is
+			// enough, and avoids sending a cancel with an empty order id.
+			delete(g.Orders, cid)
+			continue
+		}
 		a.gridCancelOrder(o, id)
 	}
 }
@@ -346,8 +360,9 @@ func (a *application) autoPriceFromState(st *autoAccountState, symbol string) fl
 }
 
 // gridReconcileFills matches tracked orders against the exchange's open order
-// list. A tracked order that has gone from the list is resolved; if it filled,
-// add one opposite order to keep the cycle going.
+// list. A freshly dispatched order first gets a grace window; once absent, its
+// history is checked before we treat it as a fill. An external cancel must not
+// queue a phantom opposite leg and open an unintended position.
 func (a *application) gridReconcileFills(st *autoAccountState) {
 	g := &a.grid
 	live := map[string]trading.Order{}
@@ -357,31 +372,106 @@ func (a *application) gridReconcileFills(st *autoAccountState) {
 		}
 	}
 	for cid, go_ := range g.Orders {
-		if go_ == nil || go_.Slot == "h" {
+		if go_ == nil || go_.Slot == "h" || go_.Status == "filling" || !go_.Submitted {
 			continue
 		}
-		// A freshly dispatched order may not appear in the account's order
-		// list for a poll or two. Give it a grace window before treating its
-		// absence as a fill, or we would hang duplicate opposite orders.
 		if time.Since(go_.PlacedAt) < gridFillGrace {
 			continue
 		}
-		ex, stillLive := live[cid]
-		if stillLive {
+		if _, stillLive := live[cid]; stillLive {
 			continue
 		}
-		delete(g.Orders, cid)
-		// Gone from the open-order list: treat as filled and make it auditable.
-		a.gridJournalOrder(go_, lang.T("已成交"))
-		// A price fully through the ladder means the leg filled. Queue the
-		// opposite leg one step away; the next poll places it.
-		a.gridQueueOpposite(go_, ex)
+		a.gridConfirmMissingOrder(cid, go_)
 	}
 }
 
+// gridConfirmMissingOrder asks the venue whether an order that vanished from
+// the open list really filled. The slot stays occupied while the query runs,
+// so the same rung is never re-placed during the check.
+func (a *application) gridConfirmMissingOrder(cid string, o *gridOrder) {
+	if !o.CheckAt.IsZero() && time.Since(o.CheckAt) < 8*time.Second {
+		return
+	}
+	o.CheckAt, o.Status = time.Now(), "filling"
+	client, err := a.tradingClient(a.grid.Identity.Config)
+	if err != nil {
+		o.Status, o.CheckAt = "live", time.Time{}
+		a.grid.Error = err.Error()
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	symbol, id := a.grid.Identity.Symbol, a.grid.Identity
+	a.spawn(func() {
+		defer cancel()
+		history, herr := client.Orders(ctx, symbol, true)
+		a.post(func() { a.gridResolveMissingOrder(cid, id, herr, history) })
+	})
+}
+
+func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err error, history []trading.Order) {
+	g := &a.grid
+	o := g.Orders[cid]
+	if !g.On || o == nil || o.Status != "filling" || trading.ProfileID(g.Identity.Config) != trading.ProfileID(id.Config) {
+		return
+	}
+	if err != nil {
+		o.Status, o.CheckAt = "live", time.Time{}
+		g.Error = err.Error()
+		return
+	}
+	var found *trading.Order
+	for i := range history {
+		if history[i].ClientID == cid {
+			found = &history[i]
+			break
+		}
+	}
+	if found == nil {
+		delete(g.Orders, cid)
+		a.gridJournalOrder(o, lang.T("交易所无此订单，未补单"))
+		return
+	}
+	filled := realValue(found.Filled) > 0 ||
+		strings.Contains(strings.ToLower(found.Status), "fill") ||
+		strings.Contains(strings.ToLower(found.Status), "done")
+	if !filled {
+		delete(g.Orders, cid)
+		a.gridJournalOrder(o, found.Status)
+		return
+	}
+	fillPrice := realValue(found.AvgPrice)
+	if fillPrice <= 0 {
+		fillPrice = realValue(found.Price)
+	}
+	if fillPrice <= 0 {
+		fillPrice = o.Price
+	}
+	delete(g.Orders, cid)
+	if o.PairSig != "" {
+		// This is the opposite leg of a completed grid cycle: record the
+		// realized spread instead of treating it as a new opening trade.
+		qty := realValue(o.Amount)
+		if qty <= 0 {
+			qty = o.PairAmount
+		}
+		side := lang.T("多")
+		if o.PairSide == gridSell {
+			side = lang.T("空")
+		}
+		pnl, ok := autoOrderPnL(o.PairPrice, fillPrice, qty, side)
+		o.PnL, o.HasPnL = pnl, ok
+		o.Fee = autoOrderFee(o.PairPrice, fillPrice, qty)
+		a.gridJournalOrder(o, lang.T("已成交"))
+		return
+	}
+	a.gridJournalOrder(o, lang.T("已成交"))
+	a.gridQueueOpposite(o, fillPrice, *found)
+}
+
 // gridQueueOpposite adds the take-profit leg for a filled grid order, unless
-// the ladder is already at its order cap.
-func (a *application) gridQueueOpposite(filled *gridOrder, exchange trading.Order) {
+// the ladder is already at its order cap. The new order keeps the entry leg's
+// identity so its eventual fill can be recorded as a realized grid cycle.
+func (a *application) gridQueueOpposite(filled *gridOrder, fillPrice float64, exchange trading.Order) {
 	g := &a.grid
 	if g.liveCount() >= gridMaxLive(g.Cfg) || g.Range.Step <= 0 {
 		return
@@ -391,22 +481,31 @@ func (a *application) gridQueueOpposite(filled *gridOrder, exchange trading.Orde
 	if px <= 0 {
 		return
 	}
-	// A filled buy opened a long → sell higher; a filled sell opened a short
-	// → buy lower. This opposite leg is what harvests the range move.
 	side := gridSell
 	if !wasBuy {
 		side = gridBuy
 	}
-	a.gridAddPending("t", side, px, true)
+	sig := strings.TrimSpace(filled.JournalSig)
+	if sig == "" {
+		sig = filled.ClientID
+	}
+	g.seq++
+	o := &gridOrder{
+		Slot: "t", Side: side, Price: px, ReduceOnly: true, Status: "live",
+		PairSig: sig, PairSide: filled.Side, PairPrice: fillPrice,
+		PairAmount: realValue(filled.Amount), PlacedAt: time.Now(),
+	}
+	o.ClientID = gridClientID(o.Slot, g.seq)
+	o.JournalSig = o.ClientID
+	g.Orders[o.ClientID] = o
 }
 
-// gridPlaceNext places one pending order, or fills out the initial ladder if
-// nothing is pending. Returns true when an order write has been dispatched.
+// gridPlaceNext places one pending opposite leg, or fills out the initial
+// ladder if nothing is pending. Returns true when an order write was sent.
 func (a *application) gridPlaceNext(st *autoAccountState) bool {
 	g := &a.grid
-	// Pending opposite legs live in Orders with an empty ClientID.
 	for _, o := range g.Orders {
-		if o != nil && o.ClientID == "" {
+		if o != nil && !o.Submitted {
 			return a.gridDispatch(o, st)
 		}
 	}
@@ -417,32 +516,24 @@ func (a *application) gridPlaceNext(st *autoAccountState) bool {
 	existing := map[string]bool{}
 	for _, o := range g.Orders {
 		if o != nil {
-			existing[formatGridPrice(o.Price, g.Range.Step)] = true
+			existing[gridOrderKey(o.Side, o.Price, g.Range.Step)] = true
 		}
 	}
 	for i, p := range buys {
-		if existing[formatGridPrice(p, g.Range.Step)] {
+		if existing[gridOrderKey(gridBuy, p, g.Range.Step)] {
 			continue
 		}
 		o := &gridOrder{Slot: "b" + strconv.Itoa(i+1), Side: gridBuy, Price: p, Status: "live"}
 		return a.gridDispatch(o, st)
 	}
 	for i, p := range sells {
-		if existing[formatGridPrice(p, g.Range.Step)] {
+		if existing[gridOrderKey(gridSell, p, g.Range.Step)] {
 			continue
 		}
 		o := &gridOrder{Slot: "s" + strconv.Itoa(i+1), Side: gridSell, Price: p, Status: "live"}
 		return a.gridDispatch(o, st)
 	}
 	return false
-}
-
-func (a *application) gridAddPending(slot, side string, price float64, reduceOnly bool) {
-	g := &a.grid
-	g.seq++
-	o := &gridOrder{Slot: slot, Side: side, Price: price, ReduceOnly: reduceOnly, Status: "live"}
-	o.ClientID = gridClientID(slot, g.seq)
-	g.Orders[o.ClientID] = o
 }
 
 // gridDispatch submits one limit order through the shared action pipeline,
@@ -465,6 +556,7 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 	amount = strings.TrimSpace(amount)
 	o.Amount = amount
 	o.PlacedAt = time.Now()
+	o.Submitted = true
 	posSide := autoEntryPositionSide(st, o.Side, o.ReduceOnly)
 	req := trading.OrderRequest{
 		Symbol: g.Identity.Symbol, Side: o.Side, Type: "limit",
@@ -527,6 +619,9 @@ func (a *application) gridJournalOrder(o *gridOrder, status string) {
 		Price:    o.Price,
 		Account:  tradingProfileLabel(g.Identity.Config),
 		Status:   status,
+		PnL:      o.PnL,
+		HasPnL:   o.HasPnL,
+		Fee:      o.Fee,
 		Params:   a.gridJournalParams(),
 	}
 	a.appendAutoOrder(log)
@@ -571,18 +666,8 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 		return
 	}
 	// Net exposure across both directions of this symbol.
-	net := 0.0
-	for _, p := range st.Positions {
-		if p.Symbol != g.Identity.Symbol {
-			continue
-		}
-		qty := realValue(p.Amount)
-		if strings.Contains(strings.ToLower(p.Side), "short") {
-			net -= qty
-		} else {
-			net += qty
-		}
-	}
+	long, short := gridPositionTotals(g.Identity, st)
+	net := long - short
 	if mathAbs(net) <= 1e-12 {
 		a.gridStop(lang.F("价格 %s 突破区间，无净持仓，震荡网格已停止", formatGridPrice(price, g.Range.Step)))
 		return
