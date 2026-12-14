@@ -1488,3 +1488,183 @@ func TestGridBreakoutHedgeFailureStatusIsTruthful(t *testing.T) {
 		t.Fatalf("hedge failure error not retained: %q", a.grid.Error)
 	}
 }
+
+// --- Manual close from the grid status panel -------------------------------
+
+func TestGridCloseAmountPercent(t *testing.T) {
+	cases := []struct {
+		amount string
+		pct    int
+		want   string
+	}{
+		{"0.4", 25, "0.1"},
+		{"0.4", 50, "0.2"},
+		{"0.4", 75, "0.3"},
+		{"0.4", 100, "0.4"}, // full close must be exactly the holding
+		{"1.3", 25, "0.325"},
+		{"0.03", 50, "0.015"},
+		{"0.4", 0, ""},
+		{"0.4", 101, ""},
+		{"0", 50, ""},
+		{"", 50, ""},
+	}
+	for _, c := range cases {
+		if got := gridCloseAmount(c.amount, c.pct); got != c.want {
+			t.Errorf("gridCloseAmount(%q, %d) = %q, want %q", c.amount, c.pct, got, c.want)
+		}
+	}
+}
+
+func TestGridPositionKeyDistinguishesHedgeSides(t *testing.T) {
+	long := gridPositionKey(trading.Position{Symbol: "BTCUSDT", Side: "long", PositionSide: "long", MarginMode: "cross"})
+	short := gridPositionKey(trading.Position{Symbol: "BTCUSDT", Side: "short", PositionSide: "short", MarginMode: "cross"})
+	if long == short {
+		t.Fatal("hedge long and short collapsed to the same close key")
+	}
+}
+
+// Confirming a partial close must submit a reduce-only close through the
+// grid's own account with the exact percentage quantity, and re-read the live
+// position so a refresh between opening the draft and confirming is honoured.
+func TestGridConfirmCloseSubmitsPercentageToGridAccount(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-close", Name: "grid-close", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	id := realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"}
+	pos := trading.Position{Symbol: "BTCUSDT", Side: "long", PositionSide: "long", MarginMode: "cross", Amount: "0.4", MarkPrice: "100"}
+
+	api := &autoFakeAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+	// The venue now shows a refreshed size; the confirm must use it, not the
+	// stale 0.4 captured when the dialog was opened.
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", PositionSide: "long", MarginMode: "cross", Amount: "0.8", MarkPrice: "100"}}
+
+	a.gridOpenClose(id, pos)
+	if a.gridClose == nil || a.gridClose.Percent != 100 {
+		t.Fatalf("draft not opened at 100%%: %+v", a.gridClose)
+	}
+	a.gridSetClosePercent(25)
+	a.gridConfirmClose()
+	if a.gridClose != nil {
+		t.Fatal("draft not cleared after confirm")
+	}
+	if len(api.closes) != 1 {
+		t.Fatalf("closes = %d, want 1", len(api.closes))
+	}
+	got := api.closes[0]
+	if got.Amount != "0.2" { // 25% of the refreshed 0.8
+		t.Fatalf("close amount = %q, want 0.2", got.Amount)
+	}
+	if got.Symbol != pos.Symbol || got.Side != pos.Side || got.PositionSide != pos.PositionSide || got.MarginMode != pos.MarginMode {
+		t.Fatalf("close lost position identity: %+v", got)
+	}
+}
+
+// A close must never be submitted while real trading is off or the grid
+// account has been changed since it started.
+func TestGridConfirmCloseRefusesUnreadyAccount(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-close-off", Name: "grid-close-off", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	id := realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"}
+	pos := trading.Position{Symbol: "BTCUSDT", Side: "long", PositionSide: "long", Amount: "0.4", MarkPrice: "100"}
+	api := &autoFakeAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+
+	a.gridOpenClose(id, pos) // realTrade.On is false
+	a.gridConfirmClose()
+	if len(api.closes) != 0 {
+		t.Fatalf("close submitted while real trading is off: %+v", api.closes)
+	}
+	if a.gridClose != nil {
+		t.Fatal("draft not cleared when close was refused")
+	}
+
+	// On but the stored account credentials differ from the profile on file.
+	a.realTrade.On = true
+	changed := prof
+	changed.APIKey = "rotated"
+	a.trading.Profiles = []trading.Config{changed}
+	a.gridOpenClose(id, pos)
+	a.gridConfirmClose()
+	if len(api.closes) != 0 {
+		t.Fatalf("close submitted against a changed account: %+v", api.closes)
+	}
+}
+
+// Cancelling the draft must leave no pending close behind.
+func TestGridCancelCloseDiscardsDraft(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-close-cancel", Name: "grid-close-cancel", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	pos := trading.Position{Symbol: "BTCUSDT", Side: "short", PositionSide: "short", Amount: "0.5"}
+	a.gridOpenClose(realIdentity{Config: prof}, pos)
+	a.gridCancelClose()
+	if a.gridClose != nil {
+		t.Fatal("cancel left a close draft pending")
+	}
+}
+
+// The running-status panel shows a 平仓 control next to each position. This
+// is the entry point operators need to trim a net position manually.
+func TestGridStatusShowsCloseControlOnPosition(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-close-ui", Name: "grid-close-ui", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	a.set.Grid = cfg
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true, Status: lang.T("运行中"),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "short", PositionSide: "short", MarginMode: "cross", Amount: "0.13", EntryPrice: "3712", MarkPrice: "3700", UnrealizedPnL: "1.56", Leverage: "10"}}
+
+	a.autoState().Dialog, a.autoTab = true, 3
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click(lang.T("运行状态")); err != nil {
+		t.Fatalf("running-status tab is not clickable: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 660, Y: 500}, 0, 8000)
+	tt.Frame()
+	tt.Frame()
+	text := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(text, lang.T("平仓")) {
+		t.Fatalf("no 平仓 control next to the grid position:\n%s", text)
+	}
+	if err := tt.Click(lang.T("平仓")); err != nil {
+		t.Fatalf("平仓 control is not clickable: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if a.gridClose == nil {
+		t.Fatal("clicking 平仓 did not open a close draft")
+	}
+	expanded := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{lang.T("平仓比例"), "25%", "50%", "75%", "100%", lang.T("确认平仓")} {
+		if !strings.Contains(expanded, want) {
+			t.Fatalf("close picker missing %q:\n%s", want, expanded)
+		}
+	}
+}

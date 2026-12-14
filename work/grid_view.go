@@ -670,6 +670,13 @@ func (a *application) gridAccountViewKey(cfg gridSettings) string {
 	for _, r := range a.gridOpenRows(id, st) {
 		parts = append(parts, strings.Join([]string{r.slot, r.side, r.price, r.amount, r.status}, ","))
 	}
+	// The manual-close draft is part of the view: opening it, changing its
+	// percentage or cancelling it must rebuild the retained-mode tree.
+	if d := a.gridClose; d != nil {
+		parts = append(parts, "close:"+d.Key+":"+strconv.Itoa(d.Percent))
+	} else {
+		parts = append(parts, "close:none")
+	}
 	a.loadAutoOrders()
 	for _, o := range a.autoOrders {
 		if o.Key == gridJournalKey {
@@ -862,6 +869,7 @@ func (a *application) buildGridAccountView(t *ui.Theme, k palette, cfg gridSetti
 				pnl := realValue(p.UnrealizedPnL)
 				row(cols, []string{p.Symbol, p.Side, p.Amount, p.EntryPrice, p.MarkPrice, signedAmountNoUnit(pnl)},
 					[]mygostyle.Color{t.Text, k.move(mapSideValue(p.Side)), t.Text, t.TextMuted, t.TextMuted, k.move(pnl)})
+				a.gridCloseActions(t, k, id, p)
 			}
 		})
 

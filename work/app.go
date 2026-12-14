@@ -306,6 +306,7 @@ type application struct {
 	autoTrade         autoTradeRuntime
 	autoRuns          []autoTradeRuntime // additional armed strategies (the primary is autoTrade)
 	grid              gridRuntime        // oscillation range grid trader; see grid.go
+	gridClose         *gridCloseDraft    // manual close pending confirmation in the grid status panel
 	autoOrders        []autoOrderLog     // persisted strategy-mirrored orders, newest first
 	autoOrdersLoaded  bool
 	autoOrdersErr     string
