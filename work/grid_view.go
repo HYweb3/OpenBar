@@ -292,7 +292,7 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 			tradeRegion(a, func() bool { return g.On }, func() {
 				ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Gap(10), mygostyle.Padding(6, 0)).Children(func() {
 					if g.On {
-						ui.Button(lang.T("停止挂单")).Key("grid-stop").Style(mygostyle.Height(34), mygostyle.FontSize(13)).OnClick(func() { a.gridStop(lang.T("已手动停止")); a.publishUI() })
+						ui.Button(lang.T("停止挂单")).Key("grid-stop").Style(mygostyle.Height(34), mygostyle.FontSize(13)).OnClick(func() { a.gridManualStop(); a.publishUI() })
 					} else {
 						ui.Button(lang.T("启动挂单")).Key("grid-start").Style(mygostyle.Height(34), mygostyle.FontSize(13)).OnClick(func() {
 							if reason := a.gridStart(); reason != "" {

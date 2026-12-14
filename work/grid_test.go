@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"image/png"
 	"math"
 	"net/http"
@@ -912,5 +913,114 @@ func TestGridRangeChangeReplacesLadderAndJournals(t *testing.T) {
 	}
 	if !foundSubmit {
 		t.Fatalf("re-placed order not written to audit journal: %+v", a.autoOrders)
+	}
+}
+
+// A manual stop must win over auto detection: while the operator has stopped
+// the grid, a qualifying range must not restart it behind their back.
+func TestGridManualStopSuppressesAutoProbe(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-manual-stop", Name: "grid-manual-stop", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 2,
+		SizeMode: gridFixed, Amount: "0.25", AutoStart: true,
+	}
+	a.set.Grid = cfg
+	a.grid = gridRuntime{On: true, Cfg: gridDefaults(cfg)}
+	a.gridManualStop()
+	if a.grid.On || !a.grid.manualStop {
+		t.Fatalf("manual stop did not arm suppression: %+v", a.grid)
+	}
+	a.gridAutoProbe()
+	if a.grid.On {
+		t.Fatal("auto probe restarted a grid the operator stopped manually")
+	}
+}
+
+// An opposite (take-profit) leg must reuse the opening leg's actual filled
+// quantity. Re-sizing it from the current balance would leave a residual
+// exposure when the balance or leverage changed between the two fills.
+func TestGridOppositeLegReusesEntryQuantity(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-pair-qty", Name: "grid-pair-qty", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 2,
+		SizeMode: gridFixed, Amount: "0.5", // config says 0.5; the entry actually filled 0.25
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), seq: 1,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	api := &autoFakeAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+	opposite := &gridOrder{
+		Slot: "t", Side: gridSell, Price: 100, ReduceOnly: true,
+		PairAmount: 0.25, PairPrice: 98, PairSide: gridBuy,
+	}
+	if !a.gridDispatch(opposite, st) {
+		t.Fatal("opposite leg was not dispatched")
+	}
+	if opposite.Amount != "0.25" {
+		t.Fatalf("opposite leg quantity = %q, want the entry's 0.25", opposite.Amount)
+	}
+}
+
+// A failed breakout hedge must surface as a failed audit row, not stay marked
+// as submitted while the grid has already stopped with a naked net exposure.
+func TestGridBreakoutHedgeFailureIsJournaled(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-hedge-fail", Name: "grid-hedge-fail", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 2,
+		HedgeOnBreak: true,
+	}
+	a.set.Grid = cfg
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), seq: 1,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	// PlaceEntry fails; submitRealAction invokes AutoDone synchronously on the
+	// fail path, so the audit row must be upserted to the failure message.
+	api := &rejectingAutoAPI{err: errors.New("hedge rejected")}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.4", MarkPrice: "100"}}
+
+	a.gridHandleBreakout(120, st)
+	hedgeCount := 0
+	failed := false
+	for _, o := range a.autoOrders {
+		if o.Key == gridJournalKey && o.Strategy == lang.T("震荡网格 · 突破对冲") {
+			hedgeCount++
+			if strings.Contains(o.Status, "hedge rejected") {
+				failed = true
+			}
+		}
+	}
+	if hedgeCount != 1 {
+		t.Fatalf("expected one upserted hedge audit row, got %d: %+v", hedgeCount, a.autoOrders)
+	}
+	if !failed {
+		t.Fatalf("hedge failure not reflected in audit row: %+v", a.autoOrders)
 	}
 }

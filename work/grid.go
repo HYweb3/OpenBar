@@ -95,6 +95,7 @@ type gridRuntime struct {
 	Error        string
 	Status       string
 	Breached     bool
+	manualStop   bool // operator stopped the grid; auto detection must not restart it
 	HedgeSide    string
 	BreachAt     time.Time
 	Editing      bool

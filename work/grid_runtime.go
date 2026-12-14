@@ -35,6 +35,9 @@ func (a *application) gridStart() string {
 		PollAt:   time.Now(),
 		Status:   lang.T("正在加载区间数据"),
 	}
+	// Starting is an explicit operator action here (manual button or auto
+	// probe, which only runs while unsuppressed). Either way the suppression
+	// from a prior manual stop is lifted.
 	g.feed = a.newBackgroundFeed(cfg.Symbol, cfg.Interval)
 	a.grid = *g
 	a.set.Grid = cfg
@@ -47,6 +50,16 @@ func (a *application) gridStart() string {
 	a.refreshAutoAccounts()
 	a.save()
 	return ""
+}
+
+// gridManualStop is the operator's explicit stop. Beyond tearing down the
+// ladder it latches a suppression flag: while it is set, auto detection must
+// not restart the grid behind the operator's back. Only a subsequent explicit
+// gridStart lifts it. Automatic stops (breakout, invalid range, account change)
+// call gridStop directly and deliberately stay eligible for auto re-arming.
+func (a *application) gridManualStop() {
+	a.grid.manualStop = true
+	a.gridStop(lang.T("已手动停止"))
 }
 
 // gridStop cancels every grid order it can identify and tears down the feed.
@@ -548,13 +561,22 @@ func (a *application) gridPlaceNext(st *autoAccountState) bool {
 // keeping the stable client id so fills can be matched back to this slot.
 func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 	g := &a.grid
-	amount, note := a.gridLotSize(g.Cfg, st, g.Identity.Symbol, o.Price)
-	if amount == "" || realValue(amount) <= 0 {
-		g.Error = note
-		if g.Error == "" {
-			g.Error = lang.T("每档下单数量无效")
+	amount := ""
+	// A take-profit leg must close exactly the quantity its opening leg
+	// filled. Re-sizing it from the current balance would leave a residual
+	// exposure whenever the balance or leverage changed between the two fills.
+	if o.ReduceOnly && o.PairAmount > 0 {
+		amount = strconv.FormatFloat(o.PairAmount, 'f', -1, 64)
+	} else {
+		var note string
+		amount, note = a.gridLotSize(g.Cfg, st, g.Identity.Symbol, o.Price)
+		if amount == "" || realValue(amount) <= 0 {
+			g.Error = note
+			if g.Error == "" {
+				g.Error = lang.T("每档下单数量无效")
+			}
+			return false
 		}
-		return false
 	}
 	g.seq++
 	if strings.TrimSpace(o.ClientID) == "" {
@@ -694,12 +716,23 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 		PositionSide: posSide, ReduceOnly: true,
 		ClientID: gridClientID("h", g.seq+1),
 	}
-	a.submitRealAction(realAction{Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true})
 	hedgeOrder := &gridOrder{
 		Slot: "h", ClientID: req.ClientID, JournalSig: req.ClientID,
 		Side: side, Price: price, Amount: hedgeAmt, ReduceOnly: true,
 	}
+	// Journal the submission before dispatching, so a synchronous failure
+	// callback upserts the same row to its real outcome instead of being
+	// overwritten by a later "submitted" record.
 	a.gridJournalOrder(hedgeOrder, lang.T("突破对冲已提交"))
+	a.submitRealAction(realAction{
+		Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true,
+		AutoDone: func(err error, message string) {
+			if err != nil {
+				a.grid.Error = message
+				a.gridJournalOrder(hedgeOrder, message)
+			}
+		},
+	})
 	g.HedgeSide = side
 	a.gridStop(lang.F("价格 %s 突破区间，已按 %s 对冲净持仓并停止", formatGridPrice(price, g.Range.Step), hedgeAmt))
 }
@@ -720,6 +753,9 @@ func formatGridPrice(p, step float64) string {
 // qualifying oscillation. Manual stop always wins over auto detection.
 func (a *application) gridAutoProbe() {
 	g := &a.grid
+	if g.manualStop {
+		return
+	}
 	cfg := gridDefaults(a.set.Grid)
 	if strings.TrimSpace(cfg.Symbol) == "" {
 		return
