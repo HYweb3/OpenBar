@@ -194,6 +194,15 @@ func (a *application) gridPruneLadder(r gridRange, cfg gridSettings, id realIden
 	for _, p := range sells {
 		wanted[gridOrderKey(gridSell, p, r.Step)] = true
 	}
+	// A rejected rung is cooled for 60s by FailAt. When the band shifts, old
+	// keys no longer in the ladder would stay in that map and, if the price
+	// returns to the old band inside the window, suppress a valid new order.
+	// Drop every cooled key that is not part of the current plan.
+	for key := range g.FailAt {
+		if !wanted[key] {
+			delete(g.FailAt, key)
+		}
+	}
 	for cid, o := range g.Orders {
 		if o == nil || o.Slot == "h" {
 			continue
@@ -669,19 +678,27 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 	o.FillPrice, o.FillTime, o.HasFill = fillPrice, found.Time, true
 	o.Amount = strconv.FormatFloat(filledQty, 'f', -1, 64)
 	o.CheckTries = 0
-	g.FailStreak = 0
 	if o.PairSig != "" {
 		// This is the opposite leg of a completed grid cycle: record the
 		// realized spread instead of treating it as a new opening trade.
+		// Only a *closed* cycle clears the rejection streak. Clearing it on
+		// every opening fill let an active grid reset the counter before the
+		// "3 consecutive rejections" guard could ever trip, so a rejected
+		// opposite leg could retry forever with real exposure building up.
+		g.FailStreak = 0
 		qty := realValue(o.Amount)
 		if qty <= 0 {
 			qty = o.PairAmount
 		}
-		side := lang.T("多")
-		if o.PairSide == gridSell {
-			side = lang.T("空")
+		// Derive the sign from the structured position side, never from a
+		// localised label. autoOrderPnL only flips on the literal "short";
+		// passing lang.T("空") made every Chinese-locale short close book a
+		// loss where it earned a profit. Compute the long case, then flip it
+		// ourselves for a short opening leg.
+		pnl, ok := autoOrderPnL(o.PairPrice, fillPrice, qty, "long")
+		if ok && o.PairSide == gridSell {
+			pnl = -pnl
 		}
-		pnl, ok := autoOrderPnL(o.PairPrice, fillPrice, qty, side)
 		o.PnL, o.HasPnL = pnl, ok
 		o.Fee = autoOrderFee(o.PairPrice, fillPrice, qty)
 		delete(g.Orders, cid)

@@ -1135,7 +1135,11 @@ func autoOrderPnL(entry, close, qty float64, side string) (float64, bool) {
 		return 0, false
 	}
 	pnl := (close - entry) * qty
-	if strings.Contains(strings.ToLower(side), "short") {
+	// Accept both the venue's English side and the localised labels used by
+	// callers that format a direction for display. A short close earns when
+	// the exit price is below the entry, so the raw long-form pnl is flipped.
+	lower := strings.ToLower(side)
+	if strings.Contains(lower, "short") || lower == "空" || lower == "做空" {
 		pnl = -pnl
 	}
 	return pnl, true

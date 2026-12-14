@@ -1668,3 +1668,141 @@ func TestGridStatusShowsCloseControlOnPosition(t *testing.T) {
 		}
 	}
 }
+
+// A short opening leg that is bought back lower earns the spread. The sign
+// must come from the structured PairSide, not a localised label: in Chinese
+// locale lang.T("空") has no "short" in it and used to invert this P&L.
+func TestGridShortCloseRecordsPositivePnLInChineseLocale(t *testing.T) {
+	lang.Set("zh-Hans")
+	defer lang.Set("")
+	a := testApp()
+	prof := trading.Config{ID: "grid-short-pnl", Name: "grid-short-pnl", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3}
+	// Sell entry at 100.
+	entry := &gridOrder{
+		Slot: "s1", ClientID: "obgs11", JournalSig: "obgs11", Side: gridSell, Price: 100,
+		Amount: "0.25", Status: "live", PlacedAt: time.Now().Add(-time.Hour), Submitted: true,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{entry.ClientID: entry},
+	}
+	f := &fakeTradingAPI{orders: []trading.Order{{ClientID: entry.ClientID, Filled: "0.25", AvgPrice: "100", Status: "filled"}}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+
+	a.gridReconcileFills(st)
+	var leg *gridOrder
+	for _, o := range a.grid.Orders {
+		if o.Slot == "t" {
+			leg = o
+		}
+	}
+	if leg == nil || leg.Side != gridBuy || !leg.ReduceOnly {
+		t.Fatalf("short entry did not queue a buyback leg: %+v", leg)
+	}
+	// Buy back at 98, two points lower.
+	f.orders = []trading.Order{{ClientID: leg.ClientID, Filled: "0.25", AvgPrice: "98", Status: "filled"}}
+	leg.Submitted = true
+	leg.PlacedAt, leg.CheckAt = time.Now().Add(-time.Hour), time.Time{}
+	a.gridReconcileFills(st)
+
+	var closeLog *autoOrderLog
+	for i := range a.autoOrders {
+		if a.autoOrders[i].Sig == leg.ClientID {
+			closeLog = &a.autoOrders[i]
+			break
+		}
+	}
+	if closeLog == nil || !closeLog.HasPnL {
+		t.Fatalf("short close has no realized P&L: %+v", a.autoOrders)
+	}
+	if closeLog.PnL <= 0 || math.Abs(closeLog.PnL-0.5) > 1e-9 {
+		t.Fatalf("short sell@100 buyback@98 PnL = %v, want +0.5", closeLog.PnL)
+	}
+}
+
+// An opening fill must not clear the rejection streak. Only a completed cycle
+// (the opposite leg closing) may reset it; otherwise a busy grid keeps
+// re-arming the "3 consecutive rejections" guard before it can ever trip.
+func TestGridOpeningFillDoesNotResetFailStreak(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-streak", Name: "grid-streak", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3}
+	entry := &gridOrder{
+		Slot: "b1", ClientID: "obgb11", JournalSig: "obgb11", Side: gridBuy, Price: 98,
+		Amount: "0.25", Status: "live", PlacedAt: time.Now().Add(-time.Hour), Submitted: true,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true, FailStreak: 2,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{entry.ClientID: entry},
+	}
+	f := &fakeTradingAPI{orders: []trading.Order{{ClientID: entry.ClientID, Filled: "0.25", AvgPrice: "98", Status: "filled"}}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+
+	a.gridReconcileFills(st)
+	if a.grid.FailStreak != 2 {
+		t.Fatalf("opening fill reset the rejection streak: got %d, want 2", a.grid.FailStreak)
+	}
+}
+
+// A completed cycle (opposite leg closes) does clear the streak.
+func TestGridClosingFillResetsFailStreak(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-streak-close", Name: "grid-streak-close", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3}
+	leg := &gridOrder{
+		Slot: "t", ClientID: "obgt9", JournalSig: "obgt9", Side: gridSell, Price: 100,
+		Amount: "0.25", Status: "live", PlacedAt: time.Now().Add(-time.Hour), Submitted: true,
+		PairSig: "obgb11", PairSide: gridBuy, PairPrice: 98, PairAmount: 0.25, EntryCID: "obgb11",
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true, FailStreak: 2,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{leg.ClientID: leg},
+	}
+	f := &fakeTradingAPI{orders: []trading.Order{{ClientID: leg.ClientID, Filled: "0.25", AvgPrice: "100", Status: "filled"}}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+
+	a.gridReconcileFills(st)
+	if a.grid.FailStreak != 0 {
+		t.Fatalf("closing fill did not reset the rejection streak: got %d", a.grid.FailStreak)
+	}
+}
+
+// A rung rejected in the old band stays cooled for 60s. When the band shifts,
+// that key must be dropped: if price returns to the old band within the window,
+// a stale FailAt entry would suppress a valid new order on that rung.
+func TestGridPruneClearsStaleCoolingKeys(t *testing.T) {
+	a := testApp()
+	r := gridRange{Low: 200, High: 220, Mid: 210, Step: 2, Valid: true}
+	a.grid = gridRuntime{
+		FailAt: map[string]time.Time{
+			"sell|102": time.Now(),  // old band, not in the new plan
+			"buy|208":  time.Now(),  // new band rung, must be kept
+		},
+	}
+	a.gridPruneLadder(r, gridSettings{Levels: 3, Step: 2}, realIdentity{})
+	if _, stale := a.grid.FailAt["sell|102"]; stale {
+		t.Fatal("stale cooling key from the old band survived the band shift")
+	}
+	if _, kept := a.grid.FailAt["buy|208"]; !kept {
+		t.Fatal("cooling key inside the new plan was wrongly cleared")
+	}
+}

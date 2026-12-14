@@ -505,6 +505,17 @@ func TestAutoOrderPnL(t *testing.T) {
 	if pnl, ok := autoOrderPnL(100, 110, 2, "net"); !ok || math.Abs(pnl-20) > 1e-9 {
 		t.Fatalf("net PnL = %v, ok=%v, want 20", pnl, ok)
 	}
+	// A short close earns when price falls. The localised labels must sign
+	// identically to "short", or a Chinese-locale grid flipped every short
+	// take-profit from a gain into a loss.
+	for _, short := range []string{"空", "做空", "Short"} {
+		if pnl, ok := autoOrderPnL(3715, 3712, 0.01, short); !ok || math.Abs(pnl-0.03) > 1e-9 {
+			t.Fatalf("short(%q) PnL = %v, ok=%v, want +0.03", short, pnl, ok)
+		}
+	}
+	if pnl, ok := autoOrderPnL(3707, 3710, 0.01, "多"); !ok || math.Abs(pnl-0.03) > 1e-9 {
+		t.Fatalf("long(多) PnL = %v, ok=%v, want +0.03", pnl, ok)
+	}
 	if _, ok := autoOrderPnL(0, 110, 2, "long"); ok {
 		t.Fatal("missing entry must not produce PnL")
 	}
