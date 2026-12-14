@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -718,10 +719,17 @@ func TestGridRunningStatusScreenshot(t *testing.T) {
 			Status: lang.T("挂单已提交，等待成交"), Time: "2026-12-14T10:40:00Z",
 		},
 		{
+			Key: gridJournalKey, Sig: "obgt09", Strategy: lang.T("震荡网格 · 补单"), Signal: "t",
+			Action: lang.T("卖出"), Symbol: "BTCUSDT.P", Amount: 0.01, Price: 3721,
+			Status: lang.T("已成交"), Time: "2026-12-14T10:46:35Z",
+			HasFill: true, FillPrice: 3721, FillTime: "2026-12-14T10:46:35Z",
+			HasPnL: true, PnL: 0.08, Fee: 0.02,
+		},
+		{
 			Key: gridJournalKey, Sig: "obgs12", Strategy: lang.T("震荡网格 · s1"), Signal: "s1",
 			Action: lang.T("卖出"), Symbol: "BTCUSDT.P", Amount: 0.01, Price: 3725,
-			Status: lang.T("已成交"), Time: "2026-12-14T10:41:00Z",
-			HasFill: true, FillPrice: 3725, FillTime: "2026-12-14T10:41:00Z",
+			Status: lang.T("已成交"), Time: "2026-12-14T10:47:00Z",
+			HasFill: true, FillPrice: 3725, FillTime: "2026-12-14T10:47:00Z",
 			HasPnL: true, PnL: 0.15, Fee: 0.03,
 		},
 	}
@@ -742,5 +750,167 @@ func TestGridRunningStatusScreenshot(t *testing.T) {
 	defer f.Close()
 	if err := png.Encode(f, tt.Image()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGridSlotLabelHumanReadable(t *testing.T) {
+	cases := map[string]string{
+		"t":  lang.T("补单"),
+		"h":  lang.T("突破对冲"),
+		"b1": lang.F("买%d", 1),
+		"s3": lang.F("卖%d", 3),
+	}
+	for slot, want := range cases {
+		if got := gridSlotLabel(slot); got != want {
+			t.Fatalf("slot label %q = %q, want %q", slot, got, want)
+		}
+	}
+}
+
+// The status table must render every confirmed fill, not just the last eight,
+// and label the opposite leg as 补单 instead of the internal "t" slot id.
+func TestGridDetailShowsAllFillsWithReadableSlot(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-detail", Name: "grid-detail", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3}
+	a.set.Grid = cfg
+	live := gridRuntime{Cfg: gridDefaults(cfg), On: true}
+	live.Identity = realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"}
+	a.grid = live
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900", Locked: "100"}}
+	// Twelve confirmed fills: the old 8-row cap would hide four of them.
+	for i := 0; i < 12; i++ {
+		slot := lang.F("买%d", 1)
+		if i%2 == 1 {
+			slot = lang.T("补单")
+		}
+		a.autoOrders = append(a.autoOrders, autoOrderLog{
+			Key: gridJournalKey, Sig: "detail-" + strconv.Itoa(i), Signal: map[bool]string{true: "t", false: "b1"}[i%2 == 1],
+			Strategy: lang.T("震荡网格"), Action: lang.T("买入"), Symbol: "BTCUSDT.P",
+			Amount: 0.01, Price: 3700 + float64(i), Status: lang.T("已成交"),
+			Time:    time.Now().UTC().Add(-time.Duration(i) * time.Minute).Format(time.RFC3339),
+			HasFill: true, FillPrice: 3700 + float64(i), FillTime: time.Now().UTC().Format(time.RFC3339),
+		})
+		_ = slot
+	}
+
+	a.autoState().Dialog, a.autoTab = true, 3
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click(lang.T("运行状态")); err != nil {
+		t.Fatalf("running-status tab is not clickable: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 660, Y: 500}, 0, 20000)
+	tt.Frame()
+	tt.Frame()
+	text := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(text, lang.F("网格成交明细 · %d 笔", 12)) {
+		t.Fatalf("fill count not shown in title:\n%s", text)
+	}
+	if strings.Contains(text, "t\n") {
+		t.Fatalf("internal slot id 't' shown in detail table:\n%s", text)
+	}
+	for i := 0; i < 12; i++ {
+		if !strings.Contains(text, fmtFloat(3700+float64(i))) {
+			t.Fatalf("fill %d price missing from fully rendered detail table:\n%s", i, text)
+		}
+	}
+}
+
+// A confirmed fill must carry the exchange's actual filled quantity so no
+// detail row shows a zero amount for a real trade.
+func TestGridFillBackfillsExchangeQuantity(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-qty", Name: "grid-qty", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3}
+	entry := &gridOrder{
+		Slot: "b1", ClientID: "obgbq1", JournalSig: "obgbq1", Side: gridBuy, Price: 98,
+		Amount: "", Status: "live", PlacedAt: time.Now().Add(-time.Hour), Submitted: true,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{entry.ClientID: entry},
+	}
+	f := &fakeTradingAPI{orders: []trading.Order{{ClientID: entry.ClientID, Filled: "0.37", AvgPrice: "98", Status: "filled"}}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	a.gridReconcileFills(a.autoAccountStateFor(prof))
+	if len(a.autoOrders) == 0 || a.autoOrders[0].Amount <= 0 {
+		t.Fatalf("confirmed fill did not backfill quantity: %+v", a.autoOrders)
+	}
+	if math.Abs(a.autoOrders[0].Amount-0.37) > 1e-9 {
+		t.Fatalf("quantity not taken from exchange fill: %+v", a.autoOrders[0])
+	}
+}
+
+// Editing the range while armed must cancel the out-of-range orders and let
+// the next poll re-place the ladder at the new levels; every cancel/submit is
+// written to the shared audit journal.
+func TestGridRangeChangeReplacesLadderAndJournals(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-range", Name: "grid-range", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 2,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	a.set.Grid = cfg
+	old := &gridOrder{Slot: "b1", ClientID: "obgr1", JournalSig: "obgr1", Side: gridBuy, Price: 98, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now()}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{old.ClientID: old},
+	}
+	// A new low/high moves every rung; the old order must be cancelled.
+	a.gridEdit(func(c *gridSettings) { c.ManualLow = 70; c.ManualHigh = 90 })
+	if _, still := a.grid.Orders[old.ClientID]; still {
+		t.Fatal("out-of-range order not cancelled after range edit")
+	}
+	if !strings.Contains(a.grid.Status, lang.T("重新规划")) {
+		t.Fatalf("range edit did not arm re-planning: %q", a.grid.Status)
+	}
+	foundCancel := false
+	for _, o := range a.autoOrders {
+		if o.Sig == old.JournalSig && strings.Contains(o.Status, lang.T("已撤销")) {
+			foundCancel = true
+		}
+	}
+	if !foundCancel {
+		t.Fatalf("cancel not written to audit journal: %+v", a.autoOrders)
+	}
+	// The next poll re-places a ladder order into the new range and journals it.
+	a.realTrade.On = true
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return &autoFakeAPI{}, nil }
+	a.grid.PollAt = time.Time{}
+	a.grid.Identity.Config = prof
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+	a.gridPlaceNext(st)
+	if len(a.grid.Orders) == 0 {
+		t.Fatal("no new ladder order placed after range edit")
+	}
+	foundSubmit := false
+	for _, o := range a.autoOrders {
+		if o.Key == gridJournalKey && strings.Contains(o.Status, lang.T("挂单已提交")) {
+			foundSubmit = true
+		}
+	}
+	if !foundSubmit {
+		t.Fatalf("re-placed order not written to audit journal: %+v", a.autoOrders)
 	}
 }

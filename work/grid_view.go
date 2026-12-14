@@ -720,6 +720,30 @@ func gridVisibleBalances(balances []trading.Balance) []trading.Balance {
 	return out
 }
 
+// gridSlotLabel renders an internal ladder slot id as a human-readable label.
+// The engine stores "b1"/"s2"/"t"/"h" internally, but "t" means the opposite
+// (take-profit) leg and is meaningless to the operator. Keep every audit row
+// readable without changing the stored key used for upsert.
+func gridSlotLabel(slot string) string {
+	switch slot {
+	case "t":
+		return lang.T("补单")
+	case "h":
+		return lang.T("突破对冲")
+	}
+	if len(slot) >= 2 {
+		if n, err := strconv.Atoi(slot[1:]); err == nil && n > 0 {
+			switch slot[0] {
+			case 'b':
+				return lang.F("买%d", n)
+			case 's':
+				return lang.F("卖%d", n)
+			}
+		}
+	}
+	return slot
+}
+
 // gridTableCol is the shared definition of one column: the header and every
 // data row consume the same widths and alignment, so they cannot drift apart.
 type gridTableCol struct {
@@ -806,7 +830,7 @@ func (a *application) buildGridAccountView(t *ui.Theme, k palette, cfg gridSetti
 			}
 			header(cols)
 			for _, r := range orders {
-				row(cols, []string{r.slot, r.side, r.price, r.amount, r.status},
+				row(cols, []string{gridSlotLabel(r.slot), r.side, r.price, r.amount, r.status},
 					[]mygostyle.Color{t.Text, k.move(mapSideValue(r.side)), t.Text, t.Text, t.TextMuted})
 			}
 		})
@@ -826,10 +850,7 @@ func (a *application) buildGridAccountView(t *ui.Theme, k palette, cfg gridSetti
 				return
 			}
 			header(cols)
-			for i, p := range positions {
-				if i >= 8 {
-					break
-				}
+			for _, p := range positions {
 				pnl := realValue(p.UnrealizedPnL)
 				row(cols, []string{p.Symbol, p.Side, p.Amount, p.EntryPrice, p.MarkPrice, signedAmountNoUnit(pnl)},
 					[]mygostyle.Color{t.Text, k.move(mapSideValue(p.Side)), t.Text, t.TextMuted, t.TextMuted, k.move(pnl)})
@@ -843,8 +864,7 @@ func (a *application) buildGridAccountView(t *ui.Theme, k palette, cfg gridSetti
 			}
 		}
 		cum := autoOrderCumulativePnL(logs)
-		start := max(0, len(logs)-8)
-		section(lang.T("网格成交明细"), func() {
+		section(lang.F("网格成交明细 · %d 笔", len(logs)), func() {
 			cols := []gridTableCol{
 				{lang.T("时间"), 124, false}, {lang.T("档位"), 48, false},
 				{lang.T("方向"), 44, false}, {lang.T("成交价"), 68, true},
@@ -857,8 +877,7 @@ func (a *application) buildGridAccountView(t *ui.Theme, k palette, cfg gridSetti
 			ui.Text(lang.T("仅列出交易所历史订单确认的实际成交；时间、成交价来自交易所，盈亏为按成交价估算并扣除预估手续费。")).
 				Style(mygostyle.FontSize(10), mygostyle.TextColor(t.TextMuted))
 			header(cols)
-			for i := start; i < len(logs); i++ {
-				o := logs[i]
+			for i, o := range logs {
 				price := o.Price
 				if o.FillPrice > 0 {
 					price = o.FillPrice
@@ -871,7 +890,7 @@ func (a *application) buildGridAccountView(t *ui.Theme, k palette, cfg gridSetti
 				if cum[i] != 0 || o.HasPnL {
 					cumText, cumInk = signedAmountNoUnit(cum[i]), k.move(cum[i])
 				}
-				row(cols, []string{gridFillTimeText(o), o.Signal, o.Action, fmtFloat(price), fmtFloat(o.Amount), pnlText, cumText},
+				row(cols, []string{gridFillTimeText(o), gridSlotLabel(o.Signal), o.Action, fmtFloat(price), fmtFloat(o.Amount), pnlText, cumText},
 					[]mygostyle.Color{t.TextMuted, t.Text, k.move(mapSideValue(o.Action)), t.Text, t.Text, pnlInk, cumInk})
 			}
 		})

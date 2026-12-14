@@ -447,8 +447,13 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 		fillPrice = o.Price
 	}
 	// Only now — after the venue's history confirmed a non-zero fill — is this
-	// row a real trade rather than a local submit/cancel event.
+	// row a real trade rather than a local submit/cancel event. Backfill the
+	// exchange's actual filled quantity so the audit row and the detail table
+	// never show a zero amount for a confirmed trade.
 	o.FillPrice, o.FillTime, o.HasFill = fillPrice, found.Time, true
+	if filledQty := realValue(found.Filled); filledQty > 0 {
+		o.Amount = strconv.FormatFloat(filledQty, 'f', -1, 64)
+	}
 	delete(g.Orders, cid)
 	if o.PairSig != "" {
 		// This is the opposite leg of a completed grid cycle: record the
