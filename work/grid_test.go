@@ -602,6 +602,15 @@ func TestGridAccountPanelsRender(t *testing.T) {
 			HasFill: true, FillPrice: 100, FillTime: "2026-12-14T10:45:32Z",
 			HasPnL: true, PnL: 0.5, Fee: 0.05,
 		},
+		{
+			// A confirmed journal row with zero quantity must be hidden from
+			// the trade history, its count and its cumulative P&L.
+			Key: gridJournalKey, Sig: "obgz0", Strategy: lang.T("震荡网格 · 零数量"), Signal: "s1",
+			Action: lang.T("卖出"), Symbol: "BTCUSDT.P", Amount: 0, Price: 77777.77,
+			Status: lang.T("已成交"), Time: time.Now().UTC().Format(time.RFC3339),
+			HasFill: true, FillPrice: 77777.77, FillTime: "2026-12-14T10:46:00Z",
+			HasPnL: true, PnL: 88888.88, Fee: 0,
+		},
 	}
 
 	a.autoState().Dialog, a.autoTab = true, 3
@@ -627,6 +636,12 @@ func TestGridAccountPanelsRender(t *testing.T) {
 	}
 	if strings.Contains(text, lang.T("挂单已提交，等待成交")) {
 		t.Fatalf("unconfirmed submit shown as a trade:\n%s", text)
+	}
+	if !strings.Contains(text, lang.F("网格成交明细 · %d 笔", 1)) {
+		t.Fatalf("zero-quantity fill was counted in trade history:\n%s", text)
+	}
+	if strings.Contains(text, "77777.77") || strings.Contains(text, "88888.88") {
+		t.Fatalf("zero-quantity fill row shown in trade history:\n%s", text)
 	}
 	if !gridExchangeConfirmed(a.autoOrders[1]) || gridExchangeConfirmed(a.autoOrders[0]) {
 		t.Fatal("exchange-confirmed fill classification is wrong")

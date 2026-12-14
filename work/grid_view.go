@@ -859,7 +859,10 @@ func (a *application) buildGridAccountView(t *ui.Theme, k palette, cfg gridSetti
 
 		logs := make([]autoOrderLog, 0)
 		for _, o := range a.autoOrders {
-			if o.Key == gridJournalKey && gridExchangeConfirmed(o) {
+			// Only show fills with a real, non-zero quantity. A zero amount is
+			// either a stale journal row or an order the venue never actually
+			// filled, so keep it out of the trade history (and its P&L totals).
+			if o.Key == gridJournalKey && gridExchangeConfirmed(o) && o.Amount > 0 {
 				logs = append(logs, o)
 			}
 		}
