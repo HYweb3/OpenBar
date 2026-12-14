@@ -37,6 +37,13 @@ func (a *application) gridStart() string {
 	g.feed = a.newBackgroundFeed(cfg.Symbol, cfg.Interval)
 	a.grid = *g
 	a.set.Grid = cfg
+	// Force an immediate balance refresh on the grid's own account. Without
+	// this the first poll sees a zero/stale snapshot and the panel sticks at
+	// "账户余额未刷新" until some other run happens to refresh it.
+	if st := a.autoAccountStateFor(id.Config); st != nil {
+		st.Updated = time.Time{}
+	}
+	a.refreshAutoAccounts()
 	a.save()
 	return ""
 }

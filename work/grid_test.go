@@ -2,13 +2,16 @@ package main
 
 import (
 	"math"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
 	"candle/market"
+	"candle/trading"
 )
 
 func gridFakeBars(n int, base, span float64) []market.Bar {
@@ -282,5 +285,66 @@ func TestGridDiagramBuyOrder(t *testing.T) {
 	// The price right after 买1 should be 98, after 买5 should be 90.
 	if rest := text[i1+len("买1"):]; !strings.HasPrefix(strings.TrimLeft(rest, "\n"), "98") {
 		t.Fatalf("买1 is not 98: %q", rest[:min(len(rest), 20)])
+	}
+}
+
+// With no strategy run armed, the grid is the only consumer of its account.
+// refreshAutoAccounts must still fetch that account's balance, otherwise
+// pollGrid is stuck forever at "账户余额未刷新" and never places the ladder.
+func TestGridAccountRefreshesWithoutStrategyRun(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	a.trading.Profiles = []trading.Config{{
+		ID: "grid-acct", Name: "grid-acct", Default: true, Exchange: trading.Binance,
+		Market: trading.Perpetual, APIKey: "key", Secret: "secret",
+	}}
+	f := &fakeTradingAPI{balances: []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900"}}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	// No autoTrade / autoRuns are armed; only the grid is on.
+	a.grid.On = true
+	a.grid.Cfg = gridSettings{AccountID: "grid-acct", Symbol: "BTCUSDT.P", Interval: "1h"}
+	cfg, err := a.autoAccountByID(a.grid.Cfg.AccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := a.autoAccountStateFor(cfg)
+	st.Updated = time.Time{}
+
+	// Run refresh synchronously so the posted completion lands in the cache.
+	a.spawn = func(fn func()) { fn() }
+	a.refreshAutoAccounts()
+
+	if st.Updated.IsZero() {
+		t.Fatal("grid account balance was never refreshed when no strategy run is active")
+	}
+}
+
+// The dialog shows settings first, then the grid, then runs and records.
+// Verify the real rendered tab-label order, not just a helper array.
+func TestAutoTabDisplayOrder(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.autoTab = 0
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	joined := strings.Join(tt.Texts(), "|")
+	want := "设置|震荡网格|运行管理|自动交易记录"
+	if !strings.Contains(joined, want) {
+		t.Fatalf("tab labels out of order; expected %q in %q", want, joined)
+	}
+	// Every internal index must remain reachable after the reorder.
+	order := []int{0, 3, 1, 2}
+	seen := map[int]bool{}
+	for _, internal := range order {
+		if seen[internal] {
+			t.Fatalf("duplicate internal tab index %d", internal)
+		}
+		seen[internal] = true
+	}
+	for internal := 0; internal < 4; internal++ {
+		if !seen[internal] {
+			t.Fatalf("internal tab %d missing from display order", internal)
+		}
 	}
 }

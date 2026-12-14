@@ -1372,9 +1372,20 @@ func (a *application) autoDialog(t *ui.Theme, k palette) {
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "策略自动交易", "关闭", func() { at.Dialog, at.StrategyMenu = false, false; a.publishUI(); a.save() })
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(38), mygostyle.NoShrink(true), mygostyle.Padding(0, 22, 6, 22)).Children(func() {
-				tabValue := ui.NewSignal(a.autoTab)
-				ui.Tabs(tabValue, lang.T("设置"), lang.T("运行管理"), lang.T("自动交易记录"), lang.T("震荡网格")).OnChange(func() {
-					a.autoTab = tabValue.Peek()
+				// Settings first, then the grid, then strategy runs/records.
+				// tabOrder maps each display slot to the stable internal index,
+				// so persisted autoTab and existing calls keep their meaning.
+				tabOrder := []int{0, 3, 1, 2} // 设置, 震荡网格, 运行管理, 自动交易记录
+				display := 0
+				for pos, internal := range tabOrder {
+					if internal == a.autoTab {
+						display = pos
+						break
+					}
+				}
+				tabValue := ui.NewSignal(display)
+				ui.Tabs(tabValue, lang.T("设置"), lang.T("震荡网格"), lang.T("运行管理"), lang.T("自动交易记录")).OnChange(func() {
+					a.autoTab = tabOrder[tabValue.Peek()]
 					a.publishUI()
 				}).Key("auto-tabs")
 			})

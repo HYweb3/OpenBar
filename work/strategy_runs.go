@@ -505,21 +505,42 @@ func (a *application) autoBalanceFresh(st *autoAccountState) bool {
 		time.Since(st.Updated) <= autoAccountMaxAge
 }
 
-// refreshAutoAccounts refreshes one cache per account used by running runs.
-// Positions are read across the whole perpetual account so a background run
-// can see its own market while the toolbar shows another one.
+// refreshAutoAccounts refreshes one cache per account used by running runs
+// and by the oscillation grid. Positions are read across the whole perpetual
+// account so a background run can see its own market while the toolbar shows
+// another one.
 func (a *application) refreshAutoAccounts() {
-	if len(a.runningAutoRuns()) == 0 {
+	gridOn := a.grid.On
+	runs := a.runningAutoRuns()
+	if len(runs) == 0 && !gridOn {
 		return
 	}
 	byAccount := map[string][]realIdentity{}
-	for _, run := range a.runningAutoRuns() {
+	for _, run := range runs {
 		id, err := a.autoIdentityFor(run)
 		if err != nil {
 			continue
 		}
 		key := trading.ProfileID(id.Config)
 		byAccount[key] = append(byAccount[key], id)
+	}
+	// The grid is an independent runtime, not an autoTradeRuntime, so it is
+	// absent from runningAutoRuns(). Include its own account/symbol here or its
+	// balance snapshot never refreshes and pollGrid stays stuck at "余额未刷新".
+	if gridOn {
+		if id, err := a.gridIdentity(a.grid.Cfg); err == nil {
+			key := trading.ProfileID(id.Config)
+			seen := false
+			for _, existing := range byAccount[key] {
+				if existing.Symbol == id.Symbol {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				byAccount[key] = append(byAccount[key], id)
+			}
+		}
 	}
 	for _, ids := range byAccount {
 		st := a.autoAccountStateFor(ids[0].Config)
