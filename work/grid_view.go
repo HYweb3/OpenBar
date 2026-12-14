@@ -1,8 +1,10 @@
 package main
 
 import (
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -32,9 +34,11 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 			ui.Row().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(controls)
 		})
 	}
-	textInput := func(key, placeholder, value string, set func(string), width float32) {
+	// textInput goes through gridEdit so a number typed while the grid is live
+	// reaches the engine and the diagram in the same frame.
+	textInput := func(key, placeholder, value string, set func(*gridSettings, string), width float32) {
 		v := ui.NewSignal(value)
-		ui.TextInput(v).OnChange(func() { set(v.Peek()); a.publishUI() }).Placeholder(placeholder).Key(key).
+		ui.TextInput(v).OnChange(func() { a.gridEdit(func(cfg *gridSettings) { set(cfg, v.Peek()) }) }).Placeholder(placeholder).Key(key).
 			Style(mygostyle.Width(width), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.field)).Label(lang.T(placeholder))
 	}
 	// defaults reads the live config at build/rebuild time instead of freezing
@@ -65,7 +69,7 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 
 		// menuButton keeps both the chosen value and the button label bound to
 		// the live config, so a pick repaints the button in the same frame.
-		menuButton := func(key, emptyLabel string, current, display func() string, open *bool, items []gridChoice, pick func(string)) {
+		menuButton := func(key, emptyLabel string, current, display func() string, open *bool, items []gridChoice, pick func(*gridSettings, string)) {
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
 				ui.Button(modelValue(a, func() string {
 					if strings.TrimSpace(display()) == "" {
@@ -77,11 +81,9 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 					ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(2), mygostyle.Padding(4), mygostyle.Background(k.field), mygostyle.Radius(6)).Children(func() {
 						for _, it := range items {
 							it := it
-							paperChoice(t, k, key+"-"+it.value, it.label, it.value == current(), g.On).OnClick(func() {
-								pick(it.value)
+							paperChoice(t, k, key+"-"+it.value, it.label, it.value == current(), false).OnClick(func() {
 								*open = false
-								a.save()
-								a.publishUI()
+								a.gridEdit(func(cfg *gridSettings) { pick(cfg, it.value) })
 							})
 						}
 					})
@@ -107,7 +109,7 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 			}
 			menuButton("grid-symbol", lang.T("跟随图表品种"),
 				func() string { return cfg.Symbol }, func() string { return cfg.Symbol },
-				&g.SymbolMenu, items, func(v string) { cfg.Symbol = v })
+				&g.SymbolMenu, items, func(c *gridSettings, v string) { c.Symbol = v })
 		})
 		field("周期", func() {
 			items := []gridChoice{{"", lang.T("跟随图表周期")}}
@@ -130,17 +132,23 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 			}
 			menuButton("grid-interval", lang.T("跟随图表周期"),
 				func() string { return cfg.Interval }, func() string { return labelOf(cfg.Interval) },
-				&g.IntervalMenu, items, func(v string) { cfg.Interval = v })
+				&g.IntervalMenu, items, func(c *gridSettings, v string) { c.Interval = v })
 		})
 		field("账户", func() {
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
 				ui.Button(modelValue(a, func() string { return a.autoAccountLabelForID(cfg.AccountID) })).Key("grid-account").Style(mygostyle.Height(32), mygostyle.FontSize(12.5)).OnClick(func() { g.AccountMenu = !g.AccountMenu; a.publishUI() })
 				ui.Show(modelValue(a, func() bool { return g.AccountMenu }), func() {
 					ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(2), mygostyle.Padding(4), mygostyle.Background(k.field), mygostyle.Radius(6)).Children(func() {
-						paperChoice(t, k, "grid-account-default", lang.T("API 默认账户"), strings.TrimSpace(cfg.AccountID) == "", false).OnClick(func() { cfg.AccountID = ""; g.AccountMenu = false; a.save(); a.publishUI() })
+						paperChoice(t, k, "grid-account-default", lang.T("API 默认账户"), strings.TrimSpace(cfg.AccountID) == "", false).OnClick(func() {
+							g.AccountMenu = false
+							a.gridEdit(func(c *gridSettings) { c.AccountID = "" })
+						})
 						for _, p := range a.realAccountProfiles() {
 							pid := trading.ProfileID(p)
-							paperChoice(t, k, "grid-account-"+pid, tradingProfileLabel(p), cfg.AccountID == pid, false).OnClick(func() { cfg.AccountID = pid; g.AccountMenu = false; a.save(); a.publishUI() })
+							paperChoice(t, k, "grid-account-"+pid, tradingProfileLabel(p), cfg.AccountID == pid, false).OnClick(func() {
+								g.AccountMenu = false
+								a.gridEdit(func(c *gridSettings) { c.AccountID = pid })
+							})
 						}
 					})
 				})
@@ -155,31 +163,29 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 		tradeRegion(a, func() string { return defaults().RangeMode }, func() {
 			field("模式", func() {
 				modes := []tradeOption{{gridAuto, lang.T("自动识别")}, {gridManual, lang.T("手动指定")}}
-				tradeSegments(t, k, "grid-range-mode", modes, defaults().RangeMode, g.On, func(m string) {
-					cfg.RangeMode = m
-					a.publishUI()
-					a.save()
+				tradeSegments(t, k, "grid-range-mode", modes, defaults().RangeMode, false, func(m string) {
+					a.gridEdit(func(c *gridSettings) { c.RangeMode = m })
 				})
 			})
 			if defaults().RangeMode == gridManual {
 				field("下沿", func() {
-					textInput("grid-low", lang.T("区间下沿"), numberOr(g.LowText, cfg.ManualLow), func(v string) { g.LowText = v; cfg.ManualLow = realValue(v) }, 120)
+					textInput("grid-low", lang.T("区间下沿"), numberOr(g.LowText, cfg.ManualLow), func(c *gridSettings, v string) { g.LowText = v; c.ManualLow = realValue(v) }, 120)
 				})
 				field("上沿", func() {
-					textInput("grid-high", lang.T("区间上沿"), numberOr(g.HighText, cfg.ManualHigh), func(v string) { g.HighText = v; cfg.ManualHigh = realValue(v) }, 120)
+					textInput("grid-high", lang.T("区间上沿"), numberOr(g.HighText, cfg.ManualHigh), func(c *gridSettings, v string) { g.HighText = v; c.ManualHigh = realValue(v) }, 120)
 				})
 			} else {
 				field("回看根数", func() {
-					textInput("grid-lookback", "20", strconv.Itoa(defaults().Lookback), func(v string) {
+					textInput("grid-lookback", "20", strconv.Itoa(defaults().Lookback), func(c *gridSettings, v string) {
 						if n, e := strconv.Atoi(v); e == nil && n > 0 {
-							cfg.Lookback = n
+							c.Lookback = n
 						}
 					}, 90)
 				})
 				field("宽度上限%", func() {
-					textInput("grid-width", "3", strconv.FormatFloat(defaults().WidthPct, 'f', -1, 64), func(v string) {
+					textInput("grid-width", "3", strconv.FormatFloat(defaults().WidthPct, 'f', -1, 64), func(c *gridSettings, v string) {
 						if n, e := strconv.ParseFloat(v, 64); e == nil && n > 0 {
-							cfg.WidthPct = n
+							c.WidthPct = n
 						}
 					}, 90)
 				})
@@ -191,9 +197,9 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 		ui.Text(lang.T("挂单设置")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
 
 		field("每侧档数", func() {
-			textInput("grid-levels", "3", strconv.Itoa(defaults().Levels), func(v string) {
+			textInput("grid-levels", "3", strconv.Itoa(defaults().Levels), func(c *gridSettings, v string) {
 				if n, e := strconv.Atoi(v); e == nil && n > 0 {
-					cfg.Levels = n
+					c.Levels = n
 				}
 			}, 90)
 		})
@@ -204,31 +210,31 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 				if cfg.Step > 0 {
 					cur = gridFixed
 				}
-				tradeSegments(t, k, "grid-step-mode", modes, cur, g.On, func(m string) {
-					if m == gridFixed {
-						cfg.Step, cfg.StepPct = max(cfg.Step, g.Range.Step), 0
-						if cfg.Step <= 0 {
-							cfg.Step = defaults().Step
+				tradeSegments(t, k, "grid-step-mode", modes, cur, false, func(m string) {
+					a.gridEdit(func(c *gridSettings) {
+						if m == gridFixed {
+							c.Step, c.StepPct = max(c.Step, g.Range.Step), 0
+							if c.Step <= 0 {
+								c.Step = defaults().Step
+							}
+							if c.Step <= 0 {
+								c.Step = 1
+							}
+						} else {
+							c.StepPct, c.Step = max(c.StepPct, 0.3), 0
 						}
-						if cfg.Step <= 0 {
-							cfg.Step = 1
-						}
-					} else {
-						cfg.StepPct, cfg.Step = max(cfg.StepPct, 0.3), 0
-					}
-					a.publishUI()
-					a.save()
+					})
 				})
 			})
 			if cfg.Step > 0 {
 				field("间隔价", func() {
-					textInput("grid-step", "0", strconv.FormatFloat(cfg.Step, 'f', -1, 64), func(v string) { cfg.Step = realValue(v) }, 120)
+					textInput("grid-step", "0", strconv.FormatFloat(cfg.Step, 'f', -1, 64), func(c *gridSettings, v string) { c.Step = realValue(v) }, 120)
 				})
 			} else {
 				field("间隔%", func() {
-					textInput("grid-step-pct", "0.3", strconv.FormatFloat(defaults().StepPct, 'f', -1, 64), func(v string) {
+					textInput("grid-step-pct", "0.3", strconv.FormatFloat(defaults().StepPct, 'f', -1, 64), func(c *gridSettings, v string) {
 						if n, e := strconv.ParseFloat(v, 64); e == nil && n > 0 {
-							cfg.StepPct = n
+							c.StepPct = n
 						}
 					}, 90)
 				})
@@ -237,22 +243,20 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 		tradeRegion(a, func() string { return defaults().SizeMode }, func() {
 			field("每档数量", func() {
 				modes := []tradeOption{{gridPercent, lang.T("余额百分比")}, {gridFixed, lang.T("固定数量")}}
-				tradeSegments(t, k, "grid-size-mode", modes, defaults().SizeMode, g.On, func(m string) {
-					cfg.SizeMode = m
-					a.publishUI()
-					a.save()
+				tradeSegments(t, k, "grid-size-mode", modes, defaults().SizeMode, false, func(m string) {
+					a.gridEdit(func(c *gridSettings) { c.SizeMode = m })
 				})
 			})
 			if defaults().SizeMode == gridFixed {
 				field("数量", func() {
-					textInput("grid-amount", "0", cfg.Amount, func(v string) { cfg.Amount = v }, 140)
+					textInput("grid-amount", "0", cfg.Amount, func(c *gridSettings, v string) { c.Amount = v }, 140)
 				})
 			} else {
 				field("每档%", func() {
-					textInput("grid-size-pct", "2", numberOr(g.SizePctText, defaults().SizePct*100), func(v string) {
+					textInput("grid-size-pct", "2", numberOr(g.SizePctText, defaults().SizePct*100), func(c *gridSettings, v string) {
 						g.SizePctText = v
 						if n, e := strconv.ParseFloat(v, 64); e == nil && n > 0 {
-							cfg.SizePct = n / 100
+							c.SizePct = n / 100
 						}
 					}, 90)
 				})
@@ -263,9 +267,15 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 		ui.Text(lang.T("启动与风控")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
 
 		autoValue := ui.NewSignal(cfg.AutoStart)
-		ui.Checkbox(autoValue, lang.T("全自动：识别到震荡自动挂单，突破自动撤单停止")).OnChange(func() { cfg.AutoStart = autoValue.Peek(); a.publishUI(); a.save() }).Key("grid-auto").Style(mygostyle.NoShrink(true))
+		ui.Checkbox(autoValue, lang.T("全自动：识别到震荡自动挂单，突破自动撤单停止")).OnChange(func() {
+			v := autoValue.Peek()
+			a.gridEdit(func(c *gridSettings) { c.AutoStart = v })
+		}).Key("grid-auto").Style(mygostyle.NoShrink(true))
 		hedgeValue := ui.NewSignal(cfg.HedgeOnBreak)
-		ui.Checkbox(hedgeValue, lang.T("突破时按同等仓位对冲净持仓（可防止趋势亏损）")).OnChange(func() { cfg.HedgeOnBreak = hedgeValue.Peek(); a.publishUI(); a.save() }).Key("grid-hedge").Style(mygostyle.NoShrink(true))
+		ui.Checkbox(hedgeValue, lang.T("突破时按同等仓位对冲净持仓（可防止趋势亏损）")).OnChange(func() {
+			v := hedgeValue.Peek()
+			a.gridEdit(func(c *gridSettings) { c.HedgeOnBreak = v })
+		}).Key("grid-hedge").Style(mygostyle.NoShrink(true))
 		ui.Text(lang.T("对冲以市价 reduce-only 反向单锁定当前净持仓；不勾选则突破时只撤单停止。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
 
 		// Start/stop swaps on g.On; key the row so the button flips immediately.
@@ -290,9 +300,9 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 	})
 }
 
-// gridDiagramStateKey is the refresh key for the ladder diagram. It folds in
-// every setting that can move a price level or change the drawn range, so any
-// edit repaints the diagram on the next publishUI().
+// gridDiagramStateKey folds every setting and every live order/position into
+// one key. The diagram is mounted inside ui.Dynamic, so a changed key rebuilds
+// it on the next publishUI() instead of freezing the values from first paint.
 func (a *application) gridDiagramStateKey(cfg *gridSettings) string {
 	c := a.activeCell()
 	sym, iv := "", ""
@@ -301,23 +311,106 @@ func (a *application) gridDiagramStateKey(cfg *gridSettings) string {
 	}
 	sc := gridDefaults(*cfg)
 	r := a.gridPreviewRange(*cfg)
-	return strings.Join([]string{
-		strconv.Itoa(len(a.grid.Orders)),
-		sym, iv, cfg.Symbol, cfg.Interval,
+	parts := []string{
+		sym, iv, cfg.Symbol, cfg.Interval, cfg.AccountID,
 		sc.RangeMode, strconv.Itoa(sc.Lookback), strconv.FormatFloat(sc.WidthPct, 'f', -1, 64),
 		strconv.FormatFloat(sc.ManualLow, 'f', -1, 64), strconv.FormatFloat(sc.ManualHigh, 'f', -1, 64),
 		strconv.FormatFloat(sc.Step, 'f', -1, 64), strconv.FormatFloat(sc.StepPct, 'f', -1, 64),
-		strconv.Itoa(sc.Levels),
+		strconv.Itoa(sc.Levels), sc.SizeMode, strconv.FormatFloat(sc.SizePct, 'f', -1, 64), sc.Amount,
+		strconv.FormatBool(sc.AutoStart), strconv.FormatBool(sc.HedgeOnBreak), strconv.Itoa(sc.MaxOrders),
+		strconv.FormatBool(cfg.On),
 		formatGridPrice(r.Low, r.Step), formatGridPrice(r.High, r.Step),
 		formatGridPrice(r.Mid, r.Step), formatGridPrice(r.Step, r.Step),
-		a.grid.LowText, a.grid.HighText,
-	}, "|")
+		a.grid.LowText, a.grid.HighText, a.grid.StepText, a.grid.StepPctText, a.grid.SizePctText,
+	}
+	parts = append(parts, a.gridRuntimeDiagramKey(r)...)
+	return strings.Join(parts, "|")
+}
+
+// gridRuntimeDiagramKey adds live state that has no counterpart in settings:
+// the current quote, open orders with their amounts, net position and the
+// breakout/hedge outcome. Without these the ladder would ignore fills and
+// risk-control changes after the grid was armed.
+func (a *application) gridRuntimeDiagramKey(r gridRange) []string {
+	g := &a.grid
+	parts := []string{
+		strconv.FormatBool(g.On), g.Status, g.Error,
+		strconv.FormatBool(g.Breached), g.HedgeSide, g.BreachAt.Format(time.RFC3339Nano),
+		trading.ProfileID(g.Identity.Config), g.Identity.Symbol, g.Identity.Chart,
+	}
+	if !g.On {
+		return parts
+	}
+	orders := make([]string, 0, len(g.Orders))
+	for cid, o := range g.Orders {
+		if o == nil {
+			continue
+		}
+		orders = append(orders, strings.Join([]string{
+			cid, o.Slot, o.Side, o.Status, o.Amount,
+			strconv.FormatBool(o.ReduceOnly), formatGridPrice(o.Price, r.Step),
+		}, ","))
+	}
+	sort.Strings(orders)
+	parts = append(parts, strings.Join(orders, ";"))
+	long, short, ok := a.gridPositions(g.Cfg)
+	parts = append(parts, strconv.FormatFloat(long, 'f', -1, 64), strconv.FormatFloat(short, 'f', -1, 64), strconv.FormatBool(ok))
+	parts = append(parts, formatGridPrice(a.gridDiagramPrice(g.Cfg), r.Step))
+	return parts
+}
+
+// gridPositions totals the grid symbol's long and short exposure from the
+// account snapshot. It is read-only and never mutates the cached state.
+func (a *application) gridPositions(cfg gridSettings) (long, short float64, ok bool) {
+	id, err := a.gridIdentity(cfg)
+	if err != nil {
+		return 0, 0, false
+	}
+	st := a.autoAccountStateFor(id.Config)
+	for _, p := range st.Positions {
+		if p.Symbol != id.Symbol {
+			continue
+		}
+		qty := realValue(p.Amount)
+		if qty <= 0 {
+			continue
+		}
+		side := strings.ToLower(p.Side + " " + p.PositionSide)
+		if strings.Contains(side, "short") || strings.Contains(side, "sell") {
+			short += qty
+		} else {
+			long += qty
+		}
+	}
+	return long, short, true
+}
+
+// gridDiagramPrice prefers the live quote for the configured chart symbol and
+// falls back to the position mark price when no quote is available.
+func (a *application) gridDiagramPrice(cfg gridSettings) float64 {
+	if q, ok := a.quotes[cfg.Symbol]; ok && validPrice(q.Last) {
+		return q.Last
+	}
+	id, err := a.gridIdentity(cfg)
+	if err != nil {
+		return 0
+	}
+	st := a.autoAccountStateFor(id.Config)
+	for _, p := range st.Positions {
+		if p.Symbol == id.Symbol && validPrice(realValue(p.MarkPrice)) {
+			return realValue(p.MarkPrice)
+		}
+	}
+	return 0
+}
+
+func formatGridAmount(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
 // gridDiagram draws the price ladder the grid will hang: range edges, mid,
-// each buy/sell level and the breakout lines, plus a short explanation. It
-// uses the live range when running and a preview otherwise, so the operator
-// can check the plan before arming real orders.
+// each buy/sell level with its live amount and status, and the exact breakout
+// action. It uses the live range/orders when running and a preview otherwise.
 func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 	stateKey := modelValue(a, func() string { return a.gridDiagramStateKey(cfg) })
 	ui.Dynamic(func() {
@@ -331,15 +424,49 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 			return
 		}
 		buys, sells := gridPlanPrices(r, sc.Levels)
-		liveBuys, liveSells := map[float64]bool{}, map[float64]bool{}
+		orders := map[string]*gridOrder{}
 		for _, o := range a.grid.Orders {
-			if o != nil && o.Status != "" && o.Slot != "h" {
-				p := roundPriceForGrid(o.Price, r.Step)
-				if o.Side == gridBuy {
-					liveBuys[p] = true
-				} else {
-					liveSells[p] = true
-				}
+			if o == nil || o.Slot == "h" {
+				continue
+			}
+			orders[gridOrderKey(o.Side, o.Price, r.Step)] = o
+		}
+		// Opposite legs need not sit on a planned rung, so list any that are
+		// not already shown as regular ladder orders.
+		shown := map[*gridOrder]bool{}
+		plannedOrder := func(side string, price float64) *gridOrder {
+			o := orders[gridOrderKey(side, price, r.Step)]
+			if o != nil {
+				shown[o] = true
+			}
+			return o
+		}
+		for _, p := range buys {
+			plannedOrder(gridBuy, p)
+		}
+		for _, p := range sells {
+			plannedOrder(gridSell, p)
+		}
+		extra := make([]*gridOrder, 0)
+		for _, o := range a.grid.Orders {
+			if o == nil || o.Slot == "h" || shown[o] {
+				continue
+			}
+			extra = append(extra, o)
+		}
+		sort.Slice(extra, func(i, j int) bool { return extra[i].Price > extra[j].Price })
+
+		long, short, posOK := a.gridPositions(sc)
+		net := long - short
+		price := a.gridDiagramPrice(sc)
+		breakAction := lang.T("撤单停止")
+		if sc.HedgeOnBreak {
+			if !posOK || mathAbs(net) <= 1e-12 {
+				breakAction = lang.T("撤单停止（无净持仓，无需对冲）")
+			} else if net > 0 {
+				breakAction = lang.F("撤单停止，市价卖出 %s 对冲净多", formatGridAmount(net))
+			} else {
+				breakAction = lang.F("撤单停止，市价买入 %s 对冲净空", formatGridAmount(-net))
 			}
 		}
 
@@ -352,23 +479,44 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 				ui.Text(text).Style(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.SingleLine(true))
 			})
 		}
-		priceRow := func(label, side string, price float64, filled bool) {
+		priceRow := func(label, side string, price float64, o *gridOrder, planned bool) {
 			tint, ink := k.field, t.Text
 			if side == gridBuy {
 				tint, ink = k.up.Alpha(0.16), k.upInk
 			} else if side == gridSell {
 				tint, ink = k.down.Alpha(0.16), k.downInk
 			}
+			amount, status := "", ""
+			if o != nil {
+				amount, status = o.Amount, lang.T("已挂单")
+				if strings.TrimSpace(o.ClientID) == "" {
+					status = lang.T("待提交")
+				} else if o.Status == "filling" {
+					status += " · " + lang.T("成交处理中")
+				}
+				if o.ReduceOnly {
+					status += " · " + lang.T("补单")
+				}
+			} else if planned && a.grid.On {
+				status = lang.T("未挂单")
+			}
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(22), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Padding(1, 6), mygostyle.Background(k.bg), mygostyle.Radius(4)).Children(func() {
 				ui.Box().Style(mygostyle.Width(44)).Children(func() {
 					if side != "" {
-						tag(label, tint, ink, filled)
+						tag(label, tint, ink, o != nil)
 					}
 				})
-				ui.Text(formatGridPrice(price, r.Step)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.SingleLine(true))
-				if filled {
-					ui.Text(lang.T("已挂单")).Style(mygostyle.FontSize(10), mygostyle.TextColor(t.TextMuted))
-				}
+				ui.Text(formatGridPrice(price, r.Step)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.Width(58), mygostyle.SingleLine(true))
+				ui.Text(amount).Style(mygostyle.FontSize(10.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(62), mygostyle.SingleLine(true))
+				ui.Text(status).Style(mygostyle.FontSize(10), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+			})
+		}
+		breakRow := func(label string, price float64) {
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Padding(1, 6)).Children(func() {
+				ui.Text(label).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.downInk), mygostyle.Width(44), mygostyle.SingleLine(true))
+				ui.Text(formatGridPrice(price, r.Step)).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(58), mygostyle.SingleLine(true))
+				ui.Text("→").Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+				ui.Text(breakAction).Style(mygostyle.FontSize(10), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 			})
 		}
 
@@ -376,30 +524,55 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(2)).Children(func() {
 				// Top-down: upper breakout, upper edge, sells (high to low), mid,
 				// buys (high to low), lower edge, lower breakout.
-				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Padding(1, 6)).Children(func() {
-					ui.Text(lang.T("上突破")).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.downInk), mygostyle.Width(44), mygostyle.SingleLine(true))
-					ui.Text(formatGridPrice(r.High+r.Step, r.Step)).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
-				})
-				priceRow(lang.T("上沿"), "", r.High, false)
+				breakRow(lang.T("上突破"), r.High+r.Step)
+				priceRow(lang.T("上沿"), "", r.High, nil, false)
 				for i := len(sells) - 1; i >= 0; i-- {
-					priceRow(lang.F("卖%d", i+1), gridSell, sells[i], liveSells[roundPriceForGrid(sells[i], r.Step)])
+					priceRow(lang.F("卖%d", i+1), gridSell, sells[i], orders[gridOrderKey(gridSell, sells[i], r.Step)], true)
 				}
-				priceRow(lang.T("中线"), "", r.Mid, false)
-				// buys are built nearest-to-mid first, i.e. descending
-				// (98, 96, 94...). Draw them top-down in that order so 买1 sits
-				// just under the mid and the lowest rung hugs the lower edge —
-				// mirroring the sell ladder above.
+				priceRow(lang.T("中线"), "", r.Mid, nil, false)
+				// buys are built nearest-to-mid first, so 买1 sits just under
+				// the mid and the lowest rung hugs the lower edge.
 				for i := 0; i < len(buys); i++ {
-					priceRow(lang.F("买%d", i+1), gridBuy, buys[i], liveBuys[roundPriceForGrid(buys[i], r.Step)])
+					priceRow(lang.F("买%d", i+1), gridBuy, buys[i], orders[gridOrderKey(gridBuy, buys[i], r.Step)], true)
 				}
-				priceRow(lang.T("下沿"), "", r.Low, false)
-				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Padding(1, 6)).Children(func() {
-					ui.Text(lang.T("下突破")).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.downInk), mygostyle.Width(44), mygostyle.SingleLine(true))
-					ui.Text(formatGridPrice(r.Low-r.Step, r.Step)).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
-				})
+				priceRow(lang.T("下沿"), "", r.Low, nil, false)
+				for _, o := range extra {
+					label := lang.T("补单")
+					side := o.Side
+					if o.ReduceOnly {
+						label = lang.T("补单")
+					}
+					priceRow(label, side, o.Price, o, false)
+				}
+				breakRow(lang.T("下突破"), r.Low-r.Step)
 			})
 		})
 
+		summary := []string{lang.F("区间 %s – %s，中线 %s，间隔 %s",
+			formatGridPrice(r.Low, r.Step), formatGridPrice(r.High, r.Step),
+			formatGridPrice(r.Mid, r.Step), formatGridPrice(r.Step, r.Step))}
+		if price > 0 {
+			summary = append(summary, lang.F("当前价 %s", formatGridPrice(price, r.Step)))
+		}
+		if posOK {
+			summary = append(summary, lang.F("多 %s / 空 %s", formatGridAmount(long), formatGridAmount(short)))
+			if mathAbs(net) <= 1e-12 {
+				summary = append(summary, lang.T("净持仓 0"))
+			} else if net > 0 {
+				summary = append(summary, lang.F("净多 %s", formatGridAmount(net)))
+			} else {
+				summary = append(summary, lang.F("净空 %s", formatGridAmount(-net)))
+			}
+		}
+		if a.grid.On {
+			summary = append(summary, lang.F("当前挂单 %d", a.grid.liveCount()))
+		}
+		ui.Text(modelValue(a, func() string { return strings.Join(summary, " · ") })).
+			Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+
+		if a.grid.On && a.grid.Breached {
+			ui.Text(lang.F("已触发突破：%s", a.grid.Status)).Style(mygostyle.FontSize(11), mygostyle.TextColor(k.downInk))
+		}
 		buysTxt, sellsTxt := []string{}, []string{}
 		for _, p := range buys {
 			buysTxt = append(buysTxt, formatGridPrice(p, r.Step))
@@ -408,10 +581,10 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 			sellsTxt = append(sellsTxt, formatGridPrice(p, r.Step))
 		}
 		ui.Text(modelValue(a, func() string {
-			return lang.F("区间 %s – %s，中线 %s，间隔 %s；买单 %s；卖单 %s。价格越过上突破或下突破即撤单停止。",
+			return lang.F("区间 %s – %s，中线 %s，间隔 %s；买单 %s；卖单 %s。突破处理：%s。",
 				formatGridPrice(r.Low, r.Step), formatGridPrice(r.High, r.Step),
 				formatGridPrice(r.Mid, r.Step), formatGridPrice(r.Step, r.Step),
-				strings.Join(buysTxt, " / "), strings.Join(sellsTxt, " / "))
+				strings.Join(buysTxt, " / "), strings.Join(sellsTxt, " / "), breakAction)
 		})).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
 	})
 }

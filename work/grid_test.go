@@ -1,8 +1,11 @@
 package main
 
 import (
+	"image/png"
 	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -288,6 +291,127 @@ func TestGridDiagramBuyOrder(t *testing.T) {
 	}
 }
 
+// The range and order mode buttons must keep working after the grid is armed.
+// A click updates both the saved draft and the live engine config; otherwise
+// the operator sees a clickable-looking control that silently does nothing.
+func TestGridModeButtonsWorkWhileRunning(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-run", Name: "grid-run", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	a.set.Grid = gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridAuto, StepPct: 0.3, Levels: 3, SizeMode: gridPercent, SizePct: 0.02,
+	}
+	live := gridDefaults(a.set.Grid)
+	live.On = true
+	a.grid = gridRuntime{On: true, Cfg: live, Status: lang.T("运行中")}
+	a.autoState().Dialog = true
+	a.autoTab = 3
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click(lang.T("手动指定")); err != nil {
+		t.Fatalf("manual mode button is not clickable while running: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if a.set.Grid.RangeMode != gridManual || a.grid.Cfg.RangeMode != gridManual {
+		t.Fatalf("manual mode did not reach the live config: draft=%q live=%q", a.set.Grid.RangeMode, a.grid.Cfg.RangeMode)
+	}
+	tt.Scroll(ui.Point{X: 660, Y: 500}, 0, 900)
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click(lang.T("按价格")); err != nil {
+		t.Fatalf("fixed step button is not clickable while running: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if a.set.Grid.Step <= 0 || a.grid.Cfg.Step <= 0 {
+		t.Fatalf("fixed step did not reach the live config: draft=%v live=%v", a.set.Grid.Step, a.grid.Cfg.Step)
+	}
+}
+
+// A live ladder must expose each order's price/amount/status, the account's
+// net position and the exact breakout hedge action in the diagram.
+func TestGridDiagramShowsLiveOrdersPositionAndBreakout(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-diagram", Name: "grid-diagram", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3,
+		SizeMode: gridFixed, Amount: "0.25", HedgeOnBreak: true,
+	}
+	a.set.Grid = cfg
+	live := gridRuntime{Cfg: gridDefaults(cfg), On: true}
+	live.Range = gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual}
+	live.Identity = realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"}
+	live.Status = lang.T("运行中")
+	o := &gridOrder{Slot: "b1", ClientID: "obgb11", Side: gridBuy, Price: 98, Amount: "0.25", Status: "live"}
+	live.Orders = map[string]*gridOrder{o.ClientID: o}
+	a.grid = live
+	st := a.autoAccountStateFor(prof)
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.4", MarkPrice: "100"}}
+
+	a.autoState().Dialog = true
+	a.autoTab = 3
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 660, Y: 500}, 0, 3600)
+	tt.Frame()
+	tt.Frame()
+	text := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"0.25", lang.T("已挂单"), lang.T("净多 0.4"), lang.T("市价卖出 0.4 对冲净多")} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("live diagram missing %q:\n%s", want, text)
+		}
+	}
+}
+
+// The refresh key must react to runtime data as well as settings. Fills,
+// position changes and breakout state all change what the diagram draws.
+func TestGridDiagramKeyTracksRuntime(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-key", Name: "grid-key", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3, SizePct: 0.02, SizeMode: gridPercent}
+	a.set.Grid = cfg
+	live := gridRuntime{Cfg: gridDefaults(cfg), On: true}
+	live.Identity = realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"}
+	a.grid = live
+	base := a.gridDiagramStateKey(&cfg)
+
+	cfg.SizeMode, cfg.Amount = gridFixed, "0.5"
+	if got := a.gridDiagramStateKey(&cfg); got == base {
+		t.Fatal("changing size mode/amount did not change the diagram key")
+	}
+	cfg.SizeMode, cfg.Amount = gridPercent, ""
+	cfg.AutoStart, cfg.HedgeOnBreak = true, true
+	if got := a.gridDiagramStateKey(&cfg); got == base {
+		t.Fatal("changing risk settings did not change the diagram key")
+	}
+	cfg.AutoStart, cfg.HedgeOnBreak = false, false
+	o := &gridOrder{Slot: "b1", ClientID: "obgb11", Side: gridBuy, Price: 98, Amount: "0.25", Status: "live"}
+	a.grid.Orders = map[string]*gridOrder{o.ClientID: o}
+	if got := a.gridDiagramStateKey(&cfg); got == base {
+		t.Fatal("adding a live order did not change the diagram key")
+	}
+	st := a.autoAccountStateFor(prof)
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.4", MarkPrice: "100"}}
+	if got := a.gridDiagramStateKey(&cfg); got == base {
+		t.Fatal("changing the net position did not change the diagram key")
+	}
+	a.grid.Breached = true
+	a.grid.Status = lang.T("已触发上突破")
+	if got := a.gridDiagramStateKey(&cfg); got == base {
+		t.Fatal("breakout state did not change the diagram key")
+	}
+}
+
 // With no strategy run armed, the grid is the only consumer of its account.
 // refreshAutoAccounts must still fetch that account's balance, otherwise
 // pollGrid is stuck forever at "账户余额未刷新" and never places the ladder.
@@ -346,5 +470,49 @@ func TestAutoTabDisplayOrder(t *testing.T) {
 		if !seen[internal] {
 			t.Fatalf("internal tab %d missing from display order", internal)
 		}
+	}
+}
+
+// Optional screenshot of the live ladder for visual verification.
+// Run with CANDLE_SHOTS=/path to write grid-live-diagram.png.
+func TestGridDiagramScreenshot(t *testing.T) {
+	dir := os.Getenv("CANDLE_SHOTS")
+	if dir == "" {
+		t.Skip("set CANDLE_SHOTS to write the grid diagram screenshot")
+	}
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-shot", Name: "grid-shot", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3,
+		SizeMode: gridFixed, Amount: "0.25", HedgeOnBreak: true,
+	}
+	a.set.Grid = cfg
+	live := gridRuntime{Cfg: gridDefaults(cfg), On: true}
+	live.Range = gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual}
+	live.Identity = realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"}
+	live.Status = lang.T("运行中")
+	o := &gridOrder{Slot: "b1", ClientID: "obgb11", Side: gridBuy, Price: 98, Amount: "0.25", Status: "live"}
+	live.Orders = map[string]*gridOrder{o.ClientID: o}
+	a.grid = live
+	st := a.autoAccountStateFor(prof)
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.4", MarkPrice: "100"}}
+	a.autoState().Dialog, a.autoTab = true, 3
+
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 660, Y: 500}, 0, 3600)
+	tt.Frame()
+	tt.Frame()
+	f, err := os.Create(filepath.Join(dir, "grid-live-diagram.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
 	}
 }

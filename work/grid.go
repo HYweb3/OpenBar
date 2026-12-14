@@ -62,24 +62,24 @@ type gridOrder struct {
 // settings are persisted; pending order state is rebuilt from the exchange on
 // a restart so a stale slot can never place a duplicate order.
 type gridRuntime struct {
-	Cfg       gridSettings
-	Identity  realIdentity
-	feed      *backgroundFeed
-	probe     *backgroundFeed // auto-start detector, idle while running
-	On        bool
-	Range     gridRange
-	Orders    map[string]*gridOrder // clientID -> order
-	seq       int
-	PollAt    time.Time
-	LastBarT  int64
-	Error     string
-	Status    string
-	Breached  bool
-	HedgeSide string
-	BreachAt  time.Time
-	Editing     bool
-	AccountMenu bool
-	SymbolMenu  bool
+	Cfg          gridSettings
+	Identity     realIdentity
+	feed         *backgroundFeed
+	probe        *backgroundFeed // auto-start detector, idle while running
+	On           bool
+	Range        gridRange
+	Orders       map[string]*gridOrder // clientID -> order
+	seq          int
+	PollAt       time.Time
+	LastBarT     int64
+	Error        string
+	Status       string
+	Breached     bool
+	HedgeSide    string
+	BreachAt     time.Time
+	Editing      bool
+	AccountMenu  bool
+	SymbolMenu   bool
 	IntervalMenu bool
 	// Draft text inputs; kept as strings so a partially typed number survives
 	// a rebuild and is validated only on start.
@@ -94,15 +94,15 @@ type gridChoice struct {
 }
 
 const (
-	gridAuto     = "auto"
-	gridManual   = "manual"
-	gridFixed    = "fixed"
-	gridPercent  = "percent"
-	gridBuy      = "buy"
-	gridSell     = "sell"
-	gridMaxSlots  = 64
-	gridFillGrace = 8 * time.Second // wait for a new order to show up before judging a fill
-	gridJournalKey = "grid"         // groups grid rows in the shared auto-order journal
+	gridAuto       = "auto"
+	gridManual     = "manual"
+	gridFixed      = "fixed"
+	gridPercent    = "percent"
+	gridBuy        = "buy"
+	gridSell       = "sell"
+	gridMaxSlots   = 64
+	gridFillGrace  = 8 * time.Second // wait for a new order to show up before judging a fill
+	gridJournalKey = "grid"          // groups grid rows in the shared auto-order journal
 )
 
 // gridClientID builds a stable, exchange-safe id for one grid slot. The obg
@@ -266,6 +266,10 @@ func (a *application) gridPreviewRange(cfg gridSettings) gridRange {
 	var r gridRange
 	if s.RangeMode == gridManual {
 		r, _ = gridManualRange(s.ManualLow, s.ManualHigh)
+	} else if g := &a.grid; g.On && g.feed != nil {
+		// A running grid must preview the band from its own K-line source,
+		// not from whichever chart happens to be in front.
+		r, _ = gridDetectRange(g.feed.snapshot(), s.Lookback, s.WidthPct)
 	} else if c := a.activeCell(); c != nil {
 		r, _ = gridDetectRange(c.bars, s.Lookback, s.WidthPct)
 	}

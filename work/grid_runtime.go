@@ -27,12 +27,12 @@ func (a *application) gridStart() string {
 		a.grid.probe.stop()
 	}
 	g := &gridRuntime{
-		Cfg:    cfg,
+		Cfg:      cfg,
 		Identity: id,
-		On:      true,
-		Orders:  map[string]*gridOrder{},
-		PollAt:  time.Now(),
-		Status:  lang.T("正在加载区间数据"),
+		On:       true,
+		Orders:   map[string]*gridOrder{},
+		PollAt:   time.Now(),
+		Status:   lang.T("正在加载区间数据"),
 	}
 	g.feed = a.newBackgroundFeed(cfg.Symbol, cfg.Interval)
 	a.grid = *g
@@ -91,31 +91,134 @@ func (a *application) armGridAfterRestore() {
 	}
 }
 
+// gridEdit applies one UI edit to both the persisted draft and the running
+// engine. Keeping them in step is what lets the mode buttons stay clickable
+// after the grid is armed: the diagram and the live ladder follow the same
+// settings instead of drifting apart.
+func (a *application) gridEdit(change func(*gridSettings)) {
+	if change != nil {
+		change(&a.set.Grid)
+	}
+	if a.grid.On {
+		a.gridApplyRunningSettings()
+	}
+	a.publishUI()
+	a.save()
+}
+
+// gridApplyRunningSettings re-freezes the active grid from the latest draft,
+// re-detects its range and cancels orders that no longer belong to the ladder.
+// It never places synchronously: the next poll fills the new plan through the
+// normal serialized write slot. Opposite (reduce-only) legs inside the band
+// are kept so a settings edit does not cancel a working take-profit cycle.
+func (a *application) gridApplyRunningSettings() {
+	g := &a.grid
+	if !g.On {
+		return
+	}
+	cfg := gridDefaults(a.set.Grid)
+	cfg.On = true
+	old := g.Cfg
+	oldIdentity := g.Identity
+	g.Cfg = cfg
+	id, err := a.gridIdentity(cfg)
+	if err != nil {
+		g.Error, g.Status = err.Error(), lang.T("账户不可用")
+		return
+	}
+	g.Identity = id
+	if old.Symbol != cfg.Symbol || old.Interval != cfg.Interval {
+		if g.feed != nil {
+			g.feed.stop()
+		}
+		g.feed = a.newBackgroundFeed(cfg.Symbol, cfg.Interval)
+		g.LastBarT = 0
+	}
+	if old.AccountID != cfg.AccountID {
+		if st := a.autoAccountStateFor(id.Config); st != nil {
+			st.Updated = time.Time{}
+		}
+		a.refreshAutoAccounts()
+	}
+
+	var r gridRange
+	if cfg.RangeMode == gridManual {
+		r, _ = gridManualRange(cfg.ManualLow, cfg.ManualHigh)
+	} else if g.feed != nil {
+		r, _ = gridDetectRange(g.feed.snapshot(), cfg.Lookback, cfg.WidthPct)
+	}
+	if !r.Valid {
+		g.Range.Valid = false
+		g.Status = lang.T("未识别到震荡区间，等待行情")
+		a.gridCancelAllWith(oldIdentity)
+		g.Orders = map[string]*gridOrder{}
+		return
+	}
+	gridResolveStep(&r, cfg)
+	g.Range = r
+
+	buys, sells := gridPlanPrices(r, cfg.Levels)
+	wanted := map[string]bool{}
+	for _, p := range buys {
+		wanted[gridOrderKey(gridBuy, p, r.Step)] = true
+	}
+	for _, p := range sells {
+		wanted[gridOrderKey(gridSell, p, r.Step)] = true
+	}
+	for cid, o := range g.Orders {
+		if o == nil || o.Slot == "h" {
+			continue
+		}
+		// Keep a reduce-only opposite leg while it is still inside the band.
+		if o.ReduceOnly && r.Low <= o.Price && o.Price <= r.High {
+			continue
+		}
+		if wanted[gridOrderKey(o.Side, o.Price, r.Step)] {
+			continue
+		}
+		a.gridCancelOrder(o, oldIdentity)
+		delete(g.Orders, cid)
+	}
+	g.Error = ""
+	g.Status = lang.T("设置已更新，正在重新规划挂单")
+}
+
+// gridOrderKey identifies a ladder slot without depending on the client id,
+// which changes every time an order is replaced.
+func gridOrderKey(side string, price, step float64) string {
+	return side + "|" + formatGridPrice(price, step)
+}
+
+// gridCancelOrder cancels one tracked order and journals it. A missing live
+// order is harmless: cancelling by client id is idempotent on every venue.
+func (a *application) gridCancelOrder(o *gridOrder, id realIdentity) {
+	if o == nil {
+		return
+	}
+	st := a.autoAccountStateFor(id.Config)
+	order := trading.Order{ID: o.ClientID, ClientID: o.ClientID, Symbol: id.Symbol}
+	for _, live := range st.Orders {
+		if strings.TrimSpace(live.ClientID) != "" && live.ClientID == o.ClientID {
+			order = live
+			break
+		}
+	}
+	a.submitRealAction(realAction{Kind: "cancel", Identity: id, Order: order})
+	a.gridJournalOrder(o, lang.T("已撤销"))
+}
+
 // gridCancelAll sends a cancel for every tracked live order.
 func (a *application) gridCancelAll() {
+	a.gridCancelAllWith(a.grid.Identity)
+}
+
+func (a *application) gridCancelAllWith(id realIdentity) {
 	g := &a.grid
 	if len(g.Orders) == 0 {
 		return
 	}
-	st := a.autoAccountStateFor(g.Identity.Config)
-	liveByCID := map[string]trading.Order{}
-	for _, live := range st.Orders {
-		if strings.TrimSpace(live.ClientID) != "" {
-			liveByCID[live.ClientID] = live
-		}
-	}
 	for _, o := range g.Orders {
-		if o == nil {
-			continue
-		}
-		order := trading.Order{ID: o.ClientID, ClientID: o.ClientID, Symbol: g.Identity.Symbol}
-		if live, ok := liveByCID[o.ClientID]; ok {
-			order = live
-		}
-		a.submitRealAction(realAction{Kind: "cancel", Identity: g.Identity, Order: order})
-		// Only rows that were actually journaled as live ladder orders need a
-		// cancel status; an order that never left a record stays as submitted.
-		a.gridJournalOrder(o, lang.T("已撤销"))
+		a.gridCancelOrder(o, id)
 	}
 }
 
