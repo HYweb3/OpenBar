@@ -1884,3 +1884,50 @@ func TestGridManualDirectionWins(t *testing.T) {
 		t.Fatalf("manual bearish choice was overwritten by auto detection: %s", got)
 	}
 }
+
+// The open-orders table must be newest-first and stable. Rows come from an
+// unordered map, so a tie-break on slot keeps same-millisecond orders from
+// swapping places on every repaint (the "jitter" the table used to show).
+func TestGridOpenRowsNewestFirstAndStable(t *testing.T) {
+	a := testApp()
+	now := time.Now()
+	orders := map[string]*gridOrder{}
+	// Deliberately insert in a scrambled order with two identical timestamps.
+	for _, spec := range []struct {
+		cid, slot string
+		at        time.Time
+	}{
+		{"obgb1", "b1", now.Add(-3 * time.Minute)},
+		{"obgb2", "b2", now},
+		{"obgs1", "s1", now},
+		{"obgb3", "b3", now.Add(-time.Minute)},
+	} {
+		orders[spec.cid] = &gridOrder{
+			ClientID: spec.cid, Slot: spec.slot, Side: gridBuy, Price: 100,
+			Amount: "0.1", Status: "live", Submitted: true, PlacedAt: spec.at,
+		}
+	}
+	a.grid = gridRuntime{On: true, Orders: orders}
+
+	// Render many times; the order must be identical on every call.
+	var first []string
+	for i := 0; i < 20; i++ {
+		rows := a.gridOpenRows(realIdentity{}, nil)
+		got := make([]string, len(rows))
+		for n, r := range rows {
+			got[n] = r.slot
+		}
+		if i == 0 {
+			first = got
+			continue
+		}
+		if strings.Join(got, ",") != strings.Join(first, ",") {
+			t.Fatalf("row order changed between repaints: %v vs %v", first, got)
+		}
+	}
+	// Newest timestamps first; the two now-ties break by slot (b2 before s1).
+	want := "b2,s1,b3,b1"
+	if strings.Join(first, ",") != want {
+		t.Fatalf("want newest-first order %q, got %q", want, strings.Join(first, ","))
+	}
+}

@@ -655,6 +655,12 @@ func (a *application) gridViewIdentity(cfg gridSettings) (realIdentity, error) {
 }
 
 type gridOpenRow struct {
+	// timeText is the human-readable placement time shown in the first column.
+	// sortKey is its epoch-ms value used for a newest-first, stable ordering:
+	// the rows come from a map, so without a deterministic tie-break orders
+	// with the same timestamp would shuffle on every repaint.
+	timeText          string
+	sortKey           int64
 	slot, side, price, amount, status string
 }
 
@@ -677,18 +683,45 @@ func (a *application) gridOpenRows(id realIdentity, st *autoAccountState) []grid
 			if o.ReduceOnly {
 				status += " · " + lang.T("补单")
 			}
-			rows = append(rows, gridOpenRow{o.Slot, o.Side, formatGridPrice(o.Price, 0.00000001), o.Amount, status})
+			// PlacedAt is set when the engine queues/sends the order. Local
+			// time keeps the column compact and consistent with the venue
+			// timestamps shown in the stopped-state branch below.
+			tsText, tsKey := gridOrderTime(o.PlacedAt)
+			rows = append(rows, gridOpenRow{
+				timeText: tsText, sortKey: tsKey,
+				slot: o.Slot, side: o.Side, price: formatGridPrice(o.Price, 0.00000001), amount: o.Amount, status: status,
+			})
 		}
 	} else if st != nil {
 		for _, o := range st.Orders {
 			if !strings.HasPrefix(o.ClientID, "obg") {
 				continue
 			}
-			rows = append(rows, gridOpenRow{o.ClientID, o.Side, o.Price, o.Amount, o.Status})
+			rows = append(rows, gridOpenRow{
+				timeText: trading.OrderTimeCompact(o.Time), sortKey: trading.OrderTimeValue(o.Time),
+				slot: o.ClientID, side: o.Side, price: o.Price, amount: o.Amount, status: o.Status,
+			})
 		}
 	}
-	sort.Slice(rows, func(i, j int) bool { return realValue(rows[i].price) > realValue(rows[j].price) })
+	// Newest first. Tie-break on slot so rows sharing a millisecond never
+	// swap positions between repaints — the source is an unordered map.
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].sortKey != rows[j].sortKey {
+			return rows[i].sortKey > rows[j].sortKey
+		}
+		return rows[i].slot < rows[j].slot
+	})
 	return rows
+}
+
+// gridOrderTime renders a local placement time for the grid order table and
+// returns its epoch-ms sort key. A zero timestamp (an order not yet sent)
+// renders as a dash and sorts to the bottom.
+func gridOrderTime(t time.Time) (string, int64) {
+	if t.IsZero() {
+		return "—", 0
+	}
+	return t.Local().Format("01-02 15:04:05"), t.UnixMilli()
 }
 
 // gridAccountViewKey is the refresh key for the balance/position/order/PnL
@@ -712,7 +745,7 @@ func (a *application) gridAccountViewKey(cfg gridSettings) string {
 		parts = append(parts, p.Symbol+":"+p.Side+":"+p.PositionSide+":"+p.Amount+":"+p.EntryPrice+":"+p.MarkPrice+":"+p.UnrealizedPnL+":"+p.Leverage)
 	}
 	for _, r := range a.gridOpenRows(id, st) {
-		parts = append(parts, strings.Join([]string{r.slot, r.side, r.price, r.amount, r.status}, ","))
+		parts = append(parts, strings.Join([]string{r.timeText, r.slot, r.side, r.price, r.amount, r.status}, ","))
 	}
 	// The manual-close draft is part of the view: opening it, changing its
 	// percentage or cancelling it must rebuild the retained-mode tree.
@@ -880,7 +913,7 @@ func (a *application) buildGridAccountView(t *ui.Theme, k palette, cfg gridSetti
 		orders := a.gridOpenRows(id, st)
 		section(lang.F("挂单情况 · %d 档", len(orders)), func() {
 			cols := []gridTableCol{
-				{lang.T("档位"), 62, false}, {lang.T("方向"), 48, false},
+				{lang.T("时间"), 92, false}, {lang.T("档位"), 62, false}, {lang.T("方向"), 48, false},
 				{lang.T("价格"), 68, true}, {lang.T("数量"), 64, true}, {lang.T("状态"), 0, true},
 			}
 			if len(orders) == 0 {
@@ -889,8 +922,8 @@ func (a *application) buildGridAccountView(t *ui.Theme, k palette, cfg gridSetti
 			}
 			header(cols)
 			for _, r := range orders {
-				row(cols, []string{gridSlotLabel(r.slot), r.side, r.price, r.amount, r.status},
-					[]mygostyle.Color{t.Text, k.move(mapSideValue(r.side)), t.Text, t.Text, t.TextMuted})
+				row(cols, []string{r.timeText, gridSlotLabel(r.slot), r.side, r.price, r.amount, r.status},
+					[]mygostyle.Color{t.TextMuted, t.Text, k.move(mapSideValue(r.side)), t.Text, t.Text, t.TextMuted})
 			}
 		})
 
