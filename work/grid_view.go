@@ -53,10 +53,16 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(8, 10)).Style(mygostyle.Background(k.field)).Style(mygostyle.Radius(6)).Children(func() {
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
 				ui.Text(modelValue(a, func() string {
+					prefix := lang.T("未运行")
 					if g.On {
-						return lang.T("运行中") + " · " + g.Status
+						prefix = lang.T("运行中")
 					}
-					return lang.T("未运行") + " · " + g.Status
+					dir := g.gridEffectiveDirection()
+					src := lang.T("自动识别")
+					if gridDefaults(g.Cfg).DirectionMode == gridDirManual {
+						src = lang.T("手动指定")
+					}
+					return prefix + " · " + lang.F("方向 %s（%s）", gridDirectionLabel(dir), src) + " · " + g.Status
 				})).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
 				ui.Show(modelValue(a, func() bool { return g.Error != "" }), func() {
 					ui.Text(modelValue(a, func() string { return g.Error })).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(k.down), mygostyle.SingleLine(true))
@@ -163,6 +169,27 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 						})
 					})
 				})
+			})
+
+			rule()
+			ui.Text(lang.T("方向")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+			field("判定方式", func() {
+				modes := []tradeOption{{gridAuto, lang.T("自动判定")}, {gridDirManual, lang.T("人工设定")}}
+				tradeSegments(t, k, "grid-dir-mode", modes, defaults().DirectionMode, false, func(m string) {
+					a.gridEdit(func(c *gridSettings) { c.DirectionMode = m })
+				})
+			})
+			tradeRegion(a, func() bool { return defaults().DirectionMode == gridDirManual }, func() {
+				if defaults().DirectionMode == gridDirManual {
+					field("方向", func() {
+						modes := []tradeOption{{gridBoth, lang.T("震荡（对称）")}, {gridShort, lang.T("偏空")}, {gridLong, lang.T("偏多")}}
+						tradeSegments(t, k, "grid-direction", modes, defaults().Direction, false, func(m string) {
+							a.gridEdit(func(c *gridSettings) { c.Direction = m })
+						})
+					})
+				} else {
+					ui.Text(lang.T("自动识别：根据已收盘K线的趋势强度在震荡、偏空、偏多之间切换，连续两根K线确认后生效。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+				}
 			})
 
 			rule()
@@ -273,6 +300,15 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 				}
 			})
 
+			field("单边费率%", func() {
+				textInput("grid-fee", "0", strconv.FormatFloat(defaults().FeeRatePct, 'f', -1, 64), func(c *gridSettings, v string) {
+					if n, e := strconv.ParseFloat(v, 64); e == nil && n >= 0 {
+						c.FeeRatePct = n
+					}
+				}, 90)
+			})
+			ui.Text(lang.T("仅用于估算记录中的费用与盈亏，不向交易所收费；挂单零手续费账户请保持 0。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+
 			rule()
 			ui.Text(lang.T("启动与风控")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
 
@@ -340,6 +376,8 @@ func (a *application) gridDiagramStateKey(cfg *gridSettings) string {
 		strconv.FormatFloat(sc.ManualLow, 'f', -1, 64), strconv.FormatFloat(sc.ManualHigh, 'f', -1, 64),
 		strconv.FormatFloat(sc.Step, 'f', -1, 64), strconv.FormatFloat(sc.StepPct, 'f', -1, 64),
 		strconv.Itoa(sc.Levels), sc.SizeMode, strconv.FormatFloat(sc.SizePct, 'f', -1, 64), sc.Amount,
+		sc.DirectionMode, sc.Direction, strconv.FormatFloat(sc.FeeRatePct, 'f', -1, 64),
+		a.grid.Dir,
 		strconv.FormatBool(sc.AutoStart), strconv.FormatBool(sc.HedgeOnBreak), strconv.Itoa(sc.MaxOrders),
 		strconv.FormatBool(cfg.On),
 		formatGridPrice(r.Low, r.Step), formatGridPrice(r.High, r.Step),
@@ -434,7 +472,13 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 			})
 			return
 		}
-		buys, sells := gridPlanPrices(r, sc.Levels)
+		dir := gridBoth
+		if a.grid.On {
+			dir = a.grid.gridEffectiveDirection()
+		} else if sc.DirectionMode == gridDirManual {
+			dir = sc.Direction
+		}
+		buys, sells := gridPlanPrices(r, sc.Levels, dir)
 		orders := map[string]*gridOrder{}
 		for _, o := range a.grid.Orders {
 			if o == nil || o.Slot == "h" {

@@ -86,7 +86,7 @@ func TestGridResolveStepPercent(t *testing.T) {
 
 func TestGridPlanPricesAroundMid(t *testing.T) {
 	r := gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true}
-	buys, sells := gridPlanPrices(r, 3)
+	buys, sells := gridPlanPrices(r, 3, gridBoth)
 	if len(buys) != 3 || len(sells) != 3 {
 		t.Fatalf("want 3 buys and 3 sells, got %d/%d: %v %v", len(buys), len(sells), buys, sells)
 	}
@@ -516,7 +516,9 @@ func TestGridExternalCancelDoesNotQueueOpposite(t *testing.T) {
 }
 
 // A confirmed fill must queue exactly one opposite leg; when that leg fills,
-// the audit row carries the realized grid-cycle P&L and fee.
+// the audit row carries the realized grid-cycle P&L. The fee stays at zero on
+// the default maker-only (zero-fee) account and follows gridSettings.FeeRatePct
+// when the operator configures a rate.
 func TestGridFillQueuesOppositeAndRecordsPnL(t *testing.T) {
 	a := testApp()
 	prof := trading.Config{ID: "grid-fill", Name: "grid-fill", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
@@ -572,8 +574,19 @@ func TestGridFillQueuesOppositeAndRecordsPnL(t *testing.T) {
 	if closeLog == nil || !closeLog.HasPnL {
 		t.Fatalf("closing leg has no realized P&L: %+v", a.autoOrders)
 	}
-	if math.Abs(closeLog.PnL-0.5) > 1e-9 || closeLog.Fee <= 0 {
+	if math.Abs(closeLog.PnL-0.5) > 1e-9 || closeLog.Fee != 0 {
 		t.Fatalf("realized P&L/fee wrong: %+v", closeLog)
+	}
+}
+
+// A configured per-side fee rate is reflected in estimated cycle fees.
+func TestGridFeeRateConfigurable(t *testing.T) {
+	cfg := gridDefaults(gridSettings{FeeRatePct: 0.02})
+	if fee := gridOrderFee(cfg, 100, 110, 2); math.Abs(fee-0.084) > 1e-9 {
+		t.Fatalf("configured fee rate ignored: got %v, want 0.084", fee)
+	}
+	if fee := gridOrderFee(gridDefaults(gridSettings{}), 100, 110, 2); fee != 0 {
+		t.Fatalf("default grid fee must be zero on a maker account: %v", fee)
 	}
 }
 
@@ -1804,5 +1817,70 @@ func TestGridPruneClearsStaleCoolingKeys(t *testing.T) {
 	}
 	if _, kept := a.grid.FailAt["buy|208"]; !kept {
 		t.Fatal("cooling key inside the new plan was wrongly cleared")
+	}
+}
+
+// Direction detection: a two-way chop is neutral, a steady climb is bullish,
+// a steady decline is bearish. The efficiency ratio rejects a slow monotonic
+// drift whose net move is tiny relative to its path only when it is genuinely
+// choppy; a clean trend with a meaningful slope is classified by sign.
+func TestGridDetectDirectionStates(t *testing.T) {
+	chop := make([]market.Bar, 20)
+	for i := range chop {
+		p := 100 + ([]float64{0, 2, -2, 1, -1}[i%5])
+		chop[i] = market.Bar{C: p}
+	}
+	if dir, _, _ := gridDetectDirection(chop, 20); dir != gridBoth {
+		t.Fatalf("back-and-forth chop must stay neutral, got %s", dir)
+	}
+	up := make([]market.Bar, 20)
+	for i := range up {
+		up[i] = market.Bar{C: 100 + 0.5*float64(i)}
+	}
+	if dir, _, _ := gridDetectDirection(up, 20); dir != gridLong {
+		t.Fatalf("steady climb must be bullish, got %s", dir)
+	}
+	down := make([]market.Bar, 20)
+	for i := range down {
+		down[i] = market.Bar{C: 110 - 0.5*float64(i)}
+	}
+	if dir, _, _ := gridDetectDirection(down, 20); dir != gridShort {
+		t.Fatalf("steady decline must be bearish, got %s", dir)
+	}
+}
+
+// A bias shifts ladder weight without creating a one-sided naked position:
+// short adds a sell rung and drops a buy rung, long does the opposite, and the
+// default stays symmetric.
+func TestGridPlanPricesDirection(t *testing.T) {
+	r := gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true}
+	baseB, baseS := gridPlanPrices(r, 3, gridBoth)
+	shortB, shortS := gridPlanPrices(r, 3, gridShort)
+	longB, longS := gridPlanPrices(r, 3, gridLong)
+	if len(baseB) != 3 || len(baseS) != 3 {
+		t.Fatalf("default ladder should be 3/3, got %d/%d", len(baseB), len(baseS))
+	}
+	if len(shortB) != 2 || len(shortS) != 4 {
+		t.Fatalf("bearish ladder should be 2 buy / 4 sell, got %d/%d", len(shortB), len(shortS))
+	}
+	if len(longB) != 4 || len(longS) != 2 {
+		t.Fatalf("bullish ladder should be 4 buy / 2 sell, got %d/%d", len(longB), len(longS))
+	}
+}
+
+// Manual direction wins over the auto detector: even with a strong uptrend on
+// the feed, a bearish manual choice must drive the ladder immediately.
+func TestGridManualDirectionWins(t *testing.T) {
+	a := testApp()
+	cfg := gridDefaults(gridSettings{DirectionMode: gridDirManual, Direction: gridShort})
+	g := gridRuntime{Cfg: cfg, On: true}
+	a.grid = g
+	up := make([]market.Bar, 20)
+	for i := range up {
+		up[i] = market.Bar{C: 100 + 0.5*float64(i)}
+	}
+	a.gridUpdateDirection(up)
+	if got := a.grid.gridEffectiveDirection(); got != gridShort {
+		t.Fatalf("manual bearish choice was overwritten by auto detection: %s", got)
 	}
 }

@@ -1145,8 +1145,9 @@ func autoOrderPnL(entry, close, qty float64, side string) (float64, bool) {
 	return pnl, true
 }
 
-// autoTradeFeeRate is the per-side fee: 0.05% (万分之五) of the traded
-// notional, charged on both the entry and the exit of a round trip.
+// autoTradeFeeRate is the legacy fixed 0.05% per side. It is kept only for
+// callers that have no grid fee setting; the grid now uses its own configured
+// rate so a zero-maker-fee account is not charged a phantom cost.
 const autoTradeFeeRate = 0.0005
 
 // autoOrderFee estimates the round-trip fee of a close from the entry and exit
@@ -1156,6 +1157,20 @@ func autoOrderFee(entry, close, qty float64) float64 {
 		return 0
 	}
 	return (entry + close) * qty * autoTradeFeeRate
+}
+
+// gridOrderFee estimates the grid cycle fee from the grid's configured per-side
+// rate (percent). Zero is the default and matches a maker-only zero-fee account;
+// it is an estimate shown in the journal, never a value read from the venue.
+func gridOrderFee(cfg gridSettings, entry, close, qty float64) float64 {
+	if entry <= 0 || close <= 0 || qty <= 0 {
+		return 0
+	}
+	rate := gridDefaults(cfg).FeeRatePct / 100
+	if rate < 0 {
+		return 0
+	}
+	return (entry + close) * qty * rate
 }
 
 // signedAmountNoUnit formats a signed monetary amount to two decimals without

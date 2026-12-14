@@ -34,7 +34,15 @@ type gridSettings struct {
 	AutoStart    bool    `json:",omitempty"` // detect oscillation and start/stop automatically
 	HedgeOnBreak bool    `json:",omitempty"` // hedge the net position when price breaks the range
 	MaxOrders    int     `json:",omitempty"` // max live grid orders, 0 = auto (levels*4)
-	On           bool    `json:",omitempty"` // running; restored at launch
+	// DirectionMode is "auto" (detect from closed bars) or "manual".
+	// Direction is the manual bias: "both", "short" or "long". An operator
+	// choice always wins over the automatic detector.
+	DirectionMode string  `json:",omitempty"`
+	Direction     string  `json:",omitempty"`
+	// FeeRatePct is the estimated fee per side, in percent. Zero matches a
+	// maker-only zero-fee account; it is an estimate, not a venue charge.
+	FeeRatePct float64 `json:",omitempty"`
+	On         bool    `json:",omitempty"` // running; restored at launch
 }
 
 // gridRange is the active oscillating band and the derived order ladder.
@@ -73,6 +81,10 @@ type gridOrder struct {
 	PairSide   string
 	PairPrice  float64
 	PairAmount float64
+	// ClosedQty accumulates the quantity actually filled on a partial close.
+	// A cancelled take-profit that filled only part of its size must keep the
+	// remaining exposure reserved instead of releasing the whole rung.
+	ClosedQty float64
 
 	// EntryCID links an opposite (reduce-only) leg back to the rung it closes.
 	// PendingOpposite marks a confirmed entry that is waiting for that leg:
@@ -116,7 +128,18 @@ type gridRuntime struct {
 	Reconciled   bool                 // startup stale-order sweep has run
 	FailAt       map[string]time.Time // rung key -> last rejected write
 	FailStreak   int                  // consecutive rejected entry writes
-	Editing      bool
+	// Cleanup keeps orders whose cancel has not been confirmed by the venue.
+	// A stopped grid must keep managing them (retry cancel / reconcile fills)
+	// instead of declaring the ladder gone while a live order still trades.
+	Cleanup bool
+	// DirER, DirSlope and DirConfirm feed the automatic direction detector.
+	// Dir is the effective bias shown in the UI; manual mode pins it to the
+	// operator's choice.
+	Dir         string
+	DirER       float64
+	DirSlope    float64
+	DirConfirm  int
+	Editing     bool
 	AccountMenu  bool
 	SymbolMenu   bool
 	IntervalMenu bool
@@ -139,6 +162,12 @@ const (
 	gridPercent    = "percent"
 	gridBuy        = "buy"
 	gridSell       = "sell"
+	// Direction values. "both" is the original symmetric grid and the default
+	// for every config saved before this setting existed.
+	gridBoth       = "both"
+	gridShort      = "short"
+	gridLong       = "long"
+	gridDirManual  = "manual"
 	gridMaxSlots   = 64
 	gridFillGrace  = 8 * time.Second // wait for a new order to show up before judging a fill
 	gridJournalKey = "grid"          // groups grid rows in the shared auto-order journal
@@ -174,7 +203,73 @@ func gridDefaults(s gridSettings) gridSettings {
 	if s.SizeMode == gridPercent && s.SizePct <= 0 {
 		s.SizePct = 0.02
 	}
+	if s.DirectionMode == "" {
+		s.DirectionMode = gridAuto
+	}
+	if s.Direction == "" {
+		s.Direction = gridBoth
+	}
 	return s
+}
+
+// gridDirectionLabel renders the effective bias for the status line.
+func gridDirectionLabel(dir string) string {
+	switch dir {
+	case gridShort:
+		return lang.T("偏空")
+	case gridLong:
+		return lang.T("偏多")
+	default:
+		return lang.T("震荡（对称）")
+	}
+}
+
+// gridDetectDirection classifies CLOSED bars into a three-state bias. It uses
+// the efficiency ratio (net move / total path) to tell a directional walk from
+// a genuine back-and-forth, and a short regression slope for the sign. A low
+// ER is chop regardless of the net sign; a high ER with a flat slope stays
+// neutral. The caller requires two consecutive confirming bars before it
+// switches the live bias, so one spike cannot flip the ladder.
+func gridDetectDirection(bars []market.Bar, lookback int) (dir string, er, slope float64) {
+	dir = gridBoth
+	if lookback <= 0 {
+		lookback = 20
+	}
+	if len(bars) < lookback || lookback < 2 {
+		return dir, 0, 0
+	}
+	recent := bars[len(bars)-lookback:]
+	path, first, last := 0.0, recent[0].C, recent[len(recent)-1].C
+	for i := 1; i < len(recent); i++ {
+		path += math.Abs(recent[i].C - recent[i-1].C)
+	}
+	if path <= 0 || last <= 0 || first <= 0 {
+		return dir, 0, 0
+	}
+	net := math.Abs(last - first)
+	er = net / path
+	// Normalise the net move by the mid so the slope threshold is scale free.
+	slope = (last - first) / ((first + last) / 2) * 100
+	if er < 0.35 || math.Abs(slope) < 0.15 {
+		return gridBoth, er, slope
+	}
+	if slope > 0 {
+		return gridLong, er, slope
+	}
+	return gridShort, er, slope
+}
+
+// gridEffectiveDirection resolves the bias actually used by the ladder. In
+// manual mode the operator's choice is final; in auto mode the live detected
+// bias is used, defaulting to the neutral grid until it is confirmed.
+func (g *gridRuntime) gridEffectiveDirection() string {
+	if gridDefaults(g.Cfg).DirectionMode == gridDirManual {
+		return gridDefaults(g.Cfg).Direction
+	}
+	if g.Dir == gridShort || g.Dir == gridLong {
+		return g.Dir
+	}
+	return gridBoth
 }
 
 // gridDetectRange derives an oscillating band from the last lookback closed
@@ -236,20 +331,36 @@ func gridResolveStep(r *gridRange, cfg gridSettings) float64 {
 
 // gridPlanPrices returns the entry levels for both sides, top-down. Buy levels
 // sit below the mid and sell levels above it, one step apart; prices are kept
-// inside the band so orders never hang outside the detected range.
-func gridPlanPrices(r gridRange, levels int) (buys, sells []float64) {
+// inside the band so orders never hang outside the detected range. A directional
+// bias shifts weight to one side of the mid without opening a naked position:
+// short puts one extra sell rung above and drops one buy rung below, long does
+// the opposite. The symmetric default keeps the original 3/3 ladder.
+func gridPlanPrices(r gridRange, levels int, dir string) (buys, sells []float64) {
 	if !r.Valid || r.Step <= 0 || levels <= 0 {
 		return nil, nil
 	}
+	buyLevels, sellLevels := levels, levels
+	switch dir {
+	case gridShort:
+		if levels > 1 {
+			buyLevels = levels - 1
+		}
+		sellLevels = levels + 1
+	case gridLong:
+		buyLevels = levels + 1
+		if levels > 1 {
+			sellLevels = levels - 1
+		}
+	}
 	eps := r.Step * 0.1
-	for i := 1; i <= levels; i++ {
+	for i := 1; i <= buyLevels; i++ {
 		p := r.Mid - r.Step*float64(i)
 		if p < r.Low+eps {
 			break
 		}
 		buys = append(buys, roundPriceForGrid(p, r.Step))
 	}
-	for i := 1; i <= levels; i++ {
+	for i := 1; i <= sellLevels; i++ {
 		p := r.Mid + r.Step*float64(i)
 		if p > r.High-eps {
 			break
