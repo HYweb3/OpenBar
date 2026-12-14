@@ -54,7 +54,8 @@ type gridOrder struct {
 	Price      float64
 	Amount     string
 	ReduceOnly bool   // opposite legs flatten the opening fill, locking the spread
-	Status     string // "live", "filling" while history is checked
+	Status     string // "live", "filling" while history is checked, "pending" awaiting its opposite leg
+	CheckTries int    // history checks that reported a fill without a quantity
 	PlacedAt   time.Time
 	Submitted  bool      // false for a queued opposite leg awaiting its write
 	CheckAt    time.Time // last history verification attempt
@@ -65,6 +66,13 @@ type gridOrder struct {
 	PairSide   string
 	PairPrice  float64
 	PairAmount float64
+
+	// EntryCID links an opposite (reduce-only) leg back to the rung it closes.
+	// PendingOpposite marks a confirmed entry that is waiting for that leg:
+	// the rung stays reserved until the leg resolves, so a second identical
+	// opening order can never be placed while the first is still unclosed.
+	EntryCID        string
+	PendingOpposite bool
 
 	// Exchange confirmation: set only after the order is found in the venue's
 	// own order history with a non-zero filled quantity. These fields are what
@@ -98,6 +106,9 @@ type gridRuntime struct {
 	manualStop   bool // operator stopped the grid; auto detection must not restart it
 	HedgeSide    string
 	BreachAt     time.Time
+	Reconciled   bool                 // startup stale-order sweep has run
+	FailAt       map[string]time.Time // rung key -> last rejected write
+	FailStreak   int                  // consecutive rejected entry writes
 	Editing      bool
 	AccountMenu  bool
 	SymbolMenu   bool
@@ -368,7 +379,7 @@ func gridMaxLive(s gridSettings) int {
 func (g *gridRuntime) liveCount() int {
 	n := 0
 	for _, o := range g.Orders {
-		if o != nil && o.Status != "" {
+		if o != nil && o.Status != "" && !o.PendingOpposite {
 			n++
 		}
 	}

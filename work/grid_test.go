@@ -538,14 +538,19 @@ func TestGridFillQueuesOppositeAndRecordsPnL(t *testing.T) {
 	st := a.autoAccountStateFor(prof)
 
 	a.gridReconcileFills(st)
-	if len(a.grid.Orders) != 1 {
-		t.Fatalf("fill should queue one opposite leg, got %d", len(a.grid.Orders))
+	if len(a.grid.Orders) != 2 {
+		t.Fatalf("fill should keep the entry rung reserved and queue one opposite leg, got %d", len(a.grid.Orders))
+	}
+	if !entry.PendingOpposite || entry.EntryCID != "" {
+		t.Fatalf("filled entry was not held as a pending rung: %+v", entry)
 	}
 	var opposite *gridOrder
 	for _, o := range a.grid.Orders {
-		opposite = o
+		if o.Slot == "t" {
+			opposite = o
+		}
 	}
-	if opposite.Side != gridSell || opposite.Slot != "t" || !opposite.ReduceOnly || opposite.PairSig != entry.JournalSig {
+	if opposite == nil || opposite.Side != gridSell || !opposite.ReduceOnly || opposite.PairSig != entry.JournalSig || opposite.EntryCID != entry.ClientID {
 		t.Fatalf("wrong opposite leg: %+v", opposite)
 	}
 
@@ -915,7 +920,7 @@ func TestGridRangeChangeReplacesLadderAndJournals(t *testing.T) {
 	}
 	foundCancel := false
 	for _, o := range a.autoOrders {
-		if o.Sig == old.JournalSig && strings.Contains(o.Status, lang.T("已撤销")) {
+		if o.Sig == old.JournalSig && strings.Contains(o.Status, lang.T("撤销已提交")) {
 			foundCancel = true
 		}
 	}
@@ -1051,5 +1056,200 @@ func TestGridBreakoutHedgeFailureIsJournaled(t *testing.T) {
 	}
 	if !failed {
 		t.Fatalf("hedge failure not reflected in audit row: %+v", a.autoOrders)
+	}
+}
+
+// A confirmed fill must reserve its rung until the opposite leg resolves.
+// Otherwise the next poll re-places the same side at the same price, which in
+// a one-sided market produces a stream of sells with no closing buys.
+func TestGridFilledRungStaysReservedUntilOppositeCloses(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-reserve", Name: "grid-reserve", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	entry := &gridOrder{
+		Slot: "s1", ClientID: "obgs1", JournalSig: "obgs1", Side: gridSell, Price: 102,
+		Amount: "0.25", Status: "live", PlacedAt: time.Now().Add(-time.Hour), Submitted: true,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{entry.ClientID: entry},
+	}
+	f := &autoFakeAPI{}
+	f.orders = []trading.Order{{ClientID: entry.ClientID, Filled: "0.25", AvgPrice: "102.5", Status: "filled"}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+
+	a.gridReconcileFills(st)
+	if !entry.PendingOpposite {
+		t.Fatal("confirmed entry did not become a pending rung")
+	}
+	// The opposite leg is dispatched first, then further polls must not add a
+	// second sell at the same rung while the first is still unclosed.
+	for i := 0; i < 3; i++ {
+		a.gridPlaceNext(st)
+	}
+	sells := 0
+	for _, o := range a.grid.Orders {
+		if o.Side == gridSell && math.Abs(o.Price-102) < 1e-9 {
+			sells++
+		}
+	}
+	if sells != 1 {
+		t.Fatalf("filled rung was re-placed %d times while awaiting its opposite leg", sells)
+	}
+
+	var leg *gridOrder
+	for _, o := range a.grid.Orders {
+		if o.Slot == "t" {
+			leg = o
+		}
+	}
+	if leg == nil {
+		t.Fatal("opposite leg missing")
+	}
+	f.orders = []trading.Order{{ClientID: leg.ClientID, Filled: "0.25", AvgPrice: "100.5", Status: "filled"}}
+	leg.Submitted = true
+	leg.PlacedAt, leg.CheckAt = time.Now().Add(-time.Hour), time.Time{}
+	a.gridReconcileFills(st)
+	if _, still := a.grid.Orders[entry.ClientID]; still {
+		t.Fatal("entry rung stayed reserved after its opposite leg closed")
+	}
+}
+
+// The take-profit price must come from the venue's actual fill, not the
+// planned rung; otherwise a better fill pushes the closing leg further away.
+func TestGridOppositeUsesActualFillPrice(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-px", Name: "grid-px", Default: true, Exchange: trading.Binance, Market: trading.Perpetual}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, Step: 3, Levels: 5, SizeMode: gridFixed, Amount: "0.01"}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 3704, High: 3719, Mid: 3712, Step: 3, Valid: true, Source: gridAuto},
+		Orders:   map[string]*gridOrder{},
+	}
+	filled := &gridOrder{Slot: "s1", ClientID: "obgs1", JournalSig: "obgs1", Side: gridSell, Price: 3715, Amount: "0.01"}
+	a.gridQueueOpposite(filled, 3716.07, trading.Order{}, filled.ClientID)
+	if len(a.grid.Orders) != 1 {
+		t.Fatalf("opposite leg not queued: %d", len(a.grid.Orders))
+	}
+	for _, o := range a.grid.Orders {
+		if math.Abs(o.Price-3713) > 1e-9 {
+			t.Fatalf("opposite price = %v, want 3713 from the actual fill", o.Price)
+		}
+	}
+}
+
+// A status that says "filled" with no quantity is not a fill. It must never
+// queue an opposite order or add a zero-amount row to the trade history.
+func TestGridStatusWithoutQuantityIsNotAFill(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-zero", Name: "grid-zero", Default: true, Exchange: trading.Binance, Market: trading.Perpetual}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, Step: 2, Levels: 3}
+	o := &gridOrder{
+		Slot: "b1", ClientID: "obgb1", JournalSig: "obgb1", Side: gridBuy, Price: 98,
+		Amount: "0.25", Status: "live", CheckTries: 3, PlacedAt: time.Now().Add(-time.Hour), Submitted: true,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true},
+		Orders:   map[string]*gridOrder{o.ClientID: o},
+	}
+	f := &fakeTradingAPI{orders: []trading.Order{{ClientID: o.ClientID, Filled: "0", Status: "filled"}}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	a.gridReconcileFills(a.autoAccountStateFor(prof))
+	if len(a.grid.Orders) != 0 {
+		t.Fatalf("zero-quantity status left %d tracked slots", len(a.grid.Orders))
+	}
+	for _, row := range a.autoOrders {
+		if strings.Contains(row.Status, lang.T("交易所未回传成交量")) {
+			return
+		}
+	}
+	t.Fatalf("zero-quantity fill was not rejected in the audit journal: %+v", a.autoOrders)
+}
+
+// Leftover obg* orders from a previous process are cancelled at startup and
+// their numeric suffixes seed the client-id sequence, avoiding id reuse.
+func TestGridStartupSweepsStaleOrders(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-stale", Name: "grid-stale", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return &fakeTradingAPI{}, nil }
+	st := a.autoAccountStateFor(prof)
+	st.Orders = []trading.Order{
+		{ClientID: "obgs12", Symbol: "BTCUSDT", Side: "sell", Price: "102", Amount: "0.01", Status: "new"},
+		{ClientID: "obgt9", Symbol: "BTCUSDT", Side: "buy", Price: "99", Amount: "0.01", Status: "new", ReduceOnly: true},
+	}
+	a.grid = gridRuntime{On: true, Cfg: gridDefaults(gridSettings{AccountID: prof.ID}), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Orders:   map[string]*gridOrder{}}
+
+	a.gridCleanStartupOrders(st, a.grid.Identity)
+	if a.grid.seq < 12 {
+		t.Fatalf("client id sequence not seeded from stale order: seq=%d", a.grid.seq)
+	}
+	if leg := a.grid.Orders["obgt9"]; leg == nil || leg.Slot != "t" || leg.PairSig == "" {
+		t.Fatalf("stale reduce-only leg was not adopted for close tracking: %+v", a.grid.Orders)
+	}
+	found := false
+	for _, row := range a.autoOrders {
+		if row.Sig == "obgs12" && strings.Contains(row.Status, lang.T("撤销已提交")) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("stale order cancel not journaled: %+v", a.autoOrders)
+	}
+}
+
+// Net exposure is bounded by the configured ladder. Once one side keeps
+// filling while its opposite legs stay open, new same-side entries stop.
+func TestGridNetExposureCapBlocksOpeningLeg(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-cap", Name: "grid-cap", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	a.set.Grid = cfg
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return &autoFakeAPI{}, nil }
+	st := a.autoAccountStateFor(prof)
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "short", Amount: "0.6", PositionSide: "short"}}
+	if a.gridPlaceNext(st) {
+		t.Fatal("opening leg placed beyond the net exposure cap")
+	}
+	if len(a.grid.Orders) != 0 {
+		t.Fatalf("unexpected tracked orders beyond cap: %d", len(a.grid.Orders))
+	}
+	if !strings.Contains(a.grid.Error, "净持仓已达") {
+		t.Fatalf("exposure cap was not reported: %q", a.grid.Error)
 	}
 }
