@@ -56,6 +56,13 @@ type gridOrder struct {
 	ReduceOnly bool   // opposite legs flatten the opening fill, locking the spread
 	Status     string // "live", "filling" while history is checked, "pending" awaiting its opposite leg
 	CheckTries int    // history checks that reported a fill without a quantity
+
+	// Cancel retry state for a leftover obg* order adopted at startup. It stays
+	// tracked until the venue confirms the cancel, so a failed cancel is retried
+	// instead of silently leaving an unmanaged live order behind.
+	CancelAt    time.Time
+	CancelTries int
+
 	PlacedAt   time.Time
 	Submitted  bool      // false for a queued opposite leg awaiting its write
 	CheckAt    time.Time // last history verification attempt

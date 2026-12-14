@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"image/png"
 	"math"
@@ -1251,5 +1252,239 @@ func TestGridNetExposureCapBlocksOpeningLeg(t *testing.T) {
 	}
 	if !strings.Contains(a.grid.Error, "净持仓已达") {
 		t.Fatalf("exposure cap was not reported: %q", a.grid.Error)
+	}
+}
+
+// A rejected opposite leg must not free its entry rung. If it did, the next
+// poll re-opens the same rung, the one-sided fill repeats, and real exposure
+// piles up while every closing attempt is refused. The leg is also cooled so
+// it is not rebuilt every two seconds.
+func TestGridRejectedOppositeKeepsRungAndCools(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-rejopp", Name: "grid-rejopp", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	entry := &gridOrder{
+		Slot: "s1", ClientID: "obgs1", JournalSig: "obgs1", Side: gridSell,
+		Price: 102, Amount: "0.25", FillPrice: 102.5, HasFill: true,
+		Status: "pending", PendingOpposite: true, Submitted: true, PlacedAt: time.Now().Add(-time.Hour),
+	}
+	entryKey := gridOrderKey(entry.Side, entry.Price, 2)
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{entry.ClientID: entry},
+	}
+	api := &rejectingAutoAPI{err: errors.New("close rejected")}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+
+	// queue and dispatch the take-profit, which the venue rejects.
+	a.gridPlaceNext(st)
+	if !entry.PendingOpposite {
+		t.Fatal("rejected opposite leg freed the confirmed entry rung")
+	}
+	if !gridRungCooling(&a.grid, entryKey) {
+		t.Fatal("rejected opposite leg did not cool its rung")
+	}
+	if a.grid.FailStreak != 1 {
+		t.Fatalf("rejection not counted in fail streak: %d", a.grid.FailStreak)
+	}
+	// Further polls must not re-open the same sell rung, even though the venue
+	// keeps refusing the close.
+	for i := 0; i < 3; i++ {
+		a.gridPlaceNext(st)
+	}
+	sells := 0
+	for _, o := range a.grid.Orders {
+		if o.Side == gridSell && math.Abs(o.Price-102) < 1e-9 && !o.PendingOpposite {
+			sells++
+		}
+	}
+	if sells != 0 {
+		t.Fatalf("re-opened the filled rung %d times after a rejected close", sells)
+	}
+	var closeFail bool
+	for _, row := range a.autoOrders {
+		if strings.Contains(row.Status, "close rejected") {
+			closeFail = true
+		}
+	}
+	if !closeFail {
+		t.Fatalf("rejected close not journaled: %+v", a.autoOrders)
+	}
+}
+
+// cancelFlakyAPI fails the first N cancels, then succeeds. It models a venue
+// that briefly refuses a cancel before accepting it.
+type cancelFlakyAPI struct {
+	autoFakeAPI
+	fails int
+}
+
+func (f *cancelFlakyAPI) Cancel(context.Context, trading.Order) error {
+	if f.fails > 0 {
+		f.fails--
+		return errors.New("cancel busy")
+	}
+	return nil
+}
+
+// A leftover order whose cancel was refused must stay tracked and be retried;
+// a failed cancel must never leave an unmanaged live order behind.
+func TestGridStaleCancelFailureIsRetried(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-cancel-retry", Name: "grid-cancel-retry", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	api := &cancelFlakyAPI{fails: 1}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Orders = []trading.Order{{ClientID: "obgs12", Symbol: "BTCUSDT", Side: "sell", Price: "102", Amount: "0.01", Status: "new"}}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(gridSettings{AccountID: prof.ID}), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Orders:   map[string]*gridOrder{},
+	}
+
+	// First sweep submits a cancel, which the venue refuses once.
+	a.gridCleanStartupOrders(st, a.grid.Identity)
+	if o := a.grid.Orders["obgs12"]; o == nil || o.CancelTries != 1 {
+		t.Fatalf("failed cancel not recorded on the leftover slot: %+v", a.grid.Orders["obgs12"])
+	}
+	if !strings.Contains(a.grid.Error, "cancel busy") {
+		t.Fatalf("cancel failure not surfaced: %q", a.grid.Error)
+	}
+	// Force the retry window to have elapsed, then retry: this time it works.
+	o := a.grid.Orders["obgs12"]
+	o.CancelAt = time.Now().Add(-time.Minute)
+	a.gridRetryCancelLeftovers(st)
+	if _, still := a.grid.Orders["obgs12"]; still {
+		t.Fatal("leftover order stayed tracked after a successful cancel retry")
+	}
+}
+
+// An order-list query failure must block all grid writes. Placing a fresh
+// ladder over a stale view can reuse a still-live client id and double exposure.
+func TestGridOrderQueryFailureBlocksWrites(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-order-err", Name: "grid-order-err", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	api := &autoFakeAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: false,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.OrderErr = "orders refresh failed"
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+
+	a.pollGrid()
+	if len(api.places) != 0 {
+		t.Fatalf("placed %d orders while the order list was stale", len(api.places))
+	}
+	if a.grid.Reconciled {
+		t.Fatal("startup sweep ran on an incomplete order view")
+	}
+	if !strings.Contains(a.grid.Error, "暂停下单") {
+		t.Fatalf("order query failure not surfaced: %q", a.grid.Error)
+	}
+}
+
+// A breakout with hedging off must not silently abandon a net position. The
+// stop status has to name the direction and size and ask for manual handling.
+func TestGridBreakoutWithoutHedgeReportsNakedExposure(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-nohedge", Name: "grid-nohedge", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3,
+		HedgeOnBreak: false,
+	}
+	a.set.Grid = cfg
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "short", Amount: "0.4", PositionSide: "short", MarkPrice: "100"}}
+
+	a.gridHandleBreakout(120, st)
+	if a.grid.On {
+		t.Fatal("grid did not stop on breakout")
+	}
+	if !strings.Contains(a.grid.Status, lang.T("空")) ||
+		!strings.Contains(a.grid.Status, "0.4") ||
+		!strings.Contains(a.grid.Status, lang.T("请人工处理")) {
+		t.Fatalf("naked exposure not reported in stop status: %q", a.grid.Status)
+	}
+}
+
+// A rejected hedge must not be reported as a successful hedge. The status and
+// error must describe the still-open exposure.
+func TestGridBreakoutHedgeFailureStatusIsTruthful(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-hedge-truth", Name: "grid-hedge-truth", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 2,
+		HedgeOnBreak: true,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	api := &rejectingAutoAPI{err: errors.New("hedge rejected")}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "short", Amount: "0.4", PositionSide: "short", MarkPrice: "100"}}
+
+	a.gridHandleBreakout(120, st)
+	if strings.Contains(a.grid.Status, lang.T("已按")) && strings.Contains(a.grid.Status, lang.T("对冲净持仓")) {
+		t.Fatalf("failed hedge still reported as successful: %q", a.grid.Status)
+	}
+	if !strings.Contains(a.grid.Status, lang.T("对冲下单失败")) {
+		t.Fatalf("hedge failure not reflected in status: %q", a.grid.Status)
+	}
+	if !strings.Contains(a.grid.Error, "hedge rejected") {
+		t.Fatalf("hedge failure error not retained: %q", a.grid.Error)
 	}
 }

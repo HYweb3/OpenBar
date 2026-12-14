@@ -198,6 +198,11 @@ func (a *application) gridPruneLadder(r gridRange, cfg gridSettings, id realIden
 		if o == nil || o.Slot == "h" {
 			continue
 		}
+		if o.Slot == "x" {
+			// Adopted leftover: its cancel is owned by the startup sweep and
+			// retry path, not the ladder plan.
+			continue
+		}
 		if o.PendingOpposite {
 			// Keep the rung reserved while its take-profit leg is alive.
 			holder := false
@@ -255,13 +260,56 @@ func (a *application) gridCancelOrder(o *gridOrder, id realIdentity) {
 		Kind: "cancel", Identity: id, Order: order, Auto: true,
 		AutoDone: func(err error, message string) {
 			if err != nil {
+				o.CancelAt, o.CancelTries = time.Now(), o.CancelTries+1
 				a.grid.Error = message
 				a.gridJournalOrder(o, message)
 				return
 			}
+			// The venue accepted the cancel. Drop the tracked slot so the
+			// startup sweep stops treating it as a live leftover.
+			if cur := a.grid.Orders[o.ClientID]; cur == o && o.Slot == "x" {
+				delete(a.grid.Orders, o.ClientID)
+			}
 			a.gridJournalOrder(o, lang.T("已撤销"))
 		},
 	})
+}
+
+// gridRetryCancelLeftovers re-sends a cancel for adopted obg* orders whose
+// previous cancel failed. A leftover that keeps failing is retried on a bounded
+// cadence and surfaced in the status, never left live and forgotten.
+func (a *application) gridRetryCancelLeftovers(st *autoAccountState) {
+	g := &a.grid
+	if st == nil {
+		return
+	}
+	live := map[string]bool{}
+	for _, o := range st.Orders {
+		if cid := strings.TrimSpace(o.ClientID); cid != "" {
+			live[cid] = true
+		}
+	}
+	for cid, o := range g.Orders {
+		if o == nil || o.Slot != "x" {
+			continue
+		}
+		if !live[cid] {
+			// No longer on the venue — cancelled by a retry or filled. Either
+			// way it is no longer our order to manage in the new ladder.
+			delete(g.Orders, cid)
+			continue
+		}
+		if o.CancelAt.IsZero() || time.Since(o.CancelAt) < 15*time.Second {
+			// Either just submitted with its result still pending, or a
+			// recent failure still cooling down.
+			continue
+		}
+		if o.CancelTries >= 5 {
+			g.Error = lang.F("遗留挂单 %s 多次撤销失败，请到交易所手动处理", cid)
+			continue
+		}
+		a.gridCancelOrder(o, g.Identity)
+	}
 }
 
 // gridCancelAll sends a cancel for every tracked live order.
@@ -353,6 +401,11 @@ func (a *application) gridCleanStartupOrders(st *autoAccountState, id realIdenti
 			continue
 		}
 		o.Slot = "x"
+		// Track the leftover until the venue confirms its cancel. Without a
+		// tracked slot a failed cancel leaves an unmanaged live order that can
+		// fill and open exposure the new engine never audits.
+		o.CancelAt = time.Now()
+		g.Orders[cid] = o
 		a.gridCancelOrder(o, id)
 	}
 }
@@ -399,10 +452,17 @@ func (a *application) pollGrid() {
 	// on the venue belongs to a previous run and would otherwise trade on
 	// forever, invisible to the new engine. Sweep it once, and seed the client
 	// id sequence past it so a fresh order cannot collide with a stale id.
-	if !g.Reconciled && st.OrderErr == "" {
+	// An order-list failure must hold all writes: placing a fresh ladder on an
+	// incomplete view risks reusing a still-live id and double exposure.
+	if st.OrderErr != "" {
+		g.Error = lang.F("当前委托刷新失败，暂停下单以避免与遗留挂单冲突：%s", st.OrderErr)
+		return
+	}
+	if !g.Reconciled {
 		g.Reconciled = true
 		a.gridCleanStartupOrders(st, id)
 	}
+	a.gridRetryCancelLeftovers(st)
 
 	// Advance the range on a newly closed bar, or on every poll in manual mode.
 	bars := g.feed.snapshot()
@@ -506,7 +566,9 @@ func (a *application) gridReconcileFills(st *autoAccountState) {
 		}
 	}
 	for cid, go_ := range g.Orders {
-		if go_ == nil || go_.Slot == "h" || go_.Status == "filling" || !go_.Submitted || go_.PendingOpposite {
+		// "x" is an adopted leftover whose cancel is managed by the sweep
+		// and retry path, never a fill candidate of the new ladder.
+		if go_ == nil || go_.Slot == "h" || go_.Slot == "x" || go_.Status == "filling" || !go_.Submitted || go_.PendingOpposite {
 			continue
 		}
 		if time.Since(go_.PlacedAt) < gridFillGrace {
@@ -694,6 +756,13 @@ func (a *application) gridPlaceNext(st *autoAccountState) bool {
 			}
 		}
 		if !hasLeg {
+			// A take-profit that the venue just rejected is cooling down on
+			// this rung. Keep the entry reserved but do not rebuild the leg
+			// yet: rebuilding every 2s would hammer a rejecting venue and,
+			// worse, re-open the rung so a partial fill can pile on exposure.
+			if gridRungCooling(g, gridOrderKey(o.Side, o.Price, g.Range.Step)) {
+				continue
+			}
 			a.gridQueueOpposite(o, o.FillPrice, trading.Order{}, o.ClientID)
 		}
 	}
@@ -807,18 +876,35 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 			if g.FailAt == nil {
 				g.FailAt = map[string]time.Time{}
 			}
-			if !o.ReduceOnly {
-				g.FailAt[gridOrderKey(o.Side, o.Price, g.Range.Step)] = time.Now()
-				g.FailStreak++
+			// A rejected take-profit cools down on the entry rung it was
+			// closing, not on its own price. The entry stays reserved so the
+			// next poll cannot re-open the same rung and pile on exposure
+			// while the closing leg keeps getting refused.
+			key := gridOrderKey(o.Side, o.Price, g.Range.Step)
+			if o.ReduceOnly {
+				if entry := g.Orders[o.EntryCID]; entry != nil {
+					key = gridOrderKey(entry.Side, entry.Price, g.Range.Step)
+				}
 			}
+			g.FailAt[key] = time.Now()
+			g.FailStreak++
 			if cur := a.grid.Orders[cid]; cur != nil {
 				delete(a.grid.Orders, cid)
 			}
-			a.gridReleaseEntry(o.EntryCID)
+			if !o.ReduceOnly {
+				// Only a rejected opening leg frees its rung: no fill ever
+				// happened. A rejected closing leg must keep the confirmed
+				// entry reserved until the venue accepts a close.
+				a.gridReleaseEntry(o.EntryCID)
+			}
 			a.grid.Error = message
 			a.gridJournalOrder(o, message)
-			if !o.ReduceOnly && g.FailStreak >= 3 {
-				a.gridStop(lang.F("连续 %d 次下单被拒绝，震荡网格已停止：%s", g.FailStreak, message))
+			if g.FailStreak >= 3 {
+				reason := lang.F("连续 %d 次下单被拒绝，震荡网格已停止：%s", g.FailStreak, message)
+				if o.ReduceOnly {
+					reason = lang.F("连续 %d 次补单被拒绝，存在未平仓敞口，震荡网格已停止，请人工核对：%s", g.FailStreak, message)
+				}
+				a.gridStop(reason)
 			}
 		},
 	})
@@ -901,17 +987,30 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 		a.gridCancelAll()
 		g.Orders = map[string]*gridOrder{}
 	}
+	// Net exposure across both directions of this symbol. Compute it before
+	// deciding whether to hedge: even when hedging is off, a breakout that
+	// leaves a net position open must say so explicitly so the exposure is
+	// never silently abandoned.
+	long, short := gridPositionTotals(g.Identity, st)
+	net := long - short
+	netText := strconv.FormatFloat(mathAbs(net), 'f', -1, 64)
+	netSide := lang.T("多")
+	if net < 0 {
+		netSide = lang.T("空")
+	}
 	if !g.Cfg.HedgeOnBreak {
-		a.gridStop(lang.F("价格 %s 突破区间，震荡网格已停止", formatGridPrice(price, g.Range.Step)))
+		status := lang.F("价格 %s 突破区间，震荡网格已停止", formatGridPrice(price, g.Range.Step))
+		if mathAbs(net) > 1e-12 {
+			status = lang.F("价格 %s 突破区间，震荡网格已停止；未开启突破对冲，请人工处理净%s %s 敞口",
+				formatGridPrice(price, g.Range.Step), netSide, netText)
+		}
+		a.gridStop(status)
 		return
 	}
 	if a.autoWriteBusy() {
 		// Wait for the write slot to free; come back next poll to hedge.
 		return
 	}
-	// Net exposure across both directions of this symbol.
-	long, short := gridPositionTotals(g.Identity, st)
-	net := long - short
 	if mathAbs(net) <= 1e-12 {
 		a.gridStop(lang.F("价格 %s 突破区间，无净持仓，震荡网格已停止", formatGridPrice(price, g.Range.Step)))
 		return
@@ -935,17 +1034,56 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 	// callback upserts the same row to its real outcome instead of being
 	// overwritten by a later "submitted" record.
 	a.gridJournalOrder(hedgeOrder, lang.T("突破对冲已提交"))
+	stopPrice := formatGridPrice(price, g.Range.Step)
+	okStatus := lang.F("价格 %s 突破区间，已按 %s 对冲净持仓并停止", stopPrice, hedgeAmt)
+	failPrefix := lang.F("价格 %s 突破区间，对冲下单失败，净%s %s 敞口未平，请人工处理：", stopPrice, netSide, netText)
+	// Set the neutral pending status before dispatch. The AutoDone callback
+	// owns Status/Error from here on and overwrites it with the confirmed
+	// outcome — synchronously on validation failure, asynchronously on the
+	// venue reply. No outcome is captured in a local variable, so there is no
+	// data race between an async callback and this function returning.
+	g.Status = lang.F("价格 %s 突破区间，已提交对冲 %s，等待交易所确认", stopPrice, hedgeAmt)
 	a.submitRealAction(realAction{
 		Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true,
 		AutoDone: func(err error, message string) {
 			if err != nil {
-				a.grid.Error = message
+				// A failed hedge leaves the net exposure bare. Say so plainly,
+				// keep the error visible and never claim it was closed.
+				a.grid.Status, a.grid.Error = failPrefix+message, message
 				a.gridJournalOrder(hedgeOrder, message)
+			} else {
+				a.grid.Status = okStatus
 			}
+			a.save()
 		},
 	})
 	g.HedgeSide = side
-	a.gridStop(lang.F("价格 %s 突破区间，已按 %s 对冲净持仓并停止", formatGridPrice(price, g.Range.Step), hedgeAmt))
+	// Tear the engine down without touching Status/Error, which the callback
+	// set (or will set). A plain gridStop here would clear a synchronous
+	// failure and make a rejected hedge look successful.
+	a.gridHedgeTeardown()
+}
+
+// gridHedgeTeardown stops the grid after a breakout hedge without overwriting
+// the hedge outcome in Status/Error. Those fields are owned by the hedge
+// AutoDone callback, whether it ran inline or arrives from the venue later.
+func (a *application) gridHedgeTeardown() {
+	g := &a.grid
+	if g.feed != nil {
+		g.feed.stop()
+	}
+	if g.probe != nil {
+		g.probe.stop()
+		g.probe = nil
+	}
+	a.gridCancelAll()
+	g.On = false
+	g.Breached = false
+	g.Orders = map[string]*gridOrder{}
+	cfg := g.Cfg
+	cfg.On = false
+	a.set.Grid.On = false
+	a.save()
 }
 
 func mathAbs(v float64) float64 {
