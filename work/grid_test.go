@@ -640,6 +640,20 @@ func TestGridAccountPanelsRender(t *testing.T) {
 	if !strings.Contains(text, lang.F("网格成交明细 · %d 笔", 1)) {
 		t.Fatalf("zero-quantity fill was counted in trade history:\n%s", text)
 	}
+	// The ladder diagram is repeated at the top of the running-status tab.
+	// The settings-only "品种与账户" field must stay hidden, proving the title
+	// below comes from the running-status copy, not the settings tab.
+	if strings.Contains(text, lang.T("品种与账户")) {
+		t.Fatalf("settings tab leaked into running status:\n%s", text)
+	}
+	if !strings.Contains(text, lang.T("区间与挂单示意图")) {
+		t.Fatalf("ladder diagram missing from running status:\n%s", text)
+	}
+	// The diagram summary line ("区间 … 中线 …") proves the ladder body was
+	// really rendered on this tab, not just its heading.
+	if !strings.Contains(text, lang.T("中线")+" 100") {
+		t.Fatalf("ladder diagram body not rendered in running status:\n%s", text)
+	}
 	if strings.Contains(text, "77777.77") || strings.Contains(text, "88888.88") {
 		t.Fatalf("zero-quantity fill row shown in trade history:\n%s", text)
 	}

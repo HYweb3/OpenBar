@@ -310,6 +310,14 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 		})
 
 		ui.Show(modelValue(a, func() bool { return a.gridSubTab == 1 }), func() {
+			// Repeat the ladder at the top of running status so the live
+			// price/order picture stays visible without switching tabs. This
+			// uses the same gridDiagram (and state key) as the settings tab,
+			// so both stay in sync while only one tab is mounted at a time.
+			rule()
+			ui.Text(lang.T("区间与挂单示意图")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+			a.gridDiagram(t, k, cfg)
+			rule()
 			a.gridAccountView(t, k, cfg)
 		})
 	})
