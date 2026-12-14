@@ -2282,4 +2282,12 @@ var en = map[string]string{
 	"暂无网格成交记录":    "No grid trades yet",
 	"暂无持仓":        "No positions",
 	"盈亏为估算值，已扣除预估手续费；以交易所成交返回为准。": "P&L is estimated with fees deducted; the exchange fill is authoritative.",
+	"运行状态":       "Running status",
+	"提交":         "submitted",
+	"币种":         "Asset",
+	"标的":         "Symbol",
+	"网格成交明细":     "Exchange-confirmed grid fills",
+	"成交价":        "Fill price",
+	"暂无交易所确认的成交": "No exchange-confirmed fills yet",
+	"仅列出交易所历史订单确认的实际成交；时间、成交价来自交易所，盈亏为按成交价估算并扣除预估手续费。": "Only fills confirmed in the exchange order history are listed; time and fill price come from the exchange. P&L is estimated from fill prices with fees deducted.",
 }

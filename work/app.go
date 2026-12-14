@@ -319,6 +319,7 @@ type application struct {
 	autoHooksReadErr  bool
 	autoHookSeen      map[string]bool // signals already posted, deduped across frame and poll
 	autoTab           int             // active tab of the strategy auto-trade dialog
+	gridSubTab        int             // 0 = grid settings, 1 = running status
 	autoAddAccountID  string          // selected API account in the manager's add-strategy pane
 	autoAddInterval   string          // interval filter in that pane, "" = all
 	autoScrollTop     bool            // scroll the auto-trade dialog body back to the top on the next build (e.g. after adding a strategy)

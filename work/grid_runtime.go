@@ -446,6 +446,9 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 	if fillPrice <= 0 {
 		fillPrice = o.Price
 	}
+	// Only now — after the venue's history confirmed a non-zero fill — is this
+	// row a real trade rather than a local submit/cancel event.
+	o.FillPrice, o.FillTime, o.HasFill = fillPrice, found.Time, true
 	delete(g.Orders, cid)
 	if o.PairSig != "" {
 		// This is the opposite leg of a completed grid cycle: record the
@@ -608,21 +611,24 @@ func (a *application) gridJournalOrder(o *gridOrder, status string) {
 		label = lang.T("震荡网格 · 突破对冲")
 	}
 	log := autoOrderLog{
-		Key:      gridJournalKey,
-		Sig:      sig,
-		Strategy: label,
-		Signal:   o.Slot,
-		Action:   action,
-		Symbol:   g.Cfg.Symbol,
-		Interval: g.Cfg.Interval,
-		Amount:   realValue(o.Amount),
-		Price:    o.Price,
-		Account:  tradingProfileLabel(g.Identity.Config),
-		Status:   status,
-		PnL:      o.PnL,
-		HasPnL:   o.HasPnL,
-		Fee:      o.Fee,
-		Params:   a.gridJournalParams(),
+		Key:       gridJournalKey,
+		Sig:       sig,
+		Strategy:  label,
+		Signal:    o.Slot,
+		Action:    action,
+		Symbol:    g.Cfg.Symbol,
+		Interval:  g.Cfg.Interval,
+		Amount:    realValue(o.Amount),
+		Price:     o.Price,
+		Account:   tradingProfileLabel(g.Identity.Config),
+		Status:    status,
+		PnL:       o.PnL,
+		HasPnL:    o.HasPnL,
+		Fee:       o.Fee,
+		FillPrice: o.FillPrice,
+		FillTime:  o.FillTime,
+		HasFill:   o.HasFill,
+		Params:    a.gridJournalParams(),
 	}
 	a.appendAutoOrder(log)
 }

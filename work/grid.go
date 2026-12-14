@@ -65,9 +65,17 @@ type gridOrder struct {
 	PairSide   string
 	PairPrice  float64
 	PairAmount float64
-	PnL        float64
-	Fee        float64
-	HasPnL     bool
+
+	// Exchange confirmation: set only after the order is found in the venue's
+	// own order history with a non-zero filled quantity. These fields are what
+	// separates a real fill from a local submit/cancel event in the journal.
+	FillPrice float64
+	FillTime  string // raw exchange timestamp (ms or RFC3339)
+	HasFill   bool
+
+	PnL    float64
+	Fee    float64
+	HasPnL bool
 }
 
 // gridRuntime is the live, in-memory state of the grid engine. Only the

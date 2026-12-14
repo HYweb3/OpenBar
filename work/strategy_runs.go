@@ -1119,6 +1119,13 @@ type autoOrderLog struct {
 	HookOn    bool    `json:"hook_on,omitempty"`    // signal webhook enabled when mirrored
 	HookState string  `json:"hook_state,omitempty"` // suppression reason when hook_on is false
 	HookID    string  `json:"hook_id,omitempty"`    // the signal push recorded for this order
+
+	// Exchange-confirmed fill: only set when the venue's order history shows a
+	// non-zero filled quantity for the exact client id. Grid status rows that
+	// are merely submitted or cancelled leave these empty.
+	FillPrice float64 `json:"fill_price,omitempty"`
+	FillTime  string  `json:"fill_time,omitempty"` // raw exchange timestamp (ms or RFC3339)
+	HasFill   bool    `json:"has_fill,omitempty"`
 }
 
 // autoOrderPnL estimates a close from the pre-submit price and base quantity.

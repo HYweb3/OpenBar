@@ -587,24 +587,47 @@ func TestGridAccountPanelsRender(t *testing.T) {
 	st.Updated = time.Now()
 	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "900", Locked: "100"}}
 	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.4", EntryPrice: "97", MarkPrice: "100", UnrealizedPnL: "1.2", Leverage: "10"}}
-	a.autoOrders = []autoOrderLog{{
-		Key: gridJournalKey, Sig: "obgb11", Strategy: lang.T("震荡网格 · b1"), Signal: "b1",
-		Action: lang.T("买入"), Symbol: "BTCUSDT.P", Amount: 0.25, Price: 98,
-		Status: lang.T("挂单已提交，等待成交"), Time: time.Now().UTC().Format(time.RFC3339),
-	}}
+	a.autoOrders = []autoOrderLog{
+		{
+			Key: gridJournalKey, Sig: "obgb11", Strategy: lang.T("震荡网格 · b1"), Signal: "b1",
+			Action: lang.T("买入"), Symbol: "BTCUSDT.P", Amount: 0.25, Price: 98,
+			Status: lang.T("挂单已提交，等待成交"), Time: time.Now().UTC().Format(time.RFC3339),
+		},
+		{
+			Key: gridJournalKey, Sig: "obgt12", Strategy: lang.T("震荡网格 · 补单"), Signal: "t",
+			Action: lang.T("卖出"), Symbol: "BTCUSDT.P", Amount: 0.25, Price: 100,
+			Status: lang.T("已成交"), Time: time.Now().UTC().Format(time.RFC3339),
+			HasFill: true, FillPrice: 100, FillTime: "2026-12-14T10:45:32Z",
+			HasPnL: true, PnL: 0.5, Fee: 0.05,
+		},
+	}
 
 	a.autoState().Dialog, a.autoTab = true, 3
 	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click(lang.T("运行状态")); err != nil {
+		t.Fatalf("running-status tab is not clickable: %v", err)
+	}
 	tt.Frame()
 	tt.Frame()
 	tt.Scroll(ui.Point{X: 660, Y: 500}, 0, 8000)
 	tt.Frame()
 	tt.Frame()
 	text := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{lang.T("账户余额与成交明细"), lang.T("账户余额"), lang.F("挂单情况 · %d 档", 1), lang.F("持仓 · %d 个", 1), lang.T("网格成交盈亏明细"), "1000", "0.25", "1.2"} {
+	for _, want := range []string{lang.T("账户余额"), lang.F("挂单情况 · %d 档", 1), lang.F("持仓 · %d 个", 1), lang.T("网格成交明细"), lang.T("币种"), lang.T("成交价"), "1000", "0.25", "1.2", trading.OrderTimeText("2026-12-14T10:45:32Z")} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("account panel missing %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, lang.T("账户余额未刷新，等待下一次轮询")) {
+		t.Fatalf("stale balance warning shown for a refreshed account:\n%s", text)
+	}
+	if strings.Contains(text, lang.T("挂单已提交，等待成交")) {
+		t.Fatalf("unconfirmed submit shown as a trade:\n%s", text)
+	}
+	if !gridExchangeConfirmed(a.autoOrders[1]) || gridExchangeConfirmed(a.autoOrders[0]) {
+		t.Fatal("exchange-confirmed fill classification is wrong")
 	}
 }
 
@@ -650,6 +673,69 @@ func TestGridDiagramScreenshot(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	f, err := os.Create(filepath.Join(dir, "grid-live-diagram.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Running-status screenshot: the four aligned tables in the grid's second
+// sub-tab, with zero balances filtered out and only a confirmed fill in the
+// detail table.
+func TestGridRunningStatusScreenshot(t *testing.T) {
+	dir := os.Getenv("CANDLE_SHOTS")
+	if dir == "" {
+		t.Skip("set CANDLE_SHOTS to write the grid running-status screenshot")
+	}
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-status-shot", Name: "grid-status-shot", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3, SizeMode: gridFixed, Amount: "0.25"}
+	a.set.Grid = cfg
+	live := gridRuntime{Cfg: gridDefaults(cfg), On: true}
+	live.Range = gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual}
+	live.Identity = realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"}
+	live.Status = lang.T("运行中")
+	o := &gridOrder{Slot: "b1", ClientID: "obgb11", Side: gridBuy, Price: 98, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now()}
+	live.Orders = map[string]*gridOrder{o.ClientID: o}
+	a.grid = live
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{
+		{Asset: "USDT", Total: "1000.5", Free: "900.25", Locked: "100.25"},
+		{Asset: "BNB", Total: "0", Free: "0", Locked: "0"},
+		{Asset: "BFUSD", Total: "0", Free: "0", Locked: "0"},
+	}
+	st.Positions = []trading.Position{{Symbol: "XAUUSDT", Side: "long", Amount: "0.04", EntryPrice: "3719.75", MarkPrice: "3707.5", UnrealizedPnL: "-0.49", Leverage: "10"}}
+	a.autoOrders = []autoOrderLog{
+		{
+			Key: gridJournalKey, Sig: "obgb11", Strategy: lang.T("震荡网格 · b1"), Signal: "b1",
+			Action: lang.T("买入"), Symbol: "BTCUSDT.P", Amount: 0.01, Price: 3710,
+			Status: lang.T("挂单已提交，等待成交"), Time: "2026-12-14T10:40:00Z",
+		},
+		{
+			Key: gridJournalKey, Sig: "obgs12", Strategy: lang.T("震荡网格 · s1"), Signal: "s1",
+			Action: lang.T("卖出"), Symbol: "BTCUSDT.P", Amount: 0.01, Price: 3725,
+			Status: lang.T("已成交"), Time: "2026-12-14T10:41:00Z",
+			HasFill: true, FillPrice: 3725, FillTime: "2026-12-14T10:41:00Z",
+			HasPnL: true, PnL: 0.15, Fee: 0.03,
+		},
+	}
+	a.autoState().Dialog, a.autoTab = true, 3
+
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click(lang.T("运行状态")); err != nil {
+		t.Fatalf("running-status tab is not clickable: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	f, err := os.Create(filepath.Join(dir, "grid-running-status.png"))
 	if err != nil {
 		t.Fatal(err)
 	}
