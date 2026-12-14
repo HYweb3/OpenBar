@@ -366,8 +366,10 @@ func (a *application) chooseTradingProfileByTab(exchange trading.Exchange, marke
 	}
 	// Search with the tab's raw market: a Kraken/Coinbase tab covers two
 	// venues, so DefaultMarket would collapse a perpetual tab to spot before
-	// we had a chance to restore its Futures/International account.
-	if saved, ok := preferredTradingProfile(s.Profiles, exchange, market, demo, accountMode); ok {
+	// we had a chance to restore its Futures/International account. Feed the
+	// accounts in display order so an equally good match resolves to the
+	// first account the user sees in the sidebar.
+	if saved, ok := preferredTradingProfile(a.sortedTradeProfiles(), exchange, market, demo, accountMode); ok {
 		a.selectTradingProfile(saved)
 		return
 	}
@@ -936,7 +938,7 @@ func (a *application) tradingDialog(t *ui.Theme, k palette) {
 			ui.ScrollView().Key("trade-body").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0)).Children(func() {
 				ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(18, 24, 20, 24), mygostyle.Gap(12)).Children(func() {
 					tradeRegion(a, func() tradePageState {
-						return tradePageState{s.Tab, s.Config.ID, s.Config.Exchange, s.Config.Market, s.Config.Demo, s.Config.AccountMode, s.Side, s.Kind, s.MarginMode, s.PositionSide, s.QuantityUnit, s.History, s.Busy, s.Pending, firstTradeRow(s.Profiles)}
+						return tradePageState{s.Tab, s.Config.ID, s.Config.Exchange, s.Config.Market, s.Config.Demo, s.Config.AccountMode, s.Side, s.Kind, s.MarginMode, s.PositionSide, s.QuantityUnit, s.History, s.Busy, s.Pending, firstTradeRow(s.Profiles), a.profileOrderKey()}
 					}, func() {
 						if s.Pending != nil {
 							a.tradeConfirmation(t, k)
@@ -995,6 +997,7 @@ type tradePageState struct {
 	history, busy                                   bool
 	pending                                         *tradeAction
 	profiles                                        *trading.Config
+	profileOrder                                    string
 }
 
 func firstTradeRow[T any](rows []T) *T {
@@ -1139,7 +1142,9 @@ func (a *application) tradeConfigView(t *ui.Theme, k palette) {
 			if len(s.Profiles) == 0 {
 				ui.Text(lang.T("还没有账户，点下面的「新增 API 账户」开始。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(12), mygostyle.Radius(6), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Width(mygostyle.Fill))
 			}
-			for _, p := range s.Profiles {
+			ui.Text(lang.T("拖动账户可调整顺序，点交易所标签默认切换到该交易所第一个账户。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+			for _, p := range a.sortedTradeProfiles() {
+				p := p
 				isDefault := hasDefault && trading.ProfileID(p) == trading.ProfileID(chosen)
 				a.tradeAccountRow(t, k, p, trading.ProfileID(p) == trading.ProfileID(s.Config), isDefault).OnClick(func() {
 					a.selectTradingProfile(p)
@@ -1222,8 +1227,10 @@ func (a *application) tradeConfigView(t *ui.Theme, k palette) {
 // tradeAccountRow is a saved account in the list: its name, what it trades
 // and the default's badge. It answers a click.
 func (a *application) tradeAccountRow(t *ui.Theme, k palette, p trading.Config, chosen, isDefault bool) ui.Element {
-	row := ui.ButtonBase().Key("trade-profile-"+trading.ProfileID(p)).Style(mygostyle.Direction(mygostyle.Vertical), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(8, 10), mygostyle.Gap(2), mygostyle.Radius(6)).
-		Label(tradingProfileLabel(p))
+	id := trading.ProfileID(p)
+	row := ui.ButtonBase().Key("trade-profile-"+id).Style(mygostyle.Direction(mygostyle.Vertical), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(8, 10), mygostyle.Gap(2), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).
+		Label(tradingProfileLabel(p)).Drag(profileDrag{id})
+	row.OnDrop(func(src profileDrag, _ ui.Point) { a.moveTradeProfile(src.id, id) })
 	switch {
 	case chosen:
 		row.Style(mygostyle.Background(k.chosen), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.5)))

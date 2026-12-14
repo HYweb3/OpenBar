@@ -9,6 +9,7 @@ func init() {
 		"设为默认交易账户":  "Use as default trading account",
 		"账户名称":      "Account name",
 		"选择一个账户进行编辑；图表真实交易使用默认账户。": "Select an account to edit; chart trading uses the default account.",
+		"拖动账户可调整顺序，点交易所标签默认切换到该交易所第一个账户。": "Drag accounts to reorder; clicking an exchange tab selects that exchange's first account.",
 		"还没有账户，点下面的「新增 API 账户」开始。": "No accounts yet. Tap New API account below to begin.",
 		"账户参数": "Account settings",
 		"市场与环境须与交易所实际账户一致。": "Market and environment must match your exchange account.",

@@ -152,6 +152,11 @@ type settings struct {
 	// percent) per venue and symbol, keeping quantities isolated by market.
 	RealSizePresets map[string]realSizePreset `json:",omitempty"`
 
+	// TradeProfileOrder is the user's drag-saved order of saved API accounts,
+	// by profile ID. Accounts not listed (e.g. added later) are placed by the
+	// top exchange tab order. Empty keeps the default exchange-tab grouping.
+	TradeProfileOrder []string `json:",omitempty"`
+
 	// AutoTrade mirrors a strategy chart's signals onto the connected live
 	// API account. See strategy_live.go. The webhook is this machine's alone.
 	AutoTrade autoTradeSettings `json:",omitempty"`
