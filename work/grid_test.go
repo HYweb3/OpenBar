@@ -2720,3 +2720,19 @@ func TestGridSnapshotFillSkipsGrace(t *testing.T) {
 		t.Fatalf("snapshot fill did not queue a take-profit: %+v", a.grid.Orders)
 	}
 }
+
+func TestGridDiagramHeaderIdentifiesAccountTaskAndSymbol(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-header", Name: "hyper1", Default: true, Exchange: trading.Hyperliquid, Market: trading.Perpetual, APIKey: "0x0000000000000000000000000000000000000001", Secret: "012345678901234567890123456789012345678901234567890123456789abcd"}
+	a.trading.Profiles = []trading.Config{prof}
+	a.set.Grid = gridDefaults(gridSettings{Symbol: "HYPERLIQUID:xyz:GOLDUSDC.P", Interval: "5m", AccountID: prof.ID})
+	a.grid.TaskID = "gHEADER"
+	a.grid.TaskName = "网格任务 2"
+	a.activeGridTask = "gHEADER"
+	got := a.gridDiagramHeader(a.set.Grid)
+	for _, want := range []string{"hyper1", "网格任务 2", "HYPERLIQUID:xyz:GOLDUSDC.P"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("diagram header %q missing %q", got, want)
+		}
+	}
+}

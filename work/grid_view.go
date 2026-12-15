@@ -419,7 +419,31 @@ func (a *application) gridDiagramStateKey(cfg *gridSettings) string {
 		a.grid.LowText, a.grid.HighText, a.grid.StepText, a.grid.StepPctText, a.grid.SizePctText,
 	}
 	parts = append(parts, a.gridRuntimeDiagramKey(r)...)
+	parts = append(parts, a.gridDiagramHeader(*cfg))
 	return strings.Join(parts, "|")
+}
+
+// gridDiagramHeader identifies whose ladder the operator is looking at. With
+// several accounts and grid tasks open, a bare price ladder is ambiguous: the
+// same range on two tasks can mean different positions and orders. The header
+// follows the selected task and the account that actually owns the orders.
+func (a *application) gridDiagramHeader(cfg gridSettings) string {
+	account, symbol := lang.T("未配置账户"), strings.TrimSpace(cfg.Symbol)
+	id, err := a.gridViewIdentity(cfg)
+	if err == nil {
+		account = tradingProfileLabel(id.Config)
+		if symbol == "" {
+			symbol = id.Chart
+		}
+		if symbol == "" {
+			symbol = id.Symbol
+		}
+	}
+	task := strings.TrimSpace(a.grid.TaskName)
+	if task == "" {
+		task = a.gridTaskName(a.activeGridTask)
+	}
+	return lang.F("账户 %s · 网格任务 %s · 标的 %s", account, task, symbol)
 }
 
 // gridRuntimeDiagramKey adds live state that has no counterpart in settings:
@@ -614,6 +638,11 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 		}
 
 		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(8, 10, 10, 10), mygostyle.Background(k.field), mygostyle.Radius(6)).Children(func() {
+			header := modelValue(a, func() string { return a.gridDiagramHeader(*cfg) })
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 0, 4, 0)).Children(func() {
+				ui.Text(header).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600),
+					mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.Grow(1), mygostyle.MinWidth(0)).Tooltip(header)
+			})
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(2)).Children(func() {
 				// Top-down: upper breakout, upper edge, sells (high to low), mid,
 				// buys (high to low), lower edge, lower breakout.

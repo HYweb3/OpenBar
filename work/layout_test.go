@@ -802,8 +802,17 @@ func TestStartupShowsFirstPageWithoutFill(t *testing.T) {
 	defer cancel()
 	go a.feed(ctx, f, ff, "ETHUSDT", "5m", false)
 
-	// The first post shows the full first page and nothing else is fetched.
-	(<-posts)()
+	// Several posts can race (stream state and the first klines reply). Apply
+	// them in arrival order until the first page lands, then assert that the
+	// page is complete and no second history range was requested.
+	for len(a.bars) == 0 {
+		select {
+		case fn := <-posts:
+			fn()
+		case <-time.After(2 * time.Second):
+			t.Fatal("startup never posted the first page")
+		}
+	}
 	if len(a.bars) != firstPageBars || a.atStart {
 		t.Fatalf("first page: %d bars, atStart %v", len(a.bars), a.atStart)
 	}

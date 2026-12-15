@@ -604,6 +604,20 @@ func (a *application) refreshAutoAccount(st *autoAccountState, ids []realIdentit
 		defer stop()
 		balances, be := client.Balances(ctx)
 		positions, pe := client.Positions(ctx, "")
+		// HIP-3 perps live in a separate clearinghouse; an empty-symbol
+		// query only sees the main dex and silently hides xyz:* positions.
+		// Re-query each dex-backed task symbol and merge the results so the
+		// grid's position panel and net-exposure guard see the same account.
+		for _, sym := range dexPositionSymbols(cfg, symbols) {
+			more, e := client.Positions(ctx, sym)
+			if e != nil {
+				if pe == nil {
+					pe = e
+				}
+				continue
+			}
+			positions = mergePositionLists(positions, more)
+		}
 		var orders []trading.Order
 		var oe error
 		for _, sym := range symbols {
@@ -663,6 +677,46 @@ func (a *application) refreshAutoAccount(st *autoAccountState, ids []realIdentit
 			}
 		})
 	})
+}
+
+// dexPositionSymbols returns the symbols whose positions live outside the
+// account's main clearinghouse. Hyperliquid HIP-3 marks those coins with a
+// "dex:" prefix; a plain Positions(ctx, "") call cannot see them.
+func dexPositionSymbols(cfg trading.Config, symbols []string) []string {
+	if cfg.Exchange != trading.Hyperliquid {
+		return nil
+	}
+	out := make([]string, 0)
+	seen := map[string]bool{}
+	for _, sym := range symbols {
+		if !strings.Contains(sym, ":") || seen[sym] {
+			continue
+		}
+		seen[sym] = true
+		out = append(out, sym)
+	}
+	return out
+}
+
+// mergePositionLists combines the main-dex snapshot with per-dex queries.
+// The same venue position can appear twice when two task symbols normalize to
+// one coin (for example a legacy USDT chart and its USDC counterpart), so a
+// stable identity key keeps the grid's net exposure from counting it twice.
+func mergePositionLists(lists ...[]trading.Position) []trading.Position {
+	out := make([]trading.Position, 0)
+	seen := map[string]bool{}
+	for _, list := range lists {
+		for _, p := range list {
+			key := strings.Join([]string{p.Symbol, p.Side, p.PositionSide, p.Amount,
+				p.EntryPrice, p.MarkPrice, p.Leverage, p.MarginMode}, "\x00")
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // balanceForMode returns the balance a contract in the given margin mode can

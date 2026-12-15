@@ -364,6 +364,68 @@ func TestAutoSnapshotFreshWhenOnlyBalanceWorks(t *testing.T) {
 	}
 }
 
+// HIP-3 positions live in a builder-dex clearinghouse. The auto snapshot used
+// to query only the main dex and the grid panel showed "暂无持仓" even while
+// an xyz:* position was open at the venue.
+type hip3PositionAPI struct {
+	fakeTradingAPI
+	queried []string
+}
+
+func (f *hip3PositionAPI) Positions(_ context.Context, symbol string) ([]trading.Position, error) {
+	f.queried = append(f.queried, symbol)
+	switch symbol {
+	case "":
+		return []trading.Position{{Symbol: "BTCUSDC", Side: "long", Amount: "0.01"}}, nil
+	case "xyz:GOLDUSDC":
+		return []trading.Position{{Symbol: "xyz:GOLDUSDC", Side: "long", Amount: "0.033"}}, nil
+	default:
+		return nil, nil
+	}
+}
+
+func TestAutoSnapshotIncludesHIP3Positions(t *testing.T) {
+	a, _ := tradingTestApp()
+	f := &hip3PositionAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	cfg := trading.Config{ID: "hip3", Name: "hyper1", Exchange: trading.Hyperliquid, Market: trading.Perpetual}
+	id := realIdentity{Config: cfg, Symbol: "xyz:GOLDUSDC", Chart: "HYPERLIQUID:xyz:GOLDUSDC.P"}
+	st := a.autoAccountStateFor(cfg)
+	a.refreshAutoAccount(st, []realIdentity{id})
+	found := false
+	for _, sym := range f.queried {
+		if sym == "xyz:GOLDUSDC" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("HIP-3 dex was never queried: %v", f.queried)
+	}
+	if st.PositionErr != "" {
+		t.Fatalf("position error = %q", st.PositionErr)
+	}
+	if len(st.Positions) != 2 {
+		t.Fatalf("positions = %+v, want main + xyz:GOLDUSDC", st.Positions)
+	}
+	hip := false
+	for _, p := range st.Positions {
+		if p.Symbol == "xyz:GOLDUSDC" && p.Amount == "0.033" {
+			hip = true
+		}
+	}
+	if !hip {
+		t.Fatalf("HIP-3 position missing from account snapshot: %+v", st.Positions)
+	}
+}
+
+func TestMergePositionListsDedupesNormalizedSymbols(t *testing.T) {
+	pos := trading.Position{Symbol: "xyz:GOLDUSDC", Side: "long", Amount: "0.033", EntryPrice: "3682"}
+	got := mergePositionLists([]trading.Position{pos}, []trading.Position{pos})
+	if len(got) != 1 {
+		t.Fatalf("duplicate position counted twice: %+v", got)
+	}
+}
+
 // A forming bar must never fire an order: only the last CLOSED bar counts,
 // and only once, even when the same signal is seen on later frames.
 func TestAutoTradeOnlyNewClosedBars(t *testing.T) {
