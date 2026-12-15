@@ -365,6 +365,23 @@ func (c *Client) hlExchange(ctx context.Context, action any, nonce int64, client
 	return out, nil
 }
 
+// SameClientID reports whether two client ids refer to the same order across
+// the OpenBar id space and the venue's wire id space. Hyperliquid hashes
+// OpenBar ids (e.g. "obgb11") into a 0x cloid on the wire and echoes that hash
+// back in fills/history, so a plain string comparison would never match the
+// locally tracked id. Comparing both the raw ids and their deterministic wire
+// forms closes that gap without changing any stored id.
+func SameClientID(local, wire string) bool {
+	if local == "" || wire == "" {
+		return false
+	}
+	if local == wire {
+		return true
+	}
+	a, b := hlCloid(local), hlCloid(wire)
+	return a != nil && b != nil && *a == *b
+}
+
 // hlCloid maps OpenBar's client ID (e.g. "ob" + 24 hex, 26 chars) onto
 // Hyperliquid's 16-byte cloid (0x + 32 hex). It must be deterministic so a
 // later cancel derives the same cloid as the original order. A raw pass-through
@@ -743,14 +760,48 @@ func (c *Client) hlPlace(ctx context.Context, r OrderRequest) (Order, error) {
 		return Order{}, e
 	}
 	cloid := hlCloid(r.ClientID)
-	action := hlOrderAction{
-		Type:     "order",
-		Grouping: "na",
-		Orders: []hlOrderWire{{
-			Asset: asset, IsBuy: r.Side == "buy", Price: price, Size: size,
-			ReduceOnly: r.ReduceOnly, OrderType: hlOrderType{Limit: &hlOrderTypeLimit{Tif: tif}}, Cloid: cloid,
-		}},
+	entryLeg := hlOrderWire{
+		Asset: asset, IsBuy: r.Side == "buy", Price: price, Size: size,
+		ReduceOnly: r.ReduceOnly, OrderType: hlOrderType{Limit: &hlOrderTypeLimit{Tif: tif}}, Cloid: cloid,
 	}
+	legs := []hlOrderWire{entryLeg}
+	grouping := "na"
+	// A protected entry is submitted as one atomic bracket: the venue holds
+	// the take-profit (and optional stop) and activates it only after the
+	// entry rung fills. That removes the polling gap between fill and local
+	// take-profit placement on Hyperliquid. normalTpsl fixes the exit size to
+	// the entry size, which matches the fixed per-rung grid quantity. Trigger
+	// prices follow the mark price, matching the rest of the protective path.
+	if c.cfg.Market == Perpetual && (r.takeProfit != "" || r.stopLoss != "") {
+		if r.ReduceOnly {
+			return Order{}, errors.New("Attached Hyperliquid protection cannot be used on a reduce-only order")
+		}
+		closeBuy := !entryLeg.IsBuy
+		addTrigger := func(trigger, kind, suffix string) error {
+			px, e := hlWirePrice(trigger, szDecimals)
+			if e != nil {
+				return e
+			}
+			legs = append(legs, hlOrderWire{
+				Asset: asset, IsBuy: closeBuy, Price: px, Size: size, ReduceOnly: true,
+				OrderType: hlOrderType{Trigger: &hlOrderTypeTrigger{IsMarket: true, TriggerPx: px, Tpsl: kind}},
+				Cloid:     hlCloid(r.ClientID + suffix),
+			})
+			return nil
+		}
+		if r.takeProfit != "" {
+			if e = addTrigger(r.takeProfit, "tp", "-tp"); e != nil {
+				return Order{}, e
+			}
+		}
+		if r.stopLoss != "" {
+			if e = addTrigger(r.stopLoss, "sl", "-sl"); e != nil {
+				return Order{}, e
+			}
+		}
+		grouping = "normalTpsl"
+	}
+	action := hlOrderAction{Type: "order", Grouping: grouping, Orders: legs}
 	if _, e = c.hlExchange(ctx, action, c.now().UnixMilli(), r.ClientID); e != nil {
 		return Order{}, e
 	}

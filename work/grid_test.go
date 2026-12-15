@@ -2070,3 +2070,95 @@ func TestGridOpenRowsNewestFirstAndStable(t *testing.T) {
 		t.Fatalf("want newest-first order %q, got %q", want, strings.Join(first, ","))
 	}
 }
+
+// Hyperliquid-hosted take-profit: when an entry carrying VenueTP fills, the
+// engine must track the venue exit as an already-submitted leg (so P&L and rung
+// release still work) but must never dispatch a second reduce-only order.
+func TestGridFillWithVenueTPTracksHostedLeg(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-venuetp", Name: "grid-venuetp", Default: true, Exchange: trading.Hyperliquid, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3}
+	entry := &gridOrder{
+		Slot: "b1", ClientID: "obgb11", JournalSig: "obgb11", Side: gridBuy, Price: 98,
+		Amount: "0.25", Status: "live", PlacedAt: time.Now().Add(-time.Hour), Submitted: true,
+		VenueTP: 100, VenueTPClient: "obgb11-tp",
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{entry.ClientID: entry},
+	}
+	f := &fakeTradingAPI{orders: []trading.Order{{ClientID: entry.ClientID, Filled: "0.25", AvgPrice: "98", Status: "filled"}}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+
+	a.gridReconcileFills(st)
+	leg := a.grid.Orders["obgb11-tp"]
+	if leg == nil {
+		t.Fatalf("venue TP leg not tracked: %+v", a.grid.Orders)
+	}
+	if !leg.Submitted || !leg.ReduceOnly || leg.Side != gridSell || leg.Price != 100 {
+		t.Fatalf("venue TP leg must be a submitted reduce-only sell at 100: %+v", leg)
+	}
+	if leg.EntryCID != entry.ClientID || leg.PairSig != entry.JournalSig || leg.PairPrice != 98 {
+		t.Fatalf("venue TP leg lost its pairing: %+v", leg)
+	}
+	// The tracked leg must never be dispatched (that would duplicate the exit).
+	if f.places != 0 {
+		t.Fatalf("venue TP leg was dispatched %d times", f.places)
+	}
+	// The fill is audited as exchange-hosted.
+	hosted := false
+	for i := range a.autoOrders {
+		if a.autoOrders[i].Sig == entry.ClientID && strings.Contains(a.autoOrders[i].Status, lang.T("交易所托管")) {
+			hosted = true
+		}
+	}
+	if !hosted {
+		t.Fatalf("exchange-hosted take-profit not audited: %+v", a.autoOrders)
+	}
+}
+
+// A snapshot that reports a non-zero executed quantity on a fresh order must
+// bypass the placement grace period, so the take-profit is queued promptly.
+func TestGridSnapshotFillSkipsGrace(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "grid-snapfill", Name: "grid-snapfill", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3}
+	// Placed just now: the normal grace path would skip it for 8 seconds.
+	entry := &gridOrder{
+		Slot: "b1", ClientID: "obgb11", JournalSig: "obgb11", Side: gridBuy, Price: 98,
+		Amount: "0.25", Status: "live", PlacedAt: time.Now(), Submitted: true, SeenLive: true,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{entry.ClientID: entry},
+	}
+	st := a.autoAccountStateFor(prof)
+	st.Orders = []trading.Order{{ClientID: entry.ClientID, Filled: "0.25", Status: "PARTIALLY_FILLED"}}
+	f := &fakeTradingAPI{orders: []trading.Order{{ClientID: entry.ClientID, Filled: "0.25", AvgPrice: "98", Status: "filled"}}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+
+	a.gridReconcileFills(st)
+	if !entry.PendingOpposite {
+		t.Fatalf("snapshot fill did not trigger confirmation within the grace window")
+	}
+	hasLeg := false
+	for _, o := range a.grid.Orders {
+		if o.Slot == "t" && o.ReduceOnly {
+			hasLeg = true
+		}
+	}
+	if !hasLeg {
+		t.Fatalf("snapshot fill did not queue a take-profit: %+v", a.grid.Orders)
+	}
+}

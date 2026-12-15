@@ -97,11 +97,17 @@ func (c *Client) PlaceEntry(ctx context.Context, r OrderRequest, stopLoss, takeP
 // Coinbase International) rewrites the entry into a trigger order.
 func exchangeAttachesEntryProtection(x Exchange) bool {
 	switch x {
-	case OKX, Bitget, Bybit:
+	case OKX, Bitget, Bybit, Hyperliquid:
 		return true
 	}
 	return false
 }
+
+// AttachesEntryProtection reports whether a venue accepts take-profit/stop-loss
+// parameters on the entry order itself (an atomic bracket). Callers that place
+// their own follow-up take-profit must skip it on these venues to avoid a
+// duplicate closing leg.
+func AttachesEntryProtection(x Exchange) bool { return exchangeAttachesEntryProtection(x) }
 
 // ReplaceProtection keeps the old exits until every replacement is acknowledged.
 func (c *Client) ReplaceProtection(ctx context.Context, p Position, old []Order, stopLoss, takeProfit string) ([]Order, error) {

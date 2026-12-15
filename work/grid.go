@@ -112,6 +112,15 @@ type gridOrder struct {
 	PnL    float64
 	Fee    float64
 	HasPnL bool
+
+	// VenueTP is the take-profit price attached to this entry at submit time
+	// on venues that host protection atomically (e.g. Hyperliquid normalTpsl).
+	// When set, the venue owns the closing leg and the local engine must not
+	// queue a second reduce-only take-profit after the fill.
+	VenueTP       float64
+	VenueTPClient string
+	SnapFilled    float64 // filled quantity already seen in the account snapshot
+	SeenLive      bool    // order observed on the venue at least once; safe to skip the placement grace once it vanishes
 }
 
 // gridRuntime is the live, in-memory state of the grid engine. Only the
@@ -190,6 +199,17 @@ const (
 // prefix keeps grid orders distinguishable from manual and strategy orders.
 func gridClientID(slot string, seq int) string {
 	return "obg" + slot + strconv.Itoa(seq)
+}
+
+// gridSameClientID compares a locally tracked grid client id to one read back
+// from a venue. On Hyperliquid the wire echoes a hashed cloid rather than the
+// original id, so a plain string compare would never match and a filled rung
+// would stay reserved forever. The trading layer normalizes both forms.
+func gridSameClientID(exchange trading.Exchange, local, venue string) bool {
+	if exchange == trading.Hyperliquid {
+		return trading.SameClientID(local, venue)
+	}
+	return local == venue
 }
 
 // gridDefaults fills zero values with safe defaults. A run armed before these

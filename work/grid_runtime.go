@@ -720,11 +720,16 @@ func (a *application) autoPriceFromState(st *autoAccountState, symbol string) fl
 // queue a phantom opposite leg and open an unintended position.
 func (a *application) gridReconcileFills(st *autoAccountState) {
 	g := &a.grid
-	live := map[string]trading.Order{}
-	for _, o := range st.Orders {
-		if strings.TrimSpace(o.ClientID) != "" {
-			live[o.ClientID] = o
+	// Find a venue order by the locally tracked client id. Hyperliquid echoes a
+	// hashed cloid, so iterate with normalized comparison instead of a map
+	// lookup keyed by the raw id.
+	findLive := func(cid string) (trading.Order, bool) {
+		for _, o := range st.Orders {
+			if gridSameClientID(g.Identity.Config.Exchange, cid, o.ClientID) {
+				return o, true
+			}
 		}
+		return trading.Order{}, false
 	}
 	for cid, go_ := range g.Orders {
 		// "x" is an adopted leftover whose cancel is managed by the sweep
@@ -732,10 +737,28 @@ func (a *application) gridReconcileFills(st *autoAccountState) {
 		if go_ == nil || go_.Slot == "h" || go_.Slot == "x" || go_.Status == "filling" || !go_.Submitted || go_.PendingOpposite {
 			continue
 		}
-		if time.Since(go_.PlacedAt) < gridFillGrace {
+		if snap, stillLive := findLive(cid); stillLive {
+			go_.SeenLive = true
+			// A snapshot that already reports a non-zero executed quantity is
+			// authoritative: the venue accepted a real fill. Skip the grace
+			// period and confirm immediately, so the take-profit is queued on
+			// the next poll instead of ~8-20s later. Venues that do not host
+			// protection on the entry (Binance) rely on this path to lock the
+			// spread promptly. The history check inside gridConfirmMissingOrder
+			// still gates the actual fill, so a stale or partial snapshot can
+			// never queue a phantom opposite leg.
+			if realValue(snap.Filled) > go_.SnapFilled+1e-9 {
+				go_.SnapFilled = realValue(snap.Filled)
+				a.gridConfirmMissingOrder(cid, go_)
+			}
 			continue
 		}
-		if _, stillLive := live[cid]; stillLive {
+		// The order vanished from the venue's open list. Once it was observed
+		// live at least once the placement grace is no longer needed: the only
+		// reason it disappeared is a fill or cancel, which the history check
+		// resolves. Before that first sighting keep the grace, so a snapshot
+		// that has not yet caught up with a fresh submit is not read as a fill.
+		if !go_.SeenLive && time.Since(go_.PlacedAt) < gridFillGrace {
 			continue
 		}
 		a.gridConfirmMissingOrder(cid, go_)
@@ -789,7 +812,7 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 	}
 	var found *trading.Order
 	for i := range history {
-		if history[i].ClientID == cid {
+		if gridSameClientID(g.Identity.Config.Exchange, cid, history[i].ClientID) {
 			found = &history[i]
 			break
 		}
@@ -885,8 +908,40 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 	// stays reserved until its take-profit leg resolves, so the next poll can
 	// never place a second identical opening order on top of an open position.
 	o.Status, o.PendingOpposite, o.Submitted = "pending", true, true
+	if o.VenueTP > 0 {
+		// The venue already holds the closing leg (atomic bracket). Track it as
+		// an already-submitted local "t" row so the normal fill/P&L/rung-release
+		// path applies, but never dispatch it — doing so would double the exit.
+		g.seq++
+		leg := &gridOrder{
+			Slot: "t", ClientID: o.VenueTPClient, JournalSig: o.VenueTPClient,
+			Side: gridOppositeSide(o.Side), Price: o.VenueTP, Amount: strconv.FormatFloat(filledQty, 'f', -1, 64),
+			ReduceOnly: true, Status: "live", Submitted: true, PlacedAt: time.Now(),
+			PairSig: sigOf(o), PairSide: o.Side, PairPrice: fillPrice, PairAmount: filledQty,
+			EntryCID: o.ClientID,
+		}
+		g.Orders[leg.ClientID] = leg
+		a.gridJournalOrder(o, lang.F("已成交，止盈由交易所托管 %s", formatGridPrice(o.VenueTP, g.Range.Step)))
+		return
+	}
 	a.gridJournalOrder(o, lang.T("已成交"))
 	a.gridQueueOpposite(o, fillPrice, *found, cid)
+}
+
+// gridOppositeSide returns the closing side for an entry side.
+func gridOppositeSide(side string) string {
+	if side == gridBuy {
+		return gridSell
+	}
+	return gridBuy
+}
+
+// sigOf returns the stable journal signature of an entry order.
+func sigOf(o *gridOrder) string {
+	if s := strings.TrimSpace(o.JournalSig); s != "" {
+		return s
+	}
+	return o.ClientID
 }
 
 // gridQueueOpposite adds the take-profit leg for a filled grid order, unless
@@ -990,6 +1045,10 @@ func (a *application) gridPlaceNext(st *autoAccountState) bool {
 	// venue cap was full) must still get its closing leg once a slot frees.
 	for _, o := range g.Orders {
 		if o == nil || !o.PendingOpposite {
+			continue
+		}
+		if o.VenueTP > 0 {
+			// The venue hosts the closing leg; never rebuild a local one.
 			continue
 		}
 		hasLeg := false
@@ -1138,9 +1197,28 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 	if strings.TrimSpace(o.JournalSig) == "" {
 		o.JournalSig = cid
 	}
-	a.gridJournalOrder(o, lang.T("挂单已提交，等待成交"))
+	// Venues that host protection atomically on the entry (Hyperliquid
+	// normalTpsl) get the take-profit price at submit time, so the closing leg
+	// is armed by the exchange the instant the rung fills. The local engine
+	// must then skip its own reduce-only complement for this slot.
+	var actionTP string
+	if !o.ReduceOnly && g.Range.Step > 0 && trading.AttachesEntryProtection(g.Identity.Config.Exchange) {
+		wasBuy := o.Side == gridBuy
+		tp := gridOppositePrice(o.Price, g.Range.Step, wasBuy)
+		if validPrice(tp) {
+			o.VenueTP = tp
+			o.VenueTPClient = cid + "-tp"
+			actionTP = strconv.FormatFloat(tp, 'f', -1, 64)
+		}
+	}
+	submitStatus := lang.T("挂单已提交，等待成交")
+	if o.VenueTP > 0 {
+		submitStatus = lang.F("挂单已提交，止盈由交易所托管 %s（%s），等待成交",
+			formatGridPrice(o.VenueTP, g.Range.Step), o.VenueTPClient)
+	}
+	a.gridJournalOrder(o, submitStatus)
 	a.submitRealAction(realAction{
-		Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true,
+		Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true, TP: actionTP,
 		AutoDone: func(err error, message string) {
 			if err == nil {
 				return

@@ -63,13 +63,14 @@ func TestKrakenFuturesProtectedEntryStaysAnEntry(t *testing.T) {
 
 // Only venues whose Place attaches TP/SL may carry preset exits. The rest —
 // including Kraken Futures and Coinbase International — must defer them.
+// Hyperliquid attaches via an atomic normalTpsl bracket on the entry order.
 func TestEntryProtectionAttachmentVenues(t *testing.T) {
-	for _, x := range []Exchange{OKX, Bitget, Bybit} {
+	for _, x := range []Exchange{OKX, Bitget, Bybit, Hyperliquid} {
 		if !exchangeAttachesEntryProtection(x) {
 			t.Errorf("%s should attach preset protection", x)
 		}
 	}
-	for _, x := range []Exchange{Binance, Hyperliquid, Kraken, KrakenFutures, Coinbase, CoinbaseInt, Gate} {
+	for _, x := range []Exchange{Binance, Kraken, KrakenFutures, Coinbase, CoinbaseInt, Gate} {
 		if exchangeAttachesEntryProtection(x) {
 			t.Errorf("%s must defer protection until the fill", x)
 		}
