@@ -510,9 +510,25 @@ func (a *application) autoBalanceFresh(st *autoAccountState) bool {
 // account so a background run can see its own market while the toolbar shows
 // another one.
 func (a *application) refreshAutoAccounts() {
-	gridOn := a.grid.On
 	runs := a.runningAutoRuns()
-	if len(runs) == 0 && !gridOn {
+	// Grid tasks are independent runtimes, not autoTradeRuntimes, so they are
+	// absent from runningAutoRuns(). Every running task's account/symbol must
+	// be refreshed here: refreshing only the selected task left background
+	// tasks permanently at "余额未刷新" unless another strategy shared them.
+	gridCfgs := make([]gridSettings, 0, len(a.gridTasks)+1)
+	if a.grid.On || a.grid.Cleanup || len(a.grid.Orders) > 0 {
+		gridCfgs = append(gridCfgs, a.grid.Cfg)
+	}
+	for _, rt := range a.gridTasks {
+		// Stopped tasks can still hold orders awaiting cancel/fill
+		// reconciliation (Cleanup) or reduce-only protection legs. They need
+		// fresh account snapshots too, otherwise an unknown cancel outcome
+		// after stop could never be verified against the venue.
+		if rt != nil && (rt.On || rt.Cleanup || len(rt.Orders) > 0) {
+			gridCfgs = append(gridCfgs, rt.Cfg)
+		}
+	}
+	if len(runs) == 0 && len(gridCfgs) == 0 {
 		return
 	}
 	byAccount := map[string][]realIdentity{}
@@ -524,22 +540,21 @@ func (a *application) refreshAutoAccounts() {
 		key := trading.ProfileID(id.Config)
 		byAccount[key] = append(byAccount[key], id)
 	}
-	// The grid is an independent runtime, not an autoTradeRuntime, so it is
-	// absent from runningAutoRuns(). Include its own account/symbol here or its
-	// balance snapshot never refreshes and pollGrid stays stuck at "余额未刷新".
-	if gridOn {
-		if id, err := a.gridIdentity(a.grid.Cfg); err == nil {
-			key := trading.ProfileID(id.Config)
-			seen := false
-			for _, existing := range byAccount[key] {
-				if existing.Symbol == id.Symbol {
-					seen = true
-					break
-				}
+	for _, cfg := range gridCfgs {
+		id, err := a.gridIdentity(cfg)
+		if err != nil {
+			continue
+		}
+		key := trading.ProfileID(id.Config)
+		seen := false
+		for _, existing := range byAccount[key] {
+			if existing.Symbol == id.Symbol {
+				seen = true
+				break
 			}
-			if !seen {
-				byAccount[key] = append(byAccount[key], id)
-			}
+		}
+		if !seen {
+			byAccount[key] = append(byAccount[key], id)
 		}
 	}
 	for _, ids := range byAccount {

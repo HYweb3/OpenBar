@@ -730,7 +730,7 @@ func (a *application) gridOpenRows(id realIdentity, st *autoAccountState) []grid
 		}
 	} else if st != nil {
 		for _, o := range st.Orders {
-			if !strings.HasPrefix(o.ClientID, "obg") {
+			if !strings.HasPrefix(o.ClientID, "obg") || !a.gridClientIDInTask(o.ClientID, a.grid.TaskID) {
 				continue
 			}
 			rows = append(rows, gridOpenRow{
@@ -1037,18 +1037,42 @@ func (a *application) gridTableRow(t *ui.Theme, labelText func(string, float32, 
 	}
 	ui.Row().Style(s...).Children(func() {
 		for i, c := range cols {
+			text := ""
+			if i < len(cells) {
+				text = cells[i]
+			}
+			if !isHeader && c.text == lang.T("方向") {
+				gridSideBadge(text, k, 10.5, c.width)
+				continue
+			}
 			ink := t.Text
 			if isHeader {
 				ink = t.TextMuted
 			} else if i < len(inks) {
 				ink = inks[i]
 			}
-			text := ""
-			if i < len(cells) {
-				text = cells[i]
-			}
 			labelText(text, c.width, ink, c.end)
 		}
+	})
+}
+
+// gridSideBadge renders a buy/sell direction as a coloured background tag,
+// matching the real-trade order/fill tables. width <= 0 grows to fill.
+func gridSideBadge(text string, k palette, size, width float32) {
+	tint, ink := k.up, k.upInk
+	if mapSideValue(text) < 0 {
+		tint, ink = k.down, k.downInk
+	}
+	attrs := []mygostyle.Attr{mygostyle.NoShrink(true)}
+	if width > 0 {
+		attrs = append(attrs, mygostyle.Width(width))
+	} else {
+		attrs = append(attrs, mygostyle.Grow(1), mygostyle.MinWidth(0))
+	}
+	ui.Row().Style(append(attrs, mygostyle.Align(mygostyle.Center))...).Children(func() {
+		ui.Box().Style(mygostyle.Padding(2, 6), mygostyle.Radius(4), mygostyle.Background(tint.Alpha(0.16))).Children(func() {
+			ui.Text(text).Style(mygostyle.FontSize(size), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.SingleLine(true))
+		})
 	})
 }
 

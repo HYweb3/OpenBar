@@ -51,6 +51,24 @@ func (a *application) gridEnsureTasks() {
 			}
 		}
 		a.gridTaskConfigs[t.ID] = cfg
+		// A caller may have prepared the legacy single-grid runtime directly
+		// before the task list was materialised (tests, and callers migrating
+		// from the single-grid engine). Adopt it as the main task instead of
+		// discarding its state.
+		if t.ID == gridMainTaskID && a.grid.TaskID == "" && a.grid.Cfg.Symbol != "" && a.grid.Orders != nil {
+			existing := a.gridTasks[t.ID]
+			if existing == nil || (existing.Cfg.Symbol == "" && !existing.On && len(existing.Orders) == 0) {
+				a.grid.TaskID, a.grid.TaskName = t.ID, t.Name
+				if existing != nil {
+					*existing = a.grid
+					a.gridBound = existing
+				} else {
+					cp := a.grid
+					a.gridTasks[t.ID] = &cp
+					a.gridBound = &cp
+				}
+			}
+		}
 		if _, ok := a.gridTasks[t.ID]; !ok {
 			a.gridTasks[t.ID] = &gridRuntime{Cfg: gridDefaults(cfg), TaskID: t.ID, TaskName: t.Name}
 		}
@@ -108,6 +126,18 @@ func (a *application) gridSetTaskSuppressed(suppressed bool) {
 }
 
 func (a *application) gridSyncTasks() {
+	// Persist the live runtime back into its task entry before saving. UI
+	// handlers mutate the value copy in a.grid, so without this write-back a
+	// stop or settings edit on a task would be overwritten by the next poll
+	// restoring the stale runtime from the task map.
+	if id := a.grid.TaskID; id != "" {
+		if rt := a.gridTasks[id]; rt != nil {
+			*rt = a.grid
+			if a.gridBound == rt || a.gridIsActive() {
+				a.gridBound = rt
+			}
+		}
+	}
 	a.gridEnsureTasks()
 	a.gridTaskConfigs[a.activeGridTask] = a.set.Grid
 	if rt := a.gridTasks[a.activeGridTask]; rt != nil {
@@ -147,10 +177,31 @@ func (a *application) gridBind(rt *gridRuntime) func() {
 	if rt == nil {
 		return func() {}
 	}
+	// Binding the runtime that lives inside a.grid itself needs no copy: a.grid
+	// already is that task's storage, and snapshotting/restoring it here used
+	// to overwrite the mutations the poll had just made with the stale pre-poll
+	// copy.
+	if rt == &a.grid {
+		prevBound := a.gridBound
+		a.gridBound = rt
+		return func() {
+			if a.gridBound == rt {
+				a.gridBound = prevBound
+			}
+		}
+	}
 	prev, prevBound := a.grid, a.gridBound
 	a.grid, a.gridBound = *rt, rt
 	return func() {
 		*rt = a.grid
+		// If this runtime is the task the settings panel mirrors, keep a.grid
+		// pointing at its updated copy. Restoring the pre-callback snapshot
+		// here would make an async fill/hedge result invisible until the next
+		// poll (and permanently invisible in tests).
+		if rt.TaskID != "" && rt.TaskID == a.activeGridTask {
+			a.grid, a.gridBound = *rt, rt
+			return
+		}
 		a.grid, a.gridBound = prev, prevBound
 	}
 }
@@ -190,6 +241,54 @@ func (a *application) gridAutoDone(rt *gridRuntime, fn func(error, string)) func
 		defer done()
 		fn(err, message)
 	}
+}
+
+// gridClientIDOwner maps an obg* client id back to the task that owns it. Task
+// ids are matched as a prefix after "obg"; the longest matching task wins so
+// one task id being a prefix of another cannot misroute orders. Anything that
+// matches no non-main task belongs to the legacy main task.
+func (a *application) gridClientIDOwner(cid string) string {
+	if !strings.HasPrefix(cid, "obg") {
+		return ""
+	}
+	rest := cid[len("obg"):]
+	best := gridMainTaskID
+	for _, id := range a.gridTaskOrder {
+		if id == "" || id == gridMainTaskID {
+			continue
+		}
+		if strings.HasPrefix(rest, id) && len(id) > len(best) {
+			best = id
+		}
+	}
+	return best
+}
+
+// gridClientIDInTask reports whether cid is owned by taskID. self is also
+// considered so a task whose runtime was prepared directly still matches its
+// own ids before the task list is fully materialised.
+func (a *application) gridClientIDInTask(cid, taskID string) bool {
+	if !strings.HasPrefix(cid, "obg") {
+		return false
+	}
+	self := taskID
+	if self == "" {
+		self = gridMainTaskID
+	}
+	rest := cid[len("obg"):]
+	best, bestLen := gridMainTaskID, 0
+	if self != gridMainTaskID && strings.HasPrefix(rest, self) {
+		best, bestLen = self, len(self)
+	}
+	for _, id := range a.gridTaskOrder {
+		if id == "" || id == gridMainTaskID {
+			continue
+		}
+		if strings.HasPrefix(rest, id) && len(id) > bestLen {
+			best, bestLen = id, len(id)
+		}
+	}
+	return best == self
 }
 
 // gridNewClientID keeps client ids unique across tasks on the same exchange

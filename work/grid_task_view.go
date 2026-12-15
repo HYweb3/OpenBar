@@ -140,10 +140,11 @@ func (a *application) buildGridTaskManager(t *ui.Theme, k palette) {
 func (a *application) gridTaskJournalStateKey() string {
 	a.loadAutoOrders()
 	rows := a.gridTaskJournalRows()
+	prefix := a.gridJournalKey() + strconv.FormatBool(a.gridJournalAll) + strconv.FormatBool(a.gridJournalShowAll)
 	if len(rows) == 0 {
-		return a.gridJournalKey() + strconv.FormatBool(a.gridJournalAll) + "|0"
+		return prefix + "|0"
 	}
-	return a.gridJournalKey() + strconv.FormatBool(a.gridJournalAll) + "|" +
+	return prefix + "|" +
 		strconv.Itoa(len(rows)) + "|" + rows[0].Sig + "|" + rows[0].Time
 }
 
@@ -157,6 +158,9 @@ func (a *application) gridTaskJournalRows() []autoOrderLog {
 				continue
 			}
 		} else if o.Key != key {
+			continue
+		}
+		if !a.gridJournalShowAll && !(gridExchangeConfirmed(o) && o.Amount > 0) {
 			continue
 		}
 		out = append(out, o)
@@ -193,18 +197,29 @@ func (a *application) buildGridTaskJournal(t *ui.Theme, k palette) {
 				a.gridJournalAll = !a.gridJournalAll
 				a.publishUI()
 			})
+			filterLabel := lang.T("显示全部")
+			if a.gridJournalShowAll {
+				filterLabel = lang.T("显示已成交")
+			}
+			ui.Button(filterLabel).Key("grid-task-journal-filter").Style(mygostyle.Height(27), mygostyle.FontSize(11.5)).OnClick(func() {
+				a.gridJournalShowAll = !a.gridJournalShowAll
+				a.publishUI()
+			})
 			ui.Button(lang.T("导出 CSV")).Key("grid-task-journal-export").Style(mygostyle.Height(27), mygostyle.FontSize(11.5)).OnClick(func() {
 				a.post(func() { a.exportAutoOrdersCSV(rows) })
 			})
 		})
-		ui.Text(lang.T("只有交易所历史确认成交的记录才计入盈亏；提交、撤单和结果未知的行仅作审计追溯。")).
-			Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+		note := lang.T("默认只显示交易所确认成交的记录；点击「显示全部」可查看提交、撤单等审计行。只有确认成交的记录才计入盈亏。")
+		if a.gridJournalShowAll {
+			note = lang.T("正在显示全部审计记录（含提交与撤单）；只有交易所确认成交的记录才计入盈亏。")
+		}
+		ui.Text(note).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
 		if len(rows) == 0 {
 			ui.Text(lang.T("暂无该任务的运行记录。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(8, 0))
 			return
 		}
 		cols := []gridTableCol{
-			{lang.T("时间"), 116, false}, {lang.T("档位"), 44, false}, {lang.T("方向"), 36, false},
+			{lang.T("时间"), 116, false}, {lang.T("档位"), 44, false}, {lang.T("方向"), 44, false},
 			{lang.T("价格"), 0, true}, {lang.T("数量"), 0, true}, {lang.T("状态"), 0, false},
 		}
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Padding(4, 6), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
@@ -228,7 +243,16 @@ func (a *application) buildGridTaskJournal(t *ui.Theme, k palette) {
 			}
 			ui.Row().Key("grid-task-log-"+o.Sig+"-"+o.Time).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Padding(4, 6), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
 				for i, c := range cols {
-					ui.Text(cells[i]).Style(gridTextStyle(c, ink, 10.5)...)
+					if c.text == lang.T("方向") {
+						gridSideBadge(cells[i], k, 10.5, c.width)
+						continue
+					}
+					el := ui.Text(cells[i]).Style(gridTextStyle(c, ink, 10.5)...)
+					if i == len(cols)-1 {
+						// The status column is truncated to one line; hovering
+						// reveals the complete status (including P&L suffix).
+						el = el.Tooltip(cells[i])
+					}
 				}
 			})
 		}

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -199,5 +201,305 @@ func TestGridTasksRestoreSuppressedTaskIndependently(t *testing.T) {
 	}
 	if a.set.GridTasks[1].Config.On != true {
 		t.Fatal("second task's On flag was lost")
+	}
+}
+
+// Starting a non-main task must preserve its task identity: otherwise its
+// client ids and journal key silently fall back to the main task and collide.
+func TestGridTaskStartPreservesTaskIdentity(t *testing.T) {
+	a, _, _, _ := gridAuditFixture()
+	a.spawn = func(func()) {}
+	a.gridEnsureTasks()
+	id := a.gridCreateTask(true)
+	if id == gridMainTaskID {
+		t.Fatal("new task id unexpectedly main")
+	}
+	if reason := a.gridStartTask(id); reason != "" {
+		t.Fatalf("start task: %s", reason)
+	}
+	rt := a.gridTasks[id]
+	if rt == nil || !rt.On {
+		t.Fatalf("task runtime not running: %+v", rt)
+	}
+	if rt.TaskID != id || a.grid.TaskID != id {
+		t.Fatalf("task identity lost after start: runtime=%q grid=%q want %q", rt.TaskID, a.grid.TaskID, id)
+	}
+	if got := a.gridNewClientID("b1", 3); !strings.HasPrefix(got, "obg"+id) {
+		t.Fatalf("client id not scoped to started task: %q", got)
+	}
+	if got := a.gridJournalKey(); got != gridJournalKey+"-"+id {
+		t.Fatalf("journal key not scoped to started task: %q", got)
+	}
+}
+
+// The main task's startup sweep owns legacy obg* ids but must leave a sibling
+// task's orders untouched; the sibling sweep likewise owns only its prefix.
+func TestGridMainStartupSweepSkipsSiblingTask(t *testing.T) {
+	a, _, st, api := gridAuditFixture()
+	a.gridEnsureTasks()
+	a.grid.TaskID = gridMainTaskID
+	a.gridTaskOrder = append(a.gridTaskOrder, "gBETA")
+	a.gridTasks["gBETA"] = &gridRuntime{TaskID: "gBETA", Orders: map[string]*gridOrder{}}
+	st.Orders = []trading.Order{
+		{ID: "sib", ClientID: "obggBETAb11", Symbol: "BTCUSDT", Side: "buy", Amount: "0.25", Price: "98"},
+		{ID: "legacy", ClientID: "obgb12", Symbol: "BTCUSDT", Side: "buy", Amount: "0.25", Price: "96"},
+	}
+	a.gridCleanStartupOrders(st, a.grid.Identity)
+	if api.cancels != 1 {
+		t.Fatalf("main sweep cancels = %d, want only the legacy main leftover", api.cancels)
+	}
+	if a.grid.Orders["obggBETAb11"] != nil {
+		t.Fatal("main sweep adopted a sibling task's order")
+	}
+}
+
+// Stopping through the UI mutates the value copy in a.grid; the task map must
+// receive that state or the next poll restores the stale running runtime.
+func TestGridStopPersistsRuntimeIntoTaskMap(t *testing.T) {
+	a, _, _, _ := gridAuditFixture()
+	a.gridEnsureTasks()
+	if a.grid.TaskID != gridMainTaskID {
+		t.Fatalf("adopted main task id = %q", a.grid.TaskID)
+	}
+	a.gridManualStop()
+	if a.grid.On {
+		t.Fatal("grid still on after manual stop")
+	}
+	if rt := a.gridTasks[gridMainTaskID]; rt == nil || rt.On {
+		t.Fatalf("task runtime was not updated by stop: %+v", rt)
+	}
+	a.gridTaskOrder = []string{gridMainTaskID}
+	a.gridTasks[gridMainTaskID] = &a.grid
+	a.pollGrid()
+	if a.grid.On || a.gridTasks[gridMainTaskID].On {
+		t.Fatal("stop was overwritten by the next poll")
+	}
+}
+
+// Editing a non-main task must update its runtime, not just the persisted
+// draft; otherwise the next poll keeps the old settings.
+func TestGridEditUpdatesNonMainTaskRuntime(t *testing.T) {
+	a, _, _, _ := gridAuditFixture()
+	a.gridEnsureTasks()
+	id := a.gridCreateTask(true)
+	a.gridEdit(func(c *gridSettings) { c.Amount = "0.75" })
+	if rt := a.gridTasks[id]; rt == nil || rt.Cfg.Amount != "0.75" {
+		t.Fatalf("runtime amount = %v, want 0.75 (rt=%+v)", func() string {
+			if rt != nil {
+				return rt.Cfg.Amount
+			}
+			return ""
+		}(), rt)
+	}
+	if a.gridTaskConfigs[id].Amount != "0.75" || a.set.Grid.Amount != "0.75" {
+		t.Fatalf("persisted amount lost: map=%q draft=%q", a.gridTaskConfigs[id].Amount, a.set.Grid.Amount)
+	}
+}
+
+// The task journal defaults to exchange-confirmed fills only and can switch
+// to the full audit trail (submitted/cancelled rows included).
+func TestGridTaskJournalDefaultsToFillsOnly(t *testing.T) {
+	a := testApp()
+	a.autoOrdersLoaded = true
+	a.set.GridTasks = []gridTaskConfig{{ID: "gJ", Name: "journal-task", Config: a.set.Grid}}
+	a.gridTasks, a.gridTaskOrder, a.gridTaskConfigs, a.activeGridTask = nil, nil, nil, ""
+	a.grid, a.gridBound = gridRuntime{}, nil
+	a.gridEnsureTasks()
+	a.gridSelectTask("gJ")
+	key := a.gridJournalKey()
+	a.autoOrders = []autoOrderLog{
+		{Key: key, Sig: "obggJb11", Time: "2026-12-15T10:00:00Z", Action: "买入", Price: 100, Amount: 1, Status: lang.T("已成交"), HasFill: true, FillPrice: 100},
+		{Key: key, Sig: "obggJb12", Time: "2026-12-15T09:00:00Z", Action: "卖出", Price: 102, Amount: 1, Status: lang.T("已撤销")},
+		{Key: gridJournalKey, Sig: "obgb13", Time: "2026-12-15T08:00:00Z", Action: "买入", Price: 99, Amount: 1, Status: lang.T("已成交"), HasFill: true, FillPrice: 99},
+	}
+	rows := a.gridTaskJournalRows()
+	if len(rows) != 1 || rows[0].Sig != "obggJb11" {
+		t.Fatalf("default journal rows = %+v, want only the task's confirmed fill", rows)
+	}
+	a.gridJournalShowAll = true
+	rows = a.gridTaskJournalRows()
+	if len(rows) != 2 {
+		t.Fatalf("show-all journal rows = %d, want fill + cancelled", len(rows))
+	}
+	// A different task's rows never leak into this task's journal.
+	if rows[0].Key != key || rows[1].Key != key {
+		t.Fatalf("foreign task rows leaked: %+v", rows)
+	}
+}
+
+// The journal view hides cancelled rows by default, exposes a 显示全部 /
+// 显示已成交 toggle, and keeps the complete status available on hover.
+func TestGridTaskJournalUIToggleAndStatusTooltip(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.autoTab, a.gridSubTab = 3, 3
+	a.autoOrdersLoaded = true
+	a.set.GridTasks = []gridTaskConfig{{ID: "gJ", Name: "journal-task", Config: a.set.Grid}}
+	a.gridTasks, a.gridTaskOrder, a.gridTaskConfigs, a.activeGridTask = nil, nil, nil, ""
+	a.grid, a.gridBound = gridRuntime{}, nil
+	a.gridEnsureTasks()
+	a.gridSelectTask("gJ")
+	a.gridSubTab = 3
+	key := a.gridJournalKey()
+	fullStatus := lang.T("已成交") + " · " + lang.F("盈亏 %s", "1.23")
+	a.autoOrders = []autoOrderLog{
+		{Key: key, Sig: "obggJb11", Time: "2026-12-15T10:00:00Z", Action: "买入", Price: 100, Amount: 1, Status: lang.T("已成交"), HasFill: true, FillPrice: 100, HasPnL: true, PnL: 1.23},
+		{Key: key, Sig: "obggJb12", Time: "2026-12-15T09:00:00Z", Action: "卖出", Price: 102, Amount: 1, Status: lang.T("已撤销")},
+	}
+	tt := newTester(a, true)
+	tt.Resize(1320, 900)
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText(lang.T("已撤销")) {
+		t.Fatalf("journal showed cancelled row by default: %v", tt.Texts())
+	}
+	if !tt.HasText(lang.T("显示全部")) {
+		t.Fatalf("missing 显示全部 filter button: %v", tt.Texts())
+	}
+	r, ok := tt.Find(fullStatus)
+	if !ok {
+		t.Fatalf("status cell %q not rendered: %v", fullStatus, tt.Texts())
+	}
+	count := func() int {
+		n := 0
+		for _, text := range tt.Texts() {
+			if text == fullStatus {
+				n++
+			}
+		}
+		return n
+	}
+	before := count()
+	tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
+	tt.Frame()
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if after := count(); after < before+1 {
+		t.Fatalf("status tooltip did not reveal full status: before=%d after=%d", before, after)
+	}
+	if err := tt.Click(lang.T("显示全部")); err != nil {
+		t.Fatalf("click 显示全部: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(lang.T("已撤销")) || !tt.HasText(lang.T("显示已成交")) {
+		t.Fatalf("show-all toggle did not reveal cancelled rows or switch label: %v", tt.Texts())
+	}
+}
+
+// Stopping a task right after placing an order must not drop the order from the
+// runtime when the last account snapshot predates that order: the venue order
+// could still be live while the local cleanup believed the cancel succeeded.
+func TestGridStaleSnapshotKeepsStoppingOrder(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-stop-stale", Name: "grid-stop-stale", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	o := &gridOrder{
+		Slot: "x", ClientID: "obgb21", JournalSig: "obgb21",
+		Side: gridBuy, Price: 50, Amount: "0.5", Status: "live", Submitted: true,
+		PlacedAt: time.Now(), CancelAt: time.Now(),
+	}
+	a.grid = gridRuntime{
+		On: false, Cleanup: true, Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "SOLUSDT", Chart: "SOLUSDT.P"},
+		Orders:   map[string]*gridOrder{o.ClientID: o},
+	}
+	st := a.autoAccountStateFor(prof)
+	st.Updated = o.PlacedAt.Add(-time.Minute)
+	st.Orders = nil
+	a.gridRetryCancelLeftovers(st)
+	if a.grid.Orders[o.ClientID] == nil {
+		t.Fatal("stale snapshot dropped an order placed after it; stopping order could stay live on venue")
+	}
+	// A snapshot taken after the order existed may safely conclude it is gone.
+	st.Updated = time.Now().Add(time.Second)
+	st.Querying = false
+	a.gridRetryCancelLeftovers(st)
+	if a.grid.Orders[o.ClientID] != nil {
+		t.Fatal("fresh snapshot did not clear an order absent from the venue")
+	}
+}
+
+type cancelCaptureAPI struct {
+	autoFakeAPI
+	last trading.Order
+}
+
+func (f *cancelCaptureAPI) Cancel(_ context.Context, o trading.Order) error {
+	f.last = o
+	return nil
+}
+
+// Cancelling an order missing from the last snapshot must rely on ClientID,
+// never send the client id in the numeric orderId slot (Binance -1102).
+func TestGridCancelUnknownSnapshotUsesClientID(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-cancel-cid", Name: "grid-cancel-cid", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	api := &cancelCaptureAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	a.grid = gridRuntime{
+		On: true, Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "SOLUSDT", Chart: "SOLUSDT.P"},
+		Orders:   map[string]*gridOrder{},
+	}
+	o := &gridOrder{Slot: "b1", ClientID: "obgb21", JournalSig: "obgb21", Side: gridBuy, Price: 50, Amount: "0.5", Status: "live", Submitted: true, PlacedAt: time.Now()}
+	a.grid.Orders[o.ClientID] = o
+	a.gridCancelOrder(o, a.grid.Identity)
+	if api.last.ClientID != "obgb21" {
+		t.Fatalf("cancel lost client id: %+v", api.last)
+	}
+	if api.last.ID != "" {
+		t.Fatalf("cancel sent client id as numeric order id: %+v", api.last)
+	}
+	if api.last.Symbol != "SOLUSDT" {
+		t.Fatalf("cancel symbol = %q", api.last.Symbol)
+	}
+}
+
+// A background task's missing-order history check must resolve inside that
+// task even if another task is selected before the exchange answers. Looking
+// up the runtime when the goroutine ran wrote the result into the wrong task
+// and left the original order stuck in "filling".
+func TestGridMissingOrderCallbackStaysOnTask(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-async-bind", Name: "grid-async-bind", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	api := &autoFakeAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	var pending []func()
+	a.spawn = func(f func()) { pending = append(pending, f) }
+	a.post = func(f func()) { f() }
+
+	orderA := &gridOrder{Slot: "b1", ClientID: "obgb11", JournalSig: "obgb11", Side: gridBuy, Price: 100, Amount: "0.2", Status: "live", Submitted: true, PlacedAt: time.Now()}
+	orderB := &gridOrder{Slot: "b1", ClientID: "obggLIVEb11", JournalSig: "obggLIVEb11", Side: gridBuy, Price: 50, Amount: "0.5", Status: "live", Submitted: true, PlacedAt: time.Now()}
+	taskA := &gridRuntime{On: true, Reconciled: true, TaskID: gridMainTaskID, Identity: realIdentity{Config: prof, Symbol: "ETHUSDT", Chart: "ETHUSDT.P"}, Orders: map[string]*gridOrder{orderA.ClientID: orderA}}
+	taskB := &gridRuntime{On: true, Reconciled: true, TaskID: "gLIVE", Identity: realIdentity{Config: prof, Symbol: "SOLUSDT", Chart: "SOLUSDT.P"}, Orders: map[string]*gridOrder{orderB.ClientID: orderB}}
+	a.set.GridTasks = []gridTaskConfig{{ID: gridMainTaskID, Name: "A"}, {ID: "gLIVE", Name: "B"}}
+	a.gridTaskConfigs = map[string]gridSettings{gridMainTaskID: {}, "gLIVE": {}}
+	a.gridTaskOrder = []string{gridMainTaskID, "gLIVE"}
+	a.gridTasks = map[string]*gridRuntime{gridMainTaskID: taskA, "gLIVE": taskB}
+	a.activeGridTask = gridMainTaskID
+	a.grid, a.gridBound = *taskA, taskA
+
+	a.grid, a.gridBound = *taskB, taskB
+	a.gridConfirmMissingOrder(orderB.ClientID, orderB)
+	if len(pending) != 1 {
+		t.Fatalf("history check not scheduled: %d", len(pending))
+	}
+	// Another task becomes active before the venue answers.
+	a.grid, a.gridBound = *taskA, taskA
+	pending[0]()
+
+	if _, still := taskB.Orders[orderB.ClientID]; still {
+		t.Fatal("missing-order result did not resolve in its own task; background order stuck filling")
+	}
+	if _, ok := taskA.Orders[orderA.ClientID]; !ok {
+		t.Fatal("background task result modified the active task's orders")
 	}
 }

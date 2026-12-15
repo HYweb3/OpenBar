@@ -20,6 +20,7 @@ func (a *application) gridStart() string {
 	if a.grid.On {
 		return ""
 	}
+	taskID, taskName := a.grid.TaskID, a.grid.TaskName
 	src := a.set.Grid
 	if !a.gridIsActive() {
 		src = a.grid.Cfg
@@ -46,6 +47,8 @@ func (a *application) gridStart() string {
 		a.grid.probe.stop()
 	}
 	g := &gridRuntime{
+		TaskID:   taskID,
+		TaskName: taskName,
 		Cfg:      cfg,
 		Identity: id,
 		On:       true,
@@ -65,16 +68,32 @@ func (a *application) gridStart() string {
 	// from a prior manual stop is lifted.
 	g.feed = a.newBackgroundFeed(cfg.Symbol, cfg.Interval)
 	a.grid = *g
-	if a.gridIsActive() {
+	if taskID != "" && taskID != a.activeGridTask {
+		a.gridTaskConfigs[taskID] = cfg
+	} else if a.gridIsActive() {
 		a.set.Grid = cfg
-	} else if id := a.grid.TaskID; id != "" {
-		a.gridTaskConfigs[id] = cfg
+	} else if taskID != "" {
+		a.gridTaskConfigs[taskID] = cfg
 	}
-	a.gridEnsureTasks()
-	if rt := a.gridAsyncRT(); rt != nil {
-		*rt = *g
-	} else if a.gridTasks[a.activeGridTask] != nil {
-		a.gridTasks[a.activeGridTask] = g
+	if taskID == "" {
+		a.gridEnsureTasks()
+		if rt := a.gridAsyncRT(); rt != nil {
+			*rt = *g
+		} else if a.gridTasks[a.activeGridTask] != nil {
+			a.gridTasks[a.activeGridTask] = g
+		}
+	} else {
+		// Re-use the task's existing runtime pointer (or install this one) so
+		// the task keeps its identity across a start/restart instead of falling
+		// back to the main-task client id and journal key.
+		if rt := a.gridTasks[taskID]; rt != nil {
+			*rt = *g
+			a.gridBound = rt
+		} else {
+			a.gridTasks[taskID] = g
+			a.gridBound = g
+		}
+		a.gridEnsureTasks()
 	}
 	// Force an immediate balance refresh on the grid's own account. Without
 	// this the first poll sees a zero/stale snapshot and the panel sticks at
@@ -162,6 +181,7 @@ func (a *application) gridStop(reason string) {
 	g.Status = reason
 	g.Error = ""
 	cfg.On = false
+	g.Cfg = cfg
 	if a.gridIsActive() {
 		a.set.Grid.On = false
 	} else if id := a.grid.TaskID; id != "" {
@@ -270,6 +290,8 @@ func (a *application) gridEdit(change func(*gridSettings)) {
 	}
 	if a.grid.On {
 		a.gridApplyRunningSettings()
+	} else {
+		a.grid.Cfg = gridDefaults(a.set.Grid)
 	}
 	a.publishUI()
 	a.gridSyncTasks()
@@ -455,7 +477,10 @@ func (a *application) gridCancelOrder(o *gridOrder, id realIdentity) {
 		return
 	}
 	st := a.autoAccountStateFor(id.Config)
-	order := trading.Order{ID: o.ClientID, ClientID: o.ClientID, Symbol: id.Symbol}
+	// When the account snapshot does not list this order yet, cancel by client
+	// id only. Copying ClientID into ID made Binance receive orderId=obg... and
+	// reject the cancel with -1102, so a just-placed order survived a stop.
+	order := trading.Order{ClientID: o.ClientID, Symbol: id.Symbol}
 	for _, live := range st.Orders {
 		if strings.TrimSpace(live.ClientID) != "" && live.ClientID == o.ClientID {
 			order = live
@@ -505,6 +530,14 @@ func (a *application) gridRetryCancelLeftovers(st *autoAccountState) {
 			continue
 		}
 		if !live[cid] {
+			// Absence from the order list is only meaningful if that snapshot
+			// was taken after this order existed. A snapshot from before the
+			// submit (or from while the account query is still running) does
+			// not prove the venue order is gone; dropping it here abandoned a
+			// live order right after the user pressed stop.
+			if st.Querying || st.Updated.IsZero() || (!o.PlacedAt.IsZero() && st.Updated.Before(o.PlacedAt)) {
+				continue
+			}
 			// No longer on the venue: the cancel succeeded, or the order
 			// filled before it was cancelled. The latter must be booked,
 			// otherwise a stop-time fill disappears with its protection leg.
@@ -618,8 +651,9 @@ func (a *application) gridCleanStartupOrders(st *autoAccountState, id realIdenti
 		}
 		// Two tasks may share one exchange account. Each owns only the ids
 		// carrying its own prefix, so a restart sweep cannot cancel another
-		// task's live ladder or protection leg.
-		if g.TaskID != "" && g.TaskID != gridMainTaskID && !strings.HasPrefix(cid, "obg"+g.TaskID) {
+		// task's live ladder or protection leg. The main task owns every other
+		// obg* id, including legacy ids from before multi-task support.
+		if !a.gridClientIDInTask(cid, g.TaskID) {
 			continue
 		}
 		if n := gridSeqFromClientID(cid); n > g.seq {
@@ -683,7 +717,21 @@ func (a *application) pollGrid() {
 			a.grid, a.gridBound = *active, active
 		}
 	}()
-	for _, id := range append([]string(nil), a.gridTaskOrder...) {
+	order := append([]string(nil), a.gridTaskOrder...)
+	n := len(order)
+	start := 0
+	if n > 0 {
+		start = a.gridPollCursor % n
+		if start < 0 {
+			start = 0
+		}
+		// Rotate which task polls first each cycle. The write slot is shared,
+		// so without rotation a task with many pending rungs could consume
+		// every slot and starve sibling tasks for many polls.
+		a.gridPollCursor = (start + 1) % n
+	}
+	for i := 0; i < n; i++ {
+		id := order[(start+i)%n]
 		rt := a.gridTasks[id]
 		if rt == nil {
 			continue
@@ -952,10 +1000,16 @@ func (a *application) gridConfirmMissingOrder(cid string, o *gridOrder) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	symbol, id := a.grid.Identity.Symbol, a.grid.Identity
+	// Capture the task runtime now, while a.grid is still bound to this task.
+	// Resolving it inside the spawned goroutine read whichever task happened
+	// to be selected by the time the history query returned, so a background
+	// task's check wrote its result into another task and left its own order
+	// stuck in "filling" forever.
+	rt := a.gridAsyncRT()
 	a.spawn(func() {
 		defer cancel()
 		history, herr := client.Orders(ctx, symbol, true)
-		a.gridPost(a.gridAsyncRT(), func() { a.gridResolveMissingOrder(cid, id, herr, history) })
+		a.gridPost(rt, func() { a.gridResolveMissingOrder(cid, id, herr, history) })
 	})
 }
 
@@ -982,6 +1036,15 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 	}
 	if err != nil {
 		o.Status, o.CheckAt = "live", time.Time{}
+		// A stop-time fill check whose history query failed must return to the
+		// cleanup slot. Leaving it in its old ladder slot meant the stopped
+		// engine no longer reconciled or retried it, stranding the order.
+		if !g.On && g.Cleanup && o.PrevSlot != "" {
+			o.Slot, o.CheckAt = "x", time.Now()
+			if o.CancelAt.IsZero() {
+				o.CancelAt = time.Now()
+			}
+		}
 		g.Error = err.Error()
 		return
 	}
@@ -1857,10 +1920,11 @@ func (a *application) gridVerifyHedgeUnknown() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	cid, id, sym := g.HedgeCID, g.Identity, g.Identity.Symbol
 	autoRecover := !gridDefaults(g.Cfg).StopOnBreak
+	rt := a.gridAsyncRT()
 	a.spawn(func() {
 		defer cancel()
 		history, herr := client.Orders(ctx, sym, true)
-		a.gridPost(a.gridAsyncRT(), func() { a.gridResolveHedgeUnknown(cid, id, herr, history, autoRecover) })
+		a.gridPost(rt, func() { a.gridResolveHedgeUnknown(cid, id, herr, history, autoRecover) })
 	})
 }
 
