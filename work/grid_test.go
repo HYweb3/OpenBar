@@ -2736,3 +2736,106 @@ func TestGridDiagramHeaderIdentifiesAccountTaskAndSymbol(t *testing.T) {
 		}
 	}
 }
+
+func TestGridCenterMicroRungsCoverMid(t *testing.T) {
+	r := gridRange{Low: 90, High: 110, Mid: 100, Step: 4, Valid: true}
+	outerB, outerS := gridPlanPrices(r, 3, gridBoth)
+	mb, ms := gridMicroPrices(r)
+	if len(mb) != 2 || len(ms) != 2 {
+		t.Fatalf("want 2 micro rungs per side, got %d/%d: %v %v", len(mb), len(ms), mb, ms)
+	}
+	// Micro buys sit between the mid and the nearest outer buy; sells mirror.
+	nearestBuy, nearestSell := outerB[0], outerS[0]
+	for _, p := range mb {
+		if !(p < r.Mid && p > nearestBuy) {
+			t.Fatalf("micro buy %v not between mid %v and outer buy %v", p, r.Mid, nearestBuy)
+		}
+	}
+	for _, p := range ms {
+		if !(p > r.Mid && p < nearestSell) {
+			t.Fatalf("micro sell %v not between mid %v and outer sell %v", p, r.Mid, nearestSell)
+		}
+	}
+	rungs := gridLadderRungs(r, 3, gridBoth, true)
+	if len(rungs) != len(outerB)+len(outerS)+len(mb)+len(ms) {
+		t.Fatalf("ladder rung count = %d", len(rungs))
+	}
+	// Every key must be unique: a micro rung key must not collapse onto an
+	// outer rung just because formatGridPrice rounds by the outer step.
+	keys := map[string]bool{}
+	for _, rung := range rungs {
+		k := gridRungKey(rung, r.Step)
+		if keys[k] {
+			t.Fatalf("duplicate ladder key %q across %+v", k, rungs)
+		}
+		keys[k] = true
+	}
+}
+
+func TestGridMicroRungTakeProfitUsesMicroStep(t *testing.T) {
+	r := gridRange{Low: 90, High: 110, Mid: 100, Step: 4, Valid: true}
+	mb, _ := gridMicroPrices(r)
+	step := gridMicroStep(r.Step)
+	entry := &gridOrder{Side: gridBuy, Price: mb[0], RungStep: step}
+	tp := gridOppositePrice(entry.Price, gridRungStep(entry, r.Step), true)
+	if math.Abs(tp-(mb[0]+step)) > 1e-6 {
+		t.Fatalf("micro take-profit %v want %v", tp, mb[0]+step)
+	}
+	// The live-price guard must allow a micro rung closer to the quote than a
+	// normal rung, otherwise the mid zone stays empty again.
+	if !gridOpeningCrossesLive(gridSell, mb[0], 100, step) {
+		t.Fatalf("micro rung should be filtered only inside its own quarter step")
+	}
+	if gridOpeningCrossesLive(gridSell, r.Mid+step*3, 100, step) {
+		t.Fatalf("micro rung outside the guard should not be filtered")
+	}
+}
+
+func TestGridBaseConfigSideAndExposure(t *testing.T) {
+	if gridBaseQty(gridSettings{}) != 0 {
+		t.Fatal("empty base qty must be disabled")
+	}
+	cfg := gridSettings{BaseQty: "0.02"}
+	if gridBaseQty(cfg) != 0.02 {
+		t.Fatalf("base qty = %v", gridBaseQty(cfg))
+	}
+	if s := gridBaseSide(cfg, gridShort); s != gridSell {
+		t.Fatalf("base should follow short direction, got %s", s)
+	}
+	if s := gridBaseSide(cfg, gridLong); s != gridBuy {
+		t.Fatalf("base should follow long direction, got %s", s)
+	}
+	if s := gridBaseSide(gridSettings{BaseQty: "0.02", BaseSide: gridLong}, gridShort); s != gridBuy {
+		t.Fatalf("explicit long base must win, got %s", s)
+	}
+	if gridBaseSigned(cfg, gridShort) >= 0 {
+		t.Fatal("short base must contribute negative exposure")
+	}
+}
+
+func TestGridBaseNeverQueuesTakeProfitOnFill(t *testing.T) {
+	a := testApp()
+	prof := trading.Config{ID: "base-fill", Name: "base", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	a.set.Grid = gridDefaults(gridSettings{AccountID: prof.ID, Symbol: "BTCUSDT.P", BaseQty: "0.02"})
+	a.grid.Cfg = a.set.Grid
+	a.grid.Range = gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true}
+	a.grid.Identity = realIdentity{Config: prof, Symbol: "BTCUSDT"}
+	a.grid.On = true
+	if a.grid.Orders == nil {
+		a.grid.Orders = map[string]*gridOrder{}
+	}
+	base := &gridOrder{Slot: "base", ClientID: "obgbase1", Side: gridBuy, Price: 100, Amount: "0.02", Status: "filling", Submitted: true, Base: true}
+	a.grid.Orders[base.ClientID] = base
+	// Simulate the venue confirming a non-zero fill through the same resolver
+	// that real fills use.
+	a.gridResolveMissingOrder(base.ClientID, a.grid.Identity, nil, []trading.Order{{
+		ClientID: base.ClientID, Filled: "0.02", AvgPrice: "100", Status: "filled",
+	}})
+	if !a.grid.BasePlaced {
+		t.Fatal("base fill must mark the base as placed")
+	}
+	if len(a.grid.Orders) != 0 {
+		t.Fatalf("base fill must not queue a take-profit leg: %+v", a.grid.Orders)
+	}
+}

@@ -305,7 +305,7 @@ func (a *application) gridPlacePendingProtections(st *autoAccountState) bool {
 		if hasLeg {
 			continue
 		}
-		if gridRungCooling(g, gridOrderKey(o.Side, o.Price, g.Range.Step)) {
+		if gridRungCooling(g, gridOrderKey(o.Side, o.Price, gridRungStep(o, g.Range.Step))) {
 			continue
 		}
 		a.gridQueueOpposite(o, o.FillPrice, trading.Order{}, o.ClientID)
@@ -465,13 +465,10 @@ func (a *application) gridPruneLadder(r gridRange, cfg gridSettings, id realIden
 	if !r.Valid || r.Step <= 0 {
 		return
 	}
-	buys, sells := gridPlanPrices(r, cfg.Levels, g.gridEffectiveDirection())
+	rungs := gridLadderRungs(r, cfg.Levels, g.gridEffectiveDirection(), cfg.CenterMicro)
 	wanted := map[string]bool{}
-	for _, p := range buys {
-		wanted[gridOrderKey(gridBuy, p, r.Step)] = true
-	}
-	for _, p := range sells {
-		wanted[gridOrderKey(gridSell, p, r.Step)] = true
+	for _, rung := range rungs {
+		wanted[gridRungKey(rung, r.Step)] = true
 	}
 	// A rejected rung is cooled for 60s by FailAt. When the band shifts, old
 	// keys no longer in the ladder would stay in that map and, if the price
@@ -490,6 +487,11 @@ func (a *application) gridPruneLadder(r gridRange, cfg gridSettings, id realIden
 		if o.Slot == "x" {
 			// Already being cancelled; keep it tracked until the venue
 			// confirms the cancel and any fill is booked.
+			continue
+		}
+		if o.Base {
+			// A standing base position is a deliberate holding, never a
+			// planned rung: a band shift must not cancel or flatten it.
 			continue
 		}
 		if o.Adopted {
@@ -519,7 +521,7 @@ func (a *application) gridPruneLadder(r gridRange, cfg gridSettings, id realIden
 			// an open position and leave the net exposure unmanaged.
 			continue
 		}
-		if wanted[gridOrderKey(o.Side, o.Price, r.Step)] {
+		if wanted[gridOrderKey(o.Side, o.Price, gridRungStep(o, r.Step))] {
 			continue
 		}
 		// Keep the slot tracked in "x" until the cancel is confirmed and the
@@ -540,6 +542,15 @@ func (a *application) gridPruneLadder(r gridRange, cfg gridSettings, id realIden
 // which changes every time an order is replaced.
 func gridOrderKey(side string, price, step float64) string {
 	return side + "|" + formatGridPrice(price, step)
+}
+
+// gridRungKey keys a planned rung with the precision of its own ladder tier.
+func gridRungKey(rung gridRung, fallbackStep float64) string {
+	step := fallbackStep
+	if rung.Step > 0 {
+		step = rung.Step
+	}
+	return gridOrderKey(rung.Side, rung.Price, step)
 }
 
 // gridCancelOrder cancels one tracked order and journals it. A missing live
@@ -692,6 +703,11 @@ func (a *application) gridCancelAllWith(id realIdentity) {
 		if o.ReduceOnly {
 			// Protection leg: keep it on the venue and in the local ladder.
 			// Its fill still audits as a close and no new opening is queued.
+			continue
+		}
+		if o.Base {
+			// A submitted base entry is a deliberate standing position. Never
+			// cancel it on stop/breakout — it is not part of the grid ladder.
 			continue
 		}
 		if o.Status == "filling" {
@@ -1027,6 +1043,12 @@ func (a *application) gridPollOne() {
 	// a residual long sits at the net cap and blocks every new ladder order.
 	a.gridAdoptExistingExposure(st)
 
+	// The standing base is opened once per run, before the ladder fills out, so
+	// the mid zone always carries exposure instead of sitting flat.
+	if a.gridEnsureBase(st) {
+		return
+	}
+
 	// Reconcile fills: an order we placed that is no longer live on the
 	// exchange has either filled or been cancelled. Both free the slot; a fill
 	// also queues one opposite order one step away.
@@ -1049,11 +1071,19 @@ func (a *application) gridPollOne() {
 	if gridDefaults(g.Cfg).DirectionMode == gridDirManual {
 		dirSource = lang.T("手动指定")
 	}
-	g.Status = lang.F("方向 %s（%s） · 区间 %s–%s · 中线 %s · 间隔 %s · %d 买 / %d 卖 · %d 挂单",
+	extra := ""
+	if g.Cfg.CenterMicro {
+		mb, ms := gridMicroPrices(g.Range)
+		extra = lang.F(" · 中轴微档 %d 买 / %d 卖", len(mb), len(ms))
+	}
+	if q := gridBaseQty(g.Cfg); q > 0 {
+		extra += lang.F(" · 常驻底仓 %s %s", gridBaseSide(g.Cfg, g.gridEffectiveDirection()), strconv.FormatFloat(q, 'f', -1, 64))
+	}
+	g.Status = lang.F("方向 %s（%s） · 区间 %s–%s · 中线 %s · 间隔 %s · %d 买 / %d 卖 · %d 挂单%s",
 		dirLabel, dirSource,
 		formatGridPrice(g.Range.Low, g.Range.Step), formatGridPrice(g.Range.High, g.Range.Step),
 		formatGridPrice(g.Range.Mid, g.Range.Step), formatGridPrice(g.Range.Step, g.Range.Step),
-		len(buys), len(sells), g.liveCount())
+		len(buys), len(sells), g.liveCount(), extra)
 }
 
 // autoPriceFromState prefers a live quote, then the position mark price.
@@ -1240,6 +1270,17 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 	o.FillPrice, o.FillTime, o.HasFill = fillPrice, found.Time, true
 	o.Amount = strconv.FormatFloat(filledQty, 'f', -1, 64)
 	o.CheckTries = 0
+	if o.Base {
+		// The standing base is a holding, not a grid cycle. Its fill must not
+		// queue a take-profit that would immediately flatten it. The venue's
+		// position snapshot from the next poll confirms we actually hold it.
+		o.ClosedQty = filledQty
+		delete(g.Orders, cid)
+		g.BasePlaced = true
+		g.FailStreak = 0
+		a.gridJournalOrder(o, lang.F("常驻底仓成交 %s @ %s", o.Amount, formatGridPrice(fillPrice, g.Range.Step)))
+		return
+	}
 	if o.Adopted {
 		// The real cost basis of a pre-existing position is unknown. Booking a
 		// synthetic profit against the mark price would be misleading, and a
@@ -1374,7 +1415,7 @@ func (a *application) gridQueueOpposite(filled *gridOrder, fillPrice float64, ex
 	// Size the take-profit from the price the venue actually gave us, not from
 	// the planned rung. A better fill must not make the closing leg further
 	// away and therefore less likely to complete the cycle.
-	px := gridOppositePrice(fillPrice, g.Range.Step, wasBuy)
+	px := gridOppositePrice(fillPrice, gridRungStep(filled, g.Range.Step), wasBuy)
 	if px <= 0 {
 		return
 	}
@@ -1391,7 +1432,7 @@ func (a *application) gridQueueOpposite(filled *gridOrder, fillPrice float64, ex
 		Slot: "t", Side: side, Price: px, ReduceOnly: true, Status: "live",
 		PairSig: sig, PairSide: filled.Side, PairPrice: fillPrice,
 		PairAmount: pairAmount, Amount: strconv.FormatFloat(pairAmount, 'f', -1, 64),
-		PlacedAt: time.Now(), EntryCID: entryCID,
+		PlacedAt: time.Now(), EntryCID: entryCID, RungStep: gridRungStep(filled, g.Range.Step),
 	}
 	o.ClientID = a.gridNewClientID(o.Slot, g.seq)
 	o.JournalSig = o.ClientID
@@ -1410,7 +1451,7 @@ func (a *application) gridQueueRemainingClose(closed *gridOrder, fillPrice, rema
 	// Do not drop a partial-close remainder because of the order cap: the
 	// position is already open and must keep a closing leg.
 	wasBuy := closed.PairSide == gridBuy
-	px := gridOppositePrice(fillPrice, g.Range.Step, wasBuy)
+	px := gridOppositePrice(fillPrice, gridRungStep(closed, g.Range.Step), wasBuy)
 	if px <= 0 {
 		return
 	}
@@ -1427,7 +1468,7 @@ func (a *application) gridQueueRemainingClose(closed *gridOrder, fillPrice, rema
 		Slot: "t", Side: side, Price: px, ReduceOnly: true, Status: "live",
 		PairSig: sig, PairSide: closed.PairSide, PairPrice: closed.PairPrice,
 		PairAmount: remaining, Amount: strconv.FormatFloat(remaining, 'f', -1, 64),
-		EntryCID: closed.EntryCID, PlacedAt: time.Now(),
+		EntryCID: closed.EntryCID, PlacedAt: time.Now(), RungStep: gridRungStep(closed, g.Range.Step),
 	}
 	o.ClientID = a.gridNewClientID(o.Slot, g.seq)
 	o.JournalSig = o.ClientID
@@ -1448,13 +1489,16 @@ func (a *application) gridReanchorCrossedOpenings(st *autoAccountState, price fl
 		if o == nil || o.ReduceOnly || o.Slot == "h" || o.Slot == "x" || o.Slot == "t" || o.Slot == "a" {
 			continue
 		}
+		if o.Base {
+			continue
+		}
 		if !o.Submitted || o.Status != "live" || o.PendingOpposite || o.HasFill {
 			continue
 		}
-		if !gridOpeningCrossesLive(o.Side, o.Price, price, g.Range.Step) {
+		if !gridOpeningCrossesLive(o.Side, o.Price, price, gridRungStep(o, g.Range.Step)) {
 			continue
 		}
-		key := gridOrderKey(o.Side, o.Price, g.Range.Step)
+		key := gridOrderKey(o.Side, o.Price, gridRungStep(o, g.Range.Step))
 		if g.FailAt == nil {
 			g.FailAt = map[string]time.Time{}
 		}
@@ -1499,7 +1543,7 @@ func (a *application) gridPlaceNext(st *autoAccountState) bool {
 			// this rung. Keep the entry reserved but do not rebuild the leg
 			// yet: rebuilding every 2s would hammer a rejecting venue and,
 			// worse, re-open the rung so a partial fill can pile on exposure.
-			if gridRungCooling(g, gridOrderKey(o.Side, o.Price, g.Range.Step)) {
+			if gridRungCooling(g, gridOrderKey(o.Side, o.Price, gridRungStep(o, g.Range.Step))) {
 				continue
 			}
 			a.gridQueueOpposite(o, o.FillPrice, trading.Order{}, o.ClientID)
@@ -1521,34 +1565,36 @@ func (a *application) gridPlaceNext(st *autoAccountState) bool {
 	// filtered; reduce-only take-profit legs are dispatched above and must
 	// still be allowed to cross when they need to close exposure.
 	live := a.autoPriceFromState(st, g.Identity.Symbol)
-	buys, sells := gridPlanPrices(g.Range, g.Cfg.Levels, g.gridEffectiveDirection())
+	rungs := gridLadderRungs(g.Range, g.Cfg.Levels, g.gridEffectiveDirection(), g.Cfg.CenterMicro)
 	existing := map[string]bool{}
 	for _, o := range g.Orders {
 		if o != nil {
-			existing[gridOrderKey(o.Side, o.Price, g.Range.Step)] = true
+			existing[gridOrderKey(o.Side, o.Price, gridRungStep(o, g.Range.Step))] = true
 		}
 	}
-	for i, p := range buys {
-		key := gridOrderKey(gridBuy, p, g.Range.Step)
-		if existing[key] || gridRungCooling(g, key) || gridOpeningCrossesLive(gridBuy, p, live, g.Range.Step) {
+	// Micro rungs are first: they cover the mid where price dwells most. Each
+	// rung keeps its own precision for the key, the live-price guard and the
+	// eventual take-profit distance (stored on the order as RungStep).
+	for _, rung := range rungs {
+		step := gridRungStep(&gridOrder{RungStep: rung.Step}, g.Range.Step)
+		key := gridRungKey(rung, g.Range.Step)
+		if existing[key] || gridRungCooling(g, key) || gridOpeningCrossesLive(rung.Side, rung.Price, live, step) {
 			continue
 		}
-		o := &gridOrder{Slot: "b" + strconv.Itoa(i+1), Side: gridBuy, Price: p, Status: "live"}
+		slotPrefix := "b"
+		if rung.Side == gridSell {
+			slotPrefix = "s"
+		}
+		if rung.Step > 0 {
+			slotPrefix += "m"
+		}
+		o := &gridOrder{Slot: slotPrefix + formatGridPrice(rung.Price, step), Side: rung.Side,
+			Price: rung.Price, Status: "live", RungStep: rung.Step}
 		if a.gridDispatch(o, st) {
 			return true
 		}
 		// A rejected rung must not stop this pass: the opposite side may be the
 		// one that reduces exposure and is still allowed at the net cap.
-	}
-	for i, p := range sells {
-		key := gridOrderKey(gridSell, p, g.Range.Step)
-		if existing[key] || gridRungCooling(g, key) || gridOpeningCrossesLive(gridSell, p, live, g.Range.Step) {
-			continue
-		}
-		o := &gridOrder{Slot: "s" + strconv.Itoa(i+1), Side: gridSell, Price: p, Status: "live"}
-		if a.gridDispatch(o, st) {
-			return true
-		}
 	}
 	return false
 }
@@ -1621,9 +1667,18 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 				}
 			}
 			worst := mathAbs(net) + pending + qty
-			capQty := float64(gridDefaults(g.Cfg).Levels) * qty
+			levels := gridDefaults(g.Cfg).Levels
+			if g.Cfg.CenterMicro {
+				levels += 2 // two extra inner rungs per side
+			}
+			capQty := float64(levels) * qty
+			// The standing base is a deliberate holding, not a ladder rung. It
+			// consumes its own allowance and must not block normal grid orders.
+			if base := gridBaseQty(g.Cfg); base > 0 {
+				capQty += base
+			}
 			if capQty > 0 && worst > capQty+1e-9 {
-				g.Error = lang.F("净持仓已达 %d 档上限（含未成交挂单），暂停同向开仓", gridDefaults(g.Cfg).Levels)
+				g.Error = lang.F("净持仓已达 %d 档上限（含未成交挂单），暂停同向开仓", levels)
 				return false
 			}
 		}
@@ -1652,9 +1707,9 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 	// is armed by the exchange the instant the rung fills. The local engine
 	// must then skip its own reduce-only complement for this slot.
 	var actionTP string
-	if !o.ReduceOnly && g.Range.Step > 0 && trading.AttachesEntryProtection(g.Identity.Config.Exchange) {
+	if !o.ReduceOnly && !o.Base && g.Range.Step > 0 && trading.AttachesEntryProtection(g.Identity.Config.Exchange) {
 		wasBuy := o.Side == gridBuy
-		tp := gridOppositePrice(o.Price, g.Range.Step, wasBuy)
+		tp := gridOppositePrice(o.Price, gridRungStep(o, g.Range.Step), wasBuy)
 		if validPrice(tp) {
 			o.VenueTP = tp
 			o.VenueTPClient = cid + "-tp"
@@ -1692,10 +1747,10 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 			// closing, not on its own price. The entry stays reserved so the
 			// next poll cannot re-open the same rung and pile on exposure
 			// while the closing leg keeps getting refused.
-			key := gridOrderKey(o.Side, o.Price, g.Range.Step)
+			key := gridOrderKey(o.Side, o.Price, gridRungStep(o, g.Range.Step))
 			if o.ReduceOnly {
 				if entry := g.Orders[o.EntryCID]; entry != nil {
-					key = gridOrderKey(entry.Side, entry.Price, g.Range.Step)
+					key = gridOrderKey(entry.Side, entry.Price, gridRungStep(entry, g.Range.Step))
 				}
 			}
 			g.FailAt[key] = time.Now()
@@ -1832,6 +1887,80 @@ func (a *application) gridAdvanceRecovery(price float64) bool {
 	return true
 }
 
+// gridEnsureBase opens the configured standing base position once per run. It
+// uses a market entry so the base is actually held — a passive limit near the
+// mid would leave the mid zone flat, which is the problem this feature fixes.
+// A rejected/unknown outcome is retried on the next poll until the venue's
+// position snapshot shows the base is present.
+func (a *application) gridEnsureBase(st *autoAccountState) bool {
+	g := &a.grid
+	target := gridBaseQty(g.Cfg)
+	if target <= 0 || g.BasePlaced || st == nil || g.HedgePending || g.Breached {
+		return false
+	}
+	if strings.TrimSpace(st.PositionErr) != "" {
+		return false
+	}
+	if a.autoWriteBusy() {
+		return false
+	}
+	// A base submitted this run but not yet confirmed is still in flight; do
+	// not submit a second one. The fill check owns its outcome.
+	for _, o := range g.Orders {
+		if o != nil && o.Base {
+			return false
+		}
+	}
+	// Already held from a previous run / manual trade: adopt it as the base
+	// instead of adding another. Compare in the configured direction only.
+	side := gridBaseSide(g.Cfg, g.gridEffectiveDirection())
+	long, short := gridPositionTotals(g.Identity, st)
+	held := long
+	if side == gridSell {
+		held = short
+	}
+	if held >= target-1e-9 {
+		g.BasePlaced = true
+		return false
+	}
+	mark := a.autoPriceFromState(st, g.Identity.Symbol)
+	if !validPrice(mark) {
+		mark = g.Range.Mid
+	}
+	amount := strconv.FormatFloat(target, 'f', -1, 64)
+	req := trading.OrderRequest{
+		Symbol: g.Identity.Symbol, Side: side, Type: "market", Amount: amount,
+		PositionSide: autoEntryPositionSide(st, side, false),
+		MarginMode:   autoMarginMode(st, g.Identity.Symbol),
+		ClientID:     a.gridNewClientID("base", g.seq+1),
+	}
+	o := &gridOrder{
+		Slot: "base", ClientID: req.ClientID, JournalSig: req.ClientID,
+		Side: side, Price: mark, Amount: amount, Status: "live", Base: true,
+	}
+	g.seq++
+	g.Orders[o.ClientID] = o
+	a.gridJournalOrder(o, lang.F("常驻底仓已提交 %s %s", side, amount))
+	rt := a.gridAsyncRT()
+	a.submitRealAction(realAction{
+		Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true,
+		AutoDone: a.gridAutoDone(rt, func(err error, message string) {
+			if err != nil {
+				g.BasePlaced = false
+				if cur := a.grid.Orders[o.ClientID]; cur != nil {
+					delete(a.grid.Orders, o.ClientID)
+				}
+				g.Error = message
+				a.gridJournalOrder(o, lang.F("常驻底仓下单失败：%s", message))
+				return
+			}
+			g.BasePlaced = true
+			a.gridJournalOrder(o, lang.T("常驻底仓已建立"))
+		}),
+	})
+	return true
+}
+
 // gridAdoptExistingExposure adds a reduce-only take-profit for a position that
 // was opened before this engine run. The opening cost is unknown, so the fill
 // is journalled without a P&L and never queues another opening leg.
@@ -1847,6 +1976,16 @@ func (a *application) gridAdoptExistingExposure(st *autoAccountState) {
 	}
 	long, short := gridPositionTotals(g.Identity, st)
 	net := long - short
+	// A standing base is an intentional holding. Remove its signed exposure
+	// before adopting closes, otherwise the base would be flattened by the
+	// very next poll as if it were a leftover rung from a previous run.
+	if base := gridBaseSigned(g.Cfg, g.gridEffectiveDirection()); base != 0 {
+		if (base > 0 && net > 0) || (base < 0 && net < 0) {
+			if mathAbs(net) >= mathAbs(base) {
+				net -= base
+			}
+		}
+	}
 	if mathAbs(net) <= 1e-9 {
 		return
 	}

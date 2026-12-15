@@ -47,7 +47,15 @@ type gridSettings struct {
 	// FeeRatePct is the estimated fee per side, in percent. Zero matches a
 	// maker-only zero-fee account; it is an estimate, not a venue charge.
 	FeeRatePct float64 `json:",omitempty"`
-	On         bool    `json:",omitempty"` // running; restored at launch
+	// CenterMicro adds two tighter rungs on each side of the mid (mid±step/4
+	// and mid±step/2) so the highest-dwell zone is covered. Off by default.
+	CenterMicro bool `json:",omitempty"`
+	// BaseQty is the standing base-position quantity in base units. Empty or
+	// zero disables it. BaseSide selects its direction; empty follows the
+	// effective grid direction.
+	BaseQty  string `json:",omitempty"`
+	BaseSide string `json:",omitempty"` // "long", "short", or empty = follow direction
+	On       bool   `json:",omitempty"` // running; restored at launch
 	// Suppressed is the persisted form of a manual stop. It survives a process
 	// restart so AutoStart cannot re-arm a grid the operator deliberately
 	// stopped. Only an explicit start (gridStart) clears it.
@@ -111,6 +119,15 @@ type gridOrder struct {
 	// reliable cost basis, so it is journaled without a fabricated profit.
 	Adopted bool
 
+	// RungStep is the spacing this rung belongs to: step/4 for a center micro
+	// rung, 0 for a normal rung (use the range step). Keeping it on the order
+	// makes ladder keys, take-profit spacing and the live-price guard agree on
+	// one precision, so two micro rungs never collapse onto one key.
+	RungStep float64
+	// Base marks the standing base-position entry. Its fill must never queue
+	// an opposite take-profit leg: the base is meant to stay open.
+	Base bool
+
 	// Exchange confirmation: set only after the order is found in the venue's
 	// own order history with a non-zero filled quantity. These fields are what
 	// separates a real fill from a local submit/cancel event in the journal.
@@ -169,6 +186,9 @@ type gridRuntime struct {
 	Reconciled     bool                 // startup stale-order sweep has run
 	FailAt         map[string]time.Time // rung key -> last rejected write
 	FailStreak     int                  // consecutive rejected entry writes
+	// BasePlaced tracks whether this run has already submitted its standing
+	// base entry. BaseQty is a one-time position, not a repeating ladder rung.
+	BasePlaced bool
 	// Cleanup keeps orders whose cancel has not been confirmed by the venue.
 	// A stopped grid must keep managing them (retry cancel / reconcile fills)
 	// instead of declaring the ladder gone while a live order still trades.
@@ -246,6 +266,9 @@ func gridClosedBars(bars []market.Bar) []market.Bar {
 // gridDefaults fills zero values with safe defaults. A run armed before these
 // existed gets the same 3-level / auto-range behaviour the UI shows.
 func gridDefaults(s gridSettings) gridSettings {
+	if s.BaseQty != "" && strings.TrimSpace(s.BaseSide) == "" {
+		s.BaseSide = gridBoth
+	}
 	if s.RangeMode == "" {
 		s.RangeMode = gridAuto
 	}
@@ -336,6 +359,53 @@ func (g *gridRuntime) gridEffectiveDirection() string {
 	return gridBoth
 }
 
+func gridBaseQty(cfg gridSettings) float64 {
+	q := realValue(cfg.BaseQty)
+	if q <= 0 {
+		return 0
+	}
+	return q
+}
+
+// gridBaseSide resolves the standing base direction. An explicit long/short
+// wins; empty follows the grid bias (short -> short base, else long base).
+func gridBaseSide(cfg gridSettings, effectiveDir string) string {
+	s := strings.ToLower(strings.TrimSpace(cfg.BaseSide))
+	switch s {
+	case gridShort, gridSell:
+		return gridSell
+	case gridLong, gridBuy:
+		return gridBuy
+	}
+	if effectiveDir == gridShort {
+		return gridSell
+	}
+	return gridBuy
+}
+
+// gridBaseSigned is the signed exposure the standing base contributes to net
+// (positive long, negative short). It is excluded from legacy-exposure TP and
+// sized into the net cap so the base never gets auto-closed as a stray rung.
+func gridBaseSigned(cfg gridSettings, effectiveDir string) float64 {
+	q := gridBaseQty(cfg)
+	if q <= 0 {
+		return 0
+	}
+	if gridBaseSide(cfg, effectiveDir) == gridSell {
+		return -q
+	}
+	return q
+}
+
+// gridRungStep returns the spacing a rung uses for its ladder key, its
+// take-profit distance and its live-price guard.
+func gridRungStep(o *gridOrder, fallback float64) float64 {
+	if o != nil && o.RungStep > 0 {
+		return o.RungStep
+	}
+	return fallback
+}
+
 // gridDetectRange derives an oscillating band from the last lookback closed
 // bars. The band qualifies only when its width stays under widthPct, so a
 // trending market never gets a grid hung inside it.
@@ -393,6 +463,40 @@ func gridResolveStep(r *gridRange, cfg gridSettings) float64 {
 	return step
 }
 
+// gridMicroStep is the spacing of the two tighter rungs added near the mid.
+// A quarter of the outer step fills the highest-dwell zone that the standard
+// ladder leaves empty (its first buy sits a full step below the mid).
+func gridMicroStep(step float64) float64 {
+	if step <= 0 {
+		return 0
+	}
+	return step / 4
+}
+
+// gridMicroPrices returns the two inner rungs on each side of the mid. They
+// are only used when CenterMicro is enabled. Keeping them in a separate helper
+// lets the ladder, the preview diagram and the tests all use one definition.
+func gridMicroPrices(r gridRange) (buys, sells []float64) {
+	s := gridMicroStep(r.Step)
+	if !r.Valid || s <= 0 {
+		return nil, nil
+	}
+	eps := s * 0.1
+	if p := roundPriceForGrid(r.Mid-s, s); p > r.Low+eps {
+		buys = append(buys, p)
+	}
+	if p := roundPriceForGrid(r.Mid-2*s, s); p > r.Low+eps {
+		buys = append(buys, p)
+	}
+	if p := roundPriceForGrid(r.Mid+s, s); p < r.High-eps {
+		sells = append(sells, p)
+	}
+	if p := roundPriceForGrid(r.Mid+2*s, s); p < r.High-eps {
+		sells = append(sells, p)
+	}
+	return buys, sells
+}
+
 // gridPlanPrices returns the entry levels for both sides, top-down. Buy levels
 // sit below the mid and sell levels above it, one step apart; prices are kept
 // inside the band so orders never hang outside the detected range. A directional
@@ -436,6 +540,38 @@ func gridPlanPrices(r gridRange, levels int, dir string) (buys, sells []float64)
 	// ascending from the mid.
 	sort.Sort(sort.Reverse(sort.Float64Slice(buys)))
 	return buys, sells
+}
+
+// gridRung is one ladder level with the precision it must be keyed and
+// formatted at. Outer rungs use the range step; center micro rungs use step/4.
+type gridRung struct {
+	Side  string
+	Price float64
+	Step  float64 // >0 means a micro rung; 0 means the range step
+}
+
+// gridLadderRungs is the single source of truth for the planned ladder. When
+// CenterMicro is off it is exactly gridPlanPrices; when on, two tighter rungs
+// per side are prepended so the mid zone — where price dwells most — is covered.
+func gridLadderRungs(r gridRange, levels int, dir string, micro bool) []gridRung {
+	buys, sells := gridPlanPrices(r, levels, dir)
+	var out []gridRung
+	if micro {
+		mb, ms := gridMicroPrices(r)
+		for _, p := range mb {
+			out = append(out, gridRung{Side: gridBuy, Price: p, Step: gridMicroStep(r.Step)})
+		}
+		for _, p := range ms {
+			out = append(out, gridRung{Side: gridSell, Price: p, Step: gridMicroStep(r.Step)})
+		}
+	}
+	for _, p := range buys {
+		out = append(out, gridRung{Side: gridBuy, Price: p})
+	}
+	for _, p := range sells {
+		out = append(out, gridRung{Side: gridSell, Price: p})
+	}
+	return out
 }
 
 // roundPriceForGrid rounds to the step's decimal precision so the wire price

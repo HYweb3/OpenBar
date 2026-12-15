@@ -329,6 +329,33 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 			ui.Text(lang.T("仅用于估算记录中的费用与盈亏，不向交易所收费；挂单零手续费账户请保持 0。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
 
 			rule()
+			ui.Text(lang.T("中轴加密与底仓")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+
+			microValue := ui.NewSignal(cfg.CenterMicro)
+			ui.Checkbox(microValue, lang.T("中轴微档：在中线上下各加两档（间隔 1/4），覆盖波动最频繁的中段")).OnChange(func() {
+				v := microValue.Peek()
+				a.gridEdit(func(c *gridSettings) { c.CenterMicro = v })
+			}).Key("grid-center-micro").Style(mygostyle.NoShrink(true))
+			ui.Text(lang.T("中段价格最常经过。开启后中轴附近挂单更密，成交更频繁，手续费与来回震荡次数也会上升。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+
+			field("常驻底仓数量", func() {
+				textInput("grid-base-qty", "0", cfg.BaseQty, func(c *gridSettings, v string) { c.BaseQty = strings.TrimSpace(v) }, 120)
+			})
+			if gridBaseQty(*cfg) > 0 {
+				field("底仓方向", func() {
+					modes := []tradeOption{{gridBoth, lang.T("跟随方向")}, {gridLong, lang.T("做多")}, {gridShort, lang.T("做空")}}
+					cur := strings.ToLower(strings.TrimSpace(cfg.BaseSide))
+					if cur != gridLong && cur != gridShort {
+						cur = gridBoth
+					}
+					segments("grid-base-side", modes, func() string { return cur }, func(m string) {
+						a.gridEdit(func(c *gridSettings) { c.BaseSide = m })
+					})
+				})
+				ui.Text(lang.T("底仓在中轴附近以市价建立一次并长期持有，不设止盈、不随撤单平掉；留空 0 表示关闭。突破对冲仍会对冲净敞口。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+			}
+
+			rule()
 			ui.Text(lang.T("启动与风控")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
 
 			autoValue := ui.NewSignal(cfg.AutoStart)
@@ -411,6 +438,7 @@ func (a *application) gridDiagramStateKey(cfg *gridSettings) string {
 		strconv.FormatFloat(sc.Step, 'f', -1, 64), strconv.FormatFloat(sc.StepPct, 'f', -1, 64),
 		strconv.Itoa(sc.Levels), sc.SizeMode, strconv.FormatFloat(sc.SizePct, 'f', -1, 64), sc.Amount,
 		sc.DirectionMode, sc.Direction, strconv.FormatFloat(sc.FeeRatePct, 'f', -1, 64),
+		strconv.FormatBool(sc.CenterMicro), sc.BaseQty, sc.BaseSide,
 		a.grid.Dir,
 		strconv.FormatBool(sc.AutoStart), strconv.FormatBool(sc.HedgeOnBreak), strconv.Itoa(sc.MaxOrders),
 		strconv.FormatBool(cfg.On),
@@ -536,29 +564,21 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 		} else if sc.DirectionMode == gridDirManual {
 			dir = sc.Direction
 		}
-		buys, sells := gridPlanPrices(r, sc.Levels, dir)
+		rungs := gridLadderRungs(r, sc.Levels, dir, sc.CenterMicro)
 		orders := map[string]*gridOrder{}
 		for _, o := range a.grid.Orders {
 			if o == nil || o.Slot == "h" {
 				continue
 			}
-			orders[gridOrderKey(o.Side, o.Price, r.Step)] = o
+			orders[gridOrderKey(o.Side, o.Price, gridRungStep(o, r.Step))] = o
 		}
 		// Opposite legs need not sit on a planned rung, so list any that are
 		// not already shown as regular ladder orders.
 		shown := map[*gridOrder]bool{}
-		plannedOrder := func(side string, price float64) *gridOrder {
-			o := orders[gridOrderKey(side, price, r.Step)]
-			if o != nil {
+		for _, rung := range rungs {
+			if o := orders[gridRungKey(rung, r.Step)]; o != nil {
 				shown[o] = true
 			}
-			return o
-		}
-		for _, p := range buys {
-			plannedOrder(gridBuy, p)
-		}
-		for _, p := range sells {
-			plannedOrder(gridSell, p)
 		}
 		extra := make([]*gridOrder, 0)
 		for _, o := range a.grid.Orders {
@@ -596,7 +616,7 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 				ui.Text(text).Style(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.SingleLine(true))
 			})
 		}
-		priceRow := func(label, side string, price float64, o *gridOrder, planned bool) {
+		priceRow := func(label, side string, price, step float64, o *gridOrder, planned bool) {
 			tint, ink := k.field, t.Text
 			if side == gridBuy {
 				tint, ink = k.up.Alpha(0.16), k.upInk
@@ -623,7 +643,7 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 						tag(label, tint, ink, o != nil)
 					}
 				})
-				ui.Text(formatGridPrice(price, r.Step)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.Width(58), mygostyle.SingleLine(true))
+				ui.Text(formatGridPrice(price, step)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.Width(58), mygostyle.SingleLine(true))
 				ui.Text(amount).Style(mygostyle.FontSize(10.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(62), mygostyle.SingleLine(true))
 				ui.Text(status).Style(mygostyle.FontSize(10), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 			})
@@ -645,26 +665,49 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 			})
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(2)).Children(func() {
 				// Top-down: upper breakout, upper edge, sells (high to low), mid,
-				// buys (high to low), lower edge, lower breakout.
+				// buys (high to low), lower edge, lower breakout. Micro rungs are
+				// interleaved by price so the mid zone shows its real density.
 				breakRow(lang.T("上突破"), r.High+r.Step)
-				priceRow(lang.T("上沿"), "", r.High, nil, false)
-				for i := len(sells) - 1; i >= 0; i-- {
-					priceRow(lang.F("卖%d", i+1), gridSell, sells[i], orders[gridOrderKey(gridSell, sells[i], r.Step)], true)
+				priceRow(lang.T("上沿"), "", r.High, r.Step, nil, false)
+				sellRungs := make([]gridRung, 0)
+				buyRungs := make([]gridRung, 0)
+				for _, rung := range rungs {
+					if rung.Side == gridSell {
+						sellRungs = append(sellRungs, rung)
+					} else {
+						buyRungs = append(buyRungs, rung)
+					}
 				}
-				priceRow(lang.T("中线"), "", r.Mid, nil, false)
-				// buys are built nearest-to-mid first, so 买1 sits just under
-				// the mid and the lowest rung hugs the lower edge.
-				for i := 0; i < len(buys); i++ {
-					priceRow(lang.F("买%d", i+1), gridBuy, buys[i], orders[gridOrderKey(gridBuy, buys[i], r.Step)], true)
+				sort.Slice(sellRungs, func(i, j int) bool { return sellRungs[i].Price > sellRungs[j].Price })
+				sort.Slice(buyRungs, func(i, j int) bool { return buyRungs[i].Price > buyRungs[j].Price })
+				sellNo, buyNo := 0, 0
+				for _, rung := range sellRungs {
+					sellNo++
+					label := lang.F("卖%d", sellNo)
+					if rung.Step > 0 {
+						label = lang.F("微卖%d", sellNo)
+					}
+					priceRow(label, rung.Side, rung.Price, gridRungStep(&gridOrder{RungStep: rung.Step}, r.Step),
+						orders[gridRungKey(rung, r.Step)], true)
 				}
-				priceRow(lang.T("下沿"), "", r.Low, nil, false)
+				priceRow(lang.T("中线"), "", r.Mid, r.Step, nil, false)
+				for _, rung := range buyRungs {
+					buyNo++
+					label := lang.F("买%d", buyNo)
+					if rung.Step > 0 {
+						label = lang.F("微买%d", buyNo)
+					}
+					priceRow(label, rung.Side, rung.Price, gridRungStep(&gridOrder{RungStep: rung.Step}, r.Step),
+						orders[gridRungKey(rung, r.Step)], true)
+				}
+				priceRow(lang.T("下沿"), "", r.Low, r.Step, nil, false)
 				for _, o := range extra {
 					label := lang.T("补单")
 					side := o.Side
 					if o.ReduceOnly {
 						label = lang.T("补单")
 					}
-					priceRow(label, side, o.Price, o, false)
+					priceRow(label, side, o.Price, gridRungStep(o, r.Step), o, false)
 				}
 				breakRow(lang.T("下突破"), r.Low-r.Step)
 			})
@@ -696,11 +739,13 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 			ui.Text(lang.F("已触发突破：%s", a.grid.Status)).Style(mygostyle.FontSize(11), mygostyle.TextColor(k.downInk))
 		}
 		buysTxt, sellsTxt := []string{}, []string{}
-		for _, p := range buys {
-			buysTxt = append(buysTxt, formatGridPrice(p, r.Step))
-		}
-		for _, p := range sells {
-			sellsTxt = append(sellsTxt, formatGridPrice(p, r.Step))
+		for _, rung := range rungs {
+			text := formatGridPrice(rung.Price, gridRungStep(&gridOrder{RungStep: rung.Step}, r.Step))
+			if rung.Side == gridBuy {
+				buysTxt = append(buysTxt, text)
+			} else {
+				sellsTxt = append(sellsTxt, text)
+			}
 		}
 		ui.Text(modelValue(a, func() string {
 			return lang.F("区间 %s – %s，中线 %s，间隔 %s；买单 %s；卖单 %s。突破处理：%s。",
