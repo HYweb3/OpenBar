@@ -33,12 +33,17 @@ type gridSettings struct {
 	Amount       string  `json:",omitempty"` // fixed base/contract quantity per order
 	AutoStart    bool    `json:",omitempty"` // detect oscillation and start/stop automatically
 	HedgeOnBreak bool    `json:",omitempty"` // hedge the net position when price breaks the range
-	MaxOrders    int     `json:",omitempty"` // max live grid orders, 0 = auto (levels*4)
+	// StopOnBreak keeps the legacy behaviour: a breakout cancels the ladder and
+	// stops the engine. The default (false) cancels the ladder but keeps the
+	// engine alive, then rebuilds it automatically once price returns to the
+	// band for gridRecoverTicks consecutive polls.
+	StopOnBreak bool `json:",omitempty"`
+	MaxOrders   int  `json:",omitempty"` // max live grid orders, 0 = auto (levels*4)
 	// DirectionMode is "auto" (detect from closed bars) or "manual".
 	// Direction is the manual bias: "both", "short" or "long". An operator
 	// choice always wins over the automatic detector.
-	DirectionMode string  `json:",omitempty"`
-	Direction     string  `json:",omitempty"`
+	DirectionMode string `json:",omitempty"`
+	Direction     string `json:",omitempty"`
 	// FeeRatePct is the estimated fee per side, in percent. Zero matches a
 	// maker-only zero-fee account; it is an estimate, not a venue charge.
 	FeeRatePct float64 `json:",omitempty"`
@@ -71,9 +76,9 @@ type gridOrder struct {
 	CancelAt    time.Time
 	CancelTries int
 
-	PlacedAt   time.Time
-	Submitted  bool      // false for a queued opposite leg awaiting its write
-	CheckAt    time.Time // last history verification attempt
+	PlacedAt  time.Time
+	Submitted bool      // false for a queued opposite leg awaiting its write
+	CheckAt   time.Time // last history verification attempt
 
 	// Pair fields describe the opening leg an opposite order closes. They let
 	// the audit record carry a realized P&L instead of a bare price.
@@ -92,6 +97,10 @@ type gridOrder struct {
 	// opening order can never be placed while the first is still unclosed.
 	EntryCID        string
 	PendingOpposite bool
+	// Adopted marks a reduce-only close for a position that pre-dates this
+	// engine run. Its fill must not queue a new opening leg, and its P&L has no
+	// reliable cost basis, so it is journaled without a fabricated profit.
+	Adopted bool
 
 	// Exchange confirmation: set only after the order is found in the venue's
 	// own order history with a non-zero filled quantity. These fields are what
@@ -124,7 +133,10 @@ type gridRuntime struct {
 	Breached     bool
 	manualStop   bool // operator stopped the grid; auto detection must not restart it
 	HedgeSide    string
+	HedgePending bool // breakout hedge submitted, venue outcome not yet known
 	BreachAt     time.Time
+	BackTicks    int                  // consecutive polls with price back inside the frozen band
+	HoldBars     int                  // keep the restored band through this many new bars
 	Reconciled   bool                 // startup stale-order sweep has run
 	FailAt       map[string]time.Time // rung key -> last rejected write
 	FailStreak   int                  // consecutive rejected entry writes
@@ -135,11 +147,11 @@ type gridRuntime struct {
 	// DirER, DirSlope and DirConfirm feed the automatic direction detector.
 	// Dir is the effective bias shown in the UI; manual mode pins it to the
 	// operator's choice.
-	Dir         string
-	DirER       float64
-	DirSlope    float64
-	DirConfirm  int
-	Editing     bool
+	Dir          string
+	DirER        float64
+	DirSlope     float64
+	DirConfirm   int
+	Editing      bool
 	AccountMenu  bool
 	SymbolMenu   bool
 	IntervalMenu bool
@@ -156,21 +168,22 @@ type gridChoice struct {
 }
 
 const (
-	gridAuto       = "auto"
-	gridManual     = "manual"
-	gridFixed      = "fixed"
-	gridPercent    = "percent"
-	gridBuy        = "buy"
-	gridSell       = "sell"
+	gridAuto    = "auto"
+	gridManual  = "manual"
+	gridFixed   = "fixed"
+	gridPercent = "percent"
+	gridBuy     = "buy"
+	gridSell    = "sell"
 	// Direction values. "both" is the original symmetric grid and the default
 	// for every config saved before this setting existed.
-	gridBoth       = "both"
-	gridShort      = "short"
-	gridLong       = "long"
-	gridDirManual  = "manual"
-	gridMaxSlots   = 64
-	gridFillGrace  = 8 * time.Second // wait for a new order to show up before judging a fill
-	gridJournalKey = "grid"          // groups grid rows in the shared auto-order journal
+	gridBoth         = "both"
+	gridShort        = "short"
+	gridLong         = "long"
+	gridDirManual    = "manual"
+	gridMaxSlots     = 64
+	gridFillGrace    = 8 * time.Second // wait for a new order to show up before judging a fill
+	gridRecoverTicks = 3               // consecutive 2s polls inside the band before re-arming
+	gridJournalKey   = "grid"          // groups grid rows in the shared auto-order journal
 )
 
 // gridClientID builds a stable, exchange-safe id for one grid slot. The obg
@@ -393,6 +406,31 @@ func gridBreached(r gridRange, price float64) bool {
 	}
 	buf := r.Step
 	return price > r.High+buf || price < r.Low-buf
+}
+
+// gridRecoveryInRange is stricter than gridBreached: after a breakout the
+// engine only re-arms once price is really back between the original edges,
+// not merely inside the old breakout buffer. A wick back to the edge is not
+// enough to rebuild a ladder.
+func gridRecoveryInRange(r gridRange, price float64) bool {
+	if !r.Valid || !validPrice(price) {
+		return false
+	}
+	return price >= r.Low && price <= r.High
+}
+
+// gridSideIncreasesExposure reports whether a new opening order on side would
+// grow the current net position. Reducing orders can be placed even when the
+// net cap is full: the worst they can do is bring the position back towards
+// flat, and a cancelled one leaves the exposure exactly where it was.
+func gridSideIncreasesExposure(net float64, side string) bool {
+	if net > 1e-9 {
+		return side == gridBuy
+	}
+	if net < -1e-9 {
+		return side == gridSell
+	}
+	return true
 }
 
 // gridOppositePrice is the take-profit price for a filled grid order: one

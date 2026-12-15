@@ -62,6 +62,12 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 					if gridDefaults(g.Cfg).DirectionMode == gridDirManual {
 						src = lang.T("手动指定")
 					}
+					// g.Status already carries the running direction after the
+					// first poll. Prepending it again produced the duplicated
+					// “方向 … · 方向 …” banner in the running-status tab.
+					if strings.Contains(g.Status, gridDirectionLabel(dir)) {
+						return prefix + " · " + g.Status
+					}
 					return prefix + " · " + lang.F("方向 %s（%s）", gridDirectionLabel(dir), src) + " · " + g.Status
 				})).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
 				ui.Show(modelValue(a, func() bool { return g.Error != "" }), func() {
@@ -323,6 +329,12 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 				a.gridEdit(func(c *gridSettings) { c.HedgeOnBreak = v })
 			}).Key("grid-hedge").Style(mygostyle.NoShrink(true))
 			ui.Text(lang.T("对冲以市价 reduce-only 反向单锁定当前净持仓；不勾选则突破时只撤单停止。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+			recoverValue := ui.NewSignal(!gridDefaults(*cfg).StopOnBreak)
+			ui.Checkbox(recoverValue, lang.T("突破后价格回到区间时自动恢复挂单（撤单等待，连续 3 次确认）")).OnChange(func() {
+				v := recoverValue.Peek()
+				a.gridEdit(func(c *gridSettings) { c.StopOnBreak = !v })
+			}).Key("grid-recover").Style(mygostyle.NoShrink(true))
+			ui.Text(lang.T("开启时突破只撤单不停机；价格回到原区间后自动重建挂单。关闭则沿用突破即停止。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
 
 			// Start/stop swaps on g.On; key the row so the button flips immediately.
 			tradeRegion(a, func() bool { return g.On }, func() {
@@ -514,14 +526,18 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 		long, short, posOK := a.gridPositions(sc)
 		net := long - short
 		price := a.gridDiagramPrice(sc)
-		breakAction := lang.T("撤单停止")
+		stopPrefix := lang.T("撤单等待回区间自动恢复")
+		if sc.StopOnBreak {
+			stopPrefix = lang.T("撤单停止")
+		}
+		breakAction := stopPrefix
 		if sc.HedgeOnBreak {
 			if !posOK || mathAbs(net) <= 1e-12 {
-				breakAction = lang.T("撤单停止（无净持仓，无需对冲）")
+				breakAction = stopPrefix + lang.T("（无净持仓，无需对冲）")
 			} else if net > 0 {
-				breakAction = lang.F("撤单停止，市价卖出 %s 对冲净多", formatGridAmount(net))
+				breakAction = stopPrefix + lang.F("，市价卖出 %s 对冲净多", formatGridAmount(net))
 			} else {
-				breakAction = lang.F("撤单停止，市价买入 %s 对冲净空", formatGridAmount(-net))
+				breakAction = stopPrefix + lang.F("，市价买入 %s 对冲净空", formatGridAmount(-net))
 			}
 		}
 
@@ -659,8 +675,8 @@ type gridOpenRow struct {
 	// sortKey is its epoch-ms value used for a newest-first, stable ordering:
 	// the rows come from a map, so without a deterministic tie-break orders
 	// with the same timestamp would shuffle on every repaint.
-	timeText          string
-	sortKey           int64
+	timeText                          string
+	sortKey                           int64
 	slot, side, price, amount, status string
 }
 

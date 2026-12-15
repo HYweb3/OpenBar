@@ -125,6 +125,37 @@ func TestGridBreached(t *testing.T) {
 	}
 }
 
+func TestGridRecoveryInRange(t *testing.T) {
+	r := gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true}
+	if !gridRecoveryInRange(r, 90) || !gridRecoveryInRange(r, 110) {
+		t.Fatal("both edges count as back in range")
+	}
+	if gridRecoveryInRange(r, 111) {
+		t.Fatal("breakout buffer must not count as a recovery")
+	}
+	if gridRecoveryInRange(r, 89) {
+		t.Fatal("below the lower edge must not count as a recovery")
+	}
+}
+
+func TestGridSideIncreasesExposure(t *testing.T) {
+	if !gridSideIncreasesExposure(0.5, gridBuy) {
+		t.Fatal("buy into a net long must increase exposure")
+	}
+	if gridSideIncreasesExposure(0.5, gridSell) {
+		t.Fatal("sell into a net long must not increase exposure")
+	}
+	if !gridSideIncreasesExposure(-0.5, gridSell) {
+		t.Fatal("sell into a net short must increase exposure")
+	}
+	if gridSideIncreasesExposure(-0.5, gridBuy) {
+		t.Fatal("buy into a net short must not increase exposure")
+	}
+	if !gridSideIncreasesExposure(0, gridBuy) || !gridSideIncreasesExposure(0, gridSell) {
+		t.Fatal("flat: either side can open new exposure")
+	}
+}
+
 func TestGridOppositePrice(t *testing.T) {
 	if got := gridOppositePrice(98, 2, true); math.Abs(got-100) > 1e-9 {
 		t.Fatalf("buy fill opposite = %v, want 100", got)
@@ -152,6 +183,9 @@ func TestGridDefaults(t *testing.T) {
 	}
 	if s.StepPct <= 0 {
 		t.Fatal("a default step is required")
+	}
+	if s.StopOnBreak {
+		t.Fatal("auto recovery must be the default")
 	}
 }
 
@@ -1235,9 +1269,46 @@ func TestGridStartupSweepsStaleOrders(t *testing.T) {
 	}
 }
 
-// Net exposure is bounded by the configured ladder. Once one side keeps
-// filling while its opposite legs stay open, new same-side entries stop.
-func TestGridNetExposureCapBlocksOpeningLeg(t *testing.T) {
+// A position from an earlier run must get a reduce-only close. Without it the
+// residual exposure blocks new ladders forever and never sells itself.
+func TestGridAdoptExistingExposureQueuesReduceOnlyClose(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-adopt", Name: "grid-adopt", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3,
+	}
+	a.set.Grid = cfg
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	st := a.autoAccountStateFor(prof)
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.3", PositionSide: "long", MarkPrice: "100"}}
+
+	a.gridAdoptExistingExposure(st)
+	if len(a.grid.Orders) != 1 {
+		t.Fatalf("expected one adopted close, got %d", len(a.grid.Orders))
+	}
+	for _, o := range a.grid.Orders {
+		if !o.Adopted || !o.ReduceOnly || o.Side != gridSell || o.Price < 102 {
+			t.Fatalf("bad adopted close: %+v", o)
+		}
+	}
+	a.gridAdoptExistingExposure(st)
+	if len(a.grid.Orders) != 1 {
+		t.Fatalf("adopted close was duplicated: %d", len(a.grid.Orders))
+	}
+}
+
+// Net exposure is bounded by the configured ladder, but only against orders
+// that grow it. A buy into an existing short can only reduce exposure and must
+// still be placed, even when the absolute net size already fills the cap.
+func TestGridNetExposureCapAllowsReducingLeg(t *testing.T) {
 	a := testApp()
 	a.realTrade.On = true
 	prof := trading.Config{ID: "grid-cap", Name: "grid-cap", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
@@ -1256,15 +1327,53 @@ func TestGridNetExposureCapBlocksOpeningLeg(t *testing.T) {
 	}
 	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return &autoFakeAPI{}, nil }
 	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
 	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "short", Amount: "0.6", PositionSide: "short"}}
-	if a.gridPlaceNext(st) {
-		t.Fatal("opening leg placed beyond the net exposure cap")
+	if !a.gridPlaceNext(st) {
+		t.Fatalf("reducing buy was blocked by the net exposure cap: err=%q", a.grid.Error)
 	}
-	if len(a.grid.Orders) != 0 {
-		t.Fatalf("unexpected tracked orders beyond cap: %d", len(a.grid.Orders))
+	if len(a.grid.Orders) != 1 {
+		t.Fatalf("expected exactly one reducing order, got %d (err=%q)", len(a.grid.Orders), a.grid.Error)
 	}
-	if !strings.Contains(a.grid.Error, "净持仓已达") {
-		t.Fatalf("exposure cap was not reported: %q", a.grid.Error)
+	for _, o := range a.grid.Orders {
+		if o.Side != gridBuy {
+			t.Fatalf("reducing order side = %s, want buy", o.Side)
+		}
+	}
+}
+
+func TestGridNetExposureCapBlocksIncreasingLeg(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-cap-inc", Name: "grid-cap-inc", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	a.set.Grid = cfg
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return &autoFakeAPI{}, nil }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.75", PositionSide: "long"}}
+	// The increasing buy is refused, but the same pass must continue to the
+	// reducing sell instead of wasting a poll.
+	if !a.gridPlaceNext(st) {
+		t.Fatal("reducing sell should be placed in the same pass")
+	}
+	for _, o := range a.grid.Orders {
+		if o.Side == gridBuy {
+			t.Fatal("increasing buy was placed at the net exposure cap")
+		}
 	}
 }
 
@@ -1429,9 +1538,9 @@ func TestGridOrderQueryFailureBlocksWrites(t *testing.T) {
 	}
 }
 
-// A breakout with hedging off must not silently abandon a net position. The
-// stop status has to name the direction and size and ask for manual handling.
-func TestGridBreakoutWithoutHedgeReportsNakedExposure(t *testing.T) {
+// A breakout with hedging off keeps the engine armed in auto-recover mode.
+// It must still name the naked exposure and promise a take-profit on return.
+func TestGridBreakoutWithoutHedgeWaitsForRecovery(t *testing.T) {
 	a := testApp()
 	a.realTrade.On = true
 	prof := trading.Config{ID: "grid-nohedge", Name: "grid-nohedge", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
@@ -1453,13 +1562,43 @@ func TestGridBreakoutWithoutHedgeReportsNakedExposure(t *testing.T) {
 	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "short", Amount: "0.4", PositionSide: "short", MarkPrice: "100"}}
 
 	a.gridHandleBreakout(120, st)
-	if a.grid.On {
-		t.Fatal("grid did not stop on breakout")
+	if !a.grid.On || !a.grid.Breached {
+		t.Fatal("auto-recover breakout must keep the engine armed but breached")
 	}
 	if !strings.Contains(a.grid.Status, lang.T("空")) ||
 		!strings.Contains(a.grid.Status, "0.4") ||
-		!strings.Contains(a.grid.Status, lang.T("请人工处理")) {
-		t.Fatalf("naked exposure not reported in stop status: %q", a.grid.Status)
+		!strings.Contains(a.grid.Status, lang.T("恢复后优先止盈")) {
+		t.Fatalf("naked exposure not reported in recovery status: %q", a.grid.Status)
+	}
+}
+
+func TestGridBreakoutLegacyStopStillReportsNakedExposure(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-nohedge-stop", Name: "grid-nohedge-stop", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3,
+		HedgeOnBreak: false, StopOnBreak: true,
+	}
+	a.set.Grid = cfg
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "short", Amount: "0.4", PositionSide: "short", MarkPrice: "100"}}
+
+	a.gridHandleBreakout(120, st)
+	if a.grid.On {
+		t.Fatal("legacy breakout did not stop the grid")
+	}
+	if !strings.Contains(a.grid.Status, lang.T("请人工处理")) {
+		t.Fatalf("legacy stop status lost the manual warning: %q", a.grid.Status)
 	}
 }
 
@@ -1807,8 +1946,8 @@ func TestGridPruneClearsStaleCoolingKeys(t *testing.T) {
 	r := gridRange{Low: 200, High: 220, Mid: 210, Step: 2, Valid: true}
 	a.grid = gridRuntime{
 		FailAt: map[string]time.Time{
-			"sell|102": time.Now(),  // old band, not in the new plan
-			"buy|208":  time.Now(),  // new band rung, must be kept
+			"sell|102": time.Now(), // old band, not in the new plan
+			"buy|208":  time.Now(), // new band rung, must be kept
 		},
 	}
 	a.gridPruneLadder(r, gridSettings{Levels: 3, Step: 2}, realIdentity{})

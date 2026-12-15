@@ -306,6 +306,12 @@ func (a *application) gridPruneLadder(r gridRange, cfg gridSettings, id realIden
 			// retry path, not the ladder plan.
 			continue
 		}
+		if o.Adopted {
+			// A close for a pre-existing position is not part of the planned
+			// ladder. Keeping it outside the band is what lets a residual
+			// exposure actually be flattened instead of being cancelled again.
+			continue
+		}
 		if o.PendingOpposite {
 			// Keep the rung reserved while its take-profit leg is alive.
 			holder := false
@@ -588,6 +594,9 @@ func (a *application) pollGrid() {
 	a.gridRetryCancelLeftovers(st)
 
 	// Advance the range on a newly closed bar, or on every poll in manual mode.
+	// While a breakout is being waited out, the original band is frozen: the
+	// breakout bars would otherwise widen or invalidate it before price comes
+	// back, and there would be nothing stable to restore.
 	bars := g.feed.snapshot()
 	closedT := int64(0)
 	if len(bars) > 0 {
@@ -601,51 +610,73 @@ func (a *application) pollGrid() {
 		}
 	}
 	newBar := closedT > g.LastBarT
-	if newBar {
-		g.LastBarT = closedT
-		a.gridUpdateDirection(bars)
-	}
-	if g.Cfg.RangeMode == gridManual {
-		r, ok := gridManualRange(g.Cfg.ManualLow, g.Cfg.ManualHigh)
-		if !ok {
-			a.gridStop(lang.T("手动区间无效，震荡网格已停止"))
-			return
-		}
-		g.Range = r
-		gridResolveStep(&g.Range, g.Cfg)
-	} else if newBar || !g.Range.Valid {
-		r, ok := gridDetectRange(bars, g.Cfg.Lookback, g.Cfg.WidthPct)
-		if !ok {
-			g.Status = lang.T("未识别到震荡区间，等待行情")
-			g.Range.Valid = false
-			if g.Cfg.AutoStart && len(g.Orders) > 0 {
-				a.gridCancelAll()
-				g.Orders = map[string]*gridOrder{}
+	if !g.Breached {
+		if newBar {
+			g.LastBarT = closedT
+			a.gridUpdateDirection(bars)
+			if g.HoldBars > 0 {
+				g.HoldBars--
 			}
+		}
+		if g.Cfg.RangeMode == gridManual {
+			r, ok := gridManualRange(g.Cfg.ManualLow, g.Cfg.ManualHigh)
+			if !ok {
+				a.gridStop(lang.T("手动区间无效，震荡网格已停止"))
+				return
+			}
+			g.Range = r
+			gridResolveStep(&g.Range, g.Cfg)
+		} else if g.HoldBars > 0 {
+			// After a breakout recovery the lookback window still contains the
+			// breakout candles. Keep the restored band stable until enough new
+			// bars have closed, instead of flipping to "no range" one bar later.
+			gridResolveStep(&g.Range, g.Cfg)
+		} else if newBar || !g.Range.Valid {
+			r, ok := gridDetectRange(bars, g.Cfg.Lookback, g.Cfg.WidthPct)
+			if !ok {
+				g.Status = lang.T("未识别到震荡区间，等待行情")
+				g.Range.Valid = false
+				if g.Cfg.AutoStart && len(g.Orders) > 0 {
+					a.gridCancelAll()
+					g.Orders = map[string]*gridOrder{}
+				}
+				return
+			}
+			g.Range = r
+			gridResolveStep(&g.Range, g.Cfg)
+		}
+		if !g.Range.Valid || g.Range.Step <= 0 {
+			g.Status = lang.T("区间或挂单间隔无效")
 			return
 		}
-		g.Range = r
-		gridResolveStep(&g.Range, g.Cfg)
-	}
-	if !g.Range.Valid || g.Range.Step <= 0 {
-		g.Status = lang.T("区间或挂单间隔无效")
-		return
-	}
-	// A new bar can shift the band. Orders from the previous plan must not be
-	// left hanging at prices the current ladder no longer uses.
-	if newBar {
-		a.gridPruneLadder(g.Range, g.Cfg, g.Identity)
+		// A new bar can shift the band. Orders from the previous plan must not be
+		// left hanging at prices the current ladder no longer uses.
+		if newBar {
+			a.gridPruneLadder(g.Range, g.Cfg, g.Identity)
+		}
 	}
 
-	// Breakout: cancel the ladder, optionally hedge the net exposure, stop.
+	// Breakout: cancel the ladder, optionally hedge the net exposure, then
+	// either stop (legacy) or wait for a confirmed return to the same band.
 	price := a.autoPriceFromState(st, g.Identity.Symbol)
 	if gridBreached(g.Range, price) {
 		a.gridHandleBreakout(price, st)
 		return
 	}
 	if g.Breached {
-		g.Breached = false
+		if !a.gridAdvanceRecovery(price) {
+			return
+		}
+		// The feed kept running while the ladder was detached. Advance past the
+		// bars we already saw so the restored band is not re-detected from a
+		// window still dominated by the breakout.
+		g.LastBarT = closedT
+		g.HoldBars = gridDefaults(g.Cfg).Lookback
 	}
+
+	// A position that predates this run still needs a take-profit. Without it
+	// a residual long sits at the net cap and blocks every new ladder order.
+	a.gridAdoptExistingExposure(st)
 
 	// Reconcile fills: an order we placed that is no longer live on the
 	// exchange has either filled or been cancelled. Both free the slot; a fill
@@ -799,6 +830,16 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 	o.FillPrice, o.FillTime, o.HasFill = fillPrice, found.Time, true
 	o.Amount = strconv.FormatFloat(filledQty, 'f', -1, 64)
 	o.CheckTries = 0
+	if o.Adopted {
+		// The real cost basis of a pre-existing position is unknown. Booking a
+		// synthetic profit against the mark price would be misleading, and a
+		// closing fill must never queue a fresh opening leg.
+		o.ClosedQty = filledQty
+		delete(g.Orders, cid)
+		g.FailStreak = 0
+		a.gridJournalOrder(o, lang.F("已有持仓止盈成交 %s", formatGridPrice(fillPrice, g.Range.Step)))
+		return
+	}
 	if o.PairSig != "" {
 		// A take-profit leg may be partially filled before the venue cancels
 		// it. Only the newly confirmed quantity may be booked: a repeated
@@ -990,7 +1031,11 @@ func (a *application) gridPlaceNext(st *autoAccountState) bool {
 			continue
 		}
 		o := &gridOrder{Slot: "b" + strconv.Itoa(i+1), Side: gridBuy, Price: p, Status: "live"}
-		return a.gridDispatch(o, st)
+		if a.gridDispatch(o, st) {
+			return true
+		}
+		// A rejected rung must not stop this pass: the opposite side may be the
+		// one that reduces exposure and is still allowed at the net cap.
 	}
 	for i, p := range sells {
 		key := gridOrderKey(gridSell, p, g.Range.Step)
@@ -998,7 +1043,9 @@ func (a *application) gridPlaceNext(st *autoAccountState) bool {
 			continue
 		}
 		o := &gridOrder{Slot: "s" + strconv.Itoa(i+1), Side: gridSell, Price: p, Status: "live"}
-		return a.gridDispatch(o, st)
+		if a.gridDispatch(o, st) {
+			return true
+		}
 	}
 	return false
 }
@@ -1044,28 +1091,32 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 	if !o.ReduceOnly {
 		qty := realValue(amount)
 		long, short := gridPositionTotals(g.Identity, st)
-		// Resting entry orders are exposure commitments too. Counting only the
-		// current position let three new buys pass a 0.75 cap on a 0.5 long
-		// when all three could fill at once. Reserve every live opening order
-		// at its full worst-case size, regardless of side: a buy that would
-		// offset today's short can be cancelled and the short left bare, so
-		// netting the two would understate the risk. Skip placeholders whose
-		// fill is already in the position snapshot to avoid counting twice.
-		pending := 0.0
-		for _, q := range g.Orders {
-			if q == nil || q.ReduceOnly || q.Slot == "h" || q.Slot == "x" ||
-				q.PendingOpposite || q.Status == "filling" {
-				continue
+		net := long - short
+		// Only orders that grow the current net direction consume the cap. A
+		// sell into a net long (or a buy into a net short) can only reduce the
+		// exposure; if the venue cancels it, the old exposure is unchanged.
+		// Blocking those orders was why a residual long froze the whole
+		// ladder while its sell side sat empty.
+		if gridSideIncreasesExposure(net, o.Side) {
+			pending := 0.0
+			for _, q := range g.Orders {
+				if q == nil || q.ReduceOnly || q.Slot == "h" || q.Slot == "x" ||
+					q.PendingOpposite || q.Status == "filling" {
+					continue
+				}
+				if !gridSideIncreasesExposure(net, q.Side) {
+					continue
+				}
+				if pq := realValue(q.Amount); pq > 0 {
+					pending += pq
+				}
 			}
-			if pq := realValue(q.Amount); pq > 0 {
-				pending += pq
+			worst := mathAbs(net) + pending + qty
+			capQty := float64(gridDefaults(g.Cfg).Levels) * qty
+			if capQty > 0 && worst > capQty+1e-9 {
+				g.Error = lang.F("净持仓已达 %d 档上限（含未成交挂单），暂停同向开仓", gridDefaults(g.Cfg).Levels)
+				return false
 			}
-		}
-		worst := mathAbs(long-short) + pending + qty
-		capQty := float64(gridDefaults(g.Cfg).Levels) * qty
-		if capQty > 0 && worst > capQty+1e-9 {
-			g.Error = lang.F("净持仓已达 %d 档上限（含未成交挂单），暂停同向开仓", gridDefaults(g.Cfg).Levels)
-			return false
 		}
 	}
 	g.seq++
@@ -1210,15 +1261,133 @@ func (a *application) gridJournalParams() string {
 		formatGridPrice(r.Mid, step), price, g.Cfg.Levels)
 }
 
+// gridDetachLadderForBreakout cancels the live ladder but keeps every slot
+// whose cancel result is still unknown. The engine stays armed in breached
+// state, so those leftovers are retried by gridRetryCancelLeftovers on the
+// next poll instead of becoming unmanaged venue orders.
+func (a *application) gridDetachLadderForBreakout() {
+	g := &a.grid
+	a.gridCancelAll()
+	kept := map[string]*gridOrder{}
+	for cid, o := range g.Orders {
+		if o == nil || o.PendingOpposite || !o.Submitted {
+			continue
+		}
+		o.Slot = "x"
+		if o.CancelAt.IsZero() {
+			o.CancelAt = time.Now()
+		}
+		kept[cid] = o
+	}
+	g.Orders = kept
+	g.BackTicks = 0
+}
+
+// gridAdvanceRecovery keeps the ladder empty until price has really returned
+// to the frozen band for gridRecoverTicks consecutive polls. It returns true
+// on the poll that re-arms the ladder.
+func (a *application) gridAdvanceRecovery(price float64) bool {
+	g := &a.grid
+	if g.HedgePending {
+		return false
+	}
+	if !gridRecoveryInRange(g.Range, price) {
+		g.BackTicks = 0
+		g.Error = ""
+		g.Status = lang.F("价格 %s 突破区间，已撤单，等待回到区间自动恢复", formatGridPrice(price, g.Range.Step))
+		return false
+	}
+	g.BackTicks++
+	if g.BackTicks < gridRecoverTicks {
+		g.Error = ""
+		g.Status = lang.F("价格 %s 已回到区间，确认 %d/%d 次后恢复挂单",
+			formatGridPrice(price, g.Range.Step), g.BackTicks, gridRecoverTicks)
+		return false
+	}
+	g.Breached = false
+	g.BackTicks = 0
+	g.HedgeSide = ""
+	g.Error = ""
+	g.Status = lang.T("价格已回到区间，网格已自动恢复")
+	return true
+}
+
+// gridAdoptExistingExposure adds a reduce-only take-profit for a position that
+// was opened before this engine run. The opening cost is unknown, so the fill
+// is journalled without a P&L and never queues another opening leg.
+func (a *application) gridAdoptExistingExposure(st *autoAccountState) {
+	g := &a.grid
+	if st == nil || g.HedgePending || g.Range.Step <= 0 {
+		return
+	}
+	long, short := gridPositionTotals(g.Identity, st)
+	net := long - short
+	if mathAbs(net) <= 1e-9 {
+		return
+	}
+	side := gridSell
+	if net < 0 {
+		side = gridBuy
+	}
+	closing := 0.0
+	for _, o := range g.Orders {
+		if o == nil || !o.ReduceOnly || o.Slot == "h" || o.Side != side || o.PendingOpposite {
+			continue
+		}
+		closing += realValue(o.Amount)
+	}
+	remaining := mathAbs(net) - closing
+	if remaining <= 1e-9 || g.liveCount() >= gridMaxLive(g.Cfg) {
+		return
+	}
+	mark := a.autoPriceFromState(st, g.Identity.Symbol)
+	if !validPrice(mark) {
+		mark = g.Range.Mid
+	}
+	var px float64
+	if side == gridSell {
+		base := mark
+		if base < g.Range.Mid {
+			base = g.Range.Mid
+		}
+		px = roundPriceForGrid(base+g.Range.Step, g.Range.Step)
+	} else {
+		base := mark
+		if base > g.Range.Mid {
+			base = g.Range.Mid
+		}
+		px = roundPriceForGrid(base-g.Range.Step, g.Range.Step)
+	}
+	if px <= 0 || gridRungCooling(g, gridOrderKey(side, px, g.Range.Step)) {
+		return
+	}
+	g.seq++
+	o := &gridOrder{
+		Slot: "a", Side: side, Price: px, ReduceOnly: true, Status: "live",
+		Adopted: true, PairPrice: mark, PairSide: side, PairAmount: remaining,
+		Amount: strconv.FormatFloat(remaining, 'f', -1, 64), PlacedAt: time.Now(),
+	}
+	o.ClientID = gridClientID(o.Slot, g.seq)
+	o.JournalSig = o.ClientID
+	g.Orders[o.ClientID] = o
+	netSide := lang.T("多")
+	if net < 0 {
+		netSide = lang.T("空")
+	}
+	g.Status = lang.F("已有净%s %s，准备 reduce-only 止盈 %s",
+		netSide, formatGridAmount(remaining), formatGridPrice(px, g.Range.Step))
+}
+
 // gridHandleBreakout cancels the ladder and, when enabled, opens an equal and
-// opposite position to lock the net exposure before stopping.
+// opposite position to lock the net exposure. By default it then keeps the
+// engine armed and rebuilds the ladder once price returns to the same band.
 func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 	g := &a.grid
+	autoRecover := !gridDefaults(g.Cfg).StopOnBreak
 	if !g.Breached {
 		g.Breached = true
 		g.BreachAt = time.Now()
-		a.gridCancelAll()
-		g.Orders = map[string]*gridOrder{}
+		a.gridDetachLadderForBreakout()
 	}
 	// Net exposure across both directions of this symbol. Compute it before
 	// deciding whether to hedge: even when hedging is off, a breakout that
@@ -1231,7 +1400,15 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 	if net < 0 {
 		netSide = lang.T("空")
 	}
+	waitStatus := lang.F("价格 %s 突破区间，已撤单，等待回到区间自动恢复", formatGridPrice(price, g.Range.Step))
+	if mathAbs(net) > 1e-12 {
+		waitStatus += lang.F("；当前净%s %s，恢复后优先止盈", netSide, netText)
+	}
 	if !g.Cfg.HedgeOnBreak {
+		if autoRecover {
+			g.Status, g.Error = waitStatus, ""
+			return
+		}
 		status := lang.F("价格 %s 突破区间，震荡网格已停止", formatGridPrice(price, g.Range.Step))
 		if mathAbs(net) > 1e-12 {
 			status = lang.F("价格 %s 突破区间，震荡网格已停止；未开启突破对冲，请人工处理净%s %s 敞口",
@@ -1240,11 +1417,20 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 		a.gridStop(status)
 		return
 	}
+	// A rejected hedge is retried on a slow cadence in auto-recover mode so a
+	// venue that keeps refusing the close is not hammered every 2 seconds.
+	if autoRecover && g.HedgeSide != "" && time.Since(g.BreachAt) < 30*time.Second {
+		return
+	}
 	if a.autoWriteBusy() {
 		// Wait for the write slot to free; come back next poll to hedge.
 		return
 	}
 	if mathAbs(net) <= 1e-12 {
+		if autoRecover {
+			g.Status, g.Error = waitStatus, ""
+			return
+		}
 		a.gridStop(lang.F("价格 %s 突破区间，无净持仓，震荡网格已停止", formatGridPrice(price, g.Range.Step)))
 		return
 	}
@@ -1269,6 +1455,9 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 	a.gridJournalOrder(hedgeOrder, lang.T("突破对冲已提交"))
 	stopPrice := formatGridPrice(price, g.Range.Step)
 	okStatus := lang.F("价格 %s 突破区间，已按 %s 对冲净持仓并停止", stopPrice, hedgeAmt)
+	if autoRecover {
+		okStatus = lang.F("价格 %s 突破区间，已按 %s 对冲净持仓，等待回到区间自动恢复", stopPrice, hedgeAmt)
+	}
 	failPrefix := lang.F("价格 %s 突破区间，对冲下单失败，净%s %s 敞口未平，请人工处理：", stopPrice, netSide, netText)
 	// Set the neutral pending status before dispatch. The AutoDone callback
 	// owns Status/Error from here on and overwrites it with the confirmed
@@ -1276,13 +1465,19 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 	// venue reply. No outcome is captured in a local variable, so there is no
 	// data race between an async callback and this function returning.
 	g.Status = lang.F("价格 %s 突破区间，已提交对冲 %s，等待交易所确认", stopPrice, hedgeAmt)
+	g.HedgeSide = side
+	g.HedgePending = true
 	a.submitRealAction(realAction{
 		Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true,
 		AutoDone: func(err error, message string) {
+			a.grid.HedgePending = false
 			if err != nil {
 				// A failed hedge leaves the net exposure bare. Say so plainly,
 				// keep the error visible and never claim it was closed.
 				a.grid.Status, a.grid.Error = failPrefix+message, message
+				if autoRecover {
+					a.grid.BreachAt = time.Now()
+				}
 				a.gridJournalOrder(hedgeOrder, message)
 			} else {
 				a.grid.Status = okStatus
@@ -1290,11 +1485,11 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 			a.save()
 		},
 	})
-	g.HedgeSide = side
-	// Tear the engine down without touching Status/Error, which the callback
-	// set (or will set). A plain gridStop here would clear a synchronous
-	// failure and make a rejected hedge look successful.
-	a.gridHedgeTeardown()
+	// Tear the engine down only in legacy mode. In auto-recover mode the feed
+	// stays alive so a confirmed return can rebuild the ladder immediately.
+	if !autoRecover {
+		a.gridHedgeTeardown()
+	}
 }
 
 // gridHedgeTeardown stops the grid after a breakout hedge without overwriting
