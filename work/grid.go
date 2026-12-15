@@ -418,6 +418,48 @@ func roundPriceForGrid(p, step float64) float64 {
 	return math.Round(p*f) / f
 }
 
+// gridTickFromStep returns the smallest price increment implied by the step's
+// display precision. It is the floor for the live-price guard, so a gap that
+// rounds to less than one tick can never make a limit order marketable.
+func gridTickFromStep(step float64) float64 {
+	places := 0
+	for v := step; v > 0 && v < 1 && places < 8; v *= 10 {
+		places++
+	}
+	return math.Pow(10, -float64(places))
+}
+
+// gridOpeningPriceGap is the minimum distance an opening limit must keep from
+// the live quote: half a rung, but never less than one displayed tick.
+func gridOpeningPriceGap(step float64) float64 {
+	gap := step / 2
+	if tick := gridTickFromStep(step); gap < tick {
+		gap = tick
+	}
+	if gap <= 0 {
+		return 0
+	}
+	return gap
+}
+
+// gridOpeningCrossesLive reports whether an opening limit is already on the
+// wrong side of the market. A sell must sit at least one gap ABOVE the live
+// price and a buy at least one gap BELOW it; anything closer would be taken
+// immediately at the market instead of earning the grid spread. Reduce-only
+// take-profit legs never call this: their job is to close exposure, not wait
+// for a better entry. An unknown live price leaves the guard inert, matching
+// the breakout check which also treats a zero quote as "no signal".
+func gridOpeningCrossesLive(side string, price, live, step float64) bool {
+	if live <= 0 || price <= 0 || step <= 0 {
+		return false
+	}
+	gap := gridOpeningPriceGap(step)
+	if side == gridSell {
+		return price <= live+gap
+	}
+	return side == gridBuy && price >= live-gap
+}
+
 // gridBreached reports whether price has left the band beyond one step of
 // buffer. A touch of the edge is not a breakout; a close beyond it is.
 func gridBreached(r gridRange, price float64) bool {

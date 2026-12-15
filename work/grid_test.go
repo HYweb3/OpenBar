@@ -998,6 +998,95 @@ func TestGridRangeChangeReplacesLadderAndJournals(t *testing.T) {
 	}
 }
 
+func TestGridOpeningCrossesLive(t *testing.T) {
+	const step = 2.0 // half rung = 1, tick floor = 1
+	if !gridOpeningCrossesLive(gridSell, 106, 105, step) {
+		t.Fatal("sell exactly one gap above live must be treated as marketable")
+	}
+	if gridOpeningCrossesLive(gridSell, 107, 105, step) {
+		t.Fatal("sell beyond the gap must be allowed")
+	}
+	if !gridOpeningCrossesLive(gridBuy, 104, 105, step) {
+		t.Fatal("buy exactly one gap below live must be treated as marketable")
+	}
+	if gridOpeningCrossesLive(gridBuy, 103, 105, step) {
+		t.Fatal("buy beyond the gap must be allowed")
+	}
+	if gridOpeningCrossesLive(gridSell, 104, 0, step) || gridOpeningCrossesLive(gridBuy, 106, 0, step) {
+		t.Fatal("an unknown live price must leave the guard inert")
+	}
+}
+
+// An opening rung must never be placed on the wrong side of the live quote.
+// With an auto range derived from closed bars, the market can sit above every
+// planned sell level; a plain limit sell there would fill immediately at the
+// market and pile on short exposure instead of earning the grid spread.
+// Reduce-only take-profit legs are exempt because they exist to close.
+func TestGridPlaceNextSkipsMarketableOpenings(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-price-guard", Name: "grid-price-guard", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 8,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	a.set.Grid = cfg
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg),
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	// Live 105, half-rung gap 1: sells at 102/104/106 are marketable and must
+	// be skipped; buys at 98/96/94/92 stay below the market. A reduce-only
+	// sell at 104 is a legitimate close and must still be dispatched.
+	a.quotes[cfg.Symbol] = market.Ticker{Symbol: cfg.Symbol, Last: 105}
+	tp := &gridOrder{
+		Slot: "t", ClientID: "obgtguard1", JournalSig: "obgtguard1",
+		Side: gridSell, Price: 104, ReduceOnly: true, Status: "live",
+		PairAmount: 0.25, PairPrice: 106, PairSide: gridBuy,
+		EntryCID: "obgbguard0",
+	}
+	a.grid.Orders[tp.ClientID] = tp
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return &autoFakeAPI{}, nil }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.BalanceErr, st.PositionErr, st.OrderErr = "", "", ""
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+	// Every write invalidates the cached snapshot before dispatch, just as it
+	// does in the live loop; the next poll refreshes it before placing again.
+	for i := 0; i < 8; i++ {
+		st.Updated, st.BalanceErr = time.Now(), ""
+		a.gridPlaceNext(st)
+	}
+	if !tp.Submitted {
+		t.Fatal("reduce-only close was blocked by the live-price guard")
+	}
+	buys, sells := 0, 0
+	for _, o := range a.grid.Orders {
+		if o == nil || o.ReduceOnly || !o.Submitted {
+			continue
+		}
+		if o.Side == gridSell {
+			sells++
+			if o.Price <= 106 {
+				t.Fatalf("marketable sell placed at %g with live price 105", o.Price)
+			}
+		}
+		if o.Side == gridBuy {
+			buys++
+			if o.Price >= 104 {
+				t.Fatalf("marketable buy placed at %g with live price 105", o.Price)
+			}
+		}
+	}
+	if buys == 0 || sells == 0 {
+		t.Fatalf("price guard removed the whole ladder: %d buys / %d sells", buys, sells)
+	}
+}
+
 // A manual stop must win over auto detection: while the operator has stopped
 // the grid, a qualifying range must not restart it behind their back.
 func TestGridManualStopSuppressesAutoProbe(t *testing.T) {

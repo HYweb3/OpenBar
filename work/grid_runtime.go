@@ -1077,6 +1077,14 @@ func (a *application) gridPlaceNext(st *autoAccountState) bool {
 	if g.liveCount() >= gridMaxLive(g.Cfg) {
 		return false
 	}
+	// An auto range is derived from CLOSED bars, so it can lag a fast market.
+	// Without this guard a sell rung already below the live price (or a buy
+	// rung already above it) is a marketable limit: the venue fills it at the
+	// current price instead of the planned spread, which is what produced a
+	// burst of shorts all at the same market price. Only opening rungs are
+	// filtered; reduce-only take-profit legs are dispatched above and must
+	// still be allowed to cross when they need to close exposure.
+	live := a.autoPriceFromState(st, g.Identity.Symbol)
 	buys, sells := gridPlanPrices(g.Range, g.Cfg.Levels, g.gridEffectiveDirection())
 	existing := map[string]bool{}
 	for _, o := range g.Orders {
@@ -1086,7 +1094,7 @@ func (a *application) gridPlaceNext(st *autoAccountState) bool {
 	}
 	for i, p := range buys {
 		key := gridOrderKey(gridBuy, p, g.Range.Step)
-		if existing[key] || gridRungCooling(g, key) {
+		if existing[key] || gridRungCooling(g, key) || gridOpeningCrossesLive(gridBuy, p, live, g.Range.Step) {
 			continue
 		}
 		o := &gridOrder{Slot: "b" + strconv.Itoa(i+1), Side: gridBuy, Price: p, Status: "live"}
@@ -1098,7 +1106,7 @@ func (a *application) gridPlaceNext(st *autoAccountState) bool {
 	}
 	for i, p := range sells {
 		key := gridOrderKey(gridSell, p, g.Range.Step)
-		if existing[key] || gridRungCooling(g, key) {
+		if existing[key] || gridRungCooling(g, key) || gridOpeningCrossesLive(gridSell, p, live, g.Range.Step) {
 			continue
 		}
 		o := &gridOrder{Slot: "s" + strconv.Itoa(i+1), Side: gridSell, Price: p, Status: "live"}
