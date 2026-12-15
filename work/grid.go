@@ -232,6 +232,17 @@ func gridSameClientID(exchange trading.Exchange, local, venue string) bool {
 	return local == venue
 }
 
+// gridClosedBars drops the still-forming last candle. The background feed
+// returns the forming candle as its final element; range detection and
+// breakout checks must use closed bars only, otherwise a spike inside the
+// current candle widens the band and hides a real breakout.
+func gridClosedBars(bars []market.Bar) []market.Bar {
+	if len(bars) <= 1 {
+		return nil
+	}
+	return bars[:len(bars)-1]
+}
+
 // gridDefaults fills zero values with safe defaults. A run armed before these
 // existed gets the same 3-level / auto-range behaviour the UI shows.
 func gridDefaults(s gridSettings) gridSettings {
@@ -539,9 +550,9 @@ func (a *application) gridPreviewRange(cfg gridSettings) gridRange {
 	} else if g := &a.grid; g.On && g.feed != nil {
 		// A running grid must preview the band from its own K-line source,
 		// not from whichever chart happens to be in front.
-		r, _ = gridDetectRange(g.feed.snapshot(), s.Lookback, s.WidthPct)
+		r, _ = gridDetectRange(gridClosedBars(g.feed.snapshot()), s.Lookback, s.WidthPct)
 	} else if c := a.activeCell(); c != nil {
-		r, _ = gridDetectRange(c.bars, s.Lookback, s.WidthPct)
+		r, _ = gridDetectRange(gridClosedBars(c.bars), s.Lookback, s.WidthPct)
 	}
 	if r.Valid {
 		gridResolveStep(&r, s)

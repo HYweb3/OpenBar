@@ -516,7 +516,19 @@ func (a *application) refreshAutoAccounts() {
 	// be refreshed here: refreshing only the selected task left background
 	// tasks permanently at "余额未刷新" unless another strategy shared them.
 	gridCfgs := make([]gridSettings, 0, len(a.gridTasks)+1)
-	if a.grid.On || a.grid.Cleanup || len(a.grid.Orders) > 0 {
+	gridCfgNeedsRefresh := func(rt *gridRuntime) bool {
+		if rt == nil {
+			return false
+		}
+		if rt.On || rt.Cleanup || len(rt.Orders) > 0 {
+			return true
+		}
+		// Stopped tasks restored at startup have not run their orphan-order
+		// sweep yet; they need an account snapshot once to discover old obg*
+		// orders even though they are not trading.
+		return !rt.Reconciled && strings.TrimSpace(rt.Cfg.Symbol) != "" && strings.TrimSpace(rt.Cfg.AccountID) != ""
+	}
+	if gridCfgNeedsRefresh(&a.grid) {
 		gridCfgs = append(gridCfgs, a.grid.Cfg)
 	}
 	for _, rt := range a.gridTasks {
@@ -524,7 +536,7 @@ func (a *application) refreshAutoAccounts() {
 		// reconciliation (Cleanup) or reduce-only protection legs. They need
 		// fresh account snapshots too, otherwise an unknown cancel outcome
 		// after stop could never be verified against the venue.
-		if rt != nil && (rt.On || rt.Cleanup || len(rt.Orders) > 0) {
+		if gridCfgNeedsRefresh(rt) {
 			gridCfgs = append(gridCfgs, rt.Cfg)
 		}
 	}

@@ -405,6 +405,10 @@ func TestGridStaleSnapshotKeepsStoppingOrder(t *testing.T) {
 		Identity: realIdentity{Config: prof, Symbol: "SOLUSDT", Chart: "SOLUSDT.P"},
 		Orders:   map[string]*gridOrder{o.ClientID: o},
 	}
+	api := &autoFakeAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
 	st := a.autoAccountStateFor(prof)
 	st.Updated = o.PlacedAt.Add(-time.Minute)
 	st.Orders = nil
@@ -412,7 +416,9 @@ func TestGridStaleSnapshotKeepsStoppingOrder(t *testing.T) {
 	if a.grid.Orders[o.ClientID] == nil {
 		t.Fatal("stale snapshot dropped an order placed after it; stopping order could stay live on venue")
 	}
-	// A snapshot taken after the order existed may safely conclude it is gone.
+	// A snapshot taken after the order existed may safely conclude it is gone,
+	// but only after the venue history confirms whether it filled or was
+	// cancelled. The slot stays occupied while that check runs.
 	st.Updated = time.Now().Add(time.Second)
 	st.Querying = false
 	a.gridRetryCancelLeftovers(st)

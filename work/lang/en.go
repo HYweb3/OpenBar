@@ -2389,4 +2389,9 @@ var en = map[string]string{
 	"把现在的布局和每个图表存下来": "Save the layout and each chart in it",
 	"存下布局、每个图表的品种、周期和指标，以后一点就回来。": "Save the layout with each chart's symbol, interval and indicators, and bring it back in one click.",
 	"沿用当前标签的布局和图表":                "This tab's layout and charts",
+	"当前任务仍有旧账户或品种的待清理挂单，请等待清理完成后再启动": "This task still has pending cleanup orders from an old account or symbol; wait for cleanup to finish before starting",
+	"品种已变更，震荡网格已停止；请核对新品种后重新启动":          "Symbol changed; the grid stopped. Check the new symbol before starting again",
+	"持仓刷新失败，暂停开仓以免超过净敞口上限":                "Position refresh failed; new entries are paused to avoid exceeding the net exposure cap",
+	"持仓刷新失败，无法确认突破后的净敞口，暂不对冲或停止":          "Position refresh failed; breakout net exposure cannot be confirmed, so hedging and stopping wait",
+	"持仓刷新失败，等待刷新后重试":                      "Position refresh failed; waiting to retry after refresh",
 }

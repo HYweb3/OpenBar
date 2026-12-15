@@ -993,10 +993,13 @@ func TestGridRangeChangeReplacesLadderAndJournals(t *testing.T) {
 		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
 		Orders:   map[string]*gridOrder{old.ClientID: old},
 	}
-	// A new low/high moves every rung; the old order must be cancelled.
+	// A new low/high moves every rung; the old order must be marked for
+	// cancel. It stays tracked in slot "x" until the venue confirms the
+	// cancel and history shows no fill raced the cancel.
 	a.gridEdit(func(c *gridSettings) { c.ManualLow = 70; c.ManualHigh = 90 })
-	if _, still := a.grid.Orders[old.ClientID]; still {
-		t.Fatal("out-of-range order not cancelled after range edit")
+	gone := a.grid.Orders[old.ClientID]
+	if gone == nil || gone.Slot != "x" {
+		t.Fatalf("out-of-range order not marked for cancel after range edit: %+v", gone)
 	}
 	if !strings.Contains(a.grid.Status, lang.T("重新规划")) {
 		t.Fatalf("range edit did not arm re-planning: %q", a.grid.Status)
@@ -1220,7 +1223,11 @@ func TestGridStopKeepsReduceOnlyProtection(t *testing.T) {
 	if _, still := a.grid.Orders[opening.ClientID]; still {
 		t.Fatal("opening order survived the stop")
 	}
-	// The same exemption must apply to the breakout detach path.
+	// The same exemption must apply to the breakout detach path. Reset the
+	// opening order to a live ladder slot so the second detach has a fresh
+	// cancel to send instead of reusing the already-cancelled state.
+	opening.Slot, opening.PrevSlot = "b1", ""
+	opening.Status, opening.CancelAt, opening.CancelTries = "live", time.Time{}, 0
 	a.grid.On = true
 	a.grid.Orders = map[string]*gridOrder{opening.ClientID: opening, tp.ClientID: tp}
 	f.cancels = 0

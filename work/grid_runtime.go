@@ -46,6 +46,31 @@ func (a *application) gridStart() string {
 	if a.grid.probe != nil {
 		a.grid.probe.stop()
 	}
+	// A stopped task may still own live protection legs or cancels whose
+	// outcome is not yet confirmed. Never wipe them on restart: preserving the
+	// tracked map keeps protection counted, prevents duplicate take-profits
+	// and lets pending cancels finish. A different account/symbol with
+	// leftover orders is refused instead of being silently retargeted.
+	prev := a.grid
+	var carryOrders map[string]*gridOrder
+	carrySeq, carryReconciled, carryCleanup := 0, false, false
+	var carryRange gridRange
+	if len(prev.Orders) > 0 || prev.Cleanup {
+		sameIdentity := prev.Identity.Config.ID != "" &&
+			trading.ProfileID(prev.Identity.Config) == trading.ProfileID(id.Config) &&
+			prev.Identity.Symbol == id.Symbol
+		if !sameIdentity {
+			return lang.T("当前任务仍有旧账户或品种的待清理挂单，请等待清理完成后再启动")
+		}
+		carryOrders = prev.Orders
+		if carryOrders == nil {
+			carryOrders = map[string]*gridOrder{}
+		}
+		carrySeq, carryReconciled, carryCleanup = prev.seq, prev.Reconciled, prev.Cleanup
+		if prev.Range.Valid && prev.Range.Step > 0 {
+			carryRange = prev.Range
+		}
+	}
 	g := &gridRuntime{
 		TaskID:   taskID,
 		TaskName: taskName,
@@ -55,6 +80,11 @@ func (a *application) gridStart() string {
 		Orders:   map[string]*gridOrder{},
 		PollAt:   time.Now(),
 		Status:   lang.T("正在加载区间数据"),
+	}
+	if carryOrders != nil {
+		g.Orders = carryOrders
+		g.seq, g.Reconciled, g.Cleanup = carrySeq, carryReconciled, carryCleanup
+		g.Range = carryRange
 	}
 	// A manual choice is effective immediately; auto mode starts from the
 	// neutral grid until two closed bars confirm a bias.
@@ -139,44 +169,14 @@ func (a *application) gridStop(reason string) {
 	// whose cancel result is still unknown stay tracked so a later poll can
 	// retry them — declaring "stopped" with a live venue order behind us was
 	// the R2 hole.
+	// gridCancelAll keeps every protection leg, in-flight fill check and
+	// pending opposite placeholder, and moves submitted opening rungs to the
+	// cancel slot. Keeping the map (instead of rebuilding it) is what makes
+	// the filled-entry placeholder survive so cleanup can still attach its TP.
 	a.gridCancelAll()
 	g.On = false
 	g.Breached = false
-	kept := map[string]*gridOrder{}
-	for cid, o := range g.Orders {
-		if o == nil {
-			continue
-		}
-		// A stop must not orphan protection legs. Keep them live on the venue
-		// and tracked locally so their fills still audit as closes, and the
-		// position never sits bare after the ladder is gone.
-		if o.ReduceOnly {
-			kept[cid] = o
-			continue
-		}
-		// A fill check already in flight must be allowed to finish: its async
-		// callback books the real fill and queues the opposite (reduce-only)
-		// leg. Marking it "x" here made the callback drop the result entirely.
-		if o.Status == "filling" {
-			kept[cid] = o
-			continue
-		}
-		// Confirmed entries awaiting a leg have no venue order; placeholders
-		// and unsubmitted legs can be dropped without a cancel.
-		if o.PendingOpposite || !o.Submitted {
-			continue
-		}
-		if o.PrevSlot == "" {
-			o.PrevSlot = o.Slot
-		}
-		o.Slot = "x"
-		if o.CancelAt.IsZero() {
-			o.CancelAt = time.Now()
-		}
-		kept[cid] = o
-	}
-	g.Orders = kept
-	g.Cleanup = len(kept) > 0
+	g.Cleanup = len(g.Orders) > 0
 	g.HedgeSide = ""
 	g.Status = reason
 	g.Error = ""
@@ -191,6 +191,58 @@ func (a *application) gridStop(reason string) {
 	}
 	a.gridSyncTasks()
 	a.save()
+}
+
+// gridReconcileStoppedTask performs the one-time startup sweep for a task
+// that was not On when the process restarted. Stopped tasks are not re-armed,
+// but their old obg* orders (protection legs or an unconfirmed stop cancel)
+// still exist on the venue; without this sweep they would stay untracked
+// forever across a restart. It returns true when the task is ready to proceed
+// (including tasks with no configured symbol/account, which have nothing to
+// sweep).
+func (a *application) gridReconcileStoppedTask() bool {
+	g := &a.grid
+	if g.Reconciled {
+		return true
+	}
+	cfg := gridDefaults(g.Cfg)
+	if strings.TrimSpace(cfg.Symbol) == "" || strings.TrimSpace(cfg.AccountID) == "" {
+		g.Reconciled = true
+		return true
+	}
+	id := g.Identity
+	if id.Config.ID == "" {
+		resolved, err := a.gridIdentity(cfg)
+		if err != nil {
+			g.Error = err.Error()
+			return false
+		}
+		id = resolved
+		// Only adopt the identity into a stopped runtime still matching it;
+		// a running task's identity was frozen at arm time.
+		if g.TaskID != "" || g.Cfg.Symbol != "" {
+			g.Identity = id
+		}
+	}
+	if !a.realTrade.On || !a.autoAccountStillValid(id.Config) {
+		return false
+	}
+	if a.autoWriteBusy() {
+		return false
+	}
+	st := a.autoAccountStateFor(id.Config)
+	if st == nil || st.Querying || st.OrderErr != "" || st.Updated.IsZero() || time.Since(st.Updated) > autoAccountMaxAge {
+		return false
+	}
+	if g.Orders == nil {
+		g.Orders = map[string]*gridOrder{}
+	}
+	g.Reconciled = true
+	a.gridCleanStartupOrders(st, id)
+	if len(g.Orders) > 0 {
+		g.Cleanup = true
+	}
+	return true
 }
 
 // gridPollCleanup advances the teardown of a stopped grid. It keeps retrying
@@ -233,6 +285,34 @@ func (a *application) gridPollCleanup() {
 // linked to a confirmed entry (or an adopted pre-existing exposure) are sent.
 func (a *application) gridPlacePendingProtections(st *autoAccountState) bool {
 	g := &a.grid
+	if st == nil {
+		return false
+	}
+	// First rebuild any reduce-only leg that belongs to a confirmed entry but
+	// was not queued (e.g. before a stop/breakout/settings detach). This never
+	// opens a new rung; it only protects an existing position.
+	for _, o := range g.Orders {
+		if o == nil || !o.PendingOpposite || o.VenueTP > 0 {
+			continue
+		}
+		hasLeg := false
+		for _, q := range g.Orders {
+			if q != nil && q.EntryCID == o.ClientID {
+				hasLeg = true
+				break
+			}
+		}
+		if hasLeg {
+			continue
+		}
+		if gridRungCooling(g, gridOrderKey(o.Side, o.Price, g.Range.Step)) {
+			continue
+		}
+		a.gridQueueOpposite(o, o.FillPrice, trading.Order{}, o.ClientID)
+	}
+	if a.autoWriteBusy() {
+		return false
+	}
 	sent := false
 	for _, o := range g.Orders {
 		if o == nil || !o.ReduceOnly || o.Submitted || o.PendingOpposite || o.Status == "filling" {
@@ -322,6 +402,14 @@ func (a *application) gridApplyRunningSettings() {
 		a.gridStop(lang.T("账户已变更，震荡网格已停止；请核对新账户后重新启动"))
 		return
 	}
+	if old.Symbol != cfg.Symbol {
+		// Cleanup tracks orders by the frozen identity symbol. Continuing with
+		// a new symbol would query the wrong open-order list and could delete a
+		// still-live old-symbol order as "not found". Stop and preserve the old
+		// identity until cleanup completes, matching the UI promise.
+		a.gridStop(lang.T("品种已变更，震荡网格已停止；请核对新品种后重新启动"))
+		return
+	}
 	g.Cfg = cfg
 	if cfg.DirectionMode == gridDirManual {
 		// An operator change to the bias takes effect on the next plan, before
@@ -347,38 +435,16 @@ func (a *application) gridApplyRunningSettings() {
 	if cfg.RangeMode == gridManual {
 		r, _ = gridManualRange(cfg.ManualLow, cfg.ManualHigh)
 	} else if g.feed != nil {
-		r, _ = gridDetectRange(g.feed.snapshot(), cfg.Lookback, cfg.WidthPct)
+		r, _ = gridDetectRange(gridClosedBars(g.feed.snapshot()), cfg.Lookback, cfg.WidthPct)
 	}
 	if !r.Valid {
 		g.Range.Valid = false
 		g.Status = lang.T("未识别到震荡区间，等待行情")
 		// An invalid range retires the ladder, not the protection. Keep every
-		// reduce-only leg and in-flight fill check; retry any unconfirmed
-		// opening cancel through the same cleanup path a stop uses.
+		// reduce-only leg, pending opposite placeholder and in-flight fill
+		// check; retry any unconfirmed opening cancel through cleanup.
 		a.gridCancelAllWith(oldIdentity)
-		kept := map[string]*gridOrder{}
-		for cid, o := range g.Orders {
-			if o == nil {
-				continue
-			}
-			if o.ReduceOnly || o.Status == "filling" {
-				kept[cid] = o
-				continue
-			}
-			if o.PendingOpposite || !o.Submitted {
-				continue
-			}
-			if o.PrevSlot == "" {
-				o.PrevSlot = o.Slot
-			}
-			o.Slot = "x"
-			if o.CancelAt.IsZero() {
-				o.CancelAt = time.Now()
-			}
-			kept[cid] = o
-		}
-		g.Orders = kept
-		g.Cleanup = len(kept) > 0
+		g.Cleanup = len(g.Orders) > 0
 		return
 	}
 	gridResolveStep(&r, cfg)
@@ -416,13 +482,14 @@ func (a *application) gridPruneLadder(r gridRange, cfg gridSettings, id realIden
 			delete(g.FailAt, key)
 		}
 	}
+	changed := false
 	for cid, o := range g.Orders {
 		if o == nil || o.Slot == "h" {
 			continue
 		}
 		if o.Slot == "x" {
-			// Adopted leftover: its cancel is owned by the startup sweep and
-			// retry path, not the ladder plan.
+			// Already being cancelled; keep it tracked until the venue
+			// confirms the cancel and any fill is booked.
 			continue
 		}
 		if o.Adopted {
@@ -432,17 +499,13 @@ func (a *application) gridPruneLadder(r gridRange, cfg gridSettings, id realIden
 			continue
 		}
 		if o.PendingOpposite {
-			// Keep the rung reserved while its take-profit leg is alive.
-			holder := false
-			for _, q := range g.Orders {
-				if q != nil && q.EntryCID == cid {
-					holder = true
-					break
-				}
-			}
-			if !holder {
-				delete(g.Orders, cid)
-			}
+			// A confirmed entry waits for its reduce-only leg. Keep the
+			// placeholder even if the leg was not queued yet; deleting it
+			// dropped the only record of a real open position.
+			continue
+		}
+		if o.Status == "filling" {
+			// A history check is in flight; let it resolve the fill/close.
 			continue
 		}
 		if !o.Submitted {
@@ -459,8 +522,17 @@ func (a *application) gridPruneLadder(r gridRange, cfg gridSettings, id realIden
 		if wanted[gridOrderKey(o.Side, o.Price, r.Step)] {
 			continue
 		}
-		a.gridCancelOrder(o, id)
-		delete(g.Orders, cid)
+		// Keep the slot tracked in "x" until the cancel is confirmed and the
+		// venue history is checked for a fill. Deleting immediately freed the
+		// rung while the old order could still fill, or lost a partial fill.
+		if o.PrevSlot == "" {
+			o.PrevSlot = o.Slot
+		}
+		o.Slot = "x"
+		changed = true
+	}
+	if changed {
+		a.gridKickNextCancel(id)
 	}
 }
 
@@ -473,7 +545,7 @@ func gridOrderKey(side string, price, step float64) string {
 // gridCancelOrder cancels one tracked order and journals it. A missing live
 // order is harmless: cancelling by client id is idempotent on every venue.
 func (a *application) gridCancelOrder(o *gridOrder, id realIdentity) {
-	if o == nil {
+	if o == nil || o.Status == "filling" {
 		return
 	}
 	st := a.autoAccountStateFor(id.Config)
@@ -487,9 +559,12 @@ func (a *application) gridCancelOrder(o *gridOrder, id realIdentity) {
 			break
 		}
 	}
-	// A cancel is only "已撤销" after the venue accepts it. Journaling that
-	// outcome up front made rejected cancels look successful and left stale
-	// orders trading while the audit trail claimed they were gone.
+	// Mark the request time before dispatch so a poll during the network call
+	// cannot resend the same cancel.
+	o.CancelAt = time.Now()
+	// A cancel is only complete after the venue accepts it AND history confirms
+	// no fill happened in the race. Journaling success up front used to hide
+	// rejected cancels and dropping the slot immediately silently lost a fill.
 	a.gridJournalOrder(o, lang.T("撤销已提交"))
 	a.submitRealAction(realAction{
 		Kind: "cancel", Identity: id, Order: order, Auto: true,
@@ -498,17 +573,50 @@ func (a *application) gridCancelOrder(o *gridOrder, id realIdentity) {
 				o.CancelAt, o.CancelTries = time.Now(), o.CancelTries+1
 				a.grid.Error = message
 				a.gridJournalOrder(o, message)
+				a.gridKickNextCancel(id)
 				return
 			}
-			// The venue accepted the cancel. Drop the tracked slot: keeping it
-			// would make the cleanup loop retry a cancel for an order that no
-			// longer exists, and the startup sweep would treat it as live.
+			// The venue accepted the cancel of whatever remained. A fill may
+			// have happened just before the cancel reached the venue, so verify
+			// history before dropping the slot instead of deleting blindly.
 			if cur := a.grid.Orders[o.ClientID]; cur == o {
-				delete(a.grid.Orders, o.ClientID)
+				if o.PrevSlot == "" {
+					o.PrevSlot = o.Slot
+				}
+				o.Slot = "x"
+				o.Status, o.CheckAt = "live", time.Time{}
+				o.CancelAt = time.Now()
+				a.gridConfirmMissingOrder(o.ClientID, o)
+			} else {
+				a.gridJournalOrder(o, lang.T("已撤销"))
 			}
-			a.gridJournalOrder(o, lang.T("已撤销"))
+			a.gridKickNextCancel(id)
 		}),
 	})
+}
+
+// gridKickNextCancel sends the next queued opening-order cancel. Cancels are
+// serialized one write at a time through the shared auto-write slot; the
+// completion callback kicks the next one, so a stop/settings detach never
+// spawns a batch of concurrent cancels that confuse Writing and exposure.
+func (a *application) gridKickNextCancel(id realIdentity) {
+	if a.autoWriteBusy() {
+		return
+	}
+	g := &a.grid
+	for _, o := range g.Orders {
+		if o == nil || o.Slot != "x" || o.ReduceOnly || o.PendingOpposite || !o.Submitted {
+			continue
+		}
+		if o.Status == "filling" || o.CancelTries >= 5 {
+			continue
+		}
+		if !o.CancelAt.IsZero() {
+			continue
+		}
+		a.gridCancelOrder(o, id)
+		return
+	}
 }
 
 // gridRetryCancelLeftovers re-sends a cancel for adopted obg* orders whose
@@ -526,7 +634,11 @@ func (a *application) gridRetryCancelLeftovers(st *autoAccountState) {
 		}
 	}
 	for cid, o := range g.Orders {
-		if o == nil || o.Slot != "x" {
+		if o == nil || o.Slot != "x" || o.ReduceOnly || o.PendingOpposite {
+			continue
+		}
+		if o.Status == "filling" {
+			// A fill/history check is already in flight.
 			continue
 		}
 		if !live[cid] {
@@ -538,20 +650,16 @@ func (a *application) gridRetryCancelLeftovers(st *autoAccountState) {
 			if st.Querying || st.Updated.IsZero() || (!o.PlacedAt.IsZero() && st.Updated.Before(o.PlacedAt)) {
 				continue
 			}
-			// No longer on the venue: the cancel succeeded, or the order
-			// filled before it was cancelled. The latter must be booked,
-			// otherwise a stop-time fill disappears with its protection leg.
-			if o.PrevSlot != "" && !o.HasFill {
-				o.Slot, o.Status, o.CheckAt = o.PrevSlot, "filling", time.Time{}
-				a.gridConfirmMissingOrder(cid, o)
-				continue
-			}
-			delete(g.Orders, cid)
+			// No longer on the venue: verify history before freeing the slot.
+			// Even a startup leftover or a cancel with unknown result may have
+			// filled instead of disappearing, and that fill needs a TP leg.
+			o.Status, o.CheckAt = "filling", time.Time{}
+			a.gridConfirmMissingOrder(cid, o)
 			continue
 		}
-		if o.CancelAt.IsZero() || time.Since(o.CancelAt) < 15*time.Second {
-			// Either just submitted with its result still pending, or a
-			// recent failure still cooling down.
+		if !o.CancelAt.IsZero() && time.Since(o.CancelAt) < 15*time.Second {
+			// Just submitted with its result pending, or a recent failure is
+			// still cooling down.
 			continue
 		}
 		if o.CancelTries >= 5 {
@@ -559,6 +667,7 @@ func (a *application) gridRetryCancelLeftovers(st *autoAccountState) {
 			continue
 		}
 		a.gridCancelOrder(o, g.Identity)
+		return
 	}
 }
 
@@ -575,6 +684,7 @@ func (a *application) gridCancelAllWith(id realIdentity) {
 	if len(g.Orders) == 0 {
 		return
 	}
+	marked := false
 	for cid, o := range g.Orders {
 		if o == nil {
 			continue
@@ -585,19 +695,28 @@ func (a *application) gridCancelAllWith(id realIdentity) {
 			continue
 		}
 		if o.Status == "filling" {
-			// A history check is already in flight. Cancelling by client id
-			// here and deleting the slot would erase the pending fill result,
-			// so let the check finish and let the cleanup path act on it.
+			// A history check is already in flight. Let it resolve the fill.
 			continue
 		}
-		if !o.Submitted || o.PendingOpposite {
-			// A queued leg or a confirmed-entry placeholder never reached the
-			// venue; dropping it is enough, and avoids a cancel with an empty
-			// order id or for an order that no longer exists.
+		if o.PendingOpposite {
+			// A confirmed entry has no venue order, but its position is real.
+			// Keep the placeholder so cleanup can attach/rebuild its TP leg.
+			continue
+		}
+		if !o.Submitted {
 			delete(g.Orders, cid)
 			continue
 		}
-		a.gridCancelOrder(o, id)
+		if o.Slot != "x" {
+			if o.PrevSlot == "" {
+				o.PrevSlot = o.Slot
+			}
+			o.Slot = "x"
+		}
+		marked = true
+	}
+	if marked {
+		a.gridKickNextCancel(id)
 	}
 }
 
@@ -631,6 +750,9 @@ func (a *application) gridCleanStartupOrders(st *autoAccountState, id realIdenti
 	if st == nil {
 		return
 	}
+	if g.Orders == nil {
+		g.Orders = map[string]*gridOrder{}
+	}
 	// A client id stays unique only if the sequence survives a restart. Live
 	// orders alone are not enough: an order that already filled has left the
 	// open list but its journal row still carries the obg* id. Seeding only
@@ -644,6 +766,7 @@ func (a *application) gridCleanStartupOrders(st *autoAccountState, id realIdenti
 			g.seq = n
 		}
 	}
+	queued := false
 	for _, live := range st.Orders {
 		cid := strings.TrimSpace(live.ClientID)
 		if !strings.HasPrefix(cid, "obg") {
@@ -671,9 +794,11 @@ func (a *application) gridCleanStartupOrders(st *autoAccountState, id realIdenti
 		}
 		if live.ReduceOnly {
 			// A stale take-profit leg still closes an existing position. Keep
-			// it tracked so its fill audits as a close instead of opening a
-			// brand-new cycle, and never cancel it behind the position's back.
+			// it tracked as an adopted close: its fill audits as a close, never
+			// queues a new opening leg and does not invent P&L whose entry
+			// price is unknown after restart.
 			o.Slot = "t"
+			o.Adopted = true
 			o.PairSig = cid
 			o.PairAmount = realValue(live.Amount)
 			o.PairPrice = realValue(live.Price)
@@ -685,12 +810,13 @@ func (a *application) gridCleanStartupOrders(st *autoAccountState, id realIdenti
 			continue
 		}
 		o.Slot = "x"
-		// Track the leftover until the venue confirms its cancel. Without a
-		// tracked slot a failed cancel leaves an unmanaged live order that can
-		// fill and open exposure the new engine never audits.
-		o.CancelAt = time.Now()
+		// Track every leftover until history confirms whether it filled or
+		// was canceled; sends are serialized by gridKickNextCancel.
 		g.Orders[cid] = o
-		a.gridCancelOrder(o, id)
+		queued = true
+	}
+	if queued {
+		a.gridKickNextCancel(id)
 	}
 }
 
@@ -747,8 +873,12 @@ func (a *application) pollGrid() {
 func (a *application) gridPollOne() {
 	g := &a.grid
 	if !g.On {
-		// A stopped grid still owns orders whose cancel was not confirmed.
-		// Keep cleaning them up before any auto re-arm can start a new ladder.
+		// A stopped grid still owns obg* orders from an earlier process or a
+		// stop whose cancel was not confirmed. Reconcile once at startup, then
+		// keep cleaning them up before any auto re-arm can start a new ladder.
+		if !a.gridReconcileStoppedTask() {
+			return
+		}
 		a.gridPollCleanup()
 		if !gridDefaults(g.Cfg).AutoStart {
 			return
@@ -840,14 +970,18 @@ func (a *application) gridPollOne() {
 			// bars have closed, instead of flipping to "no range" one bar later.
 			gridResolveStep(&g.Range, g.Cfg)
 		} else if newBar || !g.Range.Valid {
-			r, ok := gridDetectRange(bars, g.Cfg.Lookback, g.Cfg.WidthPct)
+			r, ok := gridDetectRange(gridClosedBars(bars), g.Cfg.Lookback, g.Cfg.WidthPct)
 			if !ok {
 				g.Status = lang.T("未识别到震荡区间，等待行情")
 				g.Range.Valid = false
-				if g.Cfg.AutoStart && len(g.Orders) > 0 {
+				if len(g.Orders) > 0 {
+					// Detach openings like a stop/settings edit, but NEVER wipe
+					// the map: doing so dropped live reduce-only protection legs
+					// and pending cancels from local tracking.
 					a.gridCancelAll()
-					g.Orders = map[string]*gridOrder{}
+					g.Cleanup = len(g.Orders) > 0
 				}
+				a.gridPlacePendingProtections(st)
 				return
 			}
 			g.Range = r
@@ -869,6 +1003,7 @@ func (a *application) gridPollOne() {
 	price := a.autoPriceFromState(st, g.Identity.Symbol)
 	if gridBreached(g.Range, price) {
 		a.gridHandleBreakout(price, st)
+		a.gridPlacePendingProtections(st)
 		return
 	}
 	if g.Breached {
@@ -878,6 +1013,7 @@ func (a *application) gridPollOne() {
 			a.gridVerifyHedgeUnknown()
 		}
 		if !a.gridAdvanceRecovery(price) {
+			a.gridPlacePendingProtections(st)
 			return
 		}
 		// The feed kept running while the ladder was detached. Advance past the
@@ -958,17 +1094,21 @@ func (a *application) gridReconcileFills(st *autoAccountState) {
 		}
 		if snap, stillLive := findLive(cid); stillLive {
 			go_.SeenLive = true
-			// A snapshot that already reports a non-zero executed quantity is
-			// authoritative: the venue accepted a real fill. Skip the grace
-			// period and confirm immediately, so the take-profit is queued on
-			// the next poll instead of ~8-20s later. Venues that do not host
-			// protection on the entry (Binance) rely on this path to lock the
-			// spread promptly. The history check inside gridConfirmMissingOrder
-			// still gates the actual fill, so a stale or partial snapshot can
-			// never queue a phantom opposite leg.
-			if realValue(snap.Filled) > go_.SnapFilled+1e-9 {
-				go_.SnapFilled = realValue(snap.Filled)
-				a.gridConfirmMissingOrder(cid, go_)
+			if f := realValue(snap.Filled); f > go_.SnapFilled+1e-9 {
+				go_.SnapFilled = f
+				// A partially filled order that is still on the open list still
+				// has a live remainder on the venue. Treating it as complete
+				// here queued a TP for the filled slice while the rest could
+				// fill later untracked. Only confirm early when the snapshot
+				// reports the whole order quantity filled; otherwise wait until
+				// the order leaves the open list (fill complete or cancel).
+				want := realValue(go_.Amount)
+				if v := realValue(snap.Amount); v > 0 {
+					want = v
+				}
+				if want <= 0 || f+1e-9 >= want {
+					a.gridConfirmMissingOrder(cid, go_)
+				}
 			}
 			continue
 		}
@@ -1036,10 +1176,10 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 	}
 	if err != nil {
 		o.Status, o.CheckAt = "live", time.Time{}
-		// A stop-time fill check whose history query failed must return to the
-		// cleanup slot. Leaving it in its old ladder slot meant the stopped
-		// engine no longer reconciled or retried it, stranding the order.
-		if !g.On && g.Cleanup && o.PrevSlot != "" {
+		// A fill check whose history query failed must return to the cleanup
+		// slot (whether stopped or active). Leaving it in an old ladder slot
+		// meant cleanup no longer reconciled or retried it, stranding the order.
+		if o.Slot == "x" || (!g.On && g.Cleanup) {
 			o.Slot, o.CheckAt = "x", time.Now()
 			if o.CancelAt.IsZero() {
 				o.CancelAt = time.Now()
@@ -1058,7 +1198,11 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 	if found == nil {
 		delete(g.Orders, cid)
 		a.gridReleaseEntry(o.EntryCID)
-		a.gridJournalOrder(o, lang.T("交易所无此订单，未补单"))
+		if o.Slot == "x" {
+			a.gridJournalOrder(o, lang.T("已撤销"))
+		} else {
+			a.gridJournalOrder(o, lang.T("交易所无此订单，未补单"))
+		}
 		return
 	}
 	// A status string alone is not a fill. Some venues report a filled state
@@ -1076,7 +1220,12 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 		}
 		delete(g.Orders, cid)
 		a.gridReleaseEntry(o.EntryCID)
-		a.gridJournalOrder(o, lang.T("交易所未回传成交量，未补单"))
+		fs := strings.ToLower(found.Status)
+		if o.Slot == "x" || strings.Contains(fs, "cancel") || strings.Contains(fs, "expire") || strings.Contains(fs, "reject") {
+			a.gridJournalOrder(o, lang.T("已撤销"))
+		} else {
+			a.gridJournalOrder(o, lang.T("交易所未回传成交量，未补单"))
+		}
 		return
 	}
 	fillPrice := realValue(found.AvgPrice)
@@ -1145,6 +1294,9 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 	// Keep the confirmed entry in the ladder as a local placeholder. The rung
 	// stays reserved until its take-profit leg resolves, so the next poll can
 	// never place a second identical opening order on top of an open position.
+	if o.Slot == "x" && o.PrevSlot != "" {
+		o.Slot = o.PrevSlot
+	}
 	o.Status, o.PendingOpposite, o.Submitted = "pending", true, true
 	if o.VenueTP > 0 {
 		// The venue already holds the closing leg (atomic bracket). Track it as
@@ -1194,9 +1346,12 @@ func sigOf(o *gridOrder) string {
 // identity so its eventual fill can be recorded as a realized grid cycle.
 func (a *application) gridQueueOpposite(filled *gridOrder, fillPrice float64, exchange trading.Order, entryCID string) {
 	g := &a.grid
-	if g.liveCount() >= gridMaxLive(g.Cfg) || g.Range.Step <= 0 {
+	if g.Range.Step <= 0 {
 		return
 	}
+	// Protection legs are deliberately not blocked by the order cap: an
+	// opening fill must always get its reduce-only leg, even while cancelled
+	// leftovers are still being cleaned out.
 	for _, q := range g.Orders {
 		if q != nil && q.EntryCID == entryCID && entryCID != "" {
 			return
@@ -1252,11 +1407,8 @@ func (a *application) gridQueueRemainingClose(closed *gridOrder, fillPrice, rema
 	if closed == nil || remaining <= 0 || g.Range.Step <= 0 {
 		return
 	}
-	if g.liveCount() >= gridMaxLive(g.Cfg) {
-		// The entry is still PendingOpposite, so gridPlaceNext will retry the
-		// remaining leg here once a slot frees. Nothing is lost by waiting.
-		return
-	}
+	// Do not drop a partial-close remainder because of the order cap: the
+	// position is already open and must keep a closing leg.
 	wasBuy := closed.PairSide == gridBuy
 	px := gridOppositePrice(fillPrice, g.Range.Step, wasBuy)
 	if px <= 0 {
@@ -1440,6 +1592,12 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 	// before allocating a client id or tracking the slot: a rejected order
 	// must leave no local state behind.
 	if !o.ReduceOnly {
+		if st == nil || strings.TrimSpace(st.PositionErr) != "" {
+			// Without a trustworthy position snapshot the net exposure cap is
+			// unknown; refusing new opening rungs is safer than over-committing.
+			g.Error = lang.T("持仓刷新失败，暂停开仓以免超过净敞口上限")
+			return false
+		}
 		qty := realValue(amount)
 		long, short := gridPositionTotals(g.Identity, st)
 		net := long - short
@@ -1451,7 +1609,7 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 		if gridSideIncreasesExposure(net, o.Side) {
 			pending := 0.0
 			for _, q := range g.Orders {
-				if q == nil || q.ReduceOnly || q.Slot == "h" || q.Slot == "x" ||
+				if q == nil || q.ReduceOnly || q.Slot == "h" ||
 					q.PendingOpposite || q.Status == "filling" {
 					continue
 				}
@@ -1637,38 +1795,11 @@ func (a *application) gridJournalParams() string {
 // next poll instead of becoming unmanaged venue orders.
 func (a *application) gridDetachLadderForBreakout() {
 	g := &a.grid
+	// gridCancelAll keeps reduce-only closes, in-flight fill checks, pending
+	// opposite placeholders and cancel-pending openings tracked. Deleting the
+	// placeholder or dropping protection here would orphan real exposure.
 	a.gridCancelAll()
-	kept := map[string]*gridOrder{}
-	for cid, o := range g.Orders {
-		if o == nil {
-			continue
-		}
-		// A breakout detaches the ladder, not the protection: reduce-only
-		// closes and in-flight fill checks survive so the net exposure keeps
-		// its exit while price is outside the band.
-		if o.ReduceOnly || o.Status == "filling" {
-			kept[cid] = o
-			continue
-		}
-		// A confirmed entry still waiting for its leg has no venue order.
-		// Keep the placeholder so the restored ladder cannot double-open.
-		if o.PendingOpposite {
-			kept[cid] = o
-			continue
-		}
-		if !o.Submitted {
-			continue
-		}
-		if o.PrevSlot == "" {
-			o.PrevSlot = o.Slot
-		}
-		o.Slot = "x"
-		if o.CancelAt.IsZero() {
-			o.CancelAt = time.Now()
-		}
-		kept[cid] = o
-	}
-	g.Orders = kept
+	g.Cleanup = len(g.Orders) > 0
 	g.BackTicks = 0
 }
 
@@ -1707,6 +1838,11 @@ func (a *application) gridAdvanceRecovery(price float64) bool {
 func (a *application) gridAdoptExistingExposure(st *autoAccountState) {
 	g := &a.grid
 	if st == nil || g.HedgePending || g.Range.Step <= 0 {
+		return
+	}
+	if strings.TrimSpace(st.PositionErr) != "" {
+		// Unknown positions cannot prove exposure is uncovered; avoid adding a
+		// duplicate close order from a stale/empty snapshot.
 		return
 	}
 	long, short := gridPositionTotals(g.Identity, st)
@@ -1777,6 +1913,14 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 		g.Breached = true
 		g.BreachAt = time.Now()
 		a.gridDetachLadderForBreakout()
+	}
+	if st != nil && strings.TrimSpace(st.PositionErr) != "" {
+		// Positions failed to refresh: zero would be a fabricated net and could
+		// skip the hedge or stop claiming "no exposure". Stay breached and
+		// retry once the snapshot is trustworthy.
+		g.Status = lang.T("持仓刷新失败，无法确认突破后的净敞口，暂不对冲或停止")
+		g.Error = lang.T("持仓刷新失败，等待刷新后重试")
+		return
 	}
 	// Net exposure across both directions of this symbol. Compute it before
 	// deciding whether to hedge: even when hedging is off, a breakout that
@@ -1991,20 +2135,12 @@ func (a *application) gridHedgeTeardown() {
 		g.probe.stop()
 		g.probe = nil
 	}
+	// Keep every protection leg, pending opposite placeholder and unconfirmed
+	// opening cancel tracked after a legacy breakout stop.
 	a.gridCancelAll()
 	g.On = false
 	g.Breached = false
-	// Keep protection legs tracked after a legacy breakout stop. Flattening
-	// the net with a hedge does not license dropping an existing take-profit
-	// from the ladder without confirming it is gone from the venue.
-	kept := map[string]*gridOrder{}
-	for cid, o := range g.Orders {
-		if o != nil && o.ReduceOnly {
-			kept[cid] = o
-		}
-	}
-	g.Orders = kept
-	g.Cleanup = len(kept) > 0
+	g.Cleanup = len(g.Orders) > 0
 	cfg := g.Cfg
 	cfg.On = false
 	if a.gridIsActive() {
@@ -2054,7 +2190,7 @@ func (a *application) gridAutoProbe() {
 		}
 		g.probe = a.newBackgroundFeed(cfg.Symbol, cfg.Interval)
 	}
-	bars := g.probe.snapshot()
+	bars := gridClosedBars(g.probe.snapshot())
 	if cfg.RangeMode == gridManual {
 		if _, ok := gridManualRange(cfg.ManualLow, cfg.ManualHigh); !ok {
 			return
