@@ -1897,7 +1897,7 @@ func (a *application) tradeConfirmation(t *ui.Theme, k palette) {
 func tradeButtonsW(t *ui.Theme, labels ...string) float32 {
 	w := float32(6 * (len(labels) - 1))
 	for _, l := range labels {
-		tw := ui.ShapeText(lang.T(l), mygostyle.FontSize(t.FontSize), 0).Width
+		tw := ui.Current().ShapeText(lang.T(l), mygostyle.FontSize(t.FontSize), 0).Width
 		w += tw + 2*t.Space(3.5) + 2
 	}
 	return float32(math.Ceil(float64(w)))

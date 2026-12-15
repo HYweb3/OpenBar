@@ -161,6 +161,10 @@ func TestSmallCases(t *testing.T) {
 	same(t, "VOL", vol[0], []float64{1, 2, 6}, 0)
 	same(t, "VOL MA", vol[1], nans(1, 1.5, 4), 1e-12)
 	same(t, "VOL without MA", values(t, "vol", []market.Bar{{V: 1}}, 0)[1], nans(1), 0)
+	// 成交额 (#74): the volume at the bar's typical price, (H+L+C)/3.
+	amo := values(t, "amo", []market.Bar{{H: 3, L: 1, C: 2, V: 1}, {H: 6, L: 3, C: 3, V: 2}, {H: 2, L: 1, C: 0, V: 6}}, 2)
+	same(t, "AMO", amo[0], []float64{2, 8, 6}, 1e-12)
+	same(t, "AMO MA", amo[1], nans(1, 5, 7), 1e-12)
 }
 
 // MACD 12/26/9 has its first DIF on the 26th bar and its first DEA, the SMA

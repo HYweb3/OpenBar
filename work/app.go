@@ -2092,7 +2092,7 @@ func (a *application) intervalMs() int64 {
 // errText is what a feed's error says, for people: Eastmoney's resting in
 // the language shown, the rest as the source put it.
 func errText(err error) string {
-	for _, known := range []error{market.ErrEastmoneyResting, market.ErrTqLogin, market.ErrTqRefused} {
+	for _, known := range []error{market.ErrEastmoneyResting, market.ErrThrottled, market.ErrTqLogin, market.ErrTqRefused} {
 		if errors.Is(err, known) {
 			return lang.T(known.Error())
 		}

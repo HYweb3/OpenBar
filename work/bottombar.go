@@ -60,7 +60,7 @@ func (a *application) bottomBar(t *ui.Theme, k palette) {
 	zone := ui.NewSignal(a.set.Chart.Zone)
 	clockWidth := ui.NewMemo(func() float32 {
 		zone.Get()
-		return ui.ShapeText(a.clockLabel(c.Now()), clockStyle, 0).Width + 18
+		return c.ShapeText(a.clockLabel(c.Now()), clockStyle, 0).Width + 18
 	})
 	row.Children(func() {
 		if !a.set.DrawTools {
@@ -70,7 +70,7 @@ func (a *application) bottomBar(t *ui.Theme, k palette) {
 		for _, preset := range rangePresets {
 			text := lang.T(preset.label)
 			font := mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(500))
-			used += ui.ShapeText(text, font, 0).Width + 18
+			used += c.ShapeText(text, font, 0).Width + 18
 			required := used
 			ui.ButtonBase().Key("range-"+preset.key).Label(text).Style(mygostyle.Height(22), mygostyle.Padding(0, 8), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.TextColor(t.TextMuted), mygostyle.Hover(mygostyle.Background(k.hover), mygostyle.TextColor(t.Text)), mygostyle.Collapse(func() bool { width := row.Size().Get().Width; return width > 0 && width < required+clockWidth.Get() })).Children(func() { ui.Text(text).Style(font, mygostyle.SingleLine(true)) }).OnClick(func() { a.pickRange(preset) })
 		}

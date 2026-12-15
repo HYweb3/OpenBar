@@ -30,7 +30,7 @@ var (
 // fixedText is spans on one line at the width they take now: MyGo lays a
 // frame out with the widths of the last one, and text grown since would wrap.
 func fixedText(spans ...ui.Span) ui.Element {
-	w := ui.ShapeRichText(spans, mygostyle.Attr{}, 0).Width
+	w := ui.Current().ShapeRichText(spans, mygostyle.Attr{}, 0).Width
 	return ui.Spans(spans).Style(mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.Width(float32(math.Ceil(float64(w)))+1))
 }
 
@@ -43,7 +43,7 @@ func (a *application) legendReadout(read func(int) []ui.Span) ui.Element {
 		a.on(cl, func() { out = read(i) })
 		return
 	}, nil)
-	size := ui.ShapeRichText(spans.Peek(), mygostyle.Attr{}, 0)
+	size := ui.Current().ShapeRichText(spans.Peek(), mygostyle.Attr{}, 0)
 	line := ui.Box().Style(mygostyle.Width(float32(math.Ceil(float64(size.Width)))+1), mygostyle.Height(max(size.Height, 16))).PassThrough(true)
 	line.Label(func() string {
 		var text strings.Builder

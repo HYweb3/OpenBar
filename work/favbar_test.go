@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"os"
 	"path/filepath"
 	"slices"
@@ -313,4 +314,66 @@ func TestPinTheBarToTheTopBar(t *testing.T) {
 	if _, ok := tt.Find("拖动常用工具栏"); !ok || a.set.FavTop {
 		t.Fatal("the bar did not float back")
 	}
+}
+
+// The ruler is starred like a drawing tool (#69), and on the bar it measures;
+// the settings keep it there.
+func TestStarTheRuler(t *testing.T) {
+	a, tt := drawApp(t)
+	hover(t, tt, "测量")
+	click(t, tt, "加入常用工具栏 测量")
+	click(t, tt, "常用 测量")
+	if a.tool != "measure" {
+		t.Fatalf("tool %q", a.tool)
+	}
+	clickPlot(tt, a, 300, 300)
+	clickPlot(tt, a, 500, 200)
+	if ds := drawings(a); len(ds) != 0 {
+		t.Fatalf("the ruler drew %+v", ds)
+	}
+	file := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(file, []byte(`{"FavTools":["trend","measure"]}`), 0o644)
+	if s := loadSettings(file); !slices.Equal(s.FavTools, []string{"trend", "measure"}) {
+		t.Fatalf("loaded %v", s.FavTools)
+	}
+}
+
+// The floating bar draws a tool's icon as the tools' column does: as large,
+// and as fine.
+func TestFavBarIconsMatchTheToolColumn(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	img := tt.Image()
+	ink := func(label string) (w, h, n int) {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("no %q", label)
+		}
+		box := image.Rect(int(r.X+1), int(r.Y+1), int(r.X+r.W-1), int(r.Y+r.H-1))
+		bg := img.RGBAAt(box.Min.X, box.Min.Y)
+		ink := image.Rectangle{}
+		for y := box.Min.Y; y < box.Max.Y; y++ {
+			for x := box.Min.X; x < box.Max.X; x++ {
+				c := img.RGBAAt(x, y)
+				if absDiff(c.R, bg.R)+absDiff(c.G, bg.G)+absDiff(c.B, bg.B) > 60 {
+					ink = ink.Union(image.Rect(x, y, x+1, y+1))
+					n++
+				}
+			}
+		}
+		return ink.Dx(), ink.Dy(), n
+	}
+	cw, ch, cn := ink("趋势线")
+	fw, fh, fn := ink("常用 趋势线")
+	if cw != fw || ch != fh || cn != fn {
+		t.Fatalf("the column's trend line icon is %dx%d with %d pixels inked, the bar's %dx%d with %d", cw, ch, cn, fw, fh, fn)
+	}
+}
+
+func absDiff(a, b uint8) int {
+	if a > b {
+		return int(a - b)
+	}
+	return int(b - a)
 }

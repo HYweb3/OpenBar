@@ -3,6 +3,7 @@ Candle 自己的许可证（MIT）是上一层的 LICENSE。
 这份清单和许可证由 tools/licenses.go 生成。
 
 Go 标准库                        go1.27.3   go/
+github.com/mozillazg/go-pinyin   v0.21.0    github.com/mozillazg/go-pinyin/
 github.com/coder/websocket       v1.8.15    github.com/coder/websocket/
 github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.0     github.com/decred/dcrd/dcrec/secp256k1/v4/
 github.com/ebitengine/purego     v0.11.1    github.com/ebitengine/purego/

@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/mozillazg/go-pinyin"
 
 	"candle/lang"
 	"candle/market"
@@ -873,12 +876,16 @@ func pinyinStarts(py, q string) bool {
 }
 
 // zhNamesOf is the Chinese names, and their pinyin, of a pair's coin or a
-// perpetual's underlying: market.ZhNames', or a perpetual's following a US
-// stock, the stock's: a popular one's, and those Eastmoney found (found, by
-// code as Binance writes it).
+// perpetual's underlying: market.ZhNames', a coin's the exchange names in
+// Chinese (牛来USDT), or a perpetual's following a US stock, the stock's: a
+// popular one's, and those Eastmoney found (found, by code as Binance
+// writes it).
 func zhNamesOf(base string, perp bool, found map[string]string) (names, py string, stock bool) {
 	if z, ok := market.ZhNames[base]; ok {
 		return z.Zh, z.Py, false
+	}
+	if strings.ContainsFunc(base, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+		return base, strings.Join(pinyin.LazyPinyin(base, pinyin.NewArgs()), " "), false
 	}
 	if !perp {
 		return "", "", false

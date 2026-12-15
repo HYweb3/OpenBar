@@ -281,7 +281,6 @@ func TestWatchColumn(t *testing.T) {
 	}
 	drag := func(dx float32) {
 		t.Helper()
-		// By the middle below the fold button, which takes the middle itself.
 		x, y := edge.X+edge.W/2, edge.Y+edge.H*3/4
 		tt.Press(testPoint(x, y), 0)
 		for i := 1; i <= 4; i++ {
@@ -317,6 +316,10 @@ func TestWatchColumn(t *testing.T) {
 	tt.Frame()
 	if w := a.watchWidth(); w != 900-chartMinW {
 		t.Fatalf("in a window 900 wide the column is %v, want %v", w, 900-chartMinW)
+	}
+	edge, _ = tt.Find("拖动调整自选列表的宽度")
+	if math.Abs(float64(edge.X-chartMinW)) > 1 {
+		t.Fatalf("in a window 900 wide the column's edge is at %v, want %v", edge.X, chartMinW)
 	}
 
 	tt.Resize(1320, 820)
