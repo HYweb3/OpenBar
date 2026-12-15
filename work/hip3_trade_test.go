@@ -34,7 +34,8 @@ func symWireCoin(sym string) string {
 }
 
 // Small real-money round trip on a HIP-3 market of the hyper1 account.
-// Default xyz:TSLAUSDC (xyz:GOLD is halted at the venue as of this test).
+// Default xyz:TSLAUSDC; an earlier "xyz:GOLD is halted" note was an
+// asset-id-routing misdiagnosis, corrected in docs/hip3-live-verification-2026-12-15.md.
 // Flow: limit buy (cross ask) -> verify fill via history -> verify position ->
 // reduce-only market close -> verify close fill -> verify flat & no orders.
 // A deferred safety net closes any residual position if a step fails.

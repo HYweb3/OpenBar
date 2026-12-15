@@ -23,6 +23,8 @@
 - 最终持仓 0、挂单 0；
 - 余额 521.195376 → 521.192832 USDC（差 $0.0025，为价差+手续费，符合预期）。
 
+> **更正（2026-12-15 22:30 GMT+8）**：本报告早前把 `xyz:GOLD` 判为"交易所暂停交易"，该结论错误。实时复核确认 GOLD 盘口与最新成交均正常；"Trading is halted" 出现在 asset id 修复之前，是订单被错误路由到主 dex 无关品种所致。修复后用户的网格任务已在 GOLD 上正常挂单。详见第七节。
+
 ---
 
 ## 二、发现的问题与修复
@@ -72,16 +74,16 @@ HTTP 422: action: unknown field `dex`, expected one of `orders`, `grouping`, `bu
 |---|---|---|---|
 | 只读探测 | 读余额、meta、book、持仓、挂单 | 余额 521.19 USDC；`xyz:GOLD` szDecimals=4、25x；book 正常 | 账户与行情可读，无残留 |
 | 首笔下单 | 0.0001 GOLD 限价买 | `invalid size` | 名义价值过小 |
-| 尺寸探测 | 多档 size，远离市场限价单 | 小 size `invalid size`，≥0.1 报 `Trading is halted` | 发现 GOLD 市场被交易所暂停 |
+| 尺寸探测（asset id 修复前） | 多档 size，远离市场限价单 | 小 size `invalid size`，≥0.1 报 `Trading is halted` | **误判**：当时 asset id 用本地索引，订单路由到主 dex 无关品种；并非 GOLD 暂停（见第七节更正） |
 | 市场探测 | TSLA/XYZ100 等远离市场限价单 | TSLA/XYZ100 可挂单并成功撤销 | HIP-3 下单接口通路存在 |
 | 静默失败定位 | crossing 单次下单 | 返回成功但无成交 | asset id 错误（问题 1） |
 | 抓包 | 尝试 action 加 dex | HTTP 422 unknown field dex | 确认 action 不接受 dex |
 | SDK 对照 | 阅读官方 Python SDK | asset id = 110000 + offset + index | 找到正确算法 |
 | 修复后闭环 | 0.033 TSLA 买入+平仓 | 两笔真实成交，空仓，余额差 $0.0025 | **通过** |
 
-### 关于 `xyz:GOLD` 市场
+### 关于 `xyz:GOLD` 市场（已更正）
 
-本次复核期间，`xyz:GOLD` 在交易所侧处于 **Trading is halted**（交易暂停）状态：size 达到合法步长（≥0.1）后，交易所明确返回 "Trading is halted"。这是交易所的市场状态，不是代码问题。因此改用同 dex 下正常交易的 `xyz:TSLA` 完成闭环验证。用户配置的"网格任务 2"标的正是 `xyz:GOLDUSDC`，**在该市场恢复交易前无法下单**，需要在交易所/建仓方确认恢复时间。
+早前记录"Trading is halted、市场暂停"是 **asset id 修复前的误判**：修复前 `hlMeta` 返回本地索引，GOLD 的订单被路由到主 dex 的同序号品种，交易所返回的 halted 属于那个无关品种。修复后 asset id = `110000 + 10000*(dex序号-1) + 3 = 110003`，订单正确路由到 xyz dex 的 GOLD。实时复核（见第七节）确认市场正常交易，用户网格任务已在该品种上正常挂单。
 
 ---
 
@@ -110,7 +112,7 @@ HTTP 422: action: unknown field `dex`, expected one of `orders`, `grouping`, `bu
 
 ## 五、残余风险与运维提示
 
-1. **`xyz:GOLD` 当前被交易所暂停交易**：用户"网格任务 2"用该标的，恢复前无法成交。需在交易所确认恢复时间，或改用同 dex 其他正常交易的品种。
+1. **`xyz:GOLD` 市场状态（已更正为正常）**：早前"暂停交易"为 asset id 修复前的误判；修复后网格任务已正常挂单。独立闭环复核因账户已有 12 张 GOLD 网格挂单而被安全前置拦截，未强行下单干扰实盘。
 2. **账户级"全部持仓/全部挂单"查询**：`Positions(ctx, "")` / `Orders(ctx, "", ...)` 只查主 dex，未遍历 HIP-3 dex。网格任务按具体 symbol 查询不受影响；若在其他 dex 有持仓，需要在该 dex 维度单独查询。
 3. **HIP-3 名义价值下限 $10**：步长比主 dex 粗，小额测试需按 `szDecimals` 规整 size 并保证名义价值 ≥$10，否则报 `invalid size`。
 4. **历史成交按 cloid 匹配**：交易所回传 hash 后的 `0x...` cloid，必须用 `SameClientID` 与本地 ClientID 比对（产品代码已处理；实盘脚本最初用字符串直比导致误判，已修正）。
@@ -122,3 +124,23 @@ HTTP 422: action: unknown field `dex`, expected one of `orders`, `grouping`, `bu
 - 本地仓库：`/Users/www1/WorkBuddy/2026-12-06-20-17-20/build/openbar-live`
 - 账户：hyper1（`0x8898...` 签名钱包 / 主账户 `0x65e011...`）
 - 全部脚本与日志：`/Users/www1/WorkBuddy/2026-12-06-20-17-20/audit/hip3-live-20261215/`
+
+---
+
+## 七、复核更正：`xyz:GOLD` 市场正常交易（2026-12-15 22:30 GMT+8）
+
+用户指出 `xyz:GOLDUSDC` 价格持续波动且有最新成交，据此重新做只读核验，结论如下：
+
+| 核验项 | 实时结果 | 说明 |
+|---|---|---|
+| `meta?dex=xyz` | `xyz:GOLD` 索引 3，`szDecimals=4`，`maxLeverage=25` | 资产仍在交易列表中，无退市/暂停标记 |
+| `l2Book?coin=xyz:GOLD` | 买一 3682.2 / 卖一 3682.3，盘口有深度 | 正常连续报价 |
+| `recentTrades?coin=xyz:GOLD` | 最新成交 3681.1，最近数秒多笔成交 | 市场活跃 |
+| `frontendOpenOrders?user=<hyper1>&dex=xyz` | **12 张 GOLD 挂单**，6 买 6 卖成对，价格 3676–3709，时间戳 22:16–22:29 | 修复后的 OpenBar 网格任务已在该品种正常挂单 |
+| `userFills?dex=xyz` | 4 笔均为 TSLA；GOLD 尚未自然成交 | 挂单成功但网格尚未吃到价格 |
+
+**根因链**：早前 `hip3_gold_probe_test.go` 的"≥0.1 → Trading is halted"发生在 `hlDexAssetBase` 修复**之前**，当时 `hlMeta` 返回本地索引 3，订单被路由到主 dex 的第 3 个品种（非 GOLD），交易所返回的 halted 属于那个无关品种。修复后 GOLD 的 asset id 为 `110003`（xyz 为 `perpDexs[1]`，offset `110000`），订单路由正确。
+
+**独立闭环为何未再执行**：用修复后代码重跑 `TestHIP3SmallRoundTrip` 时，安全前置检查发现 `pos=0 open=12`，按设计拒绝在已有挂单上追加下单，日志保存在 `audit/hip3-live-20261215/roundtrip-gold-final.log`。为避免干扰用户正在运行的实盘网格，**未撤销任何挂单、未强行下单**。如需对 GOLD 做独立小额闭环，需先暂停该网格任务或由用户明确确认允许在现有挂单上追加。
+
+**结论修正**：`xyz:GOLDUSDC` 市场正常交易；此前"需等待市场恢复"的运维提示作废。
