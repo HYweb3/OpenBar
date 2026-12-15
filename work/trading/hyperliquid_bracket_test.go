@@ -28,7 +28,10 @@ func TestHLPlaceEntryTakeProfitBracket(t *testing.T) {
 			if e := dec.Decode(&sent); e != nil {
 				t.Fatal(e)
 			}
-			return 200, `{"status":"ok","response":{"type":"order","data":{"statuses":[{"resting":{"oid":9,"status":"new"}},{"resting":{"oid":10,"status":"new"}}]}}}`
+			// Real Hyperliquid normalTpsl response: the entry rests and the
+			// dependent TP leg reports waitingForFill (accepted, armed). Both
+			// are success states; waitingForFill must not be read as a rejection.
+			return 200, `{"status":"ok","response":{"type":"order","data":{"statuses":[{"resting":{"oid":9,"status":"new"}},"waitingForFill"]}}}`
 		},
 	}
 	c, e := NewClient(Config{Exchange: Hyperliquid, Market: Perpetual, APIKey: addr, Secret: secret}, &http.Client{Transport: bodyAwareRoundTripper{routes: routes}})
@@ -144,5 +147,26 @@ func TestSameClientIDNormalizesHashedWireCloid(t *testing.T) {
 	}
 	if !SameClientID("obgb11", "obgb11") {
 		t.Fatalf("identical ids must match")
+	}
+}
+
+// Hyperliquid reports the dependent legs of an accepted normalTpsl bracket as
+// the string "waitingForFill". It is a success acknowledgement, not an error.
+// A rejection is an object with an "error" field; every other known success
+// string must pass and genuine failures must still surface.
+func TestHLBracketStatusStrings(t *testing.T) {
+	for _, s := range []string{"success", "waiting", "ok", "waitingForTrigger", "triggered", "waitingForFill", "WAITINGFORFILL"} {
+		o := map[string]any{"status": "ok", "response": map[string]any{
+			"type": "order", "data": map[string]any{"statuses": []any{s}},
+		}}
+		if e := hlOrderStatus(o); e != nil {
+			t.Errorf("status %q must be accepted as success: %v", s, e)
+		}
+	}
+	rejected := map[string]any{"status": "ok", "response": map[string]any{
+		"type": "order", "data": map[string]any{"statuses": []any{map[string]any{"error": "Insufficient margin to place order."}}},
+	}}
+	if e := hlOrderStatus(rejected); e == nil || !strings.Contains(e.Error(), "Insufficient margin") {
+		t.Fatalf("genuine rejection must surface: %v", e)
 	}
 }

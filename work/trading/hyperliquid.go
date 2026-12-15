@@ -423,8 +423,12 @@ func hlOrderStatus(o map[string]any) error {
 		if msg, ok := raw.(string); ok {
 			low := strings.ToLower(msg)
 			// waitingForTrigger is the venue's success state for a TP/SL
-			// order that is armed but has not fired yet.
-			if low == "success" || low == "waiting" || low == "ok" || low == "waitingfortrigger" || low == "triggered" {
+			// order that is armed but has not fired yet. waitingForFill is
+			// the success state for the dependent legs of a normalTpsl
+			// bracket: accepted and armed, waiting for the parent entry to
+			// fill. Without it, a successfully submitted atomic bracket is
+			// misreported as a rejection (observed live on Hyperliquid).
+			if low == "success" || low == "waiting" || low == "ok" || low == "waitingfortrigger" || low == "triggered" || low == "waitingforfill" {
 				continue
 			}
 			return errors.New(msg)
