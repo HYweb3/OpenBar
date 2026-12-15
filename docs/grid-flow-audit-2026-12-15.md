@@ -370,3 +370,33 @@ t3 价格回到 98 再成交 → 重复循环
 | 挂单显示 `x` 且状态“撤销已提交/撤销中” | 撤单已发出，等待交易所确认并回查历史 | 等待；失败会 15s 冷却后重试，最多 5 次并报错 |
 | 状态“对冲结果未知，核对中” | 突破对冲返回 UnknownOutcome | 等待按 ClientID 核对，期间不会恢复挂网 |
 | 任务记录默认只显示成交 | 默认过滤审计行 | 点“显示全部”看提交/撤单行；只有确认成交计入盈亏 |
+
+---
+
+## 11. 补充修复（2026-12-15 晚）
+
+### 11.1 任务管理状态悬停显示全文
+
+任务管理卡片里的运行状态本来是单行省略，长错误（如连续拒单原因）只能看到开头。现在该文本与页面顶部状态横幅、红色错误行都带上了完整文本的悬停提示，鼠标指向即可看到全文。回归测试：`TestGridTaskManagerStatusTooltip`。
+
+### 11.2 Hyperliquid HIP-3 标的无法启动
+
+截图中的标的 `HYPERLIQUID:xyz:GOLDUSDC.P` 无法启动，根因是多层符号转换都只支持第一 dex 的 `BASEUSDT`：
+
+1. `realChartSymbol` 把 `xyz:` 当作非法字符，且永续只允许 USDT 报价，直接报“无法将当前图表转换为交易所交易对”。
+2. 交易层 `hlCoin` 会把整个符号转成大写并只去掉 USDT，`xyz:GOLDUSDC` 会变成错误的 wire coin。
+3. `hlMeta` 没有按 builder dex 查询 `xyz` 的 universe，资产映射失败，订单自然被拒。
+4. 持仓/订单回传符号写成 `BTCUSDT`，而账户身份在新 USDC 图表下是 `BTCUSDC`，净敞口与历史核对可能匹配不上。
+5. `validateSymbol` 和 `currentPosition` 只接受/精确比较 USDT 符号，旧持仓与新符号不兼容。
+
+修复：
+
+- `realChartSymbol` 支持 Hyperliquid 的 `dex:BASE` 前缀与 USDC 永续；旧 USDT 图表归一化为内部统一的 `dex:BASEUSDC` / `BASEUSDC` 形式。非 Hyperliquid 账户仍拒绝冒用 dex 前缀。
+- `hlCoin` 保留 dex 与资产大小写，同时支持 USDC/USDT 报价；`hlNativeSymbol` 输出统一 USDC 符号。
+- `hlMeta(ctx, coin)` 按 coin 的 dex 发送 `dex` 查询参数，并把 universe 名称补上 dex 前缀；HIP-3 资产可以正确解析到 asset id 与精度。
+- 订单、持仓过滤和 `currentPosition` 改用 wire coin 比较，旧 USDT 与新 USDC 符号都能匹配。
+- `validateSymbol` 接受 `BTCUSDC`、`kPEPEUSDC`、`xyz:GOLDUSDC` 等合法 Hyperliquid 永续符号。
+
+回归测试：`TestRealChartSymbolHyperliquidHIP3`、`TestGridIdentityAcceptsHIP3Perp`、`TestHLCoinPreservesHIP3DexAndLowercaseAssets`、`TestHLMetaUsesHIP3Dex`。
+
+验证日志：`audit/grid-flow-20261215/test-all-hl-hip3.log`、`vet-hl-hip3.log`、`race-hl-hip3.log`，全部通过。

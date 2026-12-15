@@ -509,3 +509,46 @@ func TestGridMissingOrderCallbackStaysOnTask(t *testing.T) {
 		t.Fatal("background task result modified the active task's orders")
 	}
 }
+
+// The task manager's status line is truncated by design; hovering must reveal
+// the complete reason so an operator can read a long rejection without opening
+// another tab.
+func TestGridTaskManagerStatusTooltip(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.autoTab, a.gridSubTab = 3, 2
+	a.set.GridTasks = []gridTaskConfig{{ID: "gM", Name: "tip-task", Config: a.set.Grid}}
+	a.gridTasks, a.gridTaskOrder, a.gridTaskConfigs, a.activeGridTask = nil, nil, nil, ""
+	a.grid, a.gridBound = gridRuntime{}, nil
+	a.gridEnsureTasks()
+	a.gridSelectTask("gM")
+	a.gridSubTab = 2
+	fullStatus := lang.T("连续 3 次下单被拒绝，震荡网格已停止：真实交易返回：Hyperliquid 订单被拒绝，请核对品种与保证金")
+	a.gridTasks["gM"].Status = fullStatus
+	a.grid.Status = fullStatus
+
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	r, ok := tt.Find(fullStatus)
+	if !ok {
+		t.Fatalf("task status not rendered: %v", tt.Texts())
+	}
+	count := func() int {
+		n := 0
+		for _, text := range tt.Texts() {
+			if text == fullStatus {
+				n++
+			}
+		}
+		return n
+	}
+	before := count()
+	tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
+	tt.Frame()
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if after := count(); after < before+1 {
+		t.Fatalf("task status tooltip did not reveal full text: before=%d after=%d", before, after)
+	}
+}

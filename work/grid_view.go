@@ -63,7 +63,7 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 		// Status banner reflects the live engine state.
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(8, 10)).Style(mygostyle.Background(k.field)).Style(mygostyle.Radius(6)).Children(func() {
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
-				ui.Text(modelValue(a, func() string {
+				banner := func() string {
 					prefix := lang.T("未运行")
 					if g.On {
 						prefix = lang.T("运行中")
@@ -80,9 +80,11 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 						return prefix + " · " + g.Status
 					}
 					return prefix + " · " + lang.F("方向 %s（%s）", gridDirectionLabel(dir), src) + " · " + g.Status
-				})).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
+				}
+				ui.Text(modelValue(a, banner)).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true)).Tooltip(modelValue(a, banner))
 				ui.Show(modelValue(a, func() bool { return g.Error != "" }), func() {
-					ui.Text(modelValue(a, func() string { return g.Error })).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(k.down), mygostyle.SingleLine(true))
+					errText := modelValue(a, func() string { return g.Error })
+					ui.Text(errText).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(k.down), mygostyle.SingleLine(true)).Tooltip(errText)
 				})
 			})
 		})

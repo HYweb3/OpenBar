@@ -214,3 +214,37 @@ func TestGridFlowStoppedTaskReconcilesLeftovers(t *testing.T) {
 		t.Fatal("reconciliation started the stopped task")
 	}
 }
+
+func TestRealChartSymbolHyperliquidHIP3(t *testing.T) {
+	hl := trading.Config{Exchange: trading.Hyperliquid, Market: trading.Perpetual}
+	for chart, want := range map[string]string{
+		"HYPERLIQUID:xyz:GOLDUSDC.P": "xyz:GOLDUSDC",
+		"HYPERLIQUID:xyz:GOLDUSDT.P": "xyz:GOLDUSDC",
+		"HYPERLIQUID:kPEPEUSDC.P":    "kPEPEUSDC",
+		"HYPERLIQUID:BTCUSDC.P":      "BTCUSDC",
+		"HYPERLIQUID:BTCUSDT.P":      "BTCUSDC",
+	} {
+		got, err := realChartSymbol(hl, chart)
+		if err != nil || got != want {
+			t.Fatalf("realChartSymbol(%q) = %q, %v; want %q", chart, got, err, want)
+		}
+	}
+	bin := trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}
+	if _, err := realChartSymbol(bin, "HYPERLIQUID:xyz:GOLDUSDC.P"); err == nil {
+		t.Fatal("non-Hyperliquid account accepted a HIP-3 dex prefix")
+	}
+}
+
+func TestGridIdentityAcceptsHIP3Perp(t *testing.T) {
+	a := testApp()
+	p := trading.Config{ID: "hl-hip3", Name: "hl-hip3", Default: true, Exchange: trading.Hyperliquid, Market: trading.Perpetual, APIKey: "0x0000000000000000000000000000000000000001", Secret: "012345678901234567890123456789012345678901234567890123456789abcd"}
+	a.trading.Profiles = []trading.Config{p}
+	cfg := gridSettings{Symbol: "HYPERLIQUID:xyz:GOLDUSDC.P", Interval: "5m", AccountID: p.ID, RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 3, SizeMode: gridFixed, Amount: "0.25"}
+	id, err := a.gridIdentity(cfg)
+	if err != nil {
+		t.Fatalf("HIP-3 grid identity failed: %v", err)
+	}
+	if id.Symbol != "xyz:GOLDUSDC" || id.Chart != cfg.Symbol {
+		t.Fatalf("identity = %+v", id)
+	}
+}

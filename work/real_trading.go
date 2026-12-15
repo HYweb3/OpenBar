@@ -210,6 +210,19 @@ func realChartSymbol(cfg trading.Config, chart string) (string, error) {
 		return "", errors.New(lang.T("图表与默认账户的现货或永续类型不一致"))
 	}
 	native := strings.TrimSuffix(strings.TrimPrefix(chart, ex.Prefix), ".P")
+	// Hyperliquid builder-deployed perps (HIP-3) name their coin "dex:BASE",
+	// e.g. xyz:GOLDUSDC.P. The dex prefix is part of the venue symbol and must
+	// survive the conversion; only the asset name is checked for quote/case.
+	dex := ""
+	if i := strings.IndexByte(native, ':'); i >= 0 {
+		if cfg.Exchange != trading.Hyperliquid {
+			return "", errors.New(lang.T("无法将当前图表转换为交易所交易对"))
+		}
+		dex, native = native[:i+1], native[i+1:]
+		if dex == ":" || native == "" {
+			return "", errors.New(lang.T("无法将当前图表转换为交易所交易对"))
+		}
+	}
 	quote := ""
 	for _, q := range []string{"USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "EUR", "TRY"} {
 		if strings.HasSuffix(native, q) && len(native) > len(q) {
@@ -218,7 +231,24 @@ func realChartSymbol(cfg trading.Config, chart string) (string, error) {
 		}
 	}
 	base := strings.TrimSuffix(native, quote)
-	if quote == "" || strings.ContainsAny(native, ":/- ") || strings.ToUpper(native) != native || perp && quote != "USDT" {
+	if quote == "" || strings.ContainsAny(native, ":/- ") {
+		return "", errors.New(lang.T("无法将当前图表转换为交易所交易对"))
+	}
+	// Hyperliquid's perps are quoted in USDC and some assets intentionally
+	// keep lowercase letters (kPEPE, xyz:GOLD). Other venues use uppercase
+	// symbols and USDT-margined perps.
+	if cfg.Exchange == trading.Hyperliquid {
+		if perp && quote != "USDC" && quote != "USDT" {
+			return "", errors.New(lang.T("无法将当前图表转换为交易所交易对"))
+		}
+		if perp {
+			// Normalize legacy USDT charts to the venue's current USDC quote
+			// so identity, open orders and positions all use one symbol form.
+			return dex + base + "USDC", nil
+		}
+		return dex + native, nil
+	}
+	if strings.ToUpper(native) != native || perp && quote != "USDT" {
 		return "", errors.New(lang.T("无法将当前图表转换为交易所交易对"))
 	}
 	if cfg.Exchange == trading.OKX {

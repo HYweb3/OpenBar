@@ -366,8 +366,14 @@ func (c *Client) validateSymbol(symbol string) error {
 			if !strings.HasSuffix(symbol, "USDC") || len(symbol) <= len("USDC") {
 				return errors.New("Use a Hyperliquid spot symbol such as PURRUSDC")
 			}
-		} else if !strings.HasSuffix(symbol, "USDT") || len(symbol) <= len("USDT") {
-			return errors.New("Use a Hyperliquid perpetual symbol such as BTCUSDT")
+		} else {
+			// Perps settle in USDC; builder-deployed HIP-3 assets carry a
+			// "dex:BASEUSDC" prefix. Legacy USDT charts remain valid.
+			_, native := hlSplitCoin(symbol)
+			if native == "" || native == "USDC" || native == "USDT" ||
+				!strings.HasSuffix(native, "USDC") && !strings.HasSuffix(native, "USDT") {
+				return errors.New("Use a Hyperliquid perpetual symbol such as BTCUSDC or xyz:GOLDUSDC")
+			}
 		}
 	default:
 		if strings.Contains(symbol, "-") || (c.cfg.Market == Perpetual && !strings.HasSuffix(symbol, "USDT")) {
@@ -480,7 +486,13 @@ func (c *Client) currentPosition(ctx context.Context, p Position) (Position, err
 		return Position{}, e
 	}
 	for _, v := range ps {
-		if v.Symbol == p.Symbol && v.Side == p.Side && v.PositionSide == p.PositionSide && v.MarginMode == p.MarginMode && positive(v.Amount) {
+		sameSymbol := v.Symbol == p.Symbol
+		if !sameSymbol && c.cfg.Exchange == Hyperliquid {
+			// Live positions now carry the canonical USDC symbol while old
+			// journals may still hold USDT or a lowercase builder-dex coin.
+			sameSymbol = strings.EqualFold(hlCoin(v.Symbol), hlCoin(p.Symbol))
+		}
+		if sameSymbol && v.Side == p.Side && v.PositionSide == p.PositionSide && v.MarginMode == p.MarginMode && positive(v.Amount) {
 			if compare(v.Amount, p.Amount) > 0 {
 				v.Amount = p.Amount
 			}

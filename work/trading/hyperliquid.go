@@ -55,8 +55,15 @@ func (c *Client) hlInfo(ctx context.Context, req map[string]any) (any, error) {
 	return out, nil
 }
 
-func (c *Client) hlMeta(ctx context.Context) ([]hlUniverse, error) {
-	v, e := c.hlInfo(ctx, map[string]any{"type": "meta"})
+func (c *Client) hlMeta(ctx context.Context, coin string) ([]hlUniverse, error) {
+	dex, _ := hlSplitCoin(coin)
+	req := map[string]any{"type": "meta"}
+	if dex != "" {
+		// HIP-3 builder dexes have a separate universe; fetching the default
+		// one could never resolve xyz:* and made every order rejected.
+		req["dex"] = dex
+	}
+	v, e := c.hlInfo(ctx, req)
 	if e != nil {
 		return nil, e
 	}
@@ -70,12 +77,42 @@ func (c *Client) hlMeta(ctx context.Context) ([]hlUniverse, error) {
 	}
 	out := make([]hlUniverse, 0, len(rs))
 	for i, r := range rs {
-		out = append(out, hlUniverse{Asset: i, Name: str(r, "name"), Decimals: int(leverageValue(str(r, "szDecimals")))})
+		name := str(r, "name")
+		if dex != "" && !strings.Contains(name, ":") {
+			name = dex + ":" + name
+		}
+		out = append(out, hlUniverse{Asset: i, Name: name, Decimals: int(leverageValue(str(r, "szDecimals")))})
 	}
 	return out, nil
 }
 
-func hlCoin(symbol string) string { return strings.TrimSuffix(strings.ToUpper(symbol), "USDT") }
+// hlSplitCoin separates a builder-deployed perp dex from its asset name.
+// Coin spelling is case-sensitive on Hyperliquid, so the dex keeps its
+// lowercase name (xyz) while the asset keeps the venue's own casing (kPEPE).
+func hlSplitCoin(coin string) (dex, name string) {
+	s := strings.TrimSuffix(strings.TrimPrefix(coin, "HYPERLIQUID:"), ".P")
+	if i := strings.IndexByte(s, ':'); i >= 0 {
+		return s[:i], s[i+1:]
+	}
+	return "", s
+}
+
+// hlCoin maps an OpenBar symbol back to the venue's wire coin. Both the
+// current USDC and the legacy USDT quote are accepted, including HIP-3 coins
+// such as xyz:GOLDUSDC.P -> xyz:GOLD.
+func hlCoin(symbol string) string {
+	dex, name := hlSplitCoin(symbol)
+	for _, q := range []string{"USDC", "USDT"} {
+		if strings.HasSuffix(name, q) && len(name) > len(q) {
+			name = strings.TrimSuffix(name, q)
+			break
+		}
+	}
+	if dex == "" {
+		return name
+	}
+	return dex + ":" + name
+}
 
 // hlSpotPair is one tradable Hyperliquid spot pair. The exchange endpoint
 // takes 10000 + the pair's index in spotMeta.universe as its asset id; sizes
@@ -207,7 +244,10 @@ func hlNativeSymbol(coin string) string {
 	if strings.Contains(coin, "/") {
 		return strings.ReplaceAll(strings.ToUpper(coin), "/", "")
 	}
-	return strings.ToUpper(coin) + "USDT"
+	if dex, name := hlSplitCoin(coin); dex != "" {
+		return dex + ":" + name + "USDC"
+	}
+	return coin + "USDC"
 }
 
 // hlAccount is the address whose balances, orders and fills the venue keeps.
@@ -617,9 +657,19 @@ func (c *Client) hlOrders(ctx context.Context, symbol string, history bool) ([]O
 	var out []Order
 	for _, r := range rs {
 		coin := str(r, "coin")
-		native := strings.TrimPrefix(strings.ToUpper(symbol), "HYPERLIQUID:")
-		if symbol != "" && native != hlNativeSymbol(coin) && !strings.EqualFold(hlCoin(symbol), coin) {
-			continue
+		if symbol != "" {
+			match := false
+			if c.cfg.Market == Spot {
+				native := strings.TrimPrefix(strings.ToUpper(symbol), "HYPERLIQUID:")
+				match = native == hlNativeSymbol(coin) || strings.EqualFold(hlCoin(symbol), coin)
+			} else {
+				// Perp coins must be compared on the wire spelling: HIP-3
+				// dex prefixes and lowercase assets are significant.
+				match = strings.EqualFold(hlCoin(symbol), hlCoin(coin))
+			}
+			if !match {
+				continue
+			}
 		}
 		out = append(out, hlOrderFromInfo(r, history))
 	}
@@ -654,7 +704,7 @@ func (c *Client) hlPositions(ctx context.Context, symbol string) ([]Position, er
 	for _, r := range rs {
 		p := obj(r["position"])
 		coin := str(p, "coin")
-		if coin == "" || symbol != "" && hlCoin(symbol) != coin {
+		if coin == "" || symbol != "" && !strings.EqualFold(hlCoin(symbol), hlCoin(coin)) {
 			continue
 		}
 		size := str(p, "szi")
@@ -671,7 +721,7 @@ func (c *Client) hlPositions(ctx context.Context, symbol string) ([]Position, er
 			mark = str(midMap, coin)
 		}
 		out = append(out, Position{
-			Symbol: coin + "USDT", Side: side, Amount: abs(size),
+			Symbol: hlNativeSymbol(coin), Side: side, Amount: abs(size),
 			EntryPrice: str(p, "entryPx"), MarkPrice: mark,
 			UnrealizedPnL: str(p, "unrealizedPnl"), MarginMode: strings.ToLower(str(lev, "type")),
 			PositionSide: "net", Leverage: str(lev, "value"),
@@ -691,7 +741,7 @@ func (c *Client) hlAssetFor(ctx context.Context, symbol string) (int, int, error
 		}
 		return p.Asset, p.SzDecimals, nil
 	}
-	coins, e := c.hlMeta(ctx)
+	coins, e := c.hlMeta(ctx, symbol)
 	if e != nil {
 		return 0, 0, e
 	}

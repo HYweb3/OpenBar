@@ -96,12 +96,13 @@ func (a *application) buildGridTaskManager(t *ui.Theme, k palette) {
 					ui.Text(status).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.NoShrink(true))
 				})
 				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
-					ui.Text(modelValue(a, func() string {
+					taskStatus := modelValue(a, func() string {
 						if rt == nil {
 							return ""
 						}
 						return rt.Status
-					})).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+					})
+					ui.Text(taskStatus).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true)).Tooltip(taskStatus)
 					ui.Button(lang.T("编辑")).Key("grid-task-edit-"+id).Style(mygostyle.Height(27), mygostyle.FontSize(11.5)).OnClick(func() {
 						a.gridSelectTask(id)
 						a.gridSubTab = 0
