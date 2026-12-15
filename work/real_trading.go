@@ -778,13 +778,15 @@ func (a *application) submitRealAction(action realAction) {
 	// carry the run's own frozen account; switching the toolbar account must
 	// not retarget them. Require the account itself ready and still valid.
 	if action.Auto {
-		// A close or a cancel is sized from the position/order itself: a
-		// failed balance query must not stop a risk-reducing exit or leave a
-		// stale grid order live. Entries still require the fresh balance they
-		// were sized from, and every auto order needs the frozen account to
-		// still be the one on file.
+		// A close, a cancel or a reduce-only grid leg is sized from the
+		// position/order itself: a failed balance query must not stop a
+		// risk-reducing exit, leave a stale grid order live, or block the
+		// take-profit a stopped grid still owes an open position. Fresh
+		// balance is required only for exposure-increasing entries, and every
+		// auto order needs the frozen account to still be the one on file.
+		riskReducing := action.Kind == "close" || action.Kind == "cancel" || action.Request.ReduceOnly
 		if !a.realTrade.On || !a.autoAccountStillValid(action.Identity.Config) ||
-			action.Kind != "close" && action.Kind != "cancel" && !a.autoAccountReady(action.Identity.Config) {
+			!riskReducing && !a.autoAccountReady(action.Identity.Config) {
 			fail(lang.T("自动交易账户未就绪或启动时的账户已变更，订单未提交"))
 			return
 		}

@@ -48,6 +48,10 @@ type gridSettings struct {
 	// maker-only zero-fee account; it is an estimate, not a venue charge.
 	FeeRatePct float64 `json:",omitempty"`
 	On         bool    `json:",omitempty"` // running; restored at launch
+	// Suppressed is the persisted form of a manual stop. It survives a process
+	// restart so AutoStart cannot re-arm a grid the operator deliberately
+	// stopped. Only an explicit start (gridStart) clears it.
+	Suppressed bool `json:",omitempty"`
 }
 
 // gridRange is the active oscillating band and the derived order ladder.
@@ -75,6 +79,11 @@ type gridOrder struct {
 	// instead of silently leaving an unmanaged live order behind.
 	CancelAt    time.Time
 	CancelTries int
+	// PrevSlot remembers the ladder slot a tracked order had before it was
+	// moved to "x" for cancel retry. If that order disappears from the venue
+	// it may have filled; the original slot lets the fill check book it and
+	// queue its take-profit instead of silently deleting the trade.
+	PrevSlot string
 
 	PlacedAt  time.Time
 	Submitted bool      // false for a queued opposite leg awaiting its write
@@ -143,12 +152,18 @@ type gridRuntime struct {
 	manualStop   bool // operator stopped the grid; auto detection must not restart it
 	HedgeSide    string
 	HedgePending bool // breakout hedge submitted, venue outcome not yet known
-	BreachAt     time.Time
-	BackTicks    int                  // consecutive polls with price back inside the frozen band
-	HoldBars     int                  // keep the restored band through this many new bars
-	Reconciled   bool                 // startup stale-order sweep has run
-	FailAt       map[string]time.Time // rung key -> last rejected write
-	FailStreak   int                  // consecutive rejected entry writes
+	// HedgeCID is the client id of the pending hedge. UnknownOutcome keeps
+	// HedgePending set; the venue is re-queried by this id before the ladder
+	// is allowed to rebuild, so a hedge that may already be live cannot be
+	// followed by a fresh opposite rung.
+	HedgeCID       string
+	HedgeUnknownAt time.Time // last cloid verification attempt
+	BreachAt       time.Time
+	BackTicks      int                  // consecutive polls with price back inside the frozen band
+	HoldBars       int                  // keep the restored band through this many new bars
+	Reconciled     bool                 // startup stale-order sweep has run
+	FailAt         map[string]time.Time // rung key -> last rejected write
+	FailStreak     int                  // consecutive rejected entry writes
 	// Cleanup keeps orders whose cancel has not been confirmed by the venue.
 	// A stopped grid must keep managing them (retry cancel / reconcile fills)
 	// instead of declaring the ladder gone while a live order still trades.

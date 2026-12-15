@@ -1109,6 +1109,433 @@ func TestGridManualStopSuppressesAutoProbe(t *testing.T) {
 	if a.grid.On {
 		t.Fatal("auto probe restarted a grid the operator stopped manually")
 	}
+	// The suppression must survive a process restart: both the auto probe and
+	// the startup restore path read the persisted flag, not just the in-memory
+	// one that a fresh gridRuntime would zero out.
+	if !a.set.Grid.Suppressed {
+		t.Fatal("manual stop was not persisted")
+	}
+	a.grid = gridRuntime{Cfg: a.set.Grid}
+	a.set.Grid.On = true
+	a.armGridAfterRestore()
+	if a.grid.On || a.set.Grid.On {
+		t.Fatal("startup restore re-armed a manually stopped grid")
+	}
+	a.gridAutoProbe()
+	if a.grid.On {
+		t.Fatal("auto probe restarted a grid after process restart")
+	}
+	// Only an explicit start lifts the latch.
+	if reason := a.gridStart(); reason != "" {
+		t.Fatalf("explicit start failed: %s", reason)
+	}
+	if a.set.Grid.Suppressed || a.grid.manualStop {
+		t.Fatal("explicit start did not clear the manual-stop suppression")
+	}
+	if a.grid.feed != nil {
+		a.grid.feed.stop()
+	}
+}
+
+// V2: stopping or detaching a ladder must never cancel a reduce-only
+// take-profit leg. The opening rungs go away; the protection stays live and
+// locally tracked so its fill still audits as a close of the position.
+func TestGridStopKeepsReduceOnlyProtection(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-stop-protect", Name: "grid-stop-protect", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 2,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	opening := &gridOrder{
+		Slot: "b1", ClientID: "obgbstop1", JournalSig: "obgbstop1",
+		Side: gridBuy, Price: 98, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now(),
+	}
+	tp := &gridOrder{
+		Slot: "t", ClientID: "obgtstop1", JournalSig: "obgtstop1",
+		Side: gridSell, Price: 102, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now(),
+		ReduceOnly: true, PairAmount: 0.25, PairPrice: 98, PairSide: gridBuy, EntryCID: opening.ClientID,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{opening.ClientID: opening, tp.ClientID: tp},
+	}
+	f := &autoFakeAPI{}
+	f.orders = []trading.Order{{ClientID: opening.ClientID}, {ClientID: tp.ClientID, ReduceOnly: true}}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+
+	a.gridStop("test stop")
+	if f.cancels != 1 {
+		t.Fatalf("stop sent %d cancels, want 1 (opening only); reduce-only leg was cancelled", f.cancels)
+	}
+	kept := a.grid.Orders[tp.ClientID]
+	if kept == nil || !kept.ReduceOnly || kept.Slot != "t" {
+		t.Fatalf("take-profit leg was dropped or retagged by stop: %+v", kept)
+	}
+	if _, still := a.grid.Orders[opening.ClientID]; still {
+		t.Fatal("opening order survived the stop")
+	}
+	// The same exemption must apply to the breakout detach path.
+	a.grid.On = true
+	a.grid.Orders = map[string]*gridOrder{opening.ClientID: opening, tp.ClientID: tp}
+	f.cancels = 0
+	a.gridDetachLadderForBreakout()
+	if f.cancels != 1 {
+		t.Fatalf("breakout detach sent %d cancels, want 1 (opening only)", f.cancels)
+	}
+	if a.grid.Orders[tp.ClientID] == nil {
+		t.Fatal("breakout detach removed the take-profit leg")
+	}
+}
+
+// unknownHedgeAPI models a venue that accepted the write but whose result
+// never came back — the case where a retry could double an existing hedge.
+type unknownHedgeAPI struct{ autoFakeAPI }
+
+func (f *unknownHedgeAPI) PlaceEntry(_ context.Context, r trading.OrderRequest, _, _ string) (trading.EntryResult, error) {
+	f.places = append(f.places, r)
+	return trading.EntryResult{}, &trading.UnknownOutcome{ClientID: r.ClientID}
+}
+
+// V6: an unknown hedge outcome must keep recovery blocked until the venue is
+// re-queried by client id. A price returning to the band during that window
+// must not rebuild the ladder on top of a possibly live hedge.
+func TestGridHedgeUnknownBlocksRecoveryUntilVerified(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-hedge-unknown", Name: "grid-hedge-unknown", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 2,
+		HedgeOnBreak: true,
+	}
+	a.set.Grid = cfg
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), seq: 1,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{},
+	}
+	api := &unknownHedgeAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return api, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+	st.Positions = []trading.Position{{Symbol: "BTCUSDT", Side: "long", Amount: "0.4", MarkPrice: "100"}}
+
+	a.gridHandleBreakout(120, st)
+	if !a.grid.Breached || !a.grid.HedgePending || a.grid.HedgeCID == "" {
+		t.Fatalf("unknown hedge did not stay pending: %+v", a.grid)
+	}
+	if !strings.Contains(a.grid.Status, "未知") {
+		t.Fatalf("unknown hedge status = %q", a.grid.Status)
+	}
+	if a.gridAdvanceRecovery(100) {
+		t.Fatal("ladder re-armed while the hedge outcome was still unknown")
+	}
+	// Verification by cloid finds the venue's own fill and releases the wait.
+	a.grid.HedgeUnknownAt = time.Now().Add(-10 * time.Second)
+	api.orders = []trading.Order{{ClientID: a.grid.HedgeCID, Filled: "0.4", AvgPrice: "120", Status: "filled"}}
+	a.gridVerifyHedgeUnknown()
+	if a.grid.HedgePending {
+		t.Fatal("verified hedge still blocks recovery")
+	}
+	if !strings.Contains(a.grid.Status, "确认成交") {
+		t.Fatalf("verified hedge status = %q", a.grid.Status)
+	}
+	verified := false
+	for i := 0; i < gridRecoverTicks; i++ {
+		if a.gridAdvanceRecovery(100) {
+			verified = true
+			break
+		}
+	}
+	if !verified {
+		t.Fatal("recovery still blocked after hedge was verified")
+	}
+}
+
+// V7: cancelling leftovers and booking fills must not wait for a fresh
+// balance snapshot. A stale balance must not strand a live obg* order after
+// the engine has stopped.
+func TestGridCleanupRetriesCancelsWithStaleBalance(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-cleanup-stale", Name: "grid-cleanup-stale", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 2}
+	leftover := &gridOrder{
+		Slot: "x", PrevSlot: "b1", ClientID: "obgbclean1", JournalSig: "obgbclean1",
+		Side: gridBuy, Price: 98, Amount: "0.25", Status: "live", Submitted: true,
+		PlacedAt: time.Now().Add(-time.Hour), CancelAt: time.Now().Add(-time.Minute),
+	}
+	a.grid = gridRuntime{
+		On: false, Cleanup: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{leftover.ClientID: leftover},
+	}
+	f := &autoFakeAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now().Add(-time.Hour)
+	st.BalanceErr = "balance refresh failed"
+	st.Orders = []trading.Order{{ClientID: leftover.ClientID}}
+
+	a.gridPollCleanup()
+	if f.cancels != 1 {
+		t.Fatalf("stale balance blocked cleanup cancel: %d cancels", f.cancels)
+	}
+}
+
+// V8: an opening rung crossed by the live quote must be withdrawn and cooled
+// instead of waiting to be filled at market. Reduce-only legs stay live.
+func TestGridReanchorCrossedOpening(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-reanchor", Name: "grid-reanchor", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 4,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	crossed := &gridOrder{
+		Slot: "s2", ClientID: "obgscross1", JournalSig: "obgscross1",
+		Side: gridSell, Price: 104, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now(),
+	}
+	tp := &gridOrder{
+		Slot: "t", ClientID: "obgtcrosstp", JournalSig: "obgtcrosstp",
+		Side: gridBuy, Price: 104, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now(),
+		ReduceOnly: true, PairAmount: 0.25, PairPrice: 106, PairSide: gridSell,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{crossed.ClientID: crossed, tp.ClientID: tp},
+	}
+	f := &autoFakeAPI{err: errors.New("cancel refused")}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+
+	if !a.gridReanchorCrossedOpenings(st, 105) {
+		t.Fatal("crossed opening rung was not withdrawn")
+	}
+	if f.cancels != 1 {
+		t.Fatalf("re-anchor sent %d cancels, want 1", f.cancels)
+	}
+	if got := a.grid.Orders[crossed.ClientID]; got == nil || got.Slot != "x" {
+		t.Fatalf("crossed order not kept for cancel retry: %+v", got)
+	}
+	if a.grid.Orders[tp.ClientID] != tp {
+		t.Fatal("reduce-only leg was cancelled while re-anchoring")
+	}
+	if !gridRungCooling(&a.grid, gridOrderKey(gridSell, 104, 2)) {
+		t.Fatal("crossed price was not cooled before re-placement")
+	}
+}
+
+// V4: editing the account of a live grid must stop it cleanly instead of
+// retargeting the frozen ladder. The old account keeps cancelling its opening
+// rungs and keeps its reduce-only protection until cleanup confirms it.
+func TestGridAccountEditStopsInsteadOfRetargeting(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	profA := trading.Config{ID: "grid-account-a", Name: "grid-account-a", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	profB := trading.Config{ID: "grid-account-b", Name: "grid-account-b", Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key2", Secret: "secret2"}
+	a.trading.Profiles = []trading.Config{profA, profB}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: profA.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 2,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	opening := &gridOrder{
+		Slot: "s1", ClientID: "obgsacct1", JournalSig: "obgsacct1",
+		Side: gridSell, Price: 104, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now(),
+	}
+	tp := &gridOrder{
+		Slot: "t", ClientID: "obgtacct1", JournalSig: "obgtacct1",
+		Side: gridBuy, Price: 102, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now(),
+		ReduceOnly: true, PairAmount: 0.25, PairPrice: 104, PairSide: gridSell, EntryCID: opening.ClientID,
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: profA, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{opening.ClientID: opening, tp.ClientID: tp},
+	}
+	f := &autoFakeAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(profA)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+
+	a.gridEdit(func(c *gridSettings) { c.AccountID = profB.ID })
+	if a.grid.On || a.set.Grid.On {
+		t.Fatal("account edit did not stop the live grid")
+	}
+	if !strings.Contains(a.grid.Status, "账户已变更") {
+		t.Fatalf("account edit status = %q", a.grid.Status)
+	}
+	if a.grid.Identity.Config.ID != profA.ID {
+		t.Fatalf("frozen identity was retargeted to %q", a.grid.Identity.Config.ID)
+	}
+	if f.cancels != 1 {
+		t.Fatalf("account edit sent %d cancels, want 1 on the frozen account", f.cancels)
+	}
+	if a.grid.Orders[tp.ClientID] == nil {
+		t.Fatal("account edit dropped the take-profit leg")
+	}
+}
+
+// V5: changing the ladder or invalidating the range must not cancel an
+// existing take-profit, even when its price is outside the new plan.
+func TestGridSettingsEditKeepsTakeProfitOutsideNewBand(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-settings-tp", Name: "grid-settings-tp", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 2,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	newOrders := func() (*gridOrder, *gridOrder) {
+		opening := &gridOrder{
+			Slot: "b1", ClientID: "obgbcfg1", JournalSig: "obgbcfg1",
+			Side: gridBuy, Price: 98, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now(),
+		}
+		tp := &gridOrder{
+			Slot: "t", ClientID: "obgtcfg1", JournalSig: "obgtcfg1",
+			Side: gridSell, Price: 130, Amount: "0.25", Status: "live", Submitted: true, PlacedAt: time.Now(),
+			ReduceOnly: true, PairAmount: 0.25, PairPrice: 98, PairSide: gridBuy, EntryCID: opening.ClientID,
+		}
+		return opening, tp
+	}
+	opening, tp := newOrders()
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{opening.ClientID: opening, tp.ClientID: tp},
+	}
+	f := &autoFakeAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	st := a.autoAccountStateFor(prof)
+	st.Updated = time.Now()
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+
+	a.gridEdit(func(c *gridSettings) { c.ManualLow, c.ManualHigh = 70, 90 })
+	if a.grid.Orders[tp.ClientID] != tp {
+		t.Fatal("range edit cancelled a take-profit outside the new band")
+	}
+	if f.cancels != 1 {
+		t.Fatalf("range edit sent %d cancels, want 1 (opening only)", f.cancels)
+	}
+	// An invalid range retires the ladder but still must not strip protection.
+	opening, tp = newOrders()
+	a.grid.On = true
+	a.grid.Orders = map[string]*gridOrder{opening.ClientID: opening, tp.ClientID: tp}
+	f.cancels = 0
+	a.gridEdit(func(c *gridSettings) { c.ManualLow, c.ManualHigh = 0, 0 })
+	if a.grid.Orders[tp.ClientID] != tp {
+		t.Fatal("invalid range edit cancelled an existing take-profit")
+	}
+	if f.cancels != 1 {
+		t.Fatalf("invalid range edit sent %d cancels, want 1 (opening only)", f.cancels)
+	}
+}
+
+// V3: a fill check already in flight when the operator stops must still book
+// the real fill and queue a reduce-only leg. The cleanup loop dispatches that
+// leg without waiting for a restart, so no stop-time fill becomes a naked
+// position.
+func TestGridStopTimeFillStillBooksProtection(t *testing.T) {
+	a := testApp()
+	a.realTrade.On = true
+	prof := trading.Config{ID: "grid-stop-fill", Name: "grid-stop-fill", Default: true, Exchange: trading.Binance, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	a.trading.Profiles = []trading.Config{prof}
+	cfg := gridSettings{
+		Symbol: "BTCUSDT.P", Interval: "1h", AccountID: prof.ID,
+		RangeMode: gridManual, ManualLow: 90, ManualHigh: 110, Step: 2, Levels: 2,
+		SizeMode: gridFixed, Amount: "0.25",
+	}
+	entry := &gridOrder{
+		Slot: "b1", ClientID: "obgbstop2", JournalSig: "obgbstop2",
+		Side: gridBuy, Price: 98, Amount: "0.25", Status: "filling", Submitted: true,
+		PlacedAt: time.Now().Add(-10 * time.Second), CheckAt: time.Now(),
+	}
+	a.grid = gridRuntime{
+		On: true, Cfg: gridDefaults(cfg), Reconciled: true, Cleanup: true,
+		Identity: realIdentity{Config: prof, Symbol: "BTCUSDT", Chart: "BTCUSDT.P"},
+		Range:    gridRange{Low: 90, High: 110, Mid: 100, Step: 2, Valid: true, Source: gridManual},
+		Orders:   map[string]*gridOrder{entry.ClientID: entry},
+	}
+	a.spawn = func(fn func()) { fn() }
+	a.post = func(fn func()) { fn() }
+	a.gridStop("operator stopped")
+	if a.grid.On || !a.grid.Cleanup {
+		t.Fatalf("stop did not enter cleanup: %+v", a.grid)
+	}
+	if got := a.grid.Orders[entry.ClientID]; got == nil || got.Status != "filling" {
+		t.Fatalf("stop retagged an in-flight fill check: %+v", got)
+	}
+	history := []trading.Order{{ClientID: entry.ClientID, Filled: "0.25", AvgPrice: "98", Status: "filled"}}
+	a.gridResolveMissingOrder(entry.ClientID, a.grid.Identity, nil, history)
+	confirmed := a.grid.Orders[entry.ClientID]
+	if confirmed == nil || !confirmed.HasFill || !confirmed.PendingOpposite {
+		t.Fatalf("stop-time fill was not booked: %+v", confirmed)
+	}
+	legCount := 0
+	for _, o := range a.grid.Orders {
+		if o != nil && o.ReduceOnly && !o.Submitted {
+			legCount++
+		}
+	}
+	if legCount != 1 {
+		t.Fatalf("no reduce-only leg queued for stop-time fill: %d", legCount)
+	}
+	// The cleanup loop must place that protection leg without a fresh balance.
+	f := &autoFakeAPI{}
+	a.trading.makeClient = func(trading.Config, *http.Client) (tradingAPI, error) { return f, nil }
+	st := a.autoAccountStateFor(prof)
+	st.Updated, st.BalanceErr = time.Now(), ""
+	st.Balances = []trading.Balance{{Asset: "USDT", Total: "1000", Free: "1000", Locked: "0"}}
+	a.gridPollCleanup()
+	legSubmitted := false
+	for _, o := range a.grid.Orders {
+		if o != nil && o.ReduceOnly && o.Submitted {
+			legSubmitted = true
+		}
+	}
+	if !legSubmitted || len(f.places) != 1 || !f.places[0].ReduceOnly {
+		t.Fatalf("cleanup did not place stop-time protection: submitted=%v places=%+v", legSubmitted, f.places)
+	}
 }
 
 // An opposite (take-profit) leg must reuse the opening leg's actual filled
