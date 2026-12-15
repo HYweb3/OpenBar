@@ -55,6 +55,55 @@ func (c *Client) hlInfo(ctx context.Context, req map[string]any) (any, error) {
 	return out, nil
 }
 
+// hlDexAssetBase returns the global asset-id offset for a builder-deployed
+// perp dex. Hyperliquid assigns HIP-3 dexs ids starting at 110000 in the order
+// they appear in perpDexs (index 0 is the null/main dex). The local universe
+// index returned by meta must be added to this base; using the bare index
+// routes an order to an unrelated main-dex asset, which the venue rejects.
+func (c *Client) hlDexAssetBase(ctx context.Context, dex string) (int, error) {
+	if dex == "" {
+		return 0, nil
+	}
+	if base, ok := c.hlDexOffsets[dex]; ok {
+		return base, nil
+	}
+	v, e := c.hlInfo(ctx, map[string]any{"type": "perpDexs"})
+	if e != nil {
+		return 0, e
+	}
+	rows, ok := v.([]any)
+	if !ok {
+		return 0, errors.New("Invalid Hyperliquid perpDexs response")
+	}
+	if c.hlDexOffsets == nil {
+		c.hlDexOffsets = map[string]int{}
+	}
+	base, found := 0, false
+	// rows[0] is the main dex (null). Builder dexs start at index 1.
+	for i, raw := range rows {
+		if i == 0 {
+			continue
+		}
+		r, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		name := str(r, "name")
+		if name == "" {
+			continue
+		}
+		c.hlDexOffsets[name] = 110000 + (i-1)*10000
+		if name == dex {
+			base = c.hlDexOffsets[name]
+			found = true
+		}
+	}
+	if !found {
+		return 0, fmt.Errorf("Hyperliquid does not list perp dex %s", dex)
+	}
+	return base, nil
+}
+
 func (c *Client) hlMeta(ctx context.Context, coin string) ([]hlUniverse, error) {
 	dex, _ := hlSplitCoin(coin)
 	req := map[string]any{"type": "meta"}
@@ -75,13 +124,20 @@ func (c *Client) hlMeta(ctx context.Context, coin string) ([]hlUniverse, error) 
 	if e != nil {
 		return nil, e
 	}
+	base := 0
+	if dex != "" {
+		base, e = c.hlDexAssetBase(ctx, dex)
+		if e != nil {
+			return nil, e
+		}
+	}
 	out := make([]hlUniverse, 0, len(rs))
 	for i, r := range rs {
 		name := str(r, "name")
 		if dex != "" && !strings.Contains(name, ":") {
 			name = dex + ":" + name
 		}
-		out = append(out, hlUniverse{Asset: i, Name: name, Decimals: int(leverageValue(str(r, "szDecimals")))})
+		out = append(out, hlUniverse{Asset: base + i, Name: name, Decimals: int(leverageValue(str(r, "szDecimals")))})
 	}
 	return out, nil
 }
@@ -646,7 +702,15 @@ func (c *Client) hlOrders(ctx context.Context, symbol string, history bool) ([]O
 	if e != nil {
 		return nil, e
 	}
-	v, e := c.hlInfo(ctx, map[string]any{"type": typ, "user": user})
+	req := map[string]any{"type": typ, "user": user}
+	// HIP-3 perps live in a separate builder dex; open orders and fills for
+	// that dex are only returned when dex is named in the query. Without it a
+	// filled HIP-3 order is invisible to reconciliation, which then re-places
+	// the rung. The main dex must omit dex entirely.
+	if dex, _ := hlSplitCoin(symbol); dex != "" {
+		req["dex"] = dex
+	}
+	v, e := c.hlInfo(ctx, req)
 	if e != nil {
 		return nil, e
 	}
@@ -681,7 +745,13 @@ func (c *Client) hlPositions(ctx context.Context, symbol string) ([]Position, er
 	if e != nil {
 		return nil, e
 	}
-	v, e := c.hlInfo(ctx, map[string]any{"type": "clearinghouseState", "user": user})
+	posReq := map[string]any{"type": "clearinghouseState", "user": user}
+	// HIP-3 positions live in the builder dex's separate clearinghouse; the
+	// main-dex state never lists them.
+	if dex, _ := hlSplitCoin(symbol); dex != "" {
+		posReq["dex"] = dex
+	}
+	v, e := c.hlInfo(ctx, posReq)
 	if e != nil {
 		return nil, e
 	}
@@ -856,6 +926,8 @@ func (c *Client) hlPlace(ctx context.Context, r OrderRequest) (Order, error) {
 		grouping = "normalTpsl"
 	}
 	action := hlOrderAction{Type: "order", Grouping: grouping, Orders: legs}
+	// HIP-3 dex routing is encoded in the asset id (hlDexAssetBase), not in the
+	// action: the venue's order schema accepts only orders/grouping/builder.
 	if _, e = c.hlExchange(ctx, action, c.now().UnixMilli(), r.ClientID); e != nil {
 		return Order{}, e
 	}

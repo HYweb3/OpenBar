@@ -35,6 +35,10 @@ type Client struct {
 	// wallet that signs. Resolved once from userRole and cached here.
 	hlAccount string
 
+	// Hyperliquid builder-deployed perp dexes (HIP-3) use global asset ids
+	// starting at 110000. Resolved once from perpDexs and cached.
+	hlDexOffsets map[string]int
+
 	// Hyperliquid spot pairs are named BASE/USDC and use asset ids starting
 	// at 10000. Cached like the perpetual metadata to avoid an /info call
 	// for every order and cancel.

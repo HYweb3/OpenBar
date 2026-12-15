@@ -37,6 +37,9 @@ func TestHLCoinPreservesHIP3DexAndLowercaseAssets(t *testing.T) {
 func TestHLMetaUsesHIP3Dex(t *testing.T) {
 	gotDex := ""
 	routes := map[string]func(*http.Request) (int, string){
+		"POST /info type=perpDexs": func(r *http.Request) (int, string) {
+			return 200, `[null,{"name":"xyz"},{"name":"flx"}]`
+		},
 		"POST /info type=meta": func(r *http.Request) (int, string) {
 			raw, _ := io.ReadAll(r.Body)
 			var req struct {

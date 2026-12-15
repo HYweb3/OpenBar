@@ -99,7 +99,10 @@ func (e *PartialError) Error() string {
 func (e *PartialError) Unwrap() error { return e.Cause }
 
 var decimalPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]+)?$`)
-var symbolPattern = regexp.MustCompile(`^[A-Z0-9]+([-_][A-Z0-9]+){0,2}$`)
+var (
+	symbolPattern  = regexp.MustCompile(`^[A-Z0-9]+([-_][A-Z0-9]+){0,2}$`)
+	hip3DexPattern = regexp.MustCompile(`^[a-z][a-z0-9]*:[A-Za-z0-9]+USDC$`)
+)
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9]{1,32}$`)
 
 func number(s string) bool {
@@ -319,7 +322,13 @@ func (c Config) Validate() error {
 }
 
 func (c *Client) validateSymbol(symbol string) error {
-	if len(symbol) > 50 || !symbolPattern.MatchString(symbol) {
+	// HIP-3 builder-deployed perp symbols look like "xyz:GOLDUSDC" (lower-case
+	// dex, colon separator, mixed-case asset). The generic pattern only allows
+	// A-Z0-9 with -/_ separators, so validate that shape here before the shared
+	// guard; other exchanges keep the strict rule.
+	hip3 := c.cfg.Exchange == Hyperliquid && c.cfg.Market == Perpetual &&
+		hip3DexPattern.MatchString(symbol)
+	if len(symbol) > 50 || (!symbolPattern.MatchString(symbol) && !hip3) {
 		return errors.New("Enter an exchange-native symbol")
 	}
 	switch c.cfg.Exchange {
