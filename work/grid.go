@@ -136,6 +136,11 @@ type gridOrder struct {
 // settings are persisted; pending order state is rebuilt from the exchange on
 // a restart so a stale slot can never place a duplicate order.
 type gridRuntime struct {
+	// TaskID and TaskName identify one independently running grid task. The
+	// legacy main task keeps empty/zero values so its client ids, journal key
+	// and persisted behaviour stay byte-for-byte compatible after an upgrade.
+	TaskID       string
+	TaskName     string
 	Cfg          gridSettings
 	Identity     realIdentity
 	feed         *backgroundFeed

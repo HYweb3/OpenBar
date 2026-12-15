@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +20,11 @@ func (a *application) gridStart() string {
 	if a.grid.On {
 		return ""
 	}
-	cfg := gridDefaults(a.set.Grid)
+	src := a.set.Grid
+	if !a.gridIsActive() {
+		src = a.grid.Cfg
+	}
+	cfg := gridDefaults(src)
 	cfg.On = true
 	id, err := a.gridIdentity(cfg)
 	if err != nil {
@@ -30,7 +35,13 @@ func (a *application) gridStart() string {
 	// the flag intact if the account is invalid so a failed probe cannot
 	// quietly re-arm an operator-stopped grid.
 	cfg.Suppressed = false
-	a.set.Grid.Suppressed = false
+	if a.gridIsActive() {
+		a.set.Grid.Suppressed = false
+	} else if id := a.grid.TaskID; id != "" {
+		taskCfg := a.gridTaskConfigs[id]
+		taskCfg.Suppressed = false
+		a.gridTaskConfigs[id] = taskCfg
+	}
 	if a.grid.probe != nil {
 		a.grid.probe.stop()
 	}
@@ -54,7 +65,17 @@ func (a *application) gridStart() string {
 	// from a prior manual stop is lifted.
 	g.feed = a.newBackgroundFeed(cfg.Symbol, cfg.Interval)
 	a.grid = *g
-	a.set.Grid = cfg
+	if a.gridIsActive() {
+		a.set.Grid = cfg
+	} else if id := a.grid.TaskID; id != "" {
+		a.gridTaskConfigs[id] = cfg
+	}
+	a.gridEnsureTasks()
+	if rt := a.gridAsyncRT(); rt != nil {
+		*rt = *g
+	} else if a.gridTasks[a.activeGridTask] != nil {
+		a.gridTasks[a.activeGridTask] = g
+	}
 	// Force an immediate balance refresh on the grid's own account. Without
 	// this the first poll sees a zero/stale snapshot and the panel sticks at
 	// "账户余额未刷新" until some other run happens to refresh it.
@@ -62,6 +83,7 @@ func (a *application) gridStart() string {
 		st.Updated = time.Time{}
 	}
 	a.refreshAutoAccounts()
+	a.gridSyncTasks()
 	a.save()
 	return ""
 }
@@ -73,7 +95,7 @@ func (a *application) gridStart() string {
 // call gridStop directly and deliberately stay eligible for auto re-arming.
 func (a *application) gridManualStop() {
 	a.grid.manualStop = true
-	a.set.Grid.Suppressed = true
+	a.gridSetTaskSuppressed(true)
 	a.gridStop(lang.T("已手动停止，自动启动已抑制；点击「启动挂单」恢复"))
 }
 
@@ -140,7 +162,14 @@ func (a *application) gridStop(reason string) {
 	g.Status = reason
 	g.Error = ""
 	cfg.On = false
-	a.set.Grid.On = false
+	if a.gridIsActive() {
+		a.set.Grid.On = false
+	} else if id := a.grid.TaskID; id != "" {
+		taskCfg := a.gridTaskConfigs[id]
+		taskCfg.On = false
+		a.gridTaskConfigs[id] = taskCfg
+	}
+	a.gridSyncTasks()
 	a.save()
 }
 
@@ -231,26 +260,6 @@ func (a *application) gridUpdateDirection(bars []market.Bar) {
 	}
 }
 
-// armGridAfterRestore re-arms a persisted running grid at launch, the same way
-// background strategies rebuild without a chart. Called once from startup.
-func (a *application) armGridAfterRestore() {
-	if !a.set.Grid.On {
-		return
-	}
-	if a.set.Grid.Suppressed {
-		// A persisted manual stop outranks the old "On" flag. Without this a
-		// process restart re-armed a grid the operator had explicitly stopped.
-		a.set.Grid.On = false
-		return
-	}
-	if reason := a.gridStart(); reason != "" {
-		a.grid.On = false
-		a.grid.Error = reason
-		a.grid.Status = lang.T("启动失败")
-		a.set.Grid.On = false
-	}
-}
-
 // gridEdit applies one UI edit to both the persisted draft and the running
 // engine. Keeping them in step is what lets the mode buttons stay clickable
 // after the grid is armed: the diagram and the live ladder follow the same
@@ -263,6 +272,7 @@ func (a *application) gridEdit(change func(*gridSettings)) {
 		a.gridApplyRunningSettings()
 	}
 	a.publishUI()
+	a.gridSyncTasks()
 	a.save()
 }
 
@@ -458,7 +468,7 @@ func (a *application) gridCancelOrder(o *gridOrder, id realIdentity) {
 	a.gridJournalOrder(o, lang.T("撤销已提交"))
 	a.submitRealAction(realAction{
 		Kind: "cancel", Identity: id, Order: order, Auto: true,
-		AutoDone: func(err error, message string) {
+		AutoDone: a.gridAutoDone(a.gridAsyncRT(), func(err error, message string) {
 			if err != nil {
 				o.CancelAt, o.CancelTries = time.Now(), o.CancelTries+1
 				a.grid.Error = message
@@ -472,7 +482,7 @@ func (a *application) gridCancelOrder(o *gridOrder, id realIdentity) {
 				delete(a.grid.Orders, o.ClientID)
 			}
 			a.gridJournalOrder(o, lang.T("已撤销"))
-		},
+		}),
 	})
 }
 
@@ -592,8 +602,9 @@ func (a *application) gridCleanStartupOrders(st *autoAccountState, id realIdenti
 	// orders alone are not enough: an order that already filled has left the
 	// open list but its journal row still carries the obg* id. Seeding only
 	// from open orders reused that filled id and overwrote a confirmed fill.
+	taskKey := a.gridJournalKey()
 	for _, row := range a.autoOrders {
-		if row.Key != gridJournalKey {
+		if row.Key != taskKey {
 			continue
 		}
 		if n := gridSeqFromClientID(row.Sig); n > g.seq {
@@ -603,6 +614,12 @@ func (a *application) gridCleanStartupOrders(st *autoAccountState, id realIdenti
 	for _, live := range st.Orders {
 		cid := strings.TrimSpace(live.ClientID)
 		if !strings.HasPrefix(cid, "obg") {
+			continue
+		}
+		// Two tasks may share one exchange account. Each owns only the ids
+		// carrying its own prefix, so a restart sweep cannot cancel another
+		// task's live ladder or protection leg.
+		if g.TaskID != "" && g.TaskID != gridMainTaskID && !strings.HasPrefix(cid, "obg"+g.TaskID) {
 			continue
 		}
 		if n := gridSeqFromClientID(cid); n > g.seq {
@@ -648,12 +665,44 @@ func (a *application) gridCleanStartupOrders(st *autoAccountState, id realIdenti
 // by the same Writing/AutoPending slot as strategy orders, so at most one grid
 // order is in flight at a time.
 func (a *application) pollGrid() {
+	a.gridEnsureTasks()
+	if len(a.gridTaskOrder) == 0 {
+		a.gridPollOne()
+		return
+	}
+	// A directly assigned a.grid (tests, or a runtime being replaced in place)
+	// is not the stored task copy. Poll it as-is so the state the caller set up
+	// is advanced instead of a stale snapshot from the task map.
+	if rt := a.gridBound; rt != nil && reflect.ValueOf(rt.Orders).Pointer() != reflect.ValueOf(a.grid.Orders).Pointer() {
+		a.gridPollOne()
+		return
+	}
+	active := a.gridTasks[a.activeGridTask]
+	defer func() {
+		if active != nil {
+			a.grid, a.gridBound = *active, active
+		}
+	}()
+	for _, id := range append([]string(nil), a.gridTaskOrder...) {
+		rt := a.gridTasks[id]
+		if rt == nil {
+			continue
+		}
+		done := a.gridBind(rt)
+		a.gridPollOne()
+		done()
+	}
+}
+
+// gridPollOne advances exactly one bound task. All legacy grid code keeps
+// reading a.grid, now temporarily bound to that task's runtime.
+func (a *application) gridPollOne() {
 	g := &a.grid
 	if !g.On {
 		// A stopped grid still owns orders whose cancel was not confirmed.
 		// Keep cleaning them up before any auto re-arm can start a new ladder.
 		a.gridPollCleanup()
-		if !gridDefaults(a.set.Grid).AutoStart {
+		if !gridDefaults(g.Cfg).AutoStart {
 			return
 		}
 		a.gridAutoProbe()
@@ -906,7 +955,7 @@ func (a *application) gridConfirmMissingOrder(cid string, o *gridOrder) {
 	a.spawn(func() {
 		defer cancel()
 		history, herr := client.Orders(ctx, symbol, true)
-		a.post(func() { a.gridResolveMissingOrder(cid, id, herr, history) })
+		a.gridPost(a.gridAsyncRT(), func() { a.gridResolveMissingOrder(cid, id, herr, history) })
 	})
 }
 
@@ -1126,7 +1175,7 @@ func (a *application) gridQueueOpposite(filled *gridOrder, fillPrice float64, ex
 		PairAmount: pairAmount, Amount: strconv.FormatFloat(pairAmount, 'f', -1, 64),
 		PlacedAt: time.Now(), EntryCID: entryCID,
 	}
-	o.ClientID = gridClientID(o.Slot, g.seq)
+	o.ClientID = a.gridNewClientID(o.Slot, g.seq)
 	o.JournalSig = o.ClientID
 	g.Orders[o.ClientID] = o
 }
@@ -1165,7 +1214,7 @@ func (a *application) gridQueueRemainingClose(closed *gridOrder, fillPrice, rema
 		PairAmount: remaining, Amount: strconv.FormatFloat(remaining, 'f', -1, 64),
 		EntryCID: closed.EntryCID, PlacedAt: time.Now(),
 	}
-	o.ClientID = gridClientID(o.Slot, g.seq)
+	o.ClientID = a.gridNewClientID(o.Slot, g.seq)
 	o.JournalSig = o.ClientID
 	g.Orders[o.ClientID] = o
 }
@@ -1360,7 +1409,7 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 	}
 	g.seq++
 	if strings.TrimSpace(o.ClientID) == "" {
-		o.ClientID = gridClientID(o.Slot, g.seq)
+		o.ClientID = a.gridNewClientID(o.Slot, g.seq)
 		g.Orders[o.ClientID] = o
 	}
 	o.Amount = amount
@@ -1399,7 +1448,7 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 	a.gridJournalOrder(o, submitStatus)
 	a.submitRealAction(realAction{
 		Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true, TP: actionTP,
-		AutoDone: func(err error, message string) {
+		AutoDone: a.gridAutoDone(a.gridAsyncRT(), func(err error, message string) {
 			if err == nil {
 				return
 			}
@@ -1448,7 +1497,7 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 				}
 				a.gridStop(reason)
 			}
-		},
+		}),
 	})
 	return true
 }
@@ -1477,7 +1526,7 @@ func (a *application) gridJournalOrder(o *gridOrder, status string) {
 		label = lang.T("震荡网格 · 突破对冲")
 	}
 	log := autoOrderLog{
-		Key:       gridJournalKey,
+		Key:       a.gridJournalKey(),
 		Sig:       sig,
 		Strategy:  label,
 		Signal:    o.Slot,
@@ -1644,7 +1693,7 @@ func (a *application) gridAdoptExistingExposure(st *autoAccountState) {
 		Adopted: true, PairPrice: mark, PairSide: side, PairAmount: remaining,
 		Amount: strconv.FormatFloat(remaining, 'f', -1, 64), PlacedAt: time.Now(),
 	}
-	o.ClientID = gridClientID(o.Slot, g.seq)
+	o.ClientID = a.gridNewClientID(o.Slot, g.seq)
 	o.JournalSig = o.ClientID
 	g.Orders[o.ClientID] = o
 	netSide := lang.T("多")
@@ -1720,7 +1769,7 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 	req := trading.OrderRequest{
 		Symbol: g.Identity.Symbol, Side: side, Type: "market", Amount: hedgeAmt,
 		PositionSide: posSide, ReduceOnly: true,
-		ClientID: gridClientID("h", g.seq+1),
+		ClientID: a.gridNewClientID("h", g.seq+1),
 	}
 	hedgeOrder := &gridOrder{
 		Slot: "h", ClientID: req.ClientID, JournalSig: req.ClientID,
@@ -1748,7 +1797,7 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 	g.HedgePending = true
 	a.submitRealAction(realAction{
 		Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true,
-		AutoDone: func(err error, message string) {
+		AutoDone: a.gridAutoDone(a.gridAsyncRT(), func(err error, message string) {
 			// UnknownOutcome is not a rejection: the hedge may already sit on
 			// the venue. Keep the engine in BREACHED_WAIT with HedgePending
 			// set, and re-query by this client id before any ladder rebuild.
@@ -1758,6 +1807,7 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 				a.grid.HedgeUnknownAt = time.Now()
 				a.grid.Status, a.grid.Error = lang.F("价格 %s 突破区间，对冲结果未知，正在按订单编号核对", stopPrice), message
 				a.gridJournalOrder(hedgeOrder, lang.T("对冲结果未知，按原编号核对中"))
+				a.gridSyncTasks()
 				a.save()
 				return
 			}
@@ -1780,8 +1830,9 @@ func (a *application) gridHandleBreakout(price float64, st *autoAccountState) {
 			if !autoRecover {
 				a.gridHedgeTeardown()
 			}
+			a.gridSyncTasks()
 			a.save()
-		},
+		}),
 	})
 }
 
@@ -1809,7 +1860,7 @@ func (a *application) gridVerifyHedgeUnknown() {
 	a.spawn(func() {
 		defer cancel()
 		history, herr := client.Orders(ctx, sym, true)
-		a.post(func() { a.gridResolveHedgeUnknown(cid, id, herr, history, autoRecover) })
+		a.gridPost(a.gridAsyncRT(), func() { a.gridResolveHedgeUnknown(cid, id, herr, history, autoRecover) })
 	})
 }
 
@@ -1892,7 +1943,14 @@ func (a *application) gridHedgeTeardown() {
 	g.Cleanup = len(kept) > 0
 	cfg := g.Cfg
 	cfg.On = false
-	a.set.Grid.On = false
+	if a.gridIsActive() {
+		a.set.Grid.On = false
+	} else if id := a.grid.TaskID; id != "" {
+		taskCfg := a.gridTaskConfigs[id]
+		taskCfg.On = false
+		a.gridTaskConfigs[id] = taskCfg
+	}
+	a.gridSyncTasks()
 	a.save()
 }
 
@@ -1912,10 +1970,10 @@ func formatGridPrice(p, step float64) string {
 // qualifying oscillation. Manual stop always wins over auto detection.
 func (a *application) gridAutoProbe() {
 	g := &a.grid
-	if g.manualStop || a.set.Grid.Suppressed {
+	if g.manualStop || gridDefaults(g.Cfg).Suppressed {
 		return
 	}
-	cfg := gridDefaults(a.set.Grid)
+	cfg := gridDefaults(g.Cfg)
 	if strings.TrimSpace(cfg.Symbol) == "" {
 		return
 	}

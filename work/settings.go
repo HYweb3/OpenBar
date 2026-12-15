@@ -166,6 +166,11 @@ type settings struct {
 	// account, refilling the opposite side on each fill. See grid.go.
 	Grid gridSettings `json:",omitempty"`
 
+	// GridTasks are independent oscillation-grid tasks. Each has its own
+	// settings, runtime and audit key, so several accounts/symbols can run at
+	// the same time. Grid mirrors the selected task for older code paths.
+	GridTasks []gridTaskConfig `json:",omitempty"`
+
 	// TradeNotify sends a desktop notification and an optional webhook for
 	// every live order's result. See strategy_live.go.
 	TradeNotify notifySettings `json:",omitempty"`

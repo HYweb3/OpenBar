@@ -304,10 +304,15 @@ type application struct {
 	// Strategy → live auto trading: see strategy_live.go. The arm flag is
 	// per session only; seen holds the signal ids already mirrored.
 	autoTrade         autoTradeRuntime
-	autoRuns          []autoTradeRuntime // additional armed strategies (the primary is autoTrade)
-	grid              gridRuntime        // oscillation range grid trader; see grid.go
-	gridClose         *gridCloseDraft    // manual close pending confirmation in the grid status panel
-	autoOrders        []autoOrderLog     // persisted strategy-mirrored orders, newest first
+	autoRuns          []autoTradeRuntime      // additional armed strategies (the primary is autoTrade)
+	grid              gridRuntime             // active oscillation grid task; see grid.go
+	gridTasks         map[string]*gridRuntime // all grid task runtimes, by task id
+	gridTaskConfigs   map[string]gridSettings // persisted draft of every task
+	gridTaskOrder     []string                // stable display/poll order of task ids
+	activeGridTask    string                  // task the grid settings panel edits
+	gridBound         *gridRuntime            // task bound to the current synchronous operation
+	gridClose         *gridCloseDraft         // manual close pending confirmation in the grid status panel
+	autoOrders        []autoOrderLog          // persisted strategy-mirrored orders, newest first
 	autoOrdersLoaded  bool
 	autoOrdersErr     string
 	autoOrdersReadErr bool
@@ -320,7 +325,8 @@ type application struct {
 	autoHooksReadErr  bool
 	autoHookSeen      map[string]bool // signals already posted, deduped across frame and poll
 	autoTab           int             // active tab of the strategy auto-trade dialog
-	gridSubTab        int             // 0 = grid settings, 1 = running status
+	gridSubTab        int             // 0 settings, 1 running status, 2 task manager, 3 task journal
+	gridJournalAll    bool            // show every grid task's rows in the journal tab
 	autoAddAccountID  string          // selected API account in the manager's add-strategy pane
 	autoAddInterval   string          // interval filter in that pane, "" = all
 	autoScrollTop     bool            // scroll the auto-trade dialog body back to the top on the next build (e.g. after adding a strategy)

@@ -297,6 +297,41 @@ func TestGridModeSwitchRebuildsFields(t *testing.T) {
 	}
 }
 
+// The direction decision segments must toggle in place. Before the reactive
+// wrapper the click changed the setting but the old choice stayed raised, so
+// the two buttons looked dead to the operator.
+func TestGridDirectionModeSwitchToggles(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.autoTab = 3
+	a.set.Grid.DirectionMode = gridAuto
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("自动判定") || !tt.HasText("人工设定") {
+		t.Fatalf("direction segments missing: %v", tt.Texts())
+	}
+	if err := tt.Click(lang.T("人工设定")); err != nil {
+		t.Fatalf("click manual direction: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if a.set.Grid.DirectionMode != gridDirManual {
+		t.Fatalf("manual direction was not persisted: %q", a.set.Grid.DirectionMode)
+	}
+	if !tt.HasText("震荡（对称）") {
+		t.Fatalf("manual direction field did not appear: %v", tt.Texts())
+	}
+	if err := tt.Click(lang.T("自动判定")); err != nil {
+		t.Fatalf("click auto direction: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if a.set.Grid.DirectionMode != gridAuto {
+		t.Fatalf("auto direction was not persisted: %q", a.set.Grid.DirectionMode)
+	}
+}
+
 // The ladder must draw buys descending from just under the mid (买1 = highest
 // buy) down to the lower edge (买5 = lowest buy), mirroring the sell side.
 func TestGridDiagramBuyOrder(t *testing.T) {

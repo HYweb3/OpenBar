@@ -44,6 +44,17 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 	// defaults reads the live config at build/rebuild time instead of freezing
 	// a snapshot when the dialog first opens.
 	defaults := func() gridSettings { return gridDefaults(*cfg) }
+	// segments rebuild their selected state from the live config. A plain
+	// tradeSegments call freezes `cur` at build time, so clicking the other
+	// choice changed the setting but left the old button raised — the two
+	// direction buttons looked unclickable. Reading the model inside ui.Dynamic
+	// makes the highlight follow the first publish after an edit.
+	segments := func(key string, modes []tradeOption, current func() string, choose func(string)) {
+		value := modelValue(a, current)
+		ui.Dynamic(func() {
+			tradeSegments(t, k, key, modes, value.Get(), false, choose)
+		})
+	}
 
 	ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(14, 22, 24, 22)).Style(mygostyle.Gap(8)).Children(func() {
 		ui.Text(lang.T("震荡网格在识别到的区间内，于中线下方挂买单、上方挂卖单；每档成交后在另一侧补一档，反复赚取区间波动。仅支持永续合约账户。")).
@@ -80,7 +91,7 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 		// form and the ladder; running status holds the account tables.
 		subTab := modelValue(a, func() int { return a.gridSubTab })
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(0, 0, 2, 0)).Children(func() {
-			ui.Tabs(subTab, lang.T("设置"), lang.T("运行状态")).OnChange(func() {
+			ui.Tabs(subTab, lang.T("设置"), lang.T("运行状态"), lang.T("任务管理"), lang.T("任务记录")).OnChange(func() {
 				a.gridSubTab = subTab.Peek()
 				a.publishUI()
 			}).Key("grid-sub-tabs")
@@ -181,7 +192,7 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 			ui.Text(lang.T("方向")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
 			field("判定方式", func() {
 				modes := []tradeOption{{gridAuto, lang.T("自动判定")}, {gridDirManual, lang.T("人工设定")}}
-				tradeSegments(t, k, "grid-dir-mode", modes, defaults().DirectionMode, false, func(m string) {
+				segments("grid-dir-mode", modes, func() string { return defaults().DirectionMode }, func(m string) {
 					a.gridEdit(func(c *gridSettings) { c.DirectionMode = m })
 				})
 			})
@@ -189,7 +200,7 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 				if defaults().DirectionMode == gridDirManual {
 					field("方向", func() {
 						modes := []tradeOption{{gridBoth, lang.T("震荡（对称）")}, {gridShort, lang.T("偏空")}, {gridLong, lang.T("偏多")}}
-						tradeSegments(t, k, "grid-direction", modes, defaults().Direction, false, func(m string) {
+						segments("grid-direction", modes, func() string { return defaults().Direction }, func(m string) {
 							a.gridEdit(func(c *gridSettings) { c.Direction = m })
 						})
 					})
@@ -206,7 +217,7 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 			tradeRegion(a, func() string { return defaults().RangeMode }, func() {
 				field("模式", func() {
 					modes := []tradeOption{{gridAuto, lang.T("自动识别")}, {gridManual, lang.T("手动指定")}}
-					tradeSegments(t, k, "grid-range-mode", modes, defaults().RangeMode, false, func(m string) {
+					segments("grid-range-mode", modes, func() string { return defaults().RangeMode }, func(m string) {
 						a.gridEdit(func(c *gridSettings) { c.RangeMode = m })
 					})
 				})
@@ -253,7 +264,7 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 					if cfg.Step > 0 {
 						cur = gridFixed
 					}
-					tradeSegments(t, k, "grid-step-mode", modes, cur, false, func(m string) {
+					segments("grid-step-mode", modes, func() string { return cur }, func(m string) {
 						a.gridEdit(func(c *gridSettings) {
 							if m == gridFixed {
 								c.Step, c.StepPct = max(c.Step, g.Range.Step), 0
@@ -286,7 +297,7 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 			tradeRegion(a, func() string { return defaults().SizeMode }, func() {
 				field("每档数量", func() {
 					modes := []tradeOption{{gridPercent, lang.T("余额百分比")}, {gridFixed, lang.T("固定数量")}}
-					tradeSegments(t, k, "grid-size-mode", modes, defaults().SizeMode, false, func(m string) {
+					segments("grid-size-mode", modes, func() string { return defaults().SizeMode }, func(m string) {
 						a.gridEdit(func(c *gridSettings) { c.SizeMode = m })
 					})
 				})
@@ -335,6 +346,8 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 				a.gridEdit(func(c *gridSettings) { c.StopOnBreak = !v })
 			}).Key("grid-recover").Style(mygostyle.NoShrink(true))
 			ui.Text(lang.T("开启时突破只撤单不停机；价格回到原区间后自动重建挂单。关闭则沿用突破即停止。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+			ui.Text(lang.T("运行中修改配置即时生效：档位/方向/止盈按新设置重建；切换账户或品种会先停止当前任务，止盈保护单保留。自动方向需连续两根收盘 K 线确认。")).
+				Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
 
 			// Start/stop swaps on g.On; key the row so the button flips immediately.
 			tradeRegion(a, func() bool { return g.On }, func() {
@@ -367,6 +380,13 @@ func (a *application) gridView(t *ui.Theme, k palette) {
 			a.gridDiagram(t, k, cfg)
 			rule()
 			a.gridAccountView(t, k, cfg)
+		})
+
+		ui.Show(modelValue(a, func() bool { return a.gridSubTab == 2 }), func() {
+			a.gridTaskManagerView(t, k)
+		})
+		ui.Show(modelValue(a, func() bool { return a.gridSubTab == 3 }), func() {
+			a.gridTaskJournalView(t, k)
 		})
 	})
 }
@@ -772,7 +792,7 @@ func (a *application) gridAccountViewKey(cfg gridSettings) string {
 	}
 	a.loadAutoOrders()
 	for _, o := range a.autoOrders {
-		if o.Key == gridJournalKey {
+		if o.Key == a.gridJournalKey() {
 			parts = append(parts, strings.Join([]string{
 				o.Sig, o.Time, o.Status, strconv.FormatFloat(o.PnL, 'f', -1, 64),
 				strconv.FormatBool(o.HasPnL), strconv.FormatFloat(o.FillPrice, 'f', -1, 64),
@@ -971,7 +991,7 @@ func (a *application) buildGridAccountView(t *ui.Theme, k palette, cfg gridSetti
 			// Only show fills with a real, non-zero quantity. A zero amount is
 			// either a stale journal row or an order the venue never actually
 			// filled, so keep it out of the trade history (and its P&L totals).
-			if o.Key == gridJournalKey && gridExchangeConfirmed(o) && o.Amount > 0 {
+			if o.Key == a.gridJournalKey() && gridExchangeConfirmed(o) && o.Amount > 0 {
 				logs = append(logs, o)
 			}
 		}
