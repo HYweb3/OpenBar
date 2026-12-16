@@ -1153,13 +1153,64 @@ func (a *application) autoPriceFromState(st *autoAccountState, symbol string) fl
 // order, never books P&L we cannot reconstruct, and never changes a setting.
 func (a *application) gridBackfillJournalFills() {
 	g := &a.grid
-	if !g.FillBackfillAt.IsZero() && time.Since(g.FillBackfillAt) < gridFillBackfillEvery {
+	if g.Identity.Config.ID == "" {
 		return
 	}
-	if !a.realTrade.On || g.Identity.Config.ID == "" || !a.autoAccountStillValid(g.Identity.Config) {
+	a.gridBackfillTaskJournal(g.FillBackfillAt, func(t time.Time) { g.FillBackfillAt = t }, a.gridJournalKey(), g.Identity)
+}
+
+// gridBackfillAllTaskJournals confirms historical fills for every configured
+// grid at startup. The live-trading toolbar is not persisted, so the grid poll
+// (and with it gridBackfillJournalFills) may not run after a restart even
+// though the journal still shows last session's submitted rows. Resolution
+// uses the saved task config, so this audit-only sweep works with the toolbar
+// closed and never depends on a run being armed.
+func (a *application) gridBackfillAllTaskJournals() {
+	a.gridEnsureTasks()
+	for _, taskID := range a.gridTaskOrder {
+		cfg, ok := a.gridTaskConfigs[taskID]
+		if !ok {
+			continue
+		}
+		cfg = gridDefaults(cfg)
+		if strings.TrimSpace(cfg.Symbol) == "" || strings.TrimSpace(cfg.AccountID) == "" {
+			continue
+		}
+		id, err := a.gridIdentity(cfg)
+		if err != nil {
+			continue
+		}
+		rt := a.gridTasks[taskID]
+		var last time.Time
+		set := func(t time.Time) {
+			if rt != nil {
+				rt.FillBackfillAt = t
+			}
+		}
+		if rt != nil {
+			last = rt.FillBackfillAt
+		}
+		key := gridJournalKey
+		if rt != nil && rt.TaskID != "" && rt.TaskID != gridMainTaskID {
+			key = gridJournalKey + "-" + rt.TaskID
+		} else if taskID != "" && taskID != gridMainTaskID {
+			key = gridJournalKey + "-" + taskID
+		}
+		a.gridBackfillTaskJournal(last, set, key, id)
+	}
+}
+
+// gridBackfillTaskJournal performs the actual reconciliation for one journal
+// key. last/set are the per-task throttle timestamp and its setter; the
+// callback carries the journal key and identity explicitly so a startup sweep
+// never depends on which task happens to be bound in a.grid.
+func (a *application) gridBackfillTaskJournal(last time.Time, set func(time.Time), key string, id realIdentity) {
+	if !last.IsZero() && time.Since(last) < gridFillBackfillEvery {
 		return
 	}
-	key := a.gridJournalKey()
+	if id.Config.ID == "" {
+		return
+	}
 	a.loadAutoOrders()
 	// Only rows that are still waiting for a fill need a history lookup. A
 	// submitted row carries its client id in Sig and a positive order amount.
@@ -1173,27 +1224,24 @@ func (a *application) gridBackfillJournalFills() {
 		}
 		sigs = append(sigs, o.Sig)
 	}
-	g.FillBackfillAt = time.Now()
+	set(time.Now())
 	if len(sigs) == 0 {
 		return
 	}
-	id := g.Identity
 	client, err := a.tradingClient(id.Config)
 	if err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	// Bind the callback to this task: another task may be selected by the time
-	// the history query returns, and a stale a.grid would write to the wrong
-	// journal key.
-	rt := a.gridAsyncRT()
 	a.spawn(func() {
 		defer cancel()
 		history, herr := client.Orders(ctx, id.Symbol, true)
 		if herr != nil || len(history) == 0 {
 			return
 		}
-		a.gridPost(rt, func() { a.gridApplyJournalFillBackfill(key, id.Config.Exchange, sigs, history) })
+		// a.autoOrders is shared across tasks; its updates are keyed by Sig and
+		// never touch exchange state, so no task rebinding is required here.
+		a.post(func() { a.gridApplyJournalFillBackfill(key, id.Config.Exchange, sigs, history) })
 	})
 }
 

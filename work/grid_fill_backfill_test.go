@@ -25,7 +25,10 @@ var backfillCloidPairs = map[string]string{
 func backfillFixture(t *testing.T, taskID string) (*application, trading.Config, *fakeTradingAPI) {
 	t.Helper()
 	a := testApp()
-	prof := trading.Config{ID: "hl-grid", Name: "hl-grid", Exchange: trading.Hyperliquid, Market: trading.Perpetual, APIKey: "key", Secret: "secret"}
+	prof := trading.Config{
+		ID: "hl-grid", Name: "hl-grid", Exchange: trading.Hyperliquid, Market: trading.Perpetual,
+		APIKey: "0x65e011c068b33223714b3946e66766694c990e79", Secret: strings.Repeat("1", 64),
+	}
 	a.trading.Profiles = []trading.Config{prof}
 	a.grid = gridRuntime{
 		TaskID: taskID, TaskName: "GOLD", On: true,
@@ -178,5 +181,57 @@ func TestGridBackfillUsesVenueFillTime(t *testing.T) {
 	a.gridBackfillJournalFills()
 	if a.autoOrders[0].FillTime != filledAt {
 		t.Fatalf("fill time = %q, want venue time %q", a.autoOrders[0].FillTime, filledAt)
+	}
+}
+
+// TestGridBackfillAtStartupWithToolbarClosed reproduces the state the user
+// sees after reopening OpenBar: the live-trading toolbar is off (its state is
+// not persisted), no grid is armed, but the saved numeric task 2 still has a
+// submitted journal row whose order filled in the previous session. The
+// startup sweep must confirm it from the venue so "显示已成交" and the running
+// status fill table are no longer empty. It must not open the toolbar or arm
+// any grid task.
+func TestGridBackfillAtStartupWithToolbarClosed(t *testing.T) {
+	a, prof, f := backfillFixture(t, "2")
+	a.realTrade.On = false
+	a.grid = gridRuntime{}
+	a.gridTasks, a.gridTaskConfigs, a.gridTaskOrder = nil, nil, nil
+	a.activeGridTask, a.gridBound = "", nil
+
+	cfg := gridSettings{AccountID: prof.ID, Symbol: "HYPERLIQUID:xyz:GOLDUSDC.P"}
+	a.set.GridTaskSeq = 2
+	a.set.GridTasks = []gridTaskConfig{
+		{ID: gridMainTaskID, Name: "main", Config: gridSettings{}},
+		{ID: "2", Name: "GOLD", Config: cfg},
+	}
+
+	const sig = "obggdnlbzvfgr5fsXb3682X267046"
+	a.autoOrders = []autoOrderLog{{
+		Key: "grid-2", Sig: sig, Time: "2026-12-16T10:00:00Z", Action: "买入",
+		Price: 3682, Amount: 0.01, Status: lang.T("挂单已提交，等待成交"),
+	}}
+	f.orders = []trading.Order{{
+		ClientID: backfillCloidPairs[sig], Filled: "0.01", AvgPrice: "3682",
+		Time: "2026-12-16T10:05:00Z", Status: "filled",
+	}}
+
+	a.autoStartRuns()
+
+	if len(a.autoOrders) != 1 || !a.autoOrders[0].HasFill || !gridExchangeConfirmed(a.autoOrders[0]) {
+		t.Fatalf("startup sweep did not confirm task 2 fill: %+v", a.autoOrders)
+	}
+	if !f.orderHistory || f.orderSymbol != "xyz:GOLDUSDC" {
+		t.Fatalf("wrong startup history query: symbol=%q history=%v", f.orderSymbol, f.orderHistory)
+	}
+	if a.realTrade.On || a.grid.On {
+		t.Fatalf("audit-only sweep changed live state: toolbar=%v grid=%v", a.realTrade.On, a.grid.On)
+	}
+	for id, rt := range a.gridTasks {
+		if rt != nil && rt.On {
+			t.Fatalf("startup sweep armed grid task %q", id)
+		}
+	}
+	if f.places != 0 || f.cancels != 0 || f.closes != 0 {
+		t.Fatalf("startup sweep touched live orders: places=%d cancels=%d closes=%d", f.places, f.cancels, f.closes)
 	}
 }

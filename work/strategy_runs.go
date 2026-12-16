@@ -1619,6 +1619,11 @@ func (a *application) restoreAutoRuns() {
 // Only runs marked AutoStartPending at restore time are touched, so this runs
 // once after startup has wired charts and account polls.
 func (a *application) autoStartRuns() {
+	// Audit-only: confirm any grid fills that landed before a restart. This
+	// must run even when the live-trading toolbar is closed (its state is not
+	// persisted), because the user opens the app to inspect last session's
+	// task records and fill details. It never arms a grid or places an order.
+	a.gridBackfillAllTaskJournals()
 	var pending []*autoTradeRuntime
 	if a.autoTrade.AutoStartPending {
 		pending = append(pending, &a.autoTrade)
