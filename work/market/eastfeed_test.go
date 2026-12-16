@@ -42,6 +42,11 @@ func TestListedInstruments(t *testing.T) {
 		{"TSE:130A", "130A.T", "东京证券交易所", false, true, 0.1, 20 * time.Minute}, // a code of 2024's, with a letter
 		{"TVC:NI225", "^N225", "日经", true, true, 0.01, 30 * time.Minute},
 		{"CBOE:VIX", "^VIX", "Cboe", true, true, 0.01, 15 * time.Minute},
+		{"NSE:RELIANCE", "RELIANCE.NS", "印度国家证券交易所", false, true, 0.01, 0},
+		{"NSE:M&M", "M&M.NS", "印度国家证券交易所", false, true, 0.01, 0},
+		{"NSE:BAJAJ-AUTO", "BAJAJ-AUTO.NS", "印度国家证券交易所", false, true, 0.01, 0},
+		{"NSE:NIFTY", "^NSEI", "印度国家证券交易所", true, true, 0.01, 0},
+		{"BSE:SENSEX", "^BSESN", "孟买证券交易所", true, true, 0.01, 15 * time.Minute},
 	} {
 		in, ok := InstrumentOf(c.id)
 		if !ok || in.ID != c.id || in.Ticker != c.ticker || in.Venue != c.venue || in.Index != c.index || in.Tick != c.tick || in.Delay != c.delay {
@@ -51,7 +56,7 @@ func TestListedInstruments(t *testing.T) {
 			t.Errorf("%s: yahoo %v, eastmoney %v", c.id, IsYahoo(c.id), IsEastmoney(c.id))
 		}
 	}
-	for _, id := range []string{"SZSE:830799", "SSE:60079", "HKEX:700", "HKEX:XYZ", "KRX:A00660", "TSE:720", "TSE:0720", "TSE:130a", "TSE:72030", "CBOE:SPX", "BTCUSDT", "SSE:"} {
+	for _, id := range []string{"SZSE:830799", "SSE:60079", "HKEX:700", "HKEX:XYZ", "KRX:A00660", "TSE:720", "TSE:0720", "TSE:130a", "TSE:72030", "CBOE:SPX", "BTCUSDT", "SSE:", "NSE:", "NSE:reliance", "NSE:-AB", "BSE:500325"} {
 		if in, ok := InstrumentOf(id); ok {
 			t.Errorf("%s: %+v", id, in)
 		}
@@ -77,6 +82,7 @@ func TestListedSessions(t *testing.T) {
 		{"HKEX:00700", hongKong, "2026-10-29 09:30", "2026-10-29 09:30"},
 		{"KRX:000660", seoul, "2026-10-29 15:00", "2026-10-29 09:00"},
 		{"TSE:7203", tokyo, "2026-10-29 15:20", "2026-10-29 09:00"},
+		{"NSE:RELIANCE", kolkata, "2026-10-29 15:20", "2026-10-29 09:15"},
 		{"CBOE:VIX", newYork, "2026-10-29 10:00", "2026-10-29 03:00"},
 		{"CBOE:VIX", newYork, "2026-03-08 12:00", "2026-03-08 03:00"},
 		{"US:AAPL", newYork, "2026-10-29 15:00", "2026-10-29 09:30"},
@@ -541,7 +547,9 @@ func TestEastmoneyAsksLessAtNight(t *testing.T) {
 func init() { eastGap = 0 }
 
 // Requests to Eastmoney go out eastGap apart, however many ask at once;
-// one whose ctx ends while it waits goes nowhere.
+// one whose ctx ends while it waits goes nowhere. The k-th may leave no
+// sooner than k gaps after the first could; a request that leaves or lands
+// late is fine, so the test needs no slack for a slow machine.
 func TestEastmoneyGap(t *testing.T) {
 	defer func(g time.Duration) { eastGap = g }(eastGap)
 	eastGap = 80 * time.Millisecond

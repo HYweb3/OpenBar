@@ -168,17 +168,38 @@ func loadLoc(name string) *time.Location {
 	return time.UTC
 }
 
-// pineEnv is what the scripts know of the chart, and a key that changes
-// with it: the exchange's clock and its trading days, as on TradingView,
-// which starts a pair's day at midnight UTC.
+// indEnvFor is the Pine environment for another symbol's chart. Added for
+// the author's price-alert scripts; keeps the local chart colors and lot.
+func (a *application) indEnvFor(sym string, ms int64, closed bool) (pine.Env, string) {
+	fg, bg := packColor(a.pal.text), packColor(a.pal.bg)
+	chartBg := a.set.Chart.Background.or(a.pal.bg)
+	chartFg := onColor(chartBg)
+	env := pine.Env{Tick: a.tick(sym), Ticker: sym, IntervalMs: ms, Period: tvPeriod(ms), Loc: time.UTC,
+		DayOf: midnights(time.UTC), LastClosed: closed, FgColor: fg, BgColor: bg,
+		ChartFG: pine.Pack(chartFg.R, chartFg.G, chartFg.B, chartFg.A), ChartBG: pine.Pack(chartBg.R, chartBg.G, chartBg.B, chartBg.A)}
+	if in, ok := market.InstrumentOf(sym); ok {
+		env.DayOf, env.Loc = in.SessionStart, newYork
+		switch {
+		case in.Loc != nil:
+			env.Loc = in.Loc
+		case in.Future:
+			env.Loc = chicago
+		}
+	}
+	return env, fmt.Sprint(sym, ms, env.Tick, closed, fg, bg, env.ChartBG, env.ChartFG)
+}
+
 func (a *application) pineEnv() (pine.Env, string) {
 	iv, _ := intervalOf(a.interval)
 	// chart.fg_color / chart.bg_color follow the chart theme the last frame
 	// drew with (a.pal). A package-level palette has a zero value before the
 	// first render; leave the colors unset there so Pine uses its defaults.
 	fg, bg := packColor(a.pal.text), packColor(a.pal.bg)
+	chartBg := a.set.Chart.Background.or(a.pal.bg)
+	chartFg := onColor(chartBg)
 	env := pine.Env{Tick: a.tick(a.symbol), Ticker: a.symbol, IntervalMs: iv.ms, Period: tvPeriod(iv.ms), Loc: time.UTC,
-		DayOf: midnights(time.UTC), FgColor: fg, BgColor: bg}
+		DayOf: midnights(time.UTC), FgColor: fg, BgColor: bg,
+		ChartFG: pine.Pack(chartFg.R, chartFg.G, chartFg.B, chartFg.A), ChartBG: pine.Pack(chartBg.R, chartBg.G, chartBg.B, chartBg.A)}
 	if in, ok := market.InstrumentOf(a.symbol); ok {
 		env.DayOf, env.Loc = in.SessionStart, newYork
 		switch {
@@ -191,7 +212,7 @@ func (a *application) pineEnv() (pine.Env, string) {
 	if n := len(a.bars); n > 0 && iv.ms > 0 {
 		env.LastClosed = time.Now().UnixMilli()+a.clock >= a.bars[n-1].T+iv.ms
 	}
-	return env, fmt.Sprint(a.symbol, iv.ms, env.Tick, env.LastClosed, fg, bg)
+	return env, fmt.Sprint(a.symbol, iv.ms, env.Tick, env.LastClosed, fg, bg, env.ChartBG, env.ChartFG)
 }
 
 // tvPeriod is a bar size as TradingView's timeframe.period has it.

@@ -60,7 +60,7 @@ func newRoutedClient(t *testing.T, cfg Config, routes map[string]func(*http.Requ
 	return c
 }
 
-func TestBybitFullFlow(t *testing.T) {
+func TestBybitFullFlowLocal(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"GET /v5/account/wallet-balance": func(r *http.Request) (int, string) {
 			if r.Header.Get("X-BAPI-SIGN") == "" {
@@ -111,7 +111,7 @@ func TestBybitFullFlow(t *testing.T) {
 	}
 }
 
-func TestGateFullFlow(t *testing.T) {
+func TestGateFullFlowLocal(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"GET /api/v4/futures/usdt/accounts": func(r *http.Request) (int, string) {
 			if r.Header.Get("SIGN") == "" {
@@ -201,7 +201,7 @@ func (r bodyAwareRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	return &http.Response{StatusCode: code, Body: ioNopCloser(strings.NewReader(resp)), Header: http.Header{}, Request: req}, nil
 }
 
-func TestHyperliquidFullFlow(t *testing.T) {
+func TestHyperliquidFullFlowLocal(t *testing.T) {
 	// A deterministic test key (never used on a live venue).
 	secret := "012345678901234567890123456789012345678901234567890123456789abcd"
 	addr := "0x0000000000000000000000000000000000000001"
@@ -305,7 +305,7 @@ func TestHyperliquidFullFlow(t *testing.T) {
 	}
 }
 
-func TestCoinbaseFullFlow(t *testing.T) {
+func TestCoinbaseFullFlowLocal(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"GET /api/v3/brokerage/accounts": func(r *http.Request) (int, string) {
 			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
@@ -347,7 +347,7 @@ func TestCoinbaseFullFlow(t *testing.T) {
 	}
 }
 
-func TestCoinbasePlaceSurfacesRejection(t *testing.T) {
+func TestCoinbasePlaceSurfacesRejectionLocal(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"POST /api/v3/brokerage/orders": func(r *http.Request) (int, string) {
 			return 200, `{"success":false,"error_response":{"code":"UNKNOWN","msg":"account is not available"}}`
@@ -366,7 +366,7 @@ func TestCoinbasePlaceSurfacesRejection(t *testing.T) {
 	}
 }
 
-func TestCoinbasePlaceAcceptsTopLevelOrderID(t *testing.T) {
+func TestCoinbasePlaceAcceptsTopLevelOrderIDLocal(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"POST /api/v3/brokerage/orders": func(r *http.Request) (int, string) {
 			return 200, `{"success":true,"order_id":"top-1","client_order_id":"cid1"}`
@@ -382,7 +382,7 @@ func TestCoinbasePlaceAcceptsTopLevelOrderID(t *testing.T) {
 	}
 }
 
-func TestCoinbasePlaceAcceptsSuccessResponseID(t *testing.T) {
+func TestCoinbasePlaceAcceptsSuccessResponseIDLocal(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"POST /api/v3/brokerage/orders": func(r *http.Request) (int, string) {
 			return 200, `{"success":true,"success_response":{"order_id":"sr-1","client_order_id":"cid2","product_id":"BTC-USDC","side":"BUY"}}`
@@ -398,7 +398,7 @@ func TestCoinbasePlaceAcceptsSuccessResponseID(t *testing.T) {
 	}
 }
 
-func TestKrakenFullFlow(t *testing.T) {
+func TestKrakenFullFlowLocal(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"POST /0/private/Balance": func(r *http.Request) (int, string) {
 			if r.Header.Get("API-Sign") == "" {
@@ -434,7 +434,7 @@ func TestKrakenFullFlow(t *testing.T) {
 	}
 }
 
-func TestValidateNewExchanges(t *testing.T) {
+func TestValidateNewExchangesLocal(t *testing.T) {
 	for _, ex := range []Exchange{Bybit, Gate} {
 		c := Config{Exchange: ex, Market: Perpetual, APIKey: "k", Secret: "s"}
 		if e := c.Validate(); e != nil {

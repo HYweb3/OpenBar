@@ -32,7 +32,7 @@ func fixedNowClient(t *testing.T, cfg Config, when time.Time, routes map[string]
 	return c
 }
 
-func TestBybitGETSignaturePreimage(t *testing.T) {
+func TestBybitGETSignaturePreimageLocal(t *testing.T) {
 	var captured string
 	when := time.Unix(1700000000, 0)
 	routes := map[string]func(*http.Request) (int, string){
@@ -55,7 +55,7 @@ func TestBybitGETSignaturePreimage(t *testing.T) {
 	}
 }
 
-func TestKrakenSignaturePreimage(t *testing.T) {
+func TestKrakenSignaturePreimageLocal(t *testing.T) {
 	var captured string
 	when := time.Unix(1700000000, 0)
 	routes := map[string]func(*http.Request) (int, string){
@@ -80,7 +80,7 @@ func TestKrakenSignaturePreimage(t *testing.T) {
 	}
 }
 
-func TestCoinbaseJWTClaims(t *testing.T) {
+func TestCoinbaseJWTClaimsLocal(t *testing.T) {
 	var captured string
 	when := time.Unix(1700000000, 0)
 	routes := map[string]func(*http.Request) (int, string){
@@ -132,7 +132,7 @@ func TestCoinbaseJWTClaims(t *testing.T) {
 	}
 }
 
-func TestCoinbaseCDPEd25519JWTClaims(t *testing.T) {
+func TestCoinbaseCDPEd25519JWTClaimsLocal(t *testing.T) {
 	seed := bytes.Repeat([]byte{7}, ed25519.SeedSize)
 	priv := ed25519.NewKeyFromSeed(seed)
 	pub := priv.Public().(ed25519.PublicKey)
@@ -190,7 +190,7 @@ func TestCoinbaseCDPEd25519JWTClaims(t *testing.T) {
 	}
 }
 
-func TestCoinbaseIntJWTClaims(t *testing.T) {
+func TestCoinbaseIntJWTClaimsLocal(t *testing.T) {
 	// The gateway auth JWT carries the CDP claims and must be a valid ES256
 	// signature over them. It deliberately omits the Advanced Trade uri claim.
 	when := time.Unix(1700000000, 0)
@@ -233,7 +233,7 @@ func TestCoinbaseIntJWTClaims(t *testing.T) {
 	}
 }
 
-func TestCoinbaseIntEd25519JWTClaims(t *testing.T) {
+func TestCoinbaseIntEd25519JWTClaimsLocal(t *testing.T) {
 	seed := bytes.Repeat([]byte{9}, ed25519.SeedSize)
 	priv := ed25519.NewKeyFromSeed(seed)
 	pub := priv.Public().(ed25519.PublicKey)
@@ -271,7 +271,7 @@ func TestCoinbaseIntEd25519JWTClaims(t *testing.T) {
 	}
 }
 
-func TestHyperliquidCloidMapping(t *testing.T) {
+func TestHyperliquidCloidMappingLocal(t *testing.T) {
 	// OpenBar client IDs are "ob" + 24 hex chars; they must map onto a valid
 	// 16-byte Hyperliquid cloid, deterministically, so cancels can find orders.
 	id := "ob0123456789abcdef01234567"
@@ -291,7 +291,7 @@ func TestHyperliquidCloidMapping(t *testing.T) {
 	}
 }
 
-func TestHyperliquidSignatureRecoveryVector(t *testing.T) {
+func TestHyperliquidSignatureRecoveryVectorLocal(t *testing.T) {
 	priv, e := hlPrivateKey("0x0123456789012345678901234567890123456789012345678901234567890123")
 	if e != nil {
 		t.Fatal(e)

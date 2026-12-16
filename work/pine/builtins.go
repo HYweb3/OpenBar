@@ -935,6 +935,8 @@ func init() {
 	}
 	builtinFuncs["indicator"] = &bfn{params: []string{"title", "shorttitle", "overlay", "format", "precision", "max_labels_count", "max_lines_count", "max_boxes_count", "max_polylines_count"}, global: true, compile: compileIndicator}
 	builtinFuncs["plot"] = &bfn{params: []string{"series", "title", "color", "linewidth", "style", "trackprice", "histbase", "offset", "join", "editable", "show_last", "display", "format", "precision", "force_overlay"}, global: true, compile: compilePlot}
+	builtinFuncs["plotcandle"] = &bfn{params: []string{"open", "high", "low", "close", "title", "color", "wickcolor", "editable", "show_last", "bordercolor", "display", "format", "precision", "force_overlay"}, global: true, compile: compileCandle}
+	builtinFuncs["plotbar"] = &bfn{params: []string{"open", "high", "low", "close", "title", "color", "editable", "show_last", "display", "format", "precision", "force_overlay"}, global: true, compile: compileBar}
 	builtinFuncs["hline"] = &bfn{params: []string{"price", "title", "color", "linestyle", "linewidth", "editable", "display"}, global: true, compile: compileHline}
 	builtinFuncs["barcolor"] = &bfn{params: []string{"color", "offset", "editable", "show_last", "title", "display"}, global: true, compile: compileBarcolor}
 	builtinFuncs["bgcolor"] = &bfn{params: []string{"color", "offset", "editable", "show_last", "title", "display", "overlay", "force_overlay"}, global: true, compile: compileBg}
@@ -1198,6 +1200,9 @@ func (m *Machine) minContract() float64 {
 // them from the active chart theme; where it gives none, use the light
 // theme's ink and paper so a table using them stays readable.
 func (m *Machine) fgColor() float64 {
+	if m.env.ChartFG != 0 {
+		return m.env.ChartFG
+	}
 	if m.env.FgColor != 0 {
 		return float64(m.env.FgColor)
 	}
@@ -1205,6 +1210,9 @@ func (m *Machine) fgColor() float64 {
 }
 
 func (m *Machine) bgColor() float64 {
+	if m.env.ChartBG != 0 {
+		return m.env.ChartBG
+	}
 	if m.env.BgColor != 0 {
 		return float64(m.env.BgColor)
 	}

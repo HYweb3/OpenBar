@@ -67,6 +67,36 @@ func TestChanZoneAndThirdBuy(t *testing.T) {
 	assertIncrementalObjectsMatch(t, "chan", bars, nil)
 }
 
+// Local enhanced chan keeps the class-1/2 divergence logic, so a zone waits
+// for its entering leg and a third-buy pullback does not open a second zone
+// from its own top. With this path the local algorithm draws one zone
+// (84.8-90.2) and one 3B at the pullback low 94.8.
+func TestChanZoneAfterThirdBuyLocalBehavior(t *testing.T) {
+	bars := chanPath(100, 80, 90, 84, 92, 85, 105, 95, 115, 98, 125, 118, 130)
+	_, m := runShippedScript(t, "chan", bars, nil)
+	boxes := m.Boxes()
+	if len(boxes) != 1 {
+		t.Fatalf("%d zones, want one local zone: %+v", len(boxes), boxes)
+	}
+	z := boxes[0]
+	if math.Abs(z.Top-90.2) > 0.5 || math.Abs(z.Bottom-84.8) > 0.5 {
+		t.Fatalf("zone %.2f-%.2f, want 84.8-90.2", z.Bottom, z.Top)
+	}
+	var bsp int
+	for _, lb := range m.Labels() {
+		if lb.Text == "3B" {
+			bsp++
+			if math.Abs(lb.Y-94.8) > 0.5 {
+				t.Fatalf("3B at %.2f, want the pullback low 94.8", lb.Y)
+			}
+		}
+	}
+	if bsp != 1 {
+		t.Fatalf("%d 3B, want one", bsp)
+	}
+	assertIncrementalObjectsMatch(t, "chan", bars, nil)
+}
+
 // Strokes alternate up and down, and each spans at least the bars the
 // input asks between its fractals.
 func TestChanStrokesAlternate(t *testing.T) {

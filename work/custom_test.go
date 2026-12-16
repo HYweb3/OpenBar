@@ -195,14 +195,17 @@ func TestFolderAtStart(t *testing.T) {
 		t.Fatalf("at the start: %+v %+v", a.indicators, a.notices)
 	}
 	data, err := os.ReadFile(filepath.Join(a.indDir, "README.md"))
-	if err != nil || !strings.Contains(string(data), "_status.json") || !strings.Contains(string(data), readmeVersion) {
+	if err != nil || !strings.Contains(string(data), "_status.json") || string(data) != readmeText() {
 		t.Fatalf("README: %v", err)
 	}
-	// An older README is replaced, one of this version kept.
-	write(t, filepath.Join(a.indDir, "README.md"), "old")
-	writeReadme(a.indDir)
-	if data, _ := os.ReadFile(filepath.Join(a.indDir, "README.md")); string(data) == "old" {
-		t.Fatal("kept an old README")
+	// An older README is replaced, its first line from another text: a
+	// release's before the hash, or one whose text has changed since.
+	for _, old := range []string{"<!-- openbar-indicators-readme 7 -->\n" + readme, "<!-- openbar-indicators-readme 000000000000 -->\n" + readme} {
+		write(t, filepath.Join(a.indDir, "README.md"), old)
+		writeReadme(a.indDir)
+		if data, _ := os.ReadFile(filepath.Join(a.indDir, "README.md")); string(data) != readmeText() {
+			t.Fatalf("kept an old README: %.60q", data)
+		}
 	}
 }
 
@@ -348,7 +351,7 @@ func TestEditorFromListWarnsWithLineAndGoesBack(t *testing.T) {
 	write(t, filepath.Join(dir, "转换.pine"), `//@version=6
 indicator("转换", overlay = true)
 var line l = line(na)
-plotcandle(open, high, low, close)
+label.set_x2(label(na), 1)
 plot(close)
 `)
 	files, _ := readScripts(dir, nil)
@@ -363,7 +366,7 @@ plot(close)
 		if a.ed == nil || a.indList {
 			t.Fatalf("the editor did not open from the list: editor %v, list %v", a.ed != nil, a.indList)
 		}
-		if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, "第 4 行：OpenBar 还不画 plotcandle") }) {
+		if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, "第 4 行：OpenBar 还不支持 label.set_x2") }) {
 			t.Fatalf("no warning with its line in %q", tt.Texts())
 		}
 		if slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, "line.") }) {

@@ -72,7 +72,7 @@ func TestGateProtectWireFormat(t *testing.T) {
 
 // One-way Bybit accounts must receive positionIdx=0 on protective orders too,
 // not a derived long/short index that the venue rejects.
-func TestBybitProtectOneWayPositionIdx(t *testing.T) {
+func TestBybitProtectOneWayPositionIdxLocal(t *testing.T) {
 	var gotIdx string
 	routes := map[string]func(*http.Request) (int, string){
 		"GET /v5/account/info": func(r *http.Request) (int, string) {

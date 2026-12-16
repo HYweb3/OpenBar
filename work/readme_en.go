@@ -1,8 +1,7 @@
 package main
 
 // readmeEn is the indicators folder's README in English.
-const readmeEn = `<!-- ` + readmeVersion + ` en -->
-# OpenBar custom indicators
+const readmeEn = `# OpenBar custom indicators
 
 The .pine files in this folder are OpenBar's custom indicators, written in TradingView's Pine Script (most of v5 and v6; some of v4 runs too).
 
@@ -16,7 +15,7 @@ When the user asks you to write an indicator for OpenBar:
 
 1. One indicator to a file, in this folder, named .pine, in UTF-8. **The file's name is the indicator's identity in OpenBar**: renaming it makes it another indicator (the one on the chart then reads "script file not found"). The name shown is indicator()'s first argument.
 2. Start with //@version=6, and have one line indicator("Name", overlay = true or false): overlay = true draws over the bars, false in a pane of its own under them.
-3. When done, wait 2 seconds and read _status.json in the same folder: one entry a file; when ok is false, error says which line and what is wrong; fix it and look again. warnings are what OpenBar skips (plotcandle, say).
+3. When done, wait 2 seconds and read _status.json in the same folder: one entry a file; when ok is false, error says which line and what is wrong; fix it and look again. warnings are what OpenBar skips (label or line methods it does not support yet, say).
 4. To change an indicator, change its file; for a new one, make a new file, and do not rename others' files.
 5. Write nothing outside this folder, and leave OpenBar's settings alone.
 
@@ -50,7 +49,6 @@ When the user asks you to write an indicator for OpenBar:
 
 - request.security on other markets: an error; at an interval shorter than the chart's, it works on the chart's own bars.
 - library, import, enum, matrix / map, arrays of text (array<string>, so str.split too): an error.
-- plotcandle, plotbar, barcolor: skipped.
 
 ## An example
 

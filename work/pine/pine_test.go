@@ -17,7 +17,8 @@ func run(t *testing.T, src string, bars []market.Bar) (*Script, *Machine) {
 		e := err.(*Error)
 		t.Fatalf("line %d: %v", Line(src, e.Start), err)
 	}
-	m := s.Run(nil, bars, nil, 0, Env{IntervalMs: 3_600_000, Period: "60", DayOf: func(t int64) int64 { return t / 86_400_000 }})
+	m := s.Run(nil, bars, nil, 0, Env{IntervalMs: 3_600_000, Period: "60", DayOf: func(t int64) int64 { return t / 86_400_000 },
+		ChartBG: 0x131722ff, ChartFG: 0xffffffff})
 	if m.Err != nil {
 		t.Fatal(m.Err)
 	}
@@ -541,5 +542,17 @@ plot(close)
 	}
 	if len(m.AlertCalls) != 1 || m.AlertCalls[0].Bar != 1 || !m.AlertCalls[0].CloseOnly || !strings.Contains(m.AlertCalls[0].Message, "Bearish close 9") {
 		t.Fatalf("AlertCalls = %+v", m.AlertCalls)
+	}
+}
+
+func TestChartColorLabel(t *testing.T) {
+	_, m := run(t, `//@version=6
+indicator("Chart colors", overlay=true)
+if barstate.isfirst
+    label.new(bar_index, high, "level", color=chart.bg_color, textcolor=chart.fg_color)
+plot(close, color=color.new(chart.fg_color, 0))`, closes(1, 2, 3))
+	labels := m.Labels()
+	if len(labels) != 1 || labels[0].Color != 0x131722ff || labels[0].TextColor != 0xffffffff || m.PlotColors[0][0] != labels[0].TextColor {
+		t.Fatalf("default chart colors: %+v, plot %v", labels, m.PlotColors[0])
 	}
 }

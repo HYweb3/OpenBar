@@ -28,7 +28,7 @@ func krakenFuturesVectorMAC(secret []byte, preimage string) string {
 // Kraken Futures signs a form body with HMAC-SHA512 over
 // SHA256(postData + "/api/" + endpoint), using the base64-decoded secret.
 // The vector below reproduces that algorithm independently of the adapter.
-func TestKrakenFuturesSignaturePreimage(t *testing.T) {
+func TestKrakenFuturesSignaturePreimageLocal(t *testing.T) {
 	const secretRaw = "kraken-futures-test-secret-0123456789"
 	secret := base64.StdEncoding.EncodeToString([]byte(secretRaw))
 	const endpoint = "v3/sendorder"
@@ -69,7 +69,7 @@ func krakenFuturesSignatureVector(secretB64, endpoint, postData string) string {
 	return krakenFuturesVectorMAC(secret, preimage)
 }
 
-func TestKrakenFuturesFullFlow(t *testing.T) {
+func TestKrakenFuturesFullFlowLocal(t *testing.T) {
 	const secret = "dGVzdC1zZWNyZXQ=" // base64("test-secret")
 	routes := map[string]func(*http.Request) (int, string){
 		"GET /derivatives/api/v3/accounts": func(r *http.Request) (int, string) {
@@ -166,7 +166,7 @@ func TestKrakenFuturesFullFlow(t *testing.T) {
 
 // The auth exchange is mocked with a fixed JWT check; private calls reuse the
 // cached bearer token. Both auth and private routes are exercised.
-func TestCoinbaseIntAuthAndFullFlow(t *testing.T) {
+func TestCoinbaseIntAuthAndFullFlowLocal(t *testing.T) {
 	authCalls := 0
 	routes := map[string]func(*http.Request) (int, string){
 		"POST /api/v2/public/auth": func(r *http.Request) (int, string) {
@@ -261,7 +261,7 @@ func TestCoinbaseIntAuthAndFullFlow(t *testing.T) {
 	}
 }
 
-func TestKrakenFuturesErrorClassification(t *testing.T) {
+func TestKrakenFuturesErrorClassificationLocal(t *testing.T) {
 	routes := map[string]func(*http.Request) (int, string){
 		"POST /derivatives/api/v3/sendorder": func(r *http.Request) (int, string) {
 			return 200, `{"result":"error","error":"insufficient funds"}`
@@ -278,7 +278,7 @@ func TestKrakenFuturesErrorClassification(t *testing.T) {
 	}
 }
 
-func TestCoinbaseIntTokenRefresh(t *testing.T) {
+func TestCoinbaseIntTokenRefreshLocal(t *testing.T) {
 	authCalls := 0
 	routes := map[string]func(*http.Request) (int, string){
 		"POST /api/v2/public/auth": func(r *http.Request) (int, string) {
@@ -309,7 +309,7 @@ func TestCoinbaseIntTokenRefresh(t *testing.T) {
 	}
 }
 
-func TestDerivativesMarketSupportAndValidation(t *testing.T) {
+func TestDerivativesMarketSupportAndValidationLocal(t *testing.T) {
 	// Coinbase Int and Kraken Futures are perpetual-only.
 	for _, ex := range []Exchange{CoinbaseInt, KrakenFutures} {
 		mk := SupportedMarkets(ex)
@@ -378,7 +378,7 @@ func TestDerivativesMarketSupportAndValidation(t *testing.T) {
 	}
 }
 
-func TestCoinbaseIntWireAmount(t *testing.T) {
+func TestCoinbaseIntWireAmountLocal(t *testing.T) {
 	c := newRoutedClient(t, Config{Exchange: CoinbaseInt, Market: Perpetual, APIKey: "k", Secret: testPEMKey}, nil)
 	if got := c.coinbaseIntWireAmount(t.Context(), OrderRequest{Symbol: "BTC-PERPETUAL", Amount: "0.0002", Price: "50000"}); got != "10.00" {
 		t.Errorf("base-to-USD amount = %q, want 10.00", got)
@@ -399,7 +399,7 @@ func TestCoinbaseIntWireAmount(t *testing.T) {
 // A blank symbol must query every instrument, and Deribit hides fully
 // unfilled closed orders unless include_unfilled is set. Market orders' wire
 // price is zero, so the average fill price is what the table should show.
-func TestCoinbaseIntBlankSymbolOrderQueries(t *testing.T) {
+func TestCoinbaseIntBlankSymbolOrderQueriesLocal(t *testing.T) {
 	var gotInclude, gotCurrency string
 	routes := map[string]func(*http.Request) (int, string){
 		"POST /api/v2/public/auth": func(*http.Request) (int, string) {
@@ -434,7 +434,7 @@ func TestCoinbaseIntBlankSymbolOrderQueries(t *testing.T) {
 
 // Live Kraken Futures openOrders reports the resting size as unfilledSize,
 // with no quantity or size key. The open-orders table must not go blank.
-func TestKrakenFuturesOpenOrderUsesUnfilledSize(t *testing.T) {
+func TestKrakenFuturesOpenOrderUsesUnfilledSizeLocal(t *testing.T) {
 	o := krakenFuturesOrder(map[string]any{
 		"order_id":     "a36f7147",
 		"cliOrdId":     "ob27e95086f2b74fa691a30c31",
@@ -453,7 +453,7 @@ func TestKrakenFuturesOpenOrderUsesUnfilledSize(t *testing.T) {
 
 // Kraken rejects OpenBar's 26-character cl_ord_id format. The wire ID must be
 // valid Kraken free text and decode back to the original for reconciliation.
-func TestKrakenClientIDRoundTrip(t *testing.T) {
+func TestKrakenClientIDRoundTripLocal(t *testing.T) {
 	for _, id := range []string{"ob3bbb8a47790e884af8b62641", "ob000000000000000000000001", "obffffffffffffffffffffffff"} {
 		wire := krakenWireClientID(id)
 		if len(wire) != 18 || strings.IndexByte(krakenIDAlphabet, wire[0]) < 0 {
@@ -476,7 +476,7 @@ func TestKrakenClientIDRoundTrip(t *testing.T) {
 // A take-profit on a long closes by selling above the mark. Deribit's gateway
 // rejects stop_market there (10034 trigger_price_too_high); take_market is the
 // order type that fires when the price rises through the trigger.
-func TestCoinbaseIntTakeProfitUsesTakeMarket(t *testing.T) {
+func TestCoinbaseIntTakeProfitUsesTakeMarketLocal(t *testing.T) {
 	var orderType, trigger string
 	routes := map[string]func(*http.Request) (int, string){
 		"POST /api/v2/public/auth": func(*http.Request) (int, string) {

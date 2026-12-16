@@ -1098,8 +1098,13 @@ func (a *application) runBarTimes(run *autoTradeRuntime) (closed, prev int64, ok
 func (a *application) runPineEnv(run *autoTradeRuntime, bars []market.Bar) pine.Env {
 	iv, _ := market.ParseInterval(run.Interval)
 	ms := iv.Ms()
+	fg, bg := packColor(a.pal.text), packColor(a.pal.bg)
+	chartBg := a.set.Chart.Background.or(a.pal.bg)
+	chartFg := onColor(chartBg)
 	env := pine.Env{Tick: a.tick(run.Symbol), Ticker: run.Symbol, IntervalMs: ms,
-		Period: tvPeriod(ms), Loc: time.UTC, DayOf: midnights(time.UTC)}
+		Period: tvPeriod(ms), Loc: time.UTC, DayOf: midnights(time.UTC),
+		FgColor: fg, BgColor: bg,
+		ChartFG: pine.Pack(chartFg.R, chartFg.G, chartFg.B, chartFg.A), ChartBG: pine.Pack(chartBg.R, chartBg.G, chartBg.B, chartBg.A)}
 	// syminfo.mincontract is the frozen account's exchange lot rule, so a
 	// strategy sizing by it rounds to a quantity that venue accepts.
 	if sp, ok := trading.OrderSpec(run.Cfg.Account.Exchange, run.Native); ok && sp.MinQty > 0 {
