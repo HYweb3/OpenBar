@@ -127,6 +127,32 @@ func (a *application) currentWatchButton(t *ui.Theme, k palette) {
 	})
 }
 
+// intervalSyncLockButton is the lock beside the star on the chart's top bar.
+// Locked, changing the interval on any chart of this layout changes them all;
+// unlocked, each chart keeps its own. It is the same flag as the layout
+// menu's "周期同步" checkbox (a.set.Sync.Interval), saved with the workspace
+// and the tab, so the two controls always show one state.
+func (a *application) intervalSyncLockButton(t *ui.Theme, k palette) {
+	state := modelValue(a, func() bool { return a.set.Sync.Interval })
+	ui.DynamicOn(state.Get, func(locked bool) {
+		label, tip, icon, ink := lang.T("锁定周期同步"), lang.T("锁定后，本标签内任意图表切换周期，其余图表同步同一周期；状态随模板保存"), unlockIcon, t.TextMuted
+		if locked {
+			label, tip, icon, ink = lang.T("解锁周期同步"), lang.T("已锁定：本标签内任意图表切换周期，其余图表同步同一周期；状态随模板保存"), lockIcon, k.accent
+		}
+		b := ui.ButtonBase().Key("interval-sync-lock").Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(label).Tooltip(tip).AccessSelected(locked)
+		b.Group().Style(s.Hover(s.Background(k.hover)))
+		b.Children(func() {
+			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(ink))
+		}).OnClick(func() {
+			a.set.Sync.Interval = !a.set.Sync.Interval
+			a.save()
+			if a.set.Sync.Interval {
+				a.syncCharts(false, true) // lock now: bring the other charts onto this interval
+			}
+		})
+	})
+}
+
 // toolsButton opens a compact popover menu of power tools (Order Book,
 // Technical Screener, Strategy Tester, Chart Notes, CSV Export, Local AI API)
 // without crowding the top bar.

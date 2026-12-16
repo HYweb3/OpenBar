@@ -496,6 +496,7 @@ func (a *application) headline(t *ui.Theme, k palette) {
 			a.openCompareSearch()
 		})
 		a.currentWatchButton(t, k)
+		a.intervalSyncLockButton(t, k)
 	})
 }
 

@@ -244,7 +244,11 @@ var en = map[string]string{
 	"顶栏周期 %s":     "Interval %s",
 	"周期|同步":       "Interval",
 	"换周期时所有图表一起换": "Change the interval on all charts together",
-	"拖动或缩放一个图表，其他图表跟着到同一时间": "Scroll or zoom one chart and the others go to the same time",
+	"锁定周期同步":      "Lock interval sync",
+	"解锁周期同步":      "Unlock interval sync",
+	"锁定后，本标签内任意图表切换周期，其余图表同步同一周期；状态随模板保存": "Locked: changing the interval on any chart in this tab syncs the others; saved with the template",
+	"已锁定：本标签内任意图表切换周期，其余图表同步同一周期；状态随模板保存": "Locked: changing the interval on any chart in this tab syncs the others; saved with the template",
+	"拖动或缩放一个图表，其他图表跟着到同一时间":               "Scroll or zoom one chart and the others go to the same time",
 
 	// The watchlist and the search.
 	"自选":          "Watchlist",
