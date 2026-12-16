@@ -39,6 +39,8 @@ func init() {
 		"提交中":                  "Submitting",
 		"查询中":                  "Loading",
 		"账户异常":                 "Account error",
+		"图表不符":                 "Chart mismatch",
+		"当前图表与账户不匹配，请点「切过去」": "This chart does not match the account. Click Go to chart.",
 		"未连接":                  "Offline",
 		"数据过期":                 "Stale",
 		"拖动真实交易工具栏":            "Drag the live trading bar",

@@ -169,7 +169,7 @@ type realTradingState struct {
 	Positions                                                                          []trading.Position
 	AccountLeverages                                                                   []trading.LeverageSetting
 	Orders, History                                                                    []trading.Order
-	BalanceErr, PositionErr, OrderErr, HistoryErr, Message, MappingErr                 string
+	BalanceErr, PositionErr, OrderErr, HistoryErr, Message, MappingErr, ChartMismatch  string
 	Updated, HistoryAt, LeverageAt                                                     time.Time
 	Pending                                                                            *realAction // manual order awaiting confirmation
 	AutoPending                                                                        *realAction // strategy order awaiting submission; never shares the manual dialog
@@ -270,6 +270,36 @@ func (a *application) realIdentity() (realIdentity, error) {
 	}
 	symbol, err := realChartSymbol(cfg, a.symbol)
 	return realIdentity{cfg, symbol, a.symbol}, err
+}
+
+// realFallbackIdentity is the account-level identity used when the user
+// switches the live account to one the current chart cannot map to (for
+// example switching from a HIP-3 xyz:* chart to a Binance account). The live
+// bar must follow the account the user picked: the account pill and report
+// show the new account and keep loading its balances, positions and orders.
+// Manual orders stay disabled because realCanWrite re-derives the identity
+// from the chart, which still fails to map. The chart points at a market this
+// exchange actually lists so 切过去 can take the user there.
+func realFallbackIdentity(cfg trading.Config) realIdentity {
+	native := tradeSymbolExample(cfg)
+	chart := native
+	switch cfg.Exchange {
+	case trading.Binance, trading.Hyperliquid:
+		if cfg.Market == trading.Perpetual && !market.IsPerp(chart) {
+			chart += ".P"
+		}
+	case trading.Bybit:
+		chart = "BYBIT:" + native
+		if cfg.Market == trading.Perpetual {
+			chart += ".P"
+		}
+	case trading.Bitget:
+		chart = "BITGET:" + native
+		if cfg.Market == trading.Perpetual {
+			chart += ".P"
+		}
+	}
+	return realIdentity{Config: cfg, Symbol: native, Chart: chart}
 }
 
 func realTimer(ctx context.Context, tick func()) {
@@ -407,6 +437,7 @@ func (a *application) bindRealIdentity(id realIdentity) {
 	s.OrderErr = ""
 	s.HistoryErr = ""
 	s.MappingErr = ""
+	s.ChartMismatch = ""
 }
 
 func (a *application) syncRealIdentity() {
@@ -416,12 +447,28 @@ func (a *application) syncRealIdentity() {
 	}
 	id, err := a.realIdentity()
 	if err != nil {
+		// An account switch must follow the newly selected account even when
+		// the current chart cannot be mapped to it (e.g. HIP-3 xyz:* chart
+		// with a Binance account). Keep the old behaviour for a genuine
+		// mapping failure under the same account: only switch accounts here.
+		cfg, ok := a.defaultTradingProfile()
+		if ok && trading.ProfileID(cfg) != trading.ProfileID(s.identity.Config) {
+			if s.Writing {
+				s.Rebind = true
+				s.Pending = nil
+				return
+			}
+			a.bindRealIdentity(realFallbackIdentity(cfg))
+			s.ChartMismatch = err.Error()
+			return
+		}
 		s.MappingErr = err.Error()
 		s.Pending = nil
 		s.Levels = nil
 		return
 	}
 	s.MappingErr = ""
+	s.ChartMismatch = ""
 	if id != s.identity {
 		if s.Writing {
 			s.Rebind = true
@@ -625,7 +672,7 @@ func realError(err error) string {
 
 func (a *application) realCanWrite() bool {
 	s := &a.realTrade
-	if !a.realAccountReady() || s.MappingErr != "" {
+	if !a.realAccountReady() || s.MappingErr != "" || s.ChartMismatch != "" {
 		return false
 	}
 	id, err := a.realIdentity()

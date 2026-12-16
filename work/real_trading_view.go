@@ -233,7 +233,7 @@ func floorText(v float64) string {
 
 func (a *application) realVisibleHere() bool {
 	s := &a.realTrade
-	if !s.On || a.cell != a.activeCell() || a.replay.active || a.replay.picking || s.MappingErr != "" {
+	if !s.On || a.cell != a.activeCell() || a.replay.active || a.replay.picking || s.MappingErr != "" || s.ChartMismatch != "" {
 		return false
 	}
 	id, err := a.realIdentity()
@@ -242,6 +242,9 @@ func (a *application) realVisibleHere() bool {
 
 func (a *application) realStatus() string {
 	s := &a.realTrade
+	if s.ChartMismatch != "" {
+		return lang.T("当前图表与账户不匹配，请点「切过去」")
+	}
 	if s.GuardBusy {
 		return lang.T("正在核对成交保护…")
 	}
@@ -277,6 +280,8 @@ func (a *application) realStatusShort() string {
 		return lang.T("提交中")
 	case s.Querying && s.Updated.IsZero():
 		return lang.T("查询中")
+	case s.ChartMismatch != "":
+		return lang.T("图表不符")
 	case s.MappingErr != "" || s.BalanceErr != "" || s.PositionErr != "" || s.OrderErr != "":
 		return lang.T("账户异常")
 	case s.Updated.IsZero():
@@ -533,6 +538,12 @@ func (a *application) realSymbolHere() bool {
 // realHere reports whether the chart shows the account's symbol, so a position
 // elsewhere offers 切过去 like the paper bar does.
 func (a *application) realHere() bool {
+	s := &a.realTrade
+	// A fallback account identity is bound to an example symbol, never to the
+	// chart shown: always offer 切过去 until the user opens a matching chart.
+	if s.ChartMismatch != "" {
+		return false
+	}
 	return !a.realHasPosition() || a.realSymbolHere()
 }
 
