@@ -220,8 +220,20 @@ func noteLines(md string, max int) []string {
 	return out
 }
 
-// appVersion is the version of mygo.json, which go build leaves out.
+// buildVersionFull is injected at build time by build-local.sh with the exact
+// output of `git describe --tags --always`, e.g. v0.18.0-173-g843b49a.
+// It takes precedence over the packaged version (Info.plist / mygo.json), so
+// the version shown in 关于 and reported after a release always matches the
+// commit that produced the binary.
+var buildVersionFull string
+
+// appVersion is the version shown to the user. Prefer the git describe string
+// injected at build time; fall back to the packaged version for plain
+// `go run`/`go test` builds that have no injection.
 func appVersion() string {
+	if buildVersionFull != "" {
+		return buildVersionFull
+	}
 	if v := mygo.App.Version(); v != "" {
 		return v
 	}

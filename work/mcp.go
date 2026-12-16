@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
-
 	"candle/deriv"
 	"candle/market"
 )
@@ -229,7 +227,7 @@ func (a *application) mcpMessage(ctx context.Context, raw json.RawMessage) *rpcR
 		rep.Result = map[string]any{
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]any{"name": "openbar", "title": "OpenBar", "version": cmp.Or(mygo.App.Version(), "dev")},
+			"serverInfo":      map[string]any{"name": "openbar", "title": "OpenBar", "version": appVersion()},
 			"instructions": "OpenBar is a desktop charting app. Its tools read the active chart (state, bars, footprint) " +
 				"and a Binance perpetual's derivatives (open interest, funding, basis, liquidations, estimated liquidation levels) and Deribit options' gamma exposure.",
 		}
