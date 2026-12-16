@@ -533,6 +533,22 @@ func (a *application) refreshRealTrading(history bool) {
 			querySymbol = ""
 		}
 		positions, pe := client.Positions(ctx, querySymbol)
+		// HIP-3 builder-deployed perps (e.g. xyz:XYZ100) live in a separate
+		// clearinghouse. The whole-account empty-symbol query above only sees
+		// the main dex and silently hides those positions, so the real-trade
+		// panel showed "没有持仓" even with an open xyz:* position. Re-query
+		// every dex-backed symbol we track and merge, matching the strategy
+		// runner's behaviour so positions and protective-order read-back agree.
+		for _, sym := range dexPositionSymbols(id.Config, orderSymbols) {
+			more, e := client.Positions(ctx, sym)
+			if e != nil {
+				if pe == nil {
+					pe = e
+				}
+				continue
+			}
+			positions = mergePositionLists(positions, more)
+		}
 		orders, oe := client.Orders(orderCtx, id.Symbol, false)
 		if oe == nil {
 			for _, symbol := range orderSymbols[1:] {
