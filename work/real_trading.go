@@ -346,6 +346,19 @@ func (a *application) toggleRealTrading() {
 		return
 	}
 	id, err := a.realIdentity()
+	mismatch := ""
+	if err != nil {
+		// Opening the live bar follows the selected account even when the
+		// chart cannot map to it: keep the bar visible with the account's
+		// data, disable manual orders and offer 切过去. Only a missing or
+		// invalid account (or replay) still refuses to start.
+		if cfg, ok := a.defaultTradingProfile(); ok && !a.replay.active && !a.replay.picking {
+			if _, chartErr := realChartSymbol(cfg, a.symbol); chartErr != nil {
+				id, err = realFallbackIdentity(cfg), nil
+				mismatch = chartErr.Error()
+			}
+		}
+	}
 	if err != nil {
 		s.Message = err.Error()
 		a.notify(err.Error(), "")
@@ -366,6 +379,7 @@ func (a *application) toggleRealTrading() {
 	}
 	a.loadRealJournal()
 	a.bindRealIdentity(id)
+	s.ChartMismatch = mismatch
 	a.startRealPoll()
 	a.refreshRealTrading(true)
 	a.startRealGuardian()

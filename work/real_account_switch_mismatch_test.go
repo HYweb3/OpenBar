@@ -70,3 +70,33 @@ func TestRealAccountSwitchWithUnmappableChartFollowsNewAccount(t *testing.T) {
 		t.Fatalf("proper identity = %s/%s", s.Symbol, s.Chart)
 	}
 }
+
+// Opening the live bar on an unmappable chart must also follow the selected
+// account instead of refusing to start with a mapping error.
+func TestRealTradingOpensOnUnmappableChartWithFallbackAccount(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	bin := trading.Config{
+		ID: "acct-bin", Name: "账户BN", Default: true,
+		Exchange: trading.Binance, Market: trading.Perpetual,
+		APIKey: "key-bn", Secret: "secret-bn",
+	}
+	a.trading.Profiles = []trading.Config{bin}
+	a.trading.Config = bin
+	a.open("HYPERLIQUID:xyz:XYZ100USDC.P", "1h")
+
+	a.toggleRealTrading()
+	s := &a.realTrade
+	if !s.On {
+		t.Fatalf("live bar did not open: %q", s.Message)
+	}
+	if got := trading.ProfileID(s.Config); got != trading.ProfileID(bin) {
+		t.Fatalf("bar bound to %q, want Binance account", got)
+	}
+	if s.ChartMismatch == "" {
+		t.Fatal("missing chart mismatch notice")
+	}
+	if a.realCanWrite() {
+		t.Fatal("manual orders must be disabled on an unmappable chart")
+	}
+}
