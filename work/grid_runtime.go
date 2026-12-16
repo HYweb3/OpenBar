@@ -921,6 +921,15 @@ func (a *application) pollGrid() {
 // reading a.grid, now temporarily bound to that task's runtime.
 func (a *application) gridPollOne() {
 	g := &a.grid
+	// Reconcile the task's audit journal against the venue's own fill history.
+	// A restart rebuilds g.Orders only from orders still live on the book, so
+	// an entry that already filled and left the book is never revisited by
+	// gridReconcileFills and its journal row stays "submitted, awaiting fill"
+	// forever — hiding a real trade from both the task record and the running
+	// status fill table. This is audit-only: no order is placed or cancelled
+	// and no grid/strategy setting is touched. It is throttled per task and
+	// makes no API call unless there is a row worth checking.
+	a.gridBackfillJournalFills()
 	if !g.On {
 		// A stopped grid still owns obg* orders from an earlier process or a
 		// stop whose cancel was not confirmed. Reconcile once at startup, then
@@ -1130,6 +1139,158 @@ func (a *application) autoPriceFromState(st *autoAccountState, symbol string) fl
 		}
 	}
 	return 0
+}
+
+// gridBackfillJournalFills reconciles a task's audit journal with the venue's
+// own fill history. A restart rebuilds g.Orders only from orders still live on
+// the venue; an entry that filled and left the open list before the restart is
+// therefore never revisited by gridReconcileFills, and its journal row stays
+// "挂单已提交，等待成交" with no HasFill. Both the task record's filled filter
+// and the running-status fill table then hide a real trade. Here we query the
+// history once per throttle window and confirm every submitted row whose client
+// id appears there with a non-zero quantity. It is idempotent (already
+// confirmed rows are skipped) and audit-only: it never places or cancels an
+// order, never books P&L we cannot reconstruct, and never changes a setting.
+func (a *application) gridBackfillJournalFills() {
+	g := &a.grid
+	if !g.FillBackfillAt.IsZero() && time.Since(g.FillBackfillAt) < gridFillBackfillEvery {
+		return
+	}
+	if !a.realTrade.On || g.Identity.Config.ID == "" || !a.autoAccountStillValid(g.Identity.Config) {
+		return
+	}
+	key := a.gridJournalKey()
+	a.loadAutoOrders()
+	// Only rows that are still waiting for a fill need a history lookup. A
+	// submitted row carries its client id in Sig and a positive order amount.
+	var sigs []string
+	for _, o := range a.autoOrders {
+		if o.Key != key || o.HasFill || o.Amount <= 0 || o.Sig == "" {
+			continue
+		}
+		if !strings.Contains(o.Status, lang.T("挂单已提交")) && !strings.Contains(o.Status, lang.T("下单结果未知，按原编号核对中")) {
+			continue
+		}
+		sigs = append(sigs, o.Sig)
+	}
+	g.FillBackfillAt = time.Now()
+	if len(sigs) == 0 {
+		return
+	}
+	id := g.Identity
+	client, err := a.tradingClient(id.Config)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// Bind the callback to this task: another task may be selected by the time
+	// the history query returns, and a stale a.grid would write to the wrong
+	// journal key.
+	rt := a.gridAsyncRT()
+	a.spawn(func() {
+		defer cancel()
+		history, herr := client.Orders(ctx, id.Symbol, true)
+		if herr != nil || len(history) == 0 {
+			return
+		}
+		a.gridPost(rt, func() { a.gridApplyJournalFillBackfill(key, id.Config.Exchange, sigs, history) })
+	})
+}
+
+// gridApplyJournalFillBackfill writes exchange-confirmed fill fields onto the
+// journal rows that were submitted by this task and whose client id matches a
+// fill in the venue's history. Hyperliquid echoes a hashed cloid, so matching
+// goes through gridSameClientID rather than a raw string compare. A repeated
+// history check is safe: rows already carrying a fill are skipped, and an
+// upsert by (key, sig) keeps one auditable row per order.
+func (a *application) gridApplyJournalFillBackfill(key string, exchange trading.Exchange, sigs []string, history []trading.Order) {
+	// Match once for each pending row. A valid fill needs a non-zero quantity;
+	// a status saying "filled" with no size must stay unconfirmed.
+	type hit struct {
+		price, qty float64
+		time       string
+	}
+	matched := make(map[string]hit, len(sigs))
+	for _, sig := range sigs {
+		for i := range history {
+			o := &history[i]
+			if realValue(o.Filled) <= 0 || !gridSameClientID(exchange, sig, o.ClientID) {
+				continue
+			}
+			price := realValue(o.AvgPrice)
+			if price <= 0 {
+				price = realValue(o.Price)
+			}
+			matched[sig] = hit{price: price, qty: realValue(o.Filled), time: o.Time}
+			break
+		}
+	}
+	if len(matched) == 0 {
+		return
+	}
+	changed := false
+	for i := range a.autoOrders {
+		o := &a.autoOrders[i]
+		if o.Key != key || o.HasFill {
+			continue
+		}
+		h, ok := matched[o.Sig]
+		if !ok {
+			continue
+		}
+		o.HasFill = true
+		o.FillPrice = h.price
+		if o.FillPrice <= 0 {
+			o.FillPrice = o.Price
+		}
+		o.FillTime = h.time
+		if h.qty > 0 {
+			o.Amount = h.qty
+		}
+		// Keep the exchange-hosted-TP note in the status; only the fill verb
+		// changes so gridExchangeConfirmed recognises the row.
+		o.Status = gridBackfillFillStatus(o.Status)
+		changed = true
+	}
+	if changed {
+		a.sortAutoOrders()
+		a.saveAutoOrders()
+	}
+}
+
+// gridBackfillFillStatus turns a submitted row's status into a confirmed-fill
+// status while preserving the "exchange hosts the take-profit" annotation and
+// its price. It recognises the plain, unknown-outcome and venue-TP submit
+// strings in the active language; anything else becomes a plain "已成交".
+func gridBackfillFillStatus(prior string) string {
+	filled := lang.T("已成交")
+	if prior == lang.T("挂单已提交，等待成交") || prior == lang.T("下单结果未知，按原编号核对中") {
+		return filled
+	}
+	// The venue-TP submit string is "…托管 <price>（<cid>），等待成交". Format
+	// it with unique sentinels, then read back the span the price occupied in
+	// this language so the note can be rebuilt in the filled form.
+	const mark = "\x00"
+	tpl := lang.F("挂单已提交，止盈由交易所托管 %s（%s），等待成交", mark, mark)
+	first, last := strings.Index(tpl, mark), strings.LastIndex(tpl, mark)
+	if first < 0 || last <= first {
+		return filled
+	}
+	prefix, suffix := tpl[:first], tpl[last+len(mark):]
+	if !strings.HasPrefix(prior, prefix) || !strings.HasSuffix(prior, suffix) {
+		return filled
+	}
+	body := strings.TrimSuffix(strings.TrimPrefix(prior, prefix), suffix)
+	sep := tpl[first+len(mark) : last]
+	if sep != "" {
+		if i := strings.Index(body, sep); i >= 0 {
+			body = body[:i]
+		}
+	}
+	if body == "" {
+		return filled
+	}
+	return lang.F("已成交，止盈由交易所托管 %s", body)
 }
 
 // gridReconcileFills matches tracked orders against the exchange's open order

@@ -193,6 +193,11 @@ type gridRuntime struct {
 	// A stopped grid must keep managing them (retry cancel / reconcile fills)
 	// instead of declaring the ladder gone while a live order still trades.
 	Cleanup bool
+	// FillBackfillAt throttles the journal fill-history reconciliation. A
+	// restart rebuilds g.Orders only from still-live orders, so an entry that
+	// filled and left the book cannot be confirmed by gridReconcileFills; its
+	// audit row needs an independent check against the venue's fill history.
+	FillBackfillAt time.Time
 	// DirER, DirSlope and DirConfirm feed the automatic direction detector.
 	// Dir is the effective bias shown in the UI; manual mode pins it to the
 	// operator's choice.
@@ -225,14 +230,15 @@ const (
 	gridSell    = "sell"
 	// Direction values. "both" is the original symmetric grid and the default
 	// for every config saved before this setting existed.
-	gridBoth         = "both"
-	gridShort        = "short"
-	gridLong         = "long"
-	gridDirManual    = "manual"
-	gridMaxSlots     = 64
-	gridFillGrace    = 8 * time.Second // wait for a new order to show up before judging a fill
-	gridRecoverTicks = 3               // consecutive 2s polls inside the band before re-arming
-	gridJournalKey   = "grid"          // groups grid rows in the shared auto-order journal
+	gridBoth              = "both"
+	gridShort             = "short"
+	gridLong              = "long"
+	gridDirManual         = "manual"
+	gridMaxSlots          = 64
+	gridFillGrace         = 8 * time.Second  // wait for a new order to show up before judging a fill
+	gridFillBackfillEvery = 30 * time.Second // how often to reconcile the journal against fill history
+	gridRecoverTicks      = 3                // consecutive 2s polls inside the band before re-arming
+	gridJournalKey        = "grid"           // groups grid rows in the shared auto-order journal
 )
 
 // gridSeqWidth is the fixed decimal width of the sequence suffix in a grid
