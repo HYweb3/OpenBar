@@ -32,11 +32,10 @@ func (c *Client) bitgetBalances(ctx context.Context) ([]Balance, error) {
 			b.Asset = str(r, "marginCoin")
 			b.Total = str(r, "accountEquity")
 			b.Locked = str(r, "locked")
-			// Bitget separates the wallet's available amount ("available")
-			// from the balance actually usable to open positions:
-			// crossedMaxAvailable (cross) / isolatedMaxAvailable (isolated).
-			// Keep both so sizing can pick the one matching the run's margin
-			// mode instead of trading on the wallet-style "available".
+			// Bitget separates the wallet's available amount from the balance
+			// actually usable to open positions: crossedMaxAvailable (cross) /
+			// isolatedMaxAvailable (isolated). Local grid sizing reads both so
+			// it picks the figure matching the run's margin mode.
 			b.CrossOpen = str(r, "crossedMaxAvailable")
 			b.IsoOpen = str(r, "isolatedMaxAvailable")
 		}

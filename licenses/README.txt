@@ -9,6 +9,7 @@ github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.0     github.com/decred/dcrd/dcre
 github.com/ebitengine/purego     v0.11.1    github.com/ebitengine/purego/
 github.com/egoist/mygo           v1.0.0-beta.11 github.com/egoist/mygo/
 github.com/go-text/typesetting   v0.3.5     github.com/go-text/typesetting/
+github.com/mozillazg/go-pinyin   v0.21.0    github.com/mozillazg/go-pinyin/
 github.com/vmihailenco/msgpack/v5 v5.4.1     github.com/vmihailenco/msgpack/v5/
 github.com/vmihailenco/tagparser/v2 v2.0.0     github.com/vmihailenco/tagparser/v2/
 golang.org/x/crypto              v0.57.0    golang.org/x/crypto/

@@ -515,8 +515,13 @@ func TestBinanceBlankSymbolHistory(t *testing.T) {
 			return 200, `[{"orderId":"1","clientOrderId":"ob-open","symbol":"BTCUSDT","side":"BUY","type":"LIMIT","origQty":"0.002","price":"35888","executedQty":"0","status":"NEW","time":1796991860020}]`
 		},
 		"GET /fapi/v1/openAlgoOrders": func(*http.Request) (int, string) { return 200, `[]` },
+		// Binance rejects account-wide userTrades with -1102: symbol is
+		// mandatory. Candidate markets must come from positions instead.
 		"GET /fapi/v1/userTrades": func(*http.Request) (int, string) {
-			return 200, `[{"symbol":"BTCUSDT","orderId":"2","time":1796979926000},{"symbol":"ETHUSDT","orderId":"3","time":1796970000000}]`
+			return 400, `{"code":-1102,"msg":"Mandatory parameter 'symbol' was not sent"}`
+		},
+		"GET /fapi/v2/positionRisk": func(*http.Request) (int, string) {
+			return 200, `[{"symbol":"BTCUSDT","positionAmt":"0.01","positionSide":"BOTH"},{"symbol":"ETHUSDT","positionAmt":"0.1","positionSide":"BOTH"}]`
 		},
 		"GET /fapi/v1/allOrders": func(r *http.Request) (int, string) {
 			sym := r.URL.Query().Get("symbol")
