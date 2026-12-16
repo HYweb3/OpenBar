@@ -124,9 +124,7 @@ func (a *application) buildGridTaskManager(t *ui.Theme, k palette) {
 						})
 					}
 					ui.Button(lang.T("记录")).Key("grid-task-journal-"+id).Style(mygostyle.Height(27), mygostyle.FontSize(11.5)).OnClick(func() {
-						a.gridSelectTask(id)
-						a.gridSubTab = 3
-						a.publishUI()
+						a.gridOpenTaskJournal(id)
 					})
 					ui.Button(lang.T("删除任务")).Key("grid-task-delete-"+id).Style(mygostyle.Height(27), mygostyle.FontSize(11.5)).OnClick(func() {
 						a.autoAlert = a.gridDeleteTask(id)
@@ -150,6 +148,14 @@ func (a *application) gridTaskJournalStateKey() string {
 }
 
 func (a *application) gridTaskJournalRows() []autoOrderLog {
+	return a.gridTaskJournalRowsFiltered(a.gridJournalShowAll)
+}
+
+// gridTaskJournalRowsFiltered is the shared row selector used both by the
+// journal table and by the "open this task's journal" fallback. showAll=true
+// keeps every submitted/cancelled audit row; false keeps only exchange-confirmed
+// fills, which are the rows that count towards P&L.
+func (a *application) gridTaskJournalRowsFiltered(showAll bool) []autoOrderLog {
 	a.loadAutoOrders()
 	key := a.gridJournalKey()
 	out := make([]autoOrderLog, 0, len(a.autoOrders))
@@ -161,7 +167,7 @@ func (a *application) gridTaskJournalRows() []autoOrderLog {
 		} else if o.Key != key {
 			continue
 		}
-		if !a.gridJournalShowAll && !(gridExchangeConfirmed(o) && o.Amount > 0) {
+		if !showAll && !(gridExchangeConfirmed(o) && o.Amount > 0) {
 			continue
 		}
 		out = append(out, o)
@@ -170,6 +176,19 @@ func (a *application) gridTaskJournalRows() []autoOrderLog {
 		}
 	}
 	return out
+}
+
+// gridOpenTaskJournal selects the task and opens its journal. A task that has
+// not confirmed a single fill yet (for example a HIP-3 grid whose orders were
+// all cancelled or rejected) would otherwise open to a blank page even though
+// its audit trail has hundreds of rows, so in that case show the full trail.
+func (a *application) gridOpenTaskJournal(id string) {
+	a.gridSelectTask(id)
+	if !a.gridJournalShowAll && len(a.gridTaskJournalRowsFiltered(true)) > 0 && len(a.gridTaskJournalRowsFiltered(false)) == 0 {
+		a.gridJournalShowAll = true
+	}
+	a.gridSubTab = 3
+	a.publishUI()
 }
 
 func (a *application) gridTaskJournalView(t *ui.Theme, k palette) {
@@ -216,6 +235,13 @@ func (a *application) buildGridTaskJournal(t *ui.Theme, k palette) {
 		}
 		ui.Text(note).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
 		if len(rows) == 0 {
+			if !a.gridJournalShowAll {
+				if audit := a.gridTaskJournalRowsFiltered(true); len(audit) > 0 {
+					ui.Text(lang.F("当前筛选下没有已成交记录；该任务有 %d 条提交/撤单审计记录，点「显示全部」查看。", len(audit))).
+						Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(8, 0))
+					return
+				}
+			}
 			ui.Text(lang.T("暂无该任务的运行记录。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(8, 0))
 			return
 		}

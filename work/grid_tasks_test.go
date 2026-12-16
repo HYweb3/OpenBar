@@ -327,6 +327,75 @@ func TestGridTaskJournalDefaultsToFillsOnly(t *testing.T) {
 	}
 }
 
+// A task whose orders were all cancelled or rejected has no confirmed fills,
+// but opening its journal must not land on a blank page. The full audit trail
+// is shown automatically in that case.
+func TestGridTaskJournalOpensFullAuditWhenNoFills(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.autoTab, a.gridSubTab = 3, 2
+	a.autoOrdersLoaded = true
+	a.set.GridTasks = []gridTaskConfig{{ID: "gNoFill", Name: "no-fill", Config: a.set.Grid}}
+	a.gridTasks, a.gridTaskOrder, a.gridTaskConfigs, a.activeGridTask = nil, nil, nil, ""
+	a.grid, a.gridBound = gridRuntime{}, nil
+	a.gridEnsureTasks()
+	a.gridSelectTask("gNoFill")
+	key := a.gridJournalKey()
+	a.autoOrders = []autoOrderLog{
+		{Key: key, Sig: "obggNoFill1", Time: "2026-12-16T09:00:00Z", Action: "卖出", Price: 3692, Amount: 0.01, Status: lang.T("挂单已提交，等待成交")},
+		{Key: key, Sig: "obggNoFill2", Time: "2026-12-16T08:59:00Z", Action: "卖出", Price: 3680, Amount: 0.01, Status: lang.T("已撤销")},
+	}
+	a.gridJournalShowAll = false
+	a.gridOpenTaskJournal("gNoFill")
+	if !a.gridJournalShowAll {
+		t.Fatal("journal with no fills did not open the full audit trail")
+	}
+	if a.gridSubTab != 3 {
+		t.Fatalf("journal sub-tab = %d, want 3", a.gridSubTab)
+	}
+	rows := a.gridTaskJournalRows()
+	if len(rows) != 2 {
+		t.Fatalf("journal rows = %+v, want both audit rows", rows)
+	}
+	tt := newTester(a, true)
+	tt.Resize(1320, 900)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(lang.T("已撤销")) {
+		t.Fatalf("cancelled audit row not rendered: %v", tt.Texts())
+	}
+}
+
+// If a user manually switches back to fills-only while the task has only
+// audit rows, the empty state must explain what is hidden instead of claiming
+// the task has no records at all.
+func TestGridTaskJournalEmptyFilterHintCountsAuditRows(t *testing.T) {
+	a := testApp()
+	a.autoState().Dialog = true
+	a.autoTab, a.gridSubTab = 3, 3
+	a.autoOrdersLoaded = true
+	a.set.GridTasks = []gridTaskConfig{{ID: "gHint", Name: "hint", Config: a.set.Grid}}
+	a.gridTasks, a.gridTaskOrder, a.gridTaskConfigs, a.activeGridTask = nil, nil, nil, ""
+	a.grid, a.gridBound = gridRuntime{}, nil
+	a.gridEnsureTasks()
+	a.gridSelectTask("gHint")
+	a.gridSubTab = 3
+	key := a.gridJournalKey()
+	a.autoOrders = []autoOrderLog{
+		{Key: key, Sig: "obggHint1", Time: "2026-12-16T09:00:00Z", Action: "卖出", Price: 3692, Amount: 0.01, Status: lang.T("挂单已提交，等待成交")},
+		{Key: key, Sig: "obggHint2", Time: "2026-12-16T08:59:00Z", Action: "卖出", Price: 3680, Amount: 0.01, Status: lang.T("已撤销")},
+	}
+	a.gridJournalShowAll = false
+	tt := newTester(a, true)
+	tt.Resize(1320, 900)
+	tt.Frame()
+	tt.Frame()
+	want := lang.F("当前筛选下没有已成交记录；该任务有 %d 条提交/撤单审计记录，点「显示全部」查看。", 2)
+	if !tt.HasText(want) {
+		t.Fatalf("empty-state hint missing %q: %v", want, tt.Texts())
+	}
+}
+
 // The journal view hides cancelled rows by default, exposes a 显示全部 /
 // 显示已成交 toggle, and keeps the complete status available on hover.
 func TestGridTaskJournalUIToggleAndStatusTooltip(t *testing.T) {
