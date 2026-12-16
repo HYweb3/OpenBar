@@ -769,11 +769,28 @@ func (c *Client) hlPositions(ctx context.Context, symbol string) ([]Position, er
 	}
 	// clearinghouseState has an entry price but no mark price; allMids
 	// supplies the current one that protection orders are measured from.
+	// Builder-deployed dex coins are NOT in the default allMids response:
+	// query that dex explicitly and merge its mids, otherwise HIP-3 positions
+	// arrive with an empty mark price and protection setup is rejected with
+	// "A current mark price is required to set protection".
 	mids, err := c.hlInfo(ctx, map[string]any{"type": "allMids"})
 	if err != nil {
 		mids = map[string]any{}
 	}
 	midMap, _ := mids.(map[string]any)
+	if midMap == nil {
+		midMap = map[string]any{}
+	}
+	if dex, _ := hlSplitCoin(symbol); dex != "" {
+		dexMids, de := c.hlInfo(ctx, map[string]any{"type": "allMids", "dex": dex})
+		if de == nil {
+			if dexMap, ok := dexMids.(map[string]any); ok {
+				for k, v := range dexMap {
+					midMap[k] = v
+				}
+			}
+		}
+	}
 	var out []Position
 	for _, r := range rs {
 		p := obj(r["position"])

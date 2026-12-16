@@ -173,3 +173,61 @@ func TestHip3CancelAssetOffset(t *testing.T) {
 		t.Fatalf("cancel asset = %v, want 110000; wire=%+v", cancelWire["asset"], cancelWire)
 	}
 }
+
+// HIP-3 coins are absent from the default allMids payload. Positions must
+// request the builder dex's mids too, or the position has no mark price and
+// TP/SL setup fails with "A current mark price is required to set protection".
+func TestHip3PositionMarkPriceFromDexAllMids(t *testing.T) {
+	const secret = "012345678901234567890123456789012345678901234567890123456789abcd"
+	addr := "0x0000000000000000000000000000000000000001"
+	cfg := Config{Exchange: Hyperliquid, Market: Perpetual, APIKey: addr, Secret: secret}
+	var midsDexs []string
+	routes := map[string]func(*http.Request) (int, string){
+		"POST /info": func(r *http.Request) (int, string) {
+			m := bodyMap(t, r)
+			switch str(m, "type") {
+			case "perpDexs":
+				return 200, hip3PerpDexs
+			case "meta":
+				if str(m, "dex") == "xyz" {
+					return 200, `{"universe":[{"name":"xyz:XYZ100","szDecimals":3}]}`
+				}
+				return 200, `{"universe":[{"name":"BTC","szDecimals":5}]}`
+			case "userRole":
+				return 200, `{"role":"user"}`
+			case "clearinghouseState":
+				if str(m, "dex") == "xyz" {
+					return 200, `{"assetPositions":[{"position":{"coin":"xyz:XYZ100","szi":"0.001","entryPx":"26045","unrealizedPnl":"-0.01","leverage":{"type":"cross","value":5}}}],"marginSummary":{"accountValue":"100","withdrawable":"100"}}`
+				}
+				return 200, `{"assetPositions":[],"marginSummary":{"accountValue":"100","withdrawable":"100"}}`
+			case "allMids":
+				midsDexs = append(midsDexs, str(m, "dex"))
+				if str(m, "dex") == "xyz" {
+					return 200, `{"xyz:XYZ100":"26050"}`
+				}
+				return 200, `{}`
+			}
+			return 200, `{}`
+		},
+	}
+	c := newRoutedClient(t, cfg, routes)
+	positions, err := c.Positions(context.Background(), "xyz:XYZ100USDC")
+	if err != nil {
+		t.Fatalf("positions: %v", err)
+	}
+	if len(positions) != 1 {
+		t.Fatalf("positions len=%d, want 1", len(positions))
+	}
+	if positions[0].MarkPrice != "26050" {
+		t.Fatalf("HIP-3 mark price = %q, want 26050", positions[0].MarkPrice)
+	}
+	found := false
+	for _, d := range midsDexs {
+		if d == "xyz" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("allMids must be queried with dex=xyz, got %v", midsDexs)
+	}
+}
