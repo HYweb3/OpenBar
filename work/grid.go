@@ -235,10 +235,28 @@ const (
 	gridJournalKey   = "grid"          // groups grid rows in the shared auto-order journal
 )
 
+// gridSeqWidth is the fixed decimal width of the sequence suffix in a grid
+// client id. Keeping seq at a constant width makes it separable from a rung
+// slot whose tail is a price (e.g. "b3686"). The old trailing-digit scan folded
+// those price digits into seq, inflating it ~10^4x on every restart until the
+// id outgrew the venue's 32-character limit and validateOrder rejected every
+// order with "Client ID must be 1 to 32 alphanumeric characters".
+const gridSeqWidth = 6
+
 // gridClientID builds a stable, exchange-safe id for one grid slot. The obg
-// prefix keeps grid orders distinguishable from manual and strategy orders.
+// prefix keeps grid orders distinguishable from manual and strategy orders;
+// seq is zero-padded to gridSeqWidth so read-back is unambiguous even when the
+// slot ends in digits.
 func gridClientID(slot string, seq int) string {
-	return "obg" + slot + strconv.Itoa(seq)
+	if seq < 0 {
+		seq = 0
+	}
+	// Keep the suffix exactly gridSeqWidth digits so the id can never grow past
+	// the venue limit, even after an extremely long run. A grid task places a
+	// few hundred orders in its life, so wrapping at 10^width never collides
+	// with a still-open order.
+	seq = seq % gridSeqMax
+	return "obg" + slot + fmt.Sprintf("%0*d", gridSeqWidth, seq)
 }
 
 // gridSameClientID compares a locally tracked grid client id to one read back

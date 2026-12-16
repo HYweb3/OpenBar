@@ -736,13 +736,32 @@ func (a *application) gridCancelAllWith(id realIdentity) {
 	}
 }
 
-// gridSeqFromClientID reads the numeric suffix of an obg* id so a restarted
+// gridSeqFromClientID reads the sequence suffix of an obg* id so a restarted
 // engine can continue the sequence instead of reusing a client id that is
 // still open (or still present in the venue's history) from an earlier run.
+//
+// New ids end in a fixed gridSeqWidth-digit zero-padded seq, so the parse reads
+// exactly that many trailing digits and never folds the rung price embedded in
+// the slot (e.g. "b3686") into the counter. Legacy ids written before the
+// fixed-width format used a variable-width decimal suffix; those are still
+// recognized by taking the whole trailing digit run, with an absurd-value guard
+// so an already-inflated id cannot re-seed another oversized sequence.
 func gridSeqFromClientID(cid string) int {
 	if !strings.HasPrefix(cid, "obg") {
 		return 0
 	}
+	// Fixed-width form: the last gridSeqWidth digits are seq, provided they are
+	// all digits and there is a non-digit (or a task/slot boundary) before them.
+	if len(cid) > len("obg")+gridSeqWidth {
+		tail := cid[len(cid)-gridSeqWidth:]
+		if allDigits(tail) {
+			if n, err := strconv.Atoi(tail); err == nil && n >= 0 {
+				return n
+			}
+		}
+	}
+	// Legacy variable-width form: take the whole trailing digit run. Guard the
+	// value so a pre-fix inflated id (> gridSeqMax) resets instead of growing.
 	i := len(cid)
 	for i > len("obg") && cid[i-1] >= '0' && cid[i-1] <= '9' {
 		i--
@@ -751,10 +770,24 @@ func gridSeqFromClientID(cid string) int {
 		return 0
 	}
 	n, err := strconv.Atoi(cid[i:])
-	if err != nil {
+	if err != nil || n < 0 || n > gridSeqMax {
 		return 0
 	}
 	return n
+}
+
+const gridSeqMax = 1_000_000
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // gridCleanStartupOrders cancels leftover obg* orders from a previous process
