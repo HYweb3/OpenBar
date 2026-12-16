@@ -60,10 +60,10 @@ func TestCoinbaseIntHistoryFallbackSources(t *testing.T) {
 	for _, o := range history {
 		byID[o.ID] = o
 	}
-	if o := byID["USDC-TPTS-1"]; o.Type != "take_market" || o.Status != "cancelled" || o.TriggerPrice != "93164.4" || !o.Algo {
+	if o := byID["USDC-TPTS-1"]; o.Type != "take_profit_market" || o.Status != "cancelled" || o.TriggerPrice != "93164.4" || o.TakeProfit != "93164.4" || !o.Algo {
 		t.Errorf("trigger TP = %+v", o)
 	}
-	if o := byID["USDC-SLTS-2"]; o.Type != "stop_market" || o.Price != "23292" {
+	if o := byID["USDC-SLTS-2"]; o.Type != "stop_market" || o.Price != "23292" || o.StopLoss != "23292" {
 		t.Errorf("trigger SL = %+v", o)
 	}
 	if o := byID["o-fill"]; o.Status != "filled" || o.Filled != "0.001" || o.Price != "46600" {

@@ -260,6 +260,24 @@ func coinbaseIntOrder(r map[string]any) Order {
 	if strings.Contains(str(r, "order_type"), "stop") || strings.Contains(str(r, "original_order_type"), "stop") || o.TriggerPrice != "" {
 		o.Algo = true
 	}
+	// Deribit-style trigger orders report original_order_type as take_market /
+	// stop_market. Without normalization the row is Algo but carries empty
+	// StopLoss/TakeProfit and an unrecognized Type, so the UI hides it as a
+	// protection and ReplaceProtection refuses to modify its own take-profit.
+	// Map onto the canonical exit types and fill the attribution fields.
+	if o.Algo {
+		switch o.Type {
+		case "take_market":
+			o.Type = "take_profit_market"
+		case "take_limit":
+			o.Type = "take_profit"
+		case "stop_market":
+			o.Type = "stop_market"
+		case "stop_limit":
+			o.Type = "stop_loss"
+		}
+		setExitTrigger(&o)
+	}
 	return o
 }
 
@@ -410,6 +428,17 @@ func coinbaseIntTriggerOrder(r map[string]any, symbol string) (Order, bool) {
 	if o.Price == "" || o.Price == "0" || o.Price == "0.0" {
 		o.Price = str(r, "price")
 	}
+	// Same normalization as live orders: attribute TP/SL so history and the
+	// edit dialog agree on which exit a trigger row represents.
+	switch o.Type {
+	case "take_market":
+		o.Type = "take_profit_market"
+	case "take_limit":
+		o.Type = "take_profit"
+	case "stop_limit":
+		o.Type = "stop_loss"
+	}
+	setExitTrigger(&o)
 	return o, true
 }
 
