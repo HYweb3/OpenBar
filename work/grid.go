@@ -618,6 +618,26 @@ func roundPriceForGrid(p, step float64) float64 {
 	return math.Round(p*f) / f
 }
 
+// formatGridCloseQty renders a reduce-only/closing quantity without binary
+// floating-point dust. A venue fill of 0.01 parsed back from history is often
+// 0.009999999999999998; formatting it with 'f', -1 forwards that tail to the
+// wire, and Binance answers -1111 "Precision is over the maximum defined for
+// this asset" — leaving an open position with no protective closing leg.
+// Grid close quantities never need more than 8 decimals (the same cap used by
+// the lot-size formatter), so round to 8 and trim trailing zeros. This keeps
+// every legitimate size while dropping only the arithmetic artifact.
+func formatGridCloseQty(v float64) string {
+	s := strconv.FormatFloat(v, 'f', 8, 64)
+	if strings.Contains(s, ".") {
+		s = strings.TrimRight(s, "0")
+		s = strings.TrimSuffix(s, ".")
+	}
+	if s == "" || s == "-" {
+		return "0"
+	}
+	return s
+}
+
 // gridTickFromStep returns the smallest price increment implied by the step's
 // display precision. It is the floor for the live-price guard, so a gap that
 // rounds to less than one tick can never make a limit order marketable.

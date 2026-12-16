@@ -1510,7 +1510,7 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 	// Only now — after the venue's history confirmed a non-zero fill — is this
 	// row a real trade rather than a local submit/cancel event.
 	o.FillPrice, o.FillTime, o.HasFill = fillPrice, found.Time, true
-	o.Amount = strconv.FormatFloat(filledQty, 'f', -1, 64)
+	o.Amount = formatGridCloseQty(filledQty)
 	o.CheckTries = 0
 	if o.Base {
 		// The standing base is a holding, not a grid cycle. Its fill must not
@@ -1588,7 +1588,7 @@ func (a *application) gridResolveMissingOrder(cid string, id realIdentity, err e
 		g.seq++
 		leg := &gridOrder{
 			Slot: "t", ClientID: o.VenueTPClient, JournalSig: o.VenueTPClient,
-			Side: gridOppositeSide(o.Side), Price: o.VenueTP, Amount: strconv.FormatFloat(filledQty, 'f', -1, 64),
+			Side: gridOppositeSide(o.Side), Price: o.VenueTP, Amount: formatGridCloseQty(filledQty),
 			ReduceOnly: true, Status: "live", Submitted: true, PlacedAt: time.Now(),
 			PairSig: sigOf(o), PairSide: o.Side, PairPrice: fillPrice, PairAmount: filledQty,
 			EntryCID: o.ClientID,
@@ -1673,7 +1673,7 @@ func (a *application) gridQueueOpposite(filled *gridOrder, fillPrice float64, ex
 	o := &gridOrder{
 		Slot: "t", Side: side, Price: px, ReduceOnly: true, Status: "live",
 		PairSig: sig, PairSide: filled.Side, PairPrice: fillPrice,
-		PairAmount: pairAmount, Amount: strconv.FormatFloat(pairAmount, 'f', -1, 64),
+		PairAmount: pairAmount, Amount: formatGridCloseQty(pairAmount),
 		PlacedAt: time.Now(), EntryCID: entryCID, RungStep: gridRungStep(filled, g.Range.Step),
 	}
 	o.ClientID = a.gridNewClientID(o.Slot, g.seq)
@@ -1709,7 +1709,7 @@ func (a *application) gridQueueRemainingClose(closed *gridOrder, fillPrice, rema
 	o := &gridOrder{
 		Slot: "t", Side: side, Price: px, ReduceOnly: true, Status: "live",
 		PairSig: sig, PairSide: closed.PairSide, PairPrice: closed.PairPrice,
-		PairAmount: remaining, Amount: strconv.FormatFloat(remaining, 'f', -1, 64),
+		PairAmount: remaining, Amount: formatGridCloseQty(remaining),
 		EntryCID: closed.EntryCID, PlacedAt: time.Now(), RungStep: gridRungStep(closed, g.Range.Step),
 	}
 	o.ClientID = a.gridNewClientID(o.Slot, g.seq)
@@ -1861,7 +1861,11 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 	// filled. Re-sizing it from the current balance would leave a residual
 	// exposure whenever the balance or leverage changed between the two fills.
 	if o.ReduceOnly && o.PairAmount > 0 {
-		amount = strconv.FormatFloat(o.PairAmount, 'f', -1, 64)
+		// PairAmount comes from a filled quantity parsed back off the wire
+		// (e.g. 0.009999999999999998 for a 0.01 fill). Never forward that
+		// binary-float tail: Binance rejects it with -1111 and the position
+		// keeps running with no closing leg.
+		amount = formatGridCloseQty(o.PairAmount)
 	} else {
 		var note string
 		amount, note = a.gridLotSize(g.Cfg, st, g.Identity.Symbol, o.Price)
@@ -2271,7 +2275,7 @@ func (a *application) gridAdoptExistingExposure(st *autoAccountState) {
 	o := &gridOrder{
 		Slot: "a", Side: side, Price: px, ReduceOnly: true, Status: "live",
 		Adopted: true, PairPrice: mark, PairSide: side, PairAmount: remaining,
-		Amount: strconv.FormatFloat(remaining, 'f', -1, 64), PlacedAt: time.Now(),
+		Amount: formatGridCloseQty(remaining), PlacedAt: time.Now(),
 	}
 	o.ClientID = a.gridNewClientID(o.Slot, g.seq)
 	o.JournalSig = o.ClientID
