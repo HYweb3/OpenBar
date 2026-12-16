@@ -171,6 +171,12 @@ type settings struct {
 	// the same time. Grid mirrors the selected task for older code paths.
 	GridTasks []gridTaskConfig `json:",omitempty"`
 
+	// GridTaskSeq is the monotonic counter for numeric grid task ids. Each
+	// newly created task gets the next integer ("1", "2", ...), and the counter
+	// never rewinds on delete so a removed task's id and journal rows are never
+	// reused by a later task. Legacy g<base36> ids are left untouched.
+	GridTaskSeq int `json:",omitempty"`
+
 	// TradeNotify sends a desktop notification and an optional webhook for
 	// every live order's result. See strategy_live.go.
 	TradeNotify notifySettings `json:",omitempty"`

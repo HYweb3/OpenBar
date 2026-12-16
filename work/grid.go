@@ -243,10 +243,19 @@ const (
 // order with "Client ID must be 1 to 32 alphanumeric characters".
 const gridSeqWidth = 6
 
+// gridIDSep is an uppercase letter used to delimit the id's fields. Every
+// other field is lowercase/digits (taskID is "g"+base36, slot is a direction
+// letter plus price, seq is digits), so uppercase X is an unambiguous separator
+// that stays inside the venue's [a-zA-Z0-9]{1,32} client-id charset. The slot
+// argument may already carry a taskID prefix; a separator is inserted before
+// seq so the trailing counter is visually split from a price-bearing slot.
+const gridIDSep = "X"
+
 // gridClientID builds a stable, exchange-safe id for one grid slot. The obg
 // prefix keeps grid orders distinguishable from manual and strategy orders;
-// seq is zero-padded to gridSeqWidth so read-back is unambiguous even when the
-// slot ends in digits.
+// seq is zero-padded to gridSeqWidth and separated by gridIDSep so read-back is
+// unambiguous even when the slot ends in digits, and the fields are easy to
+// tell apart when auditing a venue's order history.
 func gridClientID(slot string, seq int) string {
 	if seq < 0 {
 		seq = 0
@@ -256,7 +265,7 @@ func gridClientID(slot string, seq int) string {
 	// few hundred orders in its life, so wrapping at 10^width never collides
 	// with a still-open order.
 	seq = seq % gridSeqMax
-	return "obg" + slot + fmt.Sprintf("%0*d", gridSeqWidth, seq)
+	return "obg" + slot + gridIDSep + fmt.Sprintf("%0*d", gridSeqWidth, seq)
 }
 
 // gridSameClientID compares a locally tracked grid client id to one read back

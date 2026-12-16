@@ -4,7 +4,6 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"time"
 
 	"candle/lang"
 )
@@ -246,19 +245,22 @@ func (a *application) gridAutoDone(rt *gridRuntime, fn func(error, string)) func
 // gridClientIDOwner maps an obg* client id back to the task that owns it. Task
 // ids are matched as a prefix after "obg"; the longest matching task wins so
 // one task id being a prefix of another cannot misroute orders. Anything that
-// matches no non-main task belongs to the legacy main task.
+// matches no non-main task belongs to the legacy main task. bestLen starts at
+// 0 (not len("main")) so short numeric task ids like "1" can win; the X
+// separator after a numeric id also stops "1" from prefix-matching "10X...".
 func (a *application) gridClientIDOwner(cid string) string {
 	if !strings.HasPrefix(cid, "obg") {
 		return ""
 	}
 	rest := cid[len("obg"):]
 	best := gridMainTaskID
+	bestLen := 0
 	for _, id := range a.gridTaskOrder {
 		if id == "" || id == gridMainTaskID {
 			continue
 		}
-		if strings.HasPrefix(rest, id) && len(id) > len(best) {
-			best = id
+		if strings.HasPrefix(rest, id) && len(id) > bestLen {
+			best, bestLen = id, len(id)
 		}
 	}
 	return best
@@ -297,7 +299,10 @@ func (a *application) gridClientIDInTask(cid, taskID string) bool {
 func (a *application) gridNewClientID(slot string, seq int) string {
 	id := a.grid.TaskID
 	if id != "" && id != gridMainTaskID {
-		return gridClientID(id+slot, seq)
+		// obg<taskID>X<slot>X<seq>: one separator isolates the task scope, one
+		// isolates the counter from a price-bearing slot. taskID still sits
+		// immediately after obg so gridClientIDOwner's prefix match is intact.
+		return gridClientID(id+gridIDSep+slot, seq)
 	}
 	return gridClientID(slot, seq)
 }
@@ -332,13 +337,18 @@ func (a *application) gridSelectTask(id string) {
 	a.publishUI()
 }
 
+// gridNewTaskID allocates a short, monotonically increasing numeric id. The
+// Nth task created gets id "N", which keeps client ids compact (more room for
+// slot and seq under the venue's 32-char limit). The counter is persisted and
+// never reused, so deleting a task cannot fold its old journal rows into a
+// later task. Legacy g<base36> ids already in settings are left untouched.
 func (a *application) gridNewTaskID() string {
 	for {
-		id := "g" + strconv.FormatInt(time.Now().UnixNano(), 36)
+		a.set.GridTaskSeq++
+		id := strconv.Itoa(a.set.GridTaskSeq)
 		if _, exists := a.gridTasks[id]; !exists && !containsString(a.gridTaskOrder, id) {
 			return id
 		}
-		time.Sleep(time.Millisecond)
 	}
 }
 

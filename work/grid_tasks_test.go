@@ -49,15 +49,15 @@ func TestGridTaskManagerUIAddsTask(t *testing.T) {
 func TestGridTasksScopeClientIDsAndJournal(t *testing.T) {
 	a := testApp()
 	a.grid.TaskID = "gALPHA"
-	if got := a.gridNewClientID("b1", 7); got != "obggALPHAb1000007" {
+	if got := a.gridNewClientID("b1", 7); got != "obggALPHAXb1X000007" {
 		t.Fatalf("task client id = %q", got)
 	}
 	if got := a.gridJournalKey(); got != gridJournalKey+"-gALPHA" {
 		t.Fatalf("task journal key = %q", got)
 	}
 	a.grid.TaskID = gridMainTaskID
-	if got := a.gridNewClientID("b1", 7); got != "obgb1000007" {
-		t.Fatalf("legacy client id changed: %q", got)
+	if got := a.gridNewClientID("b1", 7); got != "obgb1X000007" {
+		t.Fatalf("main client id changed: %q", got)
 	}
 	if got := a.gridJournalKey(); got != gridJournalKey {
 		t.Fatalf("legacy journal key changed: %q", got)
