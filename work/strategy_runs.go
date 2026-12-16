@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -2525,6 +2526,128 @@ func (a *application) autoManagerView(t *ui.Theme, k palette) {
 // widened it, so the floor stays small enough not to overflow the dialog.
 const autoOrderSymbolMinWidth = 120
 
+// archiveCalendarButton opens a month calendar over "历史存档" so any saved
+// day can be picked, not only the newest eight shortcut buttons. The month a
+// calendar shows lives in app state; switching months repaints through a
+// signal, and choosing a saved day swaps the table's rows exactly like the
+// shortcut buttons do.
+func (a *application) archiveCalendarButton(t *ui.Theme, k palette, dates []string) {
+	open := a.popup(&a.autoArchiveCalOpen)
+	if a.autoArchiveCalMonth.IsZero() && len(dates) > 0 {
+		if first, err := time.Parse("2006-01-02", dates[0]); err == nil {
+			a.autoArchiveCalMonth = time.Date(first.Year(), first.Month(), 1, 0, 0, 0, 0, time.Local)
+		}
+	}
+	b := ui.ButtonBase().Key("auto-archive-calendar").Label(lang.T("打开日历选择历史日期")).
+		Tooltip(lang.T("打开日历选择历史日期")).Style(
+		mygostyle.Width(24), mygostyle.Height(22), mygostyle.NoShrink(true), mygostyle.Radius(4),
+		mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer))
+	b.Style(popupButtonStyle(k, open.Get))
+	b.Children(func() {
+		ui.Icon(calendarIcon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(t.TextMuted))
+	})
+	b.OnClick(func() {
+		if a.autoArchiveCalMonth.IsZero() {
+			now := time.Now().In(time.Local)
+			a.autoArchiveCalMonth = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+		}
+		a.setPopup(&a.autoArchiveCalOpen, !a.autoArchiveCalOpen)
+	})
+	ui.Popover(b, open, func(panel ui.Element) {
+		a.archiveCalendarPanel(t, k, dates)
+	})
+}
+
+// archiveCalendarPanel renders one month. Only dates that have an archive are
+// clickable; empty days are shown but inert, so a click can never select a day
+// with no saved records. Arrow buttons move one month at a time and the panel
+// repaints from the month signal.
+func (a *application) archiveCalendarPanel(t *ui.Theme, k palette, dates []string) {
+	saved := make(map[string]bool, len(dates))
+	for _, d := range dates {
+		saved[d] = true
+	}
+	month := ui.NewSignal(a.autoArchiveCalMonth)
+	ui.Watch(month.Get, func(v, _ time.Time) { a.autoArchiveCalMonth = v })
+
+	weekday := func(i int) string {
+		zh := []string{"一", "二", "三", "四", "五", "六", "日"}
+		en := []string{"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"}
+		if lang.English() {
+			return en[i]
+		}
+		return zh[i]
+	}
+	monthLabel := func(m time.Time) string {
+		return lang.F("%d 年 %d 月", m.Year(), int(m.Month()))
+	}
+	shift := func(m time.Time, delta int) time.Time {
+		return time.Date(m.Year(), m.Month()+time.Month(delta), 1, 0, 0, 0, 0, time.Local)
+	}
+
+	ui.Column().Style(mygostyle.Width(236), mygostyle.Padding(8), mygostyle.Gap(4)).Children(func() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(4), mygostyle.Padding(0, 0, 4, 0)).Children(func() {
+			ui.Button(lang.T("上个月")).Key("auto-archive-cal-prev").Style(mygostyle.FontSize(11)).OnClick(func() {
+				month.Set(shift(month.Peek(), -1))
+			})
+			ui.DynamicOn(month.Get, func(m time.Time) {
+				ui.Text(monthLabel(m)).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.Grow(1), mygostyle.Align(mygostyle.Center), mygostyle.SingleLine(true))
+			})
+			ui.Button(lang.T("下个月")).Key("auto-archive-cal-next").Style(mygostyle.FontSize(11)).OnClick(func() {
+				month.Set(shift(month.Peek(), 1))
+			})
+		})
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(2)).Children(func() {
+			for i := 0; i < 7; i++ {
+				ui.Text(weekday(i)).Style(mygostyle.Width(28), mygostyle.Align(mygostyle.Center), mygostyle.FontSize(10), mygostyle.TextColor(t.TextMuted))
+			}
+		})
+		ui.DynamicOn(month.Get, func(m time.Time) {
+			first := time.Date(m.Year(), m.Month(), 1, 0, 0, 0, 0, time.Local)
+			// Go's Weekday is Sunday=0; the grid starts Monday, so rotate it.
+			lead := (int(first.Weekday()) + 6) % 7
+			days := time.Date(m.Year(), m.Month()+1, 0, 0, 0, 0, 0, time.Local).Day()
+			var cells []int
+			for i := 0; i < lead; i++ {
+				cells = append(cells, 0)
+			}
+			for d := 1; d <= days; d++ {
+				cells = append(cells, d)
+			}
+			for len(cells)%7 != 0 {
+				cells = append(cells, 0)
+			}
+			for week := 0; week < len(cells)/7; week++ {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(2), mygostyle.Margin(0, 0, 2, 0)).Children(func() {
+					for col := 0; col < 7; col++ {
+						day := cells[week*7+col]
+						if day == 0 {
+							ui.Box().Style(mygostyle.Width(28), mygostyle.Height(26)).Children(func() {})
+							continue
+						}
+						d := fmt.Sprintf("%04d-%02d-%02d", m.Year(), int(m.Month()), day)
+						if !saved[d] {
+							ui.Text(strconv.Itoa(day)).Style(mygostyle.Width(28), mygostyle.Height(26), mygostyle.Align(mygostyle.Center), mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
+							continue
+						}
+						label := d
+						cell := ui.Button(strconv.Itoa(day)).Key("auto-archive-cal-day-"+d).Label(label).
+							Style(mygostyle.Width(28), mygostyle.Height(26), mygostyle.FontSize(11), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Hover(mygostyle.Background(k.hover)))
+						if a.autoArchiveDate == d {
+							cell.Style(mygostyle.Background(k.chosen), mygostyle.TextColor(k.accent))
+						}
+						cell.OnClick(func() {
+							a.autoArchiveDate, a.autoArchiveOrders = label, nil
+							a.setPopup(&a.autoArchiveCalOpen, false)
+							a.publishUI()
+						})
+					}
+				})
+			}
+		})
+	})
+}
+
 // autoOrdersView is the "自动交易记录" tab: every mirrored strategy order in a
 // table with a CSV export, independent of the run manager. The archive picker
 // swaps the table's rows, so the page needs a signal to rebuild its snapshot.
@@ -2587,6 +2710,7 @@ func (a *application) buildAutoOrdersView(t *ui.Theme, k palette) {
 		if dates := a.autoArchiveDates(); len(dates) > 0 {
 			ui.Row().Key("auto-archive-picker").Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Gap(6)).Style(mygostyle.Align(mygostyle.Center)).Style(mygostyle.Padding(0, 0, 6, 0)).Children(func() {
 				ui.Text(lang.T("历史存档")).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Shrink(0))
+				a.archiveCalendarButton(t, k, dates)
 				ui.Button(lang.T("最近记录")).Key("auto-archive-current").Style(mygostyle.FontSize(11)).OnClick(func() {
 					a.autoArchiveDate, a.autoArchiveOrders = "", nil
 					a.publishUI()

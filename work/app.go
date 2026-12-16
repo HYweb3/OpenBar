@@ -117,8 +117,8 @@ type application struct {
 	zhFound    map[string][]market.Instrument // what Eastmoney's search found for queries in Chinese, by query
 	zhNames    map[string]string              // the US stocks' Chinese names, from those answers
 	zhAsking   string                         // the query being asked
-	us    stockDir // the US stocks and ETFs, from Nasdaq's list
-	nse   stockDir // India's NSE shares, from the NSE's list
+	us         stockDir                       // the US stocks and ETFs, from Nasdaq's list
+	nse        stockDir                       // India's NSE shares, from the NSE's list
 	// oandaList are the markets the OANDA account has, read with its token;
 	// oandaKinds is the section of the search each is filed under.
 	oandaList    []market.Instrument
@@ -300,37 +300,39 @@ type application struct {
 
 	// Strategy → live auto trading: see strategy_live.go. The arm flag is
 	// per session only; seen holds the signal ids already mirrored.
-	autoTrade          autoTradeRuntime
-	autoRuns           []autoTradeRuntime      // additional armed strategies (the primary is autoTrade)
-	grid               gridRuntime             // active oscillation grid task; see grid.go
-	gridTasks          map[string]*gridRuntime // all grid task runtimes, by task id
-	gridTaskConfigs    map[string]gridSettings // persisted draft of every task
-	gridTaskOrder      []string                // stable display/poll order of task ids
-	activeGridTask     string                  // task the grid settings panel edits
-	gridBound          *gridRuntime            // task bound to the current synchronous operation
-	gridPollCursor     int                     // round-robin start index so tasks share the global write slot fairly
-	gridClose          *gridCloseDraft         // manual close pending confirmation in the grid status panel
-	autoOrders         []autoOrderLog          // persisted strategy-mirrored orders, newest first
-	autoOrdersLoaded   bool
-	autoOrdersErr      string
-	autoOrdersReadErr  bool
-	autoArchiveDate    string         // selected dated archive, empty = active journal
-	autoArchiveOrders  []autoOrderLog // rows loaded from the selected archive
-	autoArchiveErr     string         // archive failures warn only; they never block entries
-	autoHooks          []autoHookLog  // persisted webhook pushes, newest first
-	autoHooksLoaded    bool
-	autoHooksErr       string
-	autoHooksReadErr   bool
-	autoHookSeen       map[string]bool // signals already posted, deduped across frame and poll
-	autoTab            int             // active tab of the strategy auto-trade dialog
-	gridSubTab         int             // 0 settings, 1 running status, 2 task manager, 3 task journal
-	gridJournalAll     bool            // show every grid task's rows in the journal tab
-	gridJournalShowAll bool            // task journal: show submitted/cancelled rows too; default only exchange-confirmed fills
-	autoAddAccountID   string          // selected API account in the manager's add-strategy pane
-	autoAddInterval    string          // interval filter in that pane, "" = all
-	autoScrollTop      bool            // scroll the auto-trade dialog body back to the top on the next build (e.g. after adding a strategy)
-	autoAlert          string          // last start/save refusal, shown prominently inside the auto-trade dialog
-	tradeNotifyOn      bool
+	autoTrade           autoTradeRuntime
+	autoRuns            []autoTradeRuntime      // additional armed strategies (the primary is autoTrade)
+	grid                gridRuntime             // active oscillation grid task; see grid.go
+	gridTasks           map[string]*gridRuntime // all grid task runtimes, by task id
+	gridTaskConfigs     map[string]gridSettings // persisted draft of every task
+	gridTaskOrder       []string                // stable display/poll order of task ids
+	activeGridTask      string                  // task the grid settings panel edits
+	gridBound           *gridRuntime            // task bound to the current synchronous operation
+	gridPollCursor      int                     // round-robin start index so tasks share the global write slot fairly
+	gridClose           *gridCloseDraft         // manual close pending confirmation in the grid status panel
+	autoOrders          []autoOrderLog          // persisted strategy-mirrored orders, newest first
+	autoOrdersLoaded    bool
+	autoOrdersErr       string
+	autoOrdersReadErr   bool
+	autoArchiveDate     string         // selected dated archive, empty = active journal
+	autoArchiveOrders   []autoOrderLog // rows loaded from the selected archive
+	autoArchiveErr      string         // archive failures warn only; they never block entries
+	autoArchiveCalOpen  bool           // the archive date-picker calendar popover is open
+	autoArchiveCalMonth time.Time      // first day of the month the calendar shows
+	autoHooks           []autoHookLog  // persisted webhook pushes, newest first
+	autoHooksLoaded     bool
+	autoHooksErr        string
+	autoHooksReadErr    bool
+	autoHookSeen        map[string]bool // signals already posted, deduped across frame and poll
+	autoTab             int             // active tab of the strategy auto-trade dialog
+	gridSubTab          int             // 0 settings, 1 running status, 2 task manager, 3 task journal
+	gridJournalAll      bool            // show every grid task's rows in the journal tab
+	gridJournalShowAll  bool            // task journal: show submitted/cancelled rows too; default only exchange-confirmed fills
+	autoAddAccountID    string          // selected API account in the manager's add-strategy pane
+	autoAddInterval     string          // interval filter in that pane, "" = all
+	autoScrollTop       bool            // scroll the auto-trade dialog body back to the top on the next build (e.g. after adding a strategy)
+	autoAlert           string          // last start/save refusal, shown prominently inside the auto-trade dialog
+	tradeNotifyOn       bool
 
 	// What leaves the window, main.go's: a desktop notification, text and
 	// a PNG put on the clipboard, and files saved where the user picks, name
