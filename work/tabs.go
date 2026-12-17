@@ -417,7 +417,10 @@ func (a *application) tabButton(t *ui.Theme, k palette, i int, afterLit *ui.Sign
 	label := a.tabLabel(i)
 	root := tabLayoutOf(a.tabs[i].Layout).root
 	shown := i == a.set.Tab
-	slot := ui.Box().Key(fmt.Sprintf("tab-%d", i)).Style(mygostyle.Width(tabWidth), mygostyle.MinWidth(96), mygostyle.Shrink(1), mygostyle.Height(tabHeight), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("显示标签 %s", label)).
+	// Width follows the author's 外观 › 标签宽度 setting; local tab text and
+	// its fade stay as they are. tabMinWidth keeps it sane when the strip fills.
+	width := modelValue(a, func() float32 { return float32(a.set.Chart.tabWidth()) })
+	slot := ui.Box().Key(fmt.Sprintf("tab-%d", i)).Style(mygostyle.Width(width.Get), mygostyle.MinWidth(tabMinWidth), mygostyle.Shrink(1), mygostyle.Height(tabHeight), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("显示标签 %s", label)).
 		Tooltip(lang.T("点击换品种，拖动调整顺序，中键关闭")).Drag(tabDrag{i})
 	slot.OnDrop(func(got tabDrag, _ ui.Point) { a.moveTab(got.i, i) })
 	lit := ui.NewSignal(shown)
