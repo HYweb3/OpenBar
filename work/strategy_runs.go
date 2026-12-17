@@ -1277,6 +1277,26 @@ func signedAmountNoUnit(v float64) string {
 	return sign + strconv.FormatFloat(abs, 'f', 2, 64)
 }
 
+// autoOrdersVisibleRows applies the grid filter used by the "自动交易记录"
+// tab. Oscillation-grid rows are tagged with a "grid" journal key; strategy
+// mirror rows carry a run key instead. By default the grid rows are hidden so
+// the strategy records stay readable; "显示全部" flips autoShowGrid and brings
+// them back. The same filtered slice drives the table, the P&L running total
+// and the CSV export so the file always matches what is on screen.
+func (a *application) autoOrdersVisibleRows(rows []autoOrderLog) []autoOrderLog {
+	if a.autoShowGrid {
+		return rows
+	}
+	out := make([]autoOrderLog, 0, len(rows))
+	for _, o := range rows {
+		if strings.HasPrefix(o.Key, gridJournalKey) {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
 // autoOrderCumulativePnL returns, for each row, the running total of the net
 // P&L (estimate minus the round-trip fee) up to and including that row in
 // trading order. Rows are stored newest-first, so it walks from the oldest
@@ -2657,10 +2677,12 @@ func (a *application) autoOrdersView(t *ui.Theme, k palette) {
 		if a.autoArchiveDate != "" {
 			rows = a.autoArchiveOrders
 		}
-		if len(rows) == 0 {
-			return a.autoArchiveDate + "|0"
+		visible := a.autoOrdersVisibleRows(rows)
+		gridFlag := strconv.FormatBool(a.autoShowGrid)
+		if len(visible) == 0 {
+			return a.autoArchiveDate + "|" + gridFlag + "|0"
 		}
-		return a.autoArchiveDate + "|" + strconv.Itoa(len(rows)) + "|" + rows[0].Key + "|" + rows[0].Time
+		return a.autoArchiveDate + "|" + gridFlag + "|" + strconv.Itoa(len(visible)) + "|" + visible[0].Key + "|" + visible[0].Time
 	})
 	ui.Dynamic(func() {
 		archiveValue.Get()
@@ -2682,6 +2704,9 @@ func (a *application) buildAutoOrdersView(t *ui.Theme, k palette) {
 		}
 		rows = a.autoArchiveOrders
 	}
+	// The grid filter drives the title count, table, running P&L and export so
+	// the downloaded CSV is exactly the set of rows the user can see.
+	rows = a.autoOrdersVisibleRows(rows)
 	cumulative := autoOrderCumulativePnL(rows)
 	rule := func() {
 		ui.Box().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Height(1)).Style(mygostyle.Margin(4, 0)).Style(mygostyle.Background(k.line))
@@ -2698,11 +2723,22 @@ func (a *application) buildAutoOrdersView(t *ui.Theme, k palette) {
 	}
 	ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(0, 28, 24, 16)).Children(func() {
 		// --- Order records ---
-		title := "策略自动交易订单记录（含震荡网格）"
+		title := lang.T("策略自动交易订单记录")
+		if a.autoShowGrid {
+			title = lang.T("策略自动交易订单记录（含震荡网格）")
+		}
 		if a.autoArchiveDate != "" {
 			title = lang.F("%s 存档", a.autoArchiveDate)
 		}
 		heading(title, lang.F("%d 条", len(rows)), func() {
+			gridLabel := lang.T("显示震荡网格")
+			if a.autoShowGrid {
+				gridLabel = lang.T("隐藏震荡网格")
+			}
+			ui.Button(gridLabel).Key("auto-order-grid-toggle").Style(mygostyle.FontSize(11)).Label(lang.T("切换是否包含震荡网格订单记录")).OnClick(func() {
+				a.autoShowGrid = !a.autoShowGrid
+				a.publishUI()
+			})
 			ui.Button(lang.T("导出 CSV")).Key("auto-order-export").Style(mygostyle.FontSize(11)).Label(lang.T("把当前显示的订单记录导出为 CSV 文件")).OnClick(func() {
 				a.post(func() { a.exportAutoOrdersCSV(rows) })
 			})
@@ -2731,7 +2767,12 @@ func (a *application) buildAutoOrdersView(t *ui.Theme, k palette) {
 				}
 			})
 		}
-		sectionNote(t, lang.F("记录策略自动镜像与震荡网格挂单的订单，按时间倒序；重启程序后仍保留。网格订单按档位显示挂单/成交/撤销状态。超过 %d 条时，较早的整日记录自动存入历史存档。", autoOrdersArchiveLimit))
+		gridNote := lang.T("默认只显示策略自动交易记录，不含震荡网格；点「显示震荡网格」可一并查看网格订单，导出的 CSV 与当前显示一致。")
+		if a.autoShowGrid {
+			gridNote = lang.T("正在显示策略与震荡网格的全部订单；点「隐藏震荡网格」可只看策略记录，导出的 CSV 与当前显示一致。")
+		}
+		sectionNote(t, gridNote)
+		sectionNote(t, lang.F("按时间倒序；重启程序后仍保留。超过 %d 条时，较早的整日记录自动存入历史存档。", autoOrdersArchiveLimit))
 		a.autoJournalWarning(t, k)
 		if len(rows) == 0 {
 			ui.Text(lang.T("暂无自动交易订单。")).Style(mygostyle.FontSize(12)).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Padding(6, 0, 4, 0))
@@ -2916,7 +2957,10 @@ func (a *application) buildAutoOrdersView(t *ui.Theme, k palette) {
 func (a *application) exportAutoOrdersCSV(rows []autoOrderLog) {
 	a.loadAutoOrders()
 	a.loadAutoHooks()
-	if len(rows) == 0 {
+	// Only a nil slice means "caller did not specify rows" (kept for the direct
+	// export entry point). An explicitly empty slice must stay empty so the file
+	// matches the filtered table on screen — never silently fall back to all rows.
+	if rows == nil {
 		rows = a.autoOrders
 	}
 	if len(rows) == 0 {

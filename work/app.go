@@ -328,6 +328,7 @@ type application struct {
 	gridSubTab          int             // 0 settings, 1 running status, 2 task manager, 3 task journal
 	gridJournalAll      bool            // show every grid task's rows in the journal tab
 	gridJournalShowAll  bool            // task journal: show submitted/cancelled rows too; default only exchange-confirmed fills
+	autoShowGrid        bool            // auto-trade records: include oscillation-grid rows; default hides them so strategy records stay readable
 	autoAddAccountID    string          // selected API account in the manager's add-strategy pane
 	autoAddInterval     string          // interval filter in that pane, "" = all
 	autoScrollTop       bool            // scroll the auto-trade dialog body back to the top on the next build (e.g. after adding a strategy)
