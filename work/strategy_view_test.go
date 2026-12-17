@@ -168,7 +168,7 @@ func TestStrategyTesterUI(t *testing.T) {
 	}
 
 	// Verify all 8 KPI cards, equity curve canvas pixels, and trade rows.
-	for _, want := range []string{"策略回测", "净利润", "胜率", "盈亏比", "最大回撤", "夏普比率", "总成交", "平均盈利", "平均亏损", "资金曲线与回撤", "成交明细", "回测区间", "最近30天", "最近60天", "最近180天", "最近1年", "开始日期", "结束日期", "时间", "方向", "信号", "开仓价", "平仓价", "收益率", "净盈亏", strategyTradeTime(res.Trades[0]), a.commaPrice(a.symbol, res.Trades[0].Entry)} {
+	for _, want := range []string{"策略回测", "净利润", "胜率", "盈亏比", "最大回撤", "夏普比率", "总成交", "平均盈利", "平均亏损", "资金曲线与回撤", "成交明细", "回测区间", "最近30天", "最近60天", "最近180天", "最近1年", "最近3年", "全部", "开始日期", "结束日期", "时间", "方向", "信号", "开仓价", "平仓价", "收益率", "净盈亏", strategyTradeTime(res.Trades[0]), a.commaPrice(a.symbol, res.Trades[0].Entry)} {
 		if !tt.HasText(want) {
 			t.Errorf("Strategy Tester modal missing %q in %v", want, tt.Texts())
 		}
@@ -198,6 +198,12 @@ func TestStrategyTesterUI(t *testing.T) {
 	tt.Frame()
 	if a.stratRange.Preset != "1y" || a.stratRange.From == "" {
 		t.Fatalf("1-year preset not applied: %+v", a.stratRange)
+	}
+	click(t, tt, "最近3年")
+	tt.Frame()
+	tt.Frame()
+	if a.stratRange.Preset != "3y" || a.stratRange.From == "" {
+		t.Fatalf("3-year preset not applied: %+v", a.stratRange)
 	}
 	tt.MoveTo(testPoint(1319, 819))
 	tt.Frame()

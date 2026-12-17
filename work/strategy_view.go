@@ -51,11 +51,16 @@ func (a *application) strategyRangeIn(bars []market.Bar, loc *time.Location) (ti
 	if r.Preset == "" {
 		r.Preset = "1y"
 	}
-	days := map[string]int{"30d": 30, "60d": 60, "180d": 180, "1y": 365}[r.Preset]
-	if days > 0 {
-		start := endDay.AddDate(0, 0, -days)
-		if start.Before(first) {
-			start = first
+	// "all" spans the whole loaded series; the other presets count back from
+	// the newest bar and clamp to the first one when history is shorter.
+	days := map[string]int{"30d": 30, "60d": 60, "180d": 180, "1y": 365, "3y": 3 * 365}[r.Preset]
+	if days > 0 || r.Preset == "all" {
+		start := first
+		if r.Preset != "all" {
+			start = endDay.AddDate(0, 0, -days)
+			if start.Before(first) {
+				start = first
+			}
 		}
 		r.From, r.To = start.Format(strategyDateLayout), endDay.Format(strategyDateLayout)
 		r.seenFrom, r.seenTo = r.From, r.To
@@ -464,6 +469,7 @@ func (a *application) strategyDialog(t *ui.Theme, k palette) {
 									presets := []tradeOption{
 										{"30d", lang.T("最近30天")}, {"60d", lang.T("最近60天")},
 										{"180d", lang.T("最近180天")}, {"1y", lang.T("最近1年")},
+										{"3y", lang.T("最近3年")}, {"all", lang.T("全部")},
 									}
 									tradeSegments(t, k, "strat-range", presets, a.stratRange.Preset, false, func(p string) {
 										defer a.publishUI()

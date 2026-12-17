@@ -1605,6 +1605,7 @@ var en = map[string]string{
 	"最近60天":           "Last 60 days",
 	"最近180天":          "Last 180 days",
 	"最近1年":            "Last 1 year",
+	"最近3年":            "Last 3 years",
 	"开始日期":            "Start date",
 	"结束日期":            "End date",
 	"日期格式应为 YYYY-MM-DD，且开始日期不晚于结束日期": "Use YYYY-MM-DD, with the start date no later than the end date",
