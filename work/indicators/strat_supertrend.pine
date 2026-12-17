@@ -2,6 +2,9 @@
 strategy("超级趋势策略", "ST Strategy", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 100, commission_type = strategy.commission.percent, commission_value = 0.04)
 atrPeriod = input.int(10, "ATR 周期", minval = 1)
 factor = input.float(3.0, "倍数", minval = 0.1, step = 0.1)
+allowShort = input.bool(true, "允许做空")
+slPct = input.float(0.0, "止损 %", minval = 0.0, maxval = 50.0, step = 0.5)
+tpPct = input.float(0.0, "止盈 %", minval = 0.0, maxval = 200.0, step = 0.5)
 
 [supertrend, direction] = ta.supertrend(factor, atrPeriod)
 supertrend := barstate.isfirst ? na : supertrend
@@ -10,4 +13,12 @@ plot(supertrend, "超级趋势", color = direction < 0 ? color.green : color.red
 if ta.change(direction) < 0
     strategy.entry("趋势转多", strategy.long)
 if ta.change(direction) > 0
-    strategy.entry("趋势转空", strategy.short)
+    if allowShort
+        strategy.entry("趋势转空", strategy.short)
+    else
+        strategy.close("趋势转多")
+
+if strategy.position_size > 0 and (slPct > 0 or tpPct > 0)
+    strategy.exit("多头止盈止损", "趋势转多", stop = slPct > 0 ? strategy.position_avg_price * (1 - slPct / 100) : na, limit = tpPct > 0 ? strategy.position_avg_price * (1 + tpPct / 100) : na)
+if strategy.position_size < 0 and (slPct > 0 or tpPct > 0)
+    strategy.exit("空头止盈止损", "趋势转空", stop = slPct > 0 ? strategy.position_avg_price * (1 + slPct / 100) : na, limit = tpPct > 0 ? strategy.position_avg_price * (1 - tpPct / 100) : na)
