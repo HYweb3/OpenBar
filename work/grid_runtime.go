@@ -176,6 +176,7 @@ func (a *application) gridStop(reason string) {
 	a.gridCancelAll()
 	g.On = false
 	g.Breached = false
+	g.ReplanBurst = 0
 	g.Cleanup = len(g.Orders) > 0
 	g.HedgeSide = ""
 	g.Status = reason
@@ -453,6 +454,53 @@ func (a *application) gridApplyRunningSettings() {
 	a.gridPruneLadder(r, cfg, oldIdentity)
 	g.Error = ""
 	g.Status = lang.T("设置已更新，正在重新规划挂单")
+	// Re-plan immediately instead of waiting for the next 2s timer tick. The
+	// timer places only one rung per poll and rotates across tasks, so changing
+	// 每侧档数 used to take many seconds to show up — or never, if the panel was
+	// left open. Seed a bounded burst and kick the engine now; every placement
+	// still goes through the serialized auto-write slot (autoWriteBusy guard).
+	g.ReplanBurst = gridReplanBurstSize(cfg)
+	a.gridKickReplan()
+}
+
+// gridReplanBurstSize caps how many opening rungs a settings edit may place
+// back-to-back. It covers the full ladder of a normal edit while staying well
+// below any exchange rate limit; the remaining rungs, if any, continue on the
+// normal poll cadence.
+func gridReplanBurstSize(cfg gridSettings) int {
+	cfg = gridDefaults(cfg)
+	n := cfg.Levels * 2 // one buy + one sell per level
+	if cfg.CenterMicro {
+		n += 4
+	}
+	if cfg.BaseQty != "" {
+		n++
+	}
+	if n < 1 {
+		n = 1
+	}
+	if n > 16 {
+		n = 16
+	}
+	return n
+}
+
+// gridKickReplan drives an immediate, bound poll so the re-planned ladder is
+// placed without waiting for the timer. It is a no-op when a write is already
+// in flight (the in-flight AutoDone chain will continue the burst) or when the
+// engine has no live work. Capturing the runtime keeps a multi-task edit from
+// placing orders for the wrong task.
+func (a *application) gridKickReplan() {
+	if !a.grid.On || a.autoWriteBusy() {
+		return
+	}
+	rt := a.gridAsyncRT()
+	a.gridPost(rt, func() {
+		if !a.grid.On || a.autoWriteBusy() {
+			return
+		}
+		a.gridPollOne()
+	})
 }
 
 // gridPruneLadder drops orders that no longer belong to the active plan. A
@@ -2041,8 +2089,22 @@ func (a *application) gridDispatch(o *gridOrder, st *autoAccountState) bool {
 		Kind: "entry", Identity: g.Identity, Request: req, Auto: true, KeepClientID: true, TP: actionTP,
 		AutoDone: a.gridAutoDone(a.gridAsyncRT(), func(err error, message string) {
 			if err == nil {
+				// A settings edit seeds a bounded burst so the new ladder is
+				// placed right away instead of one rung per 2s tick. The write
+				// slot is already free here (Writing cleared before AutoDone),
+				// so chain the next rung while the burst lasts. Every rung still
+				// passes the net-cap / cooling / existing checks in gridPlaceNext.
+				if g.ReplanBurst > 0 {
+					g.ReplanBurst--
+					if g.ReplanBurst > 0 {
+						a.gridKickReplan()
+					}
+				}
 				return
 			}
+			// A rejected rung must not keep hammering the venue: stop the burst.
+			// The normal poll cadence will retry cooled rungs on its own terms.
+			g.ReplanBurst = 0
 			// An unknown outcome means the venue may already have accepted the
 			// order: deleting the tracked slot and cooling the rung would let the
 			// next poll replace the same level with a NEW client id, and both

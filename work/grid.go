@@ -186,6 +186,12 @@ type gridRuntime struct {
 	Reconciled     bool                 // startup stale-order sweep has run
 	FailAt         map[string]time.Time // rung key -> last rejected write
 	FailStreak     int                  // consecutive rejected entry writes
+	// ReplanBurst is the remaining number of opening rungs to place back-to-back
+	// after a settings edit. Without it a changed ladder waits for the 2s timer
+	// and places only one rung per tick (and rotates across tasks), so a change
+	// to 每侧档数 looked like it never took effect. Each placement still goes
+	// through the serialized auto-write slot; the burst only removes the wait.
+	ReplanBurst int
 	// BasePlaced tracks whether this run has already submitted its standing
 	// base entry. BaseQty is a one-time position, not a repeating ladder rung.
 	BasePlaced bool

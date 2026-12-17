@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/trading"
 )
 
 // gridTaskStateKey folds every task's identity and live state into one key so
@@ -171,11 +173,37 @@ func (a *application) gridTaskJournalRowsFiltered(showAll bool) []autoOrderLog {
 			continue
 		}
 		out = append(out, o)
-		if len(out) >= 300 {
-			break
+	}
+	// Sort by the timestamp the records table actually shows: the exchange
+	// fill time when present, falling back to the signal time. a.autoOrders is
+	// stored by signal time, but a fill can land hours after its signal (HIP-3
+	// take-profits are hosted on the venue), so sorting by the raw slice order
+	// left the visible 时间 column out of order. Ties break on Sig for a stable
+	// ordering across repaints.
+	sort.SliceStable(out, func(i, j int) bool {
+		ti, tj := gridJournalDisplayTime(out[i]), gridJournalDisplayTime(out[j])
+		if ti != tj {
+			return ti > tj
 		}
+		return out[i].Sig < out[j].Sig
+	})
+	if len(out) > 300 {
+		out = out[:300]
 	}
 	return out
+}
+
+// gridJournalDisplayTime is the epoch-ms of the timestamp shown in the 时间
+// column (see gridFillTimeText): the confirmed exchange fill time when it can
+// be parsed, otherwise the signal time. This is the sort key for the journal
+// table so the visible column is strictly newest-first.
+func gridJournalDisplayTime(o autoOrderLog) int64 {
+	if strings.TrimSpace(o.FillTime) != "" {
+		if v := trading.OrderTimeValue(o.FillTime); v != 0 {
+			return v
+		}
+	}
+	return trading.OrderTimeValue(o.Time)
 }
 
 // gridOpenTaskJournal selects the task and opens its journal. A task that has
