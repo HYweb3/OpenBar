@@ -888,3 +888,30 @@ func stockPrice(s market.Stock) string {
 	}
 	return formatPrice(s.Last, -1)
 }
+
+// hotMarketButton is the top-bar shortcut to the market heatmap, placed right
+// after replay. It mirrors the alerts/replay buttons: an icon that keeps its
+// own label until the bar folds, and a chosen tint while the map is open.
+func (a *application) hotMarketButton(t *ui.Theme, k palette) {
+	// A fixed, narrow icon button: it sits after replay without pushing the
+	// right-hand stream state or an update badge off a narrow top bar.
+	b := ui.Row().Key("hot-market").Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).
+		Label(lang.T("热门")).Tooltip(lang.T("热门：市场热力图（Alt+H）"))
+	ink := t.Text
+	if a.mkt.Open {
+		b.Style(mygostyle.Background(k.chosen))
+		ink = k.accent
+	} else {
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+	}
+	b.Children(func() {
+		ui.Icon(hotIcon).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.TextColor(ink))
+	})
+	b.OnClick(func() {
+		if a.mkt.Open {
+			a.closeMarketMap()
+		} else {
+			a.openMarketMap()
+		}
+	})
+}

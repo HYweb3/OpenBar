@@ -367,6 +367,9 @@ func (a *application) toolbarLeft(t *ui.Theme, k palette) {
 	a.indicatorsButton(t, k)
 	a.alertsButton(t, k)
 	ui.DynamicOn(modelValue(a, func() [3]bool { return [3]bool{a.replay.active, a.replay.picking, len(a.live()) >= 2} }).Get, func([3]bool) { a.replayButton(t, k) })
+	ui.Show(func() bool { return a.bar.fold < foldMore }, func() {
+		ui.DynamicOn(modelValue(a, func() bool { return a.mkt.Open }).Get, func(bool) { a.hotMarketButton(t, k) })
+	})
 	a.toolsButton(t, k)
 	a.layoutButton(t, k)
 	if a.bar.fold < foldMore {

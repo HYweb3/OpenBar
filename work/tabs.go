@@ -27,7 +27,7 @@ const (
 	tabHeight    = 34
 	tabWidth     = 220
 	tabMinWidth  = 96 // the narrowest a tab may shrink to when the strip is full
-	tabRound     = 8 // the tab shown's top corners, and the curves into the toolbar
+	tabRound     = 8  // the tab shown's top corners, and the curves into the toolbar
 	tabFade      = 14
 	tabMoveWidth = 58 // a right-hand slot for the move, clear of the ×
 	// trafficLightY has the 14 tall traffic lights halfway down the strip.
