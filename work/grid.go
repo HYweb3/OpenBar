@@ -239,6 +239,12 @@ const (
 	gridFillBackfillEvery = 30 * time.Second // how often to reconcile the journal against fill history
 	gridRecoverTicks      = 3                // consecutive 2s polls inside the band before re-arming
 	gridJournalKey        = "grid"           // groups grid rows in the shared auto-order journal
+	// gridMinCloseNotional is the venue's minimum order value. Hyperliquid
+	// rejects any order below $10 — including a reduce-only partial close —
+	// but exempts a single order that closes the whole position. A tail leg
+	// under this value must be promoted to the full net exposure, otherwise it
+	// is rejected forever and the residual position can never be flattened.
+	gridMinCloseNotional = 10
 )
 
 // gridSeqWidth is the fixed decimal width of the sequence suffix in a grid

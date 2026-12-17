@@ -2524,4 +2524,8 @@ var en = map[string]string{
 	// Hot market shortcut next to replay.
 	"热门":              "Hot",
 	"热门：市场热力图（Alt+H）": "Hot: market heatmap (Alt+H)",
+
+	// Grid small-tail close promotion (Hyperliquid $10 minimum).
+	"小额敞口低于交易所最小下单金额，已由托管止盈覆盖或过小无法单独平仓，停止重试该尾数": "Small residual is below the venue minimum, already covered by exchange-hosted TP or too small to close; stopped retrying this tail",
+	"小额敞口已并入全额平仓 %s（避免低于交易所最小金额被拒）":             "Small residual merged into a full close of %s (avoids rejection below the venue minimum)",
 }

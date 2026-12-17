@@ -1681,6 +1681,75 @@ func (a *application) gridQueueOpposite(filled *gridOrder, fillPrice float64, ex
 	g.Orders[o.ClientID] = o
 }
 
+// gridMinNotionalFor returns the venue's minimum order value. Only Hyperliquid
+// enforces a $10 floor that also applies to reduce-only partial closes (with
+// an exemption for closing the whole position); other venues enforce their own
+// lot rules at the trading layer, so no promotion is needed there.
+func gridMinNotionalFor(ex trading.Exchange) float64 {
+	if ex == trading.Hyperliquid {
+		return gridMinCloseNotional
+	}
+	return 0
+}
+
+// gridTailClose is the decision for a reduce-only closing leg whose quantity
+// may be a sub-minimum-notional tail. Hyperliquid rejects any order under $10
+// — including a partial close — but exempts a single order that flattens the
+// whole position. Fields:
+//
+//	qty         quantity to actually submit
+//	cancelLocal drop same-direction local close legs first (then qty closes all)
+//	skip        do not submit this leg at all (covered by venue TP, or dust)
+//	promoted    whether the tail was promoted to a full close
+type gridTailClose struct {
+	qty         float64
+	cancelLocal bool
+	skip        bool
+	promoted    bool
+}
+
+// gridDecideTailClose resolves what to do with a small closing tail.
+//
+// Inputs: remaining (the tail size), price (the limit price used for the
+// notional check), netQty (the signed net position), venueClose (quantity held
+// by exchange-hosted protective legs), localClose (quantity held by local,
+// cancellable same-direction reduce-only legs).
+//
+// Safety: a reduce-only order can never open a reverse position, so replacing
+// several local close legs with one full-size close can at worst be rejected
+// by the venue — it cannot create new exposure. Exchange-hosted (VenueTP)
+// legs cannot be cancelled locally, so when one already covers the position we
+// drop the redundant tail instead of doubling the close.
+func gridDecideTailClose(ex trading.Exchange, remaining, price, netQty, venueClose, localClose float64) gridTailClose {
+	d := gridTailClose{qty: remaining}
+	min := gridMinNotionalFor(ex)
+	if min <= 0 || remaining <= 0 || price <= 0 || remaining*price >= min {
+		return d
+	}
+	full := mathAbs(netQty)
+	// A venue-hosted protective leg already closes the position; adding a local
+	// tail would either be rejected or double the close. Drop it.
+	if venueClose >= full-1e-9 {
+		d.skip = true
+		return d
+	}
+	// Hyperliquid exempts a single order that closes the whole position from
+	// the $10 floor, so even a sub-$10 full position can always be flattened.
+	// Promote the tail to the full net size. reduce-only guarantees no reverse
+	// position can be opened if a cancelled leg filled in the race.
+	if full <= remaining+1e-12 {
+		// remaining already equals the whole position: a single close at this
+		// size is exactly the exempted "close whole position" order.
+		d.qty = full
+		d.promoted = true
+		return d
+	}
+	d.qty = full
+	d.promoted = true
+	d.cancelLocal = localClose > 1e-9
+	return d
+}
+
 // gridQueueRemainingClose re-arms a fresh reduce-only leg for the part of an
 // opening fill that a cancelled take-profit did not close. It carries a NEW
 // client id (the old one is already on the venue's history) and links back to
@@ -2239,12 +2308,18 @@ func (a *application) gridAdoptExistingExposure(st *autoAccountState) {
 	if net < 0 {
 		side = gridBuy
 	}
-	closing := 0.0
+	closing, venueClose, localClose := 0.0, 0.0, 0.0
 	for _, o := range g.Orders {
 		if o == nil || !o.ReduceOnly || o.Slot == "h" || o.Side != side || o.PendingOpposite {
 			continue
 		}
-		closing += realValue(o.Amount)
+		qty := realValue(o.Amount)
+		closing += qty
+		if o.VenueTP > 0 {
+			venueClose += qty
+		} else {
+			localClose += qty
+		}
 	}
 	remaining := mathAbs(net) - closing
 	if remaining <= 1e-9 || g.liveCount() >= gridMaxLive(g.Cfg) {
@@ -2271,11 +2346,35 @@ func (a *application) gridAdoptExistingExposure(st *autoAccountState) {
 	if px <= 0 || gridRungCooling(g, gridOrderKey(side, px, g.Range.Step)) {
 		return
 	}
+	// Hyperliquid rejects a reduce-only partial close below $10, but exempts a
+	// single order that flattens the whole position. A small tail left by a
+	// larger close leg would be rejected forever. Resolve it before queuing.
+	dec := gridDecideTailClose(g.Identity.Config.Exchange, remaining, px, net, venueClose, localClose)
+	if dec.skip {
+		g.Status = lang.T("小额敞口低于交易所最小下单金额，已由托管止盈覆盖或过小无法单独平仓，停止重试该尾数")
+		return
+	}
+	closeQty := dec.qty
+	if dec.cancelLocal {
+		// Replace the locally-tracked close legs with one full-size close. All
+		// are reduce-only, so a leg that filled during the cancel race can at
+		// worst make the new order be rejected — it cannot open a reverse
+		// position. Drop them from the local book before queuing the merge.
+		for cid, q := range g.Orders {
+			if q == nil || !q.ReduceOnly || q.Slot == "h" || q.Side != side || q.PendingOpposite || q.VenueTP > 0 || q.Status == "filling" {
+				continue
+			}
+			if strings.TrimSpace(q.ClientID) != "" {
+				a.gridCancelOrder(q, g.Identity)
+			}
+			delete(g.Orders, cid)
+		}
+	}
 	g.seq++
 	o := &gridOrder{
 		Slot: "a", Side: side, Price: px, ReduceOnly: true, Status: "live",
-		Adopted: true, PairPrice: mark, PairSide: side, PairAmount: remaining,
-		Amount: formatGridCloseQty(remaining), PlacedAt: time.Now(),
+		Adopted: true, PairPrice: mark, PairSide: side, PairAmount: closeQty,
+		Amount: formatGridCloseQty(closeQty), PlacedAt: time.Now(),
 	}
 	o.ClientID = a.gridNewClientID(o.Slot, g.seq)
 	o.JournalSig = o.ClientID
@@ -2284,8 +2383,13 @@ func (a *application) gridAdoptExistingExposure(st *autoAccountState) {
 	if net < 0 {
 		netSide = lang.T("空")
 	}
-	g.Status = lang.F("已有净%s %s，准备 reduce-only 止盈 %s",
-		netSide, formatGridAmount(remaining), formatGridPrice(px, g.Range.Step))
+	if dec.promoted {
+		g.Status = lang.F("小额敞口已并入全额平仓 %s（避免低于交易所最小金额被拒）",
+			formatGridAmount(closeQty))
+	} else {
+		g.Status = lang.F("已有净%s %s，准备 reduce-only 止盈 %s",
+			netSide, formatGridAmount(closeQty), formatGridPrice(px, g.Range.Step))
+	}
 }
 
 // gridHandleBreakout cancels the ladder and, when enabled, opens an equal and
