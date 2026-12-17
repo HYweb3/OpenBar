@@ -48,7 +48,7 @@ type toolGroup struct {
 func (a *application) toolGroups() []toolGroup {
 	return []toolGroup{
 		{"line", "更多线条工具", "趋势线、射线、水平线和垂直线", []string{"trend", "ray", "hline", "hray", "vline"}, &a.set.LineTool, &a.lineMenu},
-		{"proj", "更多预测和测量工具", "盈亏比、价格区间和锚定 VWAP", []string{"long", "short", "range", "avwap"}, &a.set.ProjTool, &a.projMenu},
+		{"proj", "更多预测和测量工具", "盈亏比、价格区间、锚定 VWAP 和固定范围成交量分布", []string{"long", "short", "range", "avwap", "vprange"}, &a.set.ProjTool, &a.projMenu},
 		{"brush", "更多画笔工具", "画笔和路径", []string{"brush", "path"}, &a.set.BrushTool, &a.brushMenu},
 		{"fib", "更多斐波那契工具", "斐波那契回撤、通道和江恩箱", []string{"fib", "fib_channel", "gann_box"}, &a.set.FibTool, &a.fibMenu},
 		{"text", "更多文字工具", "文字、标注和箭头", []string{"text", "callout", "arrow_up", "arrow_down"}, &a.set.TextTool, &a.textMenu},
@@ -780,26 +780,30 @@ func (a *application) drawingBar(t *ui.Theme, k palette) {
 	})
 	// Undo and dialog cancellation can replace the drawing under the same ID.
 	// Bind controls to the drawing currently owned by this cell.
-	ui.Row().Key("drawing-bar-lane").Style(s.Position(s.Absolute), s.Top(58), s.Left(0), s.Right(axisW), s.Justify(s.Center)).PassThrough(true).Children(func() {
-		ui.DynamicOn(selection.Get, func(current *drawing) {
-			if current != nil {
-				tool, _ := toolOf(current.Kind)
-				a.on(cl, func() { a.drawingBarItems(t, k, current, tool) })
-			}
+	ui.Box().Key("drawing-bar-area").Style(s.Position(s.Absolute), s.Top(58), s.Left(0), s.Right(0), s.Bottom(0)).PassThrough(true).Children(func() {
+		a.floatingBar(t, k, "drawing", &a.set.DrawBarX, &a.set.DrawBarY, lang.T("按住拖动工具栏"), func(grip func()) {
+			ui.DynamicOn(selection.Get, func(current *drawing) {
+				if current != nil {
+					tool, _ := toolOf(current.Kind)
+					a.on(cl, func() { a.drawingBarItems(t, k, current, tool, grip) })
+				}
+			})
 		})
 	})
 }
 
-func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool drawTool) {
+func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool drawTool, grip func()) {
 	id := strconv.FormatInt(d.ID, 10)
-	ui.Row().Key("drawing-bar").Style(s.Height(38), s.Padding(0, 6), s.Gap(4), s.Align(s.Center), s.Radius(6), s.Background(k.field), s.BorderWidth(1), s.BorderColor(k.line), s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: s.RGBA(0, 0, 0, 0.25)})).Children(func() {
+	chart := a.cell.chartEl
+	ui.Row().Key("drawing-bar").Style(s.MinHeight(38), s.MaxWidth(func() float32 { return max(0, chart.Size().Get().Width-axisW) }), s.Wrap(true), s.Padding(3, 6), s.Gap(4), s.Align(s.Center), s.Radius(6), s.Background(k.field), s.BorderWidth(1), s.BorderColor(k.line), s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: s.RGBA(0, 0, 0, 0.25)})).Children(func() {
+		grip()
 		ui.Text(lang.T(tool.label)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(0, 6, 0, 4), s.SingleLine(true))
 		if d.Kind != "range" && !isPosition(d.Kind) { // those take the up and down colors
-			a.well("画线颜色", drawColor(d, k), func(h hexColor) {
+			a.drawingColorControl(t, k, "画线颜色", drawColor(d, k), func(h hexColor) {
 				a.remember("color:" + id)
 				d.Color = h
 				a.save()
-			}).Tooltip(lang.T("颜色"))
+			}, true, nil).Tooltip(lang.T("颜色"))
 		}
 		switch d.Kind {
 		case "text", "callout", "arrow_up", "arrow_down":
@@ -849,16 +853,25 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 				}).Key("position-"+f.key).Style(s.Width(150), s.NoShrink(true)).ReadOnly(a.drawingLocked(d)).Label(lang.T(f.name)).Tooltip(lang.T(f.tip))
 			}
 		default:
-			widthButtons(t, k, "width", d.Width, func(w float64) {
-				a.remember("")
-				d.Width = w
-				a.save()
-			})
+			a.drawingWidth(t, k, d)
 			a.dropdown("画线线型", lineStyles, strconv.Itoa(d.Style), func(v string) {
 				a.remember("")
 				d.Style, _ = strconv.Atoi(v)
 				a.save()
 			}).Style(s.Width(84), s.MinWidth(84)).Tooltip(lang.T("线型"))
+			if d.Kind == "path" {
+				for _, end := range []struct {
+					name       string
+					value      *tri
+					start, def bool
+				}{{"起点", &d.StartHead, true, false}, {"终点", &d.EndHead, false, true}} {
+					a.drawingEndpoint(t, k, "drawing-"+end.name, end.name, end.value, end.def, end.start, func(on bool) {
+						a.remember("")
+						*end.value = triOf(on)
+						a.save()
+					})
+				}
+			}
 		}
 		if d.Kind == "hline" || d.Kind == "hray" {
 			step := math.Pow(10, -float64(a.chartDecimals(d.Pts[0].P)))
@@ -899,6 +912,33 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 		barButton(t, k, "drawing-delete", "删除画线", "删除（Delete）", trashIcon, false).OnClick(func() {
 			a.deleteSelected()
 		})
+	})
+}
+
+func (a *application) drawingWidth(t *ui.Theme, k palette, d *drawing) {
+	width := modelValue(a, func() float64 { return float64(lineWidth(d)) })
+	choice := ui.SelectBase(width)
+	choice.Trigger.Key("drawing-width").Label(lang.T("线宽")).Tooltip(lang.T("线宽")).
+		Style(s.Width(72), s.Height(28), s.NoShrink(true), s.Padding(0, 8), s.Gap(8), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(k.hover))).
+		OnChange(func() {
+			if w := width.Peek(); w != d.Width {
+				a.remember("")
+				d.Width = w
+				a.save()
+			}
+		}).Children(func() {
+		ui.Box().Style(s.Width(20), s.Height(func() float32 { return float32(width.Get()) }), s.Radius(2), s.Background(t.Text))
+		ui.Text(func() string { return strconv.FormatFloat(width.Get(), 'f', -1, 64) + "px" }).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(t.Text), s.SingleLine(true))
+	})
+	choice.Popup(func(panel ui.Element) {
+		panel.Style(s.Width(104), s.Padding(4, 0), s.Radius(6), s.Background(k.field), s.BorderWidth(1), s.BorderColor(k.line), s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, 0.25)}))
+		for _, w := range []float64{1, 2, 3, 4} {
+			label := strconv.FormatFloat(w, 'f', -1, 64) + "px"
+			choice.Item(w).Label(label).Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 14), s.Gap(12), s.Align(s.Center), s.Cursor(s.CursorPointer), s.TextColor(t.Text), s.Hover(s.Background(k.hover)), s.Focused(s.Background(k.hover)), s.Checked(s.Background(k.chosen))).Children(func() {
+				ui.Box().Style(s.Width(20), s.Height(float32(w)), s.Radius(2), s.Background(t.Text))
+				ui.Text(label).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true))
+			})
+		}
 	})
 }
 

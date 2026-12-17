@@ -51,6 +51,8 @@ type drawing struct {
 	Mid       tri      `json:",omitzero"` // a middle line
 	Labels    tri      `json:",omitzero"` // its prices and times on the axes
 	Stats     tri      `json:",omitzero"` // what it measures, read out
+	StartHead tri      `json:",omitzero"` // a path's start, plain by default
+	EndHead   tri      `json:",omitzero"` // a path's end, an arrow by default
 	Color2    hexColor `json:",omitzero"` // a range's falling, a position's loss, a text's border
 	Border    bool     `json:",omitzero"` // a text's
 	TextColor hexColor `json:",omitzero"` // a line's text's
@@ -110,6 +112,7 @@ var drawTools = []drawTool{
 	{"fib_channel", "斐波那契通道", 3, svg("<path d='M2 7.5 7.5 2M2 11 11 2M2 14.5 14.5 2M5.5 14.5 14.5 5.5'/>")},
 	{"gann_box", "江恩箱", 2, svg("<rect x='2.5' y='2.5' width='11' height='11'/><path d='M2.5 13.5 13.5 2.5M2.5 2.5l11 11M8 2.5v11M2.5 8h11' stroke-width='.8'/>")},
 	{"avwap", "锚定 VWAP", 1, svg("<circle cx='3' cy='11.5' r='1.7' fill='currentColor'/><path d='M4.5 10.6C7 9.6 10 8 14 5.5'/><path d='M5 8.2C7.8 6.8 10.8 5 14 2.5' stroke-dasharray='1.6 1.8' stroke-width='1.1'/><path d='M5 13C7.8 12.2 10.8 10.8 14 8.6' stroke-dasharray='1.6 1.8' stroke-width='1.1'/>")},
+	{"vprange", "固定范围成交量分布", 2, svg("<path d='M2.5 2v12M13.5 2v12'/><path d='M4.5 4.5h4M4.5 7h7M4.5 9.5h5M4.5 12h2.5'/>")},
 	{"range", "价格区间", 2, svg("<path d='M8 3.5v9M5.8 5.5 8 3.2l2.2 2.3M5.8 10.5 8 12.8l2.2-2.3M3 2.5h10M3 13.5h10'/>")},
 	{"text", "文字", 1, svg("<path d='M3 3.5h10M8 3.5v10M6 13.5h4'/>")},
 	{"long", "多头盈亏比", 4, svg("<rect x='2' y='2.5' width='12' height='11' rx='1'/><path d='M2 9.5h12M8 7.5v-3M6.3 6 8 4.3 9.7 6'/>")},
@@ -377,6 +380,9 @@ func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 			midOn(d) && near(l, ym, r, ym)
 	case "range":
 		return inside(x0, y0, x1, y1)
+	case "vprange":
+		_, box, ok := fixedRange(m, d)
+		return ok && inside(box.X, box.Y, box.X+box.W, box.Y+box.H)
 	case "long", "short":
 		_, ys := m.xy(d.Pts[2])
 		x3, _ := m.xy(d.Pts[3])
@@ -767,6 +773,8 @@ func (a *application) drawOne(p *ui.Painter, plot ui.Rect, m mapper, k palette, 
 		pathHead(p, d, at, w, col)
 	case "range":
 		a.drawRange(p, plot, m, k, d, x0, y0, x1, y1)
+	case "vprange":
+		drawFixedRange(p, plot, m, k, d)
 	}
 }
 
@@ -975,22 +983,30 @@ func (a *application) drawGannBox(p *ui.Painter, plot ui.Rect, m mapper, d *draw
 	}
 }
 
-// pathHead draws the arrowhead at a path's last point, pointing on from
-// the last point before it elsewhere.
+// pathHead draws the arrowheads at a path's ends, each pointing on from the
+// nearest point before it elsewhere.
 func pathHead(p *ui.Painter, d *drawing, at func(point) (float32, float32), w float32, col mygostyle.Color) {
-	tx, ty := at(d.Pts[len(d.Pts)-1])
-	for i := len(d.Pts) - 2; i >= 0; i-- {
-		fx, fy := at(d.Pts[i])
-		l := float32(math.Hypot(float64(tx-fx), float64(ty-fy)))
-		if l < 1 {
-			continue
+	head := func(tip, step int) {
+		tx, ty := at(d.Pts[tip])
+		for i := tip + step; i >= 0 && i < len(d.Pts); i += step {
+			fx, fy := at(d.Pts[i])
+			l := float32(math.Hypot(float64(tx-fx), float64(ty-fy)))
+			if l < 1 {
+				continue
+			}
+			ux, uy, size := (tx-fx)/l, (ty-fy)/l, max(14, 4*w) // past the grip on its tip
+			// Back along the line and out to either side, 30° off it.
+			bx, by := tx-ux*size*0.87, ty-uy*size*0.87
+			strokeLine(p, bx-uy*size/2, by+ux*size/2, tx, ty, w, col, lineSolid)
+			strokeLine(p, bx+uy*size/2, by-ux*size/2, tx, ty, w, col, lineSolid)
+			return
 		}
-		ux, uy, size := (tx-fx)/l, (ty-fy)/l, max(14, 4*w) // past the grip on its tip
-		// Back along the line and out to either side, 30° off it.
-		bx, by := tx-ux*size*0.87, ty-uy*size*0.87
-		strokeLine(p, bx-uy*size/2, by+ux*size/2, tx, ty, w, col, lineSolid)
-		strokeLine(p, bx+uy*size/2, by-ux*size/2, tx, ty, w, col, lineSolid)
-		return
+	}
+	if d.StartHead.on(false) {
+		head(0, 1)
+	}
+	if d.EndHead.on(true) {
+		head(len(d.Pts)-1, -1)
 	}
 }
 

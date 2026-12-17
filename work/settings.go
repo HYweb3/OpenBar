@@ -32,6 +32,7 @@ type settings struct {
 	Watch      []string
 	Chart      style
 	Drawings   map[string][]drawing // by market
+	DrawColors []hexColor           `json:",omitempty"`
 	Magnet     bool
 	AutoUpdate bool // check for a new version now and then
 	// FuturesRTH shows futures' intraday bars in the regular trading hours
@@ -60,6 +61,7 @@ type settings struct {
 	// section's key and an exchange, as last picked: "" for every one.
 	SearchKind, SearchExchange string        `json:",omitempty"`
 	Screener                   screenerPrefs `json:",omitzero"`
+	Market                     mktPrefs      `json:",omitzero"`
 	// The choices kept from one run to the next, as last made: the
 	// watchlist's sort and flag filter ("" all, "any" or a flag's key),
 	// drawings hidden, the text, brush and Fibonacci tools the column shows,
@@ -101,6 +103,9 @@ type settings struct {
 	// DrawDefaults are how the tools draw, by kind, as kept with 存为默认 in
 	// a drawing's settings: its look, not its points.
 	DrawDefaults map[string]drawing `json:",omitempty"`
+
+	DrawBarX, DrawBarY float64
+
 	// Templates are indicators kept by name, Workspaces layouts with their
 	// charts: see workspace.go.
 	Templates  []indTemplate `json:",omitempty"`
@@ -314,6 +319,7 @@ func defaultSettings() settings {
 		FavBar:       true,
 		FavX:         1,
 		FavY:         0.01,
+		DrawBarX:     0.5,
 		FavIntervals: slices.Clone(defaultFavIntervals),
 		Paper:        paperSettings{Acct: newPaperAccount(paperDefaultCapital, 1)},
 		RealBarX:     0.5,
@@ -394,7 +400,7 @@ func parseSettings(data []byte) settings {
 		seen[k] = true
 		return drop
 	})
-	for _, f := range []*float64{&s.FavX, &s.FavY, &s.RealBarX, &s.RealBarY, &s.PaperBarX, &s.PaperBarY, &s.ReplayBarX, &s.ReplayBarY} {
+	for _, f := range []*float64{&s.FavX, &s.FavY, &s.DrawBarX, &s.DrawBarY, &s.RealBarX, &s.RealBarY, &s.PaperBarX, &s.PaperBarY, &s.ReplayBarX, &s.ReplayBarY} {
 		*f = min(max(*f, 0), 1)
 	}
 	s.CustomIntervals = slices.DeleteFunc(s.CustomIntervals, func(k string) bool {

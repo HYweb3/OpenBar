@@ -38,6 +38,9 @@ type style struct {
 	// 坐标
 	Scale     string // "", "percent", "log"
 	PriceOnly bool   // the auto scale fits the candles alone, not the indicators over them
+	// HoldScale opens a chart with its price axis fixed at the prices it
+	// first shows, in place of scaling itself to the bars in sight.
+	HoldScale bool   `json:",omitempty"`
 	Buttons   string // the 自动 and 对数 switches: "" while the pointer is on the axis, "always", "never"
 	NoOverlap bool
 	LastPrice string // "" label and line, "value", "line", "none"
@@ -64,6 +67,8 @@ type style struct {
 	Cross                   hexColor
 	CrossStyle              string // "" dashed, "dotted", "solid"
 	Watermark               bool
+	WatermarkColor          hexColor // unset, the theme's text, faint
+	WatermarkSize           float64  // its font size, 0 watermarkSize
 	TextSize                float64
 	TextColor               hexColor
 	TopMargin, BottomMargin float64 // percent of the plot left above and below the candles
@@ -86,6 +91,19 @@ type style struct {
 	WatchFolded bool `json:",omitempty"`
 	// Zoom zooms the whole window, as a browser zooms a page: 0 is 1.
 	Zoom float64
+	// TabWidth is how wide a tab is while the strip has room: 0 is tabWidth.
+	TabWidth float64 `json:",omitempty"`
+}
+
+// tabWidths are the tab widths the settings offer, "" the default.
+var tabWidths = []option{{"120", "窄"}, {"", "标准"}, {"220", "宽"}, {"280", "很宽"}}
+
+// tabWidth is how wide a tab is while the strip has room.
+func (st style) tabWidth() float64 {
+	if st.TabWidth == 0 {
+		return tabWidth
+	}
+	return st.TabWidth
 }
 
 func defaultStyle() style {
@@ -151,7 +169,19 @@ func (st *style) fix() {
 	if st.Zoom != 0 {
 		st.Zoom = min(max(st.Zoom, zoomSteps[0]), zoomSteps[len(zoomSteps)-1])
 	}
+	if st.TabWidth != 0 && !(st.TabWidth >= tabMinWidth && st.TabWidth <= 400) {
+		st.TabWidth = 0
+	}
+	if st.WatermarkSize != 0 && !(st.WatermarkSize >= 16 && st.WatermarkSize <= 200) {
+		st.WatermarkSize = 0
+	}
 }
+
+// watermarkSize is the font size of the chart's watermark, unless the
+// settings pick one of watermarkSizes.
+const watermarkSize = 56
+
+var watermarkSizes = []option{{"32", "32"}, {"44", "44"}, {"", "56"}, {"72", "72"}, {"96", "96"}, {"128", "128"}}
 
 // zoomSteps are the zooms 放大 and 缩小 step through, as a browser's.
 var zoomSteps = []float64{0.85, 0.9, 1.0, 1.1, 1.15, 1.25, 1.35, 1.5, 1.75, 2.0}
@@ -220,7 +250,9 @@ func (st style) band() (top, bottom float32) {
 // unset, it is "".
 type hexColor mygostyle.Color
 
-func (h hexColor) set() bool { return h.R != 0 || h.G != 0 || h.B != 0 || h.A != 0 }
+func (h hexColor) set() bool {
+	return mygostyle.Color(h).IsSet() || h.R != 0 || h.G != 0 || h.B != 0 || h.A != 0
+}
 
 // or is the color, or def while it is unset.
 func (h hexColor) or(def mygostyle.Color) mygostyle.Color {
@@ -301,7 +333,10 @@ func (st style) crossTime(ms, ivMs int64) string {
 	if st.Weekday {
 		s = weekday(t) + " " + s
 	}
-	if ivMs < 86_400_000 {
+	switch {
+	case ivMs < 60_000:
+		s += " " + clockSecondsText(t, st.Clock12)
+	case ivMs < 86_400_000:
 		s += " " + clockText(t, st.Clock12)
 	}
 	return s
@@ -317,6 +352,14 @@ func clockText(t time.Time, twelve bool) string {
 		return "上午" + t.Format("3:04")
 	}
 	return "下午" + t.Format("3:04")
+}
+
+// clockSecondsText is clockText to the second: 15:04:05, or 下午3:04:05.
+func clockSecondsText(t time.Time, twelve bool) string {
+	if !twelve {
+		return t.Format("15:04:05")
+	}
+	return strings.Replace(clockText(t, true), t.Format("3:04"), t.Format("3:04:05"), 1)
 }
 
 // applyTheme follows the theme setting. The tests swap it out: SetSource
