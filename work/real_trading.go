@@ -557,7 +557,13 @@ func (a *application) refreshRealTrading(history bool) {
 	// query cannot exhaust the balance/position context and blank both
 	// tables. Writes keep their own short, separate timeouts.
 	orderCtx, orderCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	cancels := []context.CancelFunc{cancel, orderCancel}
+	// History is the slowest read on Hyperliquid: userFills returns the whole
+	// account (hundreds of KB on a busy grid account) and each call can take
+	// 5-12s. Give it a separate budget so the serial open-order lookups above
+	// cannot consume the deadline and make the history table fail with a
+	// misleading timeout.
+	historyCtx, historyCancel := context.WithTimeout(context.Background(), 45*time.Second)
+	cancels := []context.CancelFunc{cancel, orderCancel, historyCancel}
 	s.Querying = true
 	s.queryStop = func() {
 		for _, stop := range cancels {
@@ -583,6 +589,7 @@ func (a *application) refreshRealTrading(history bool) {
 		}
 	}
 	a.spawn(func() {
+		defer historyCancel()
 		defer orderCancel()
 		defer cancel()
 		balances, be := client.Balances(ctx)
@@ -630,7 +637,7 @@ func (a *application) refreshRealTrading(history bool) {
 		var hist []trading.Order
 		var he error
 		if needHistory {
-			hist, he = client.Orders(orderCtx, id.Symbol, true)
+			hist, he = client.Orders(historyCtx, id.Symbol, true)
 		}
 		a.post(func() {
 			if gen != s.gen || !s.On || s.identity != id {

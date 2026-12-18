@@ -36,12 +36,27 @@ func (c *Client) hlInfo(ctx context.Context, req map[string]any) (any, error) {
 	r.Header.Set("Content-Type", "application/json")
 	resp, e := c.http.Do(r)
 	if e != nil {
+		// A cancelled/deadline-exceeded context is a timeout, not a malformed
+		// venue reply. Keep the real cause so the UI and logs can tell a slow
+		// account (e.g. a large userFills page) apart from a bad response.
+		if ce := ctx.Err(); ce != nil {
+			return nil, fmt.Errorf("Hyperliquid request %s: %w", str(req, "type"), ce)
+		}
 		return nil, &UnknownOutcome{ClientID: str(req, "type")}
 	}
 	defer resp.Body.Close()
 	raw, e := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024+1))
-	if e != nil || len(raw) > 8*1024*1024 {
+	if e != nil {
+		// Reading the body fails when the context is cancelled mid-stream,
+		// which is the common case for the slow userFills query on a busy
+		// account. Report the timeout faithfully instead of mislabelling it.
+		if ce := ctx.Err(); ce != nil {
+			return nil, fmt.Errorf("Hyperliquid request %s: %w", str(req, "type"), ce)
+		}
 		return nil, errors.New("Invalid Hyperliquid response")
+	}
+	if len(raw) > 8*1024*1024 {
+		return nil, errors.New("Hyperliquid response too large")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, &APIError{Exchange: Hyperliquid, Code: strconv.Itoa(resp.StatusCode), Message: c.redact(string(raw))}
@@ -53,6 +68,48 @@ func (c *Client) hlInfo(ctx context.Context, req map[string]any) (any, error) {
 		return nil, errors.New("Invalid Hyperliquid response JSON")
 	}
 	return out, nil
+}
+
+// hlInfoWithRetry is for the slow, paginated account queries (open orders and
+// userFills). The public rest helper already retries reads three times, but
+// Hyperliquid's /info bypasses it via hlInfo. A busy account's userFills can
+// return hundreds of kilobytes and take 5-12s per call; a single transient
+// timeout previously blanked the whole order-history table with a misleading
+// "Invalid Hyperliquid response". Retry only while the caller's context is
+// still live and only on transient failures, so a genuinely cancelled or
+// deadline-exceeded context is not turned into extra network churn.
+func (c *Client) hlInfoWithRetry(ctx context.Context, req map[string]any) (any, error) {
+	const attempts = 3
+	typ := str(req, "type")
+	var last error
+	for attempt := 0; attempt < attempts; attempt++ {
+		v, e := c.hlInfo(ctx, req)
+		if e == nil {
+			return v, nil
+		}
+		last = e
+		retry := false
+		var uo *UnknownOutcome
+		switch {
+		case errors.As(e, &uo):
+			retry = true
+		case errors.Is(e, context.Canceled), errors.Is(e, context.DeadlineExceeded):
+			retry = true
+		case e.Error() == "Invalid Hyperliquid response", e.Error() == "Invalid Hyperliquid response JSON":
+			retry = true
+		}
+		if !retry || ctx.Err() != nil || attempt+1 == attempts {
+			break
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 150 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, fmt.Errorf("Hyperliquid request %s: %w", typ, ctx.Err())
+		case <-timer.C:
+		}
+	}
+	return nil, last
 }
 
 // hlDexAssetBase returns the global asset-id offset for a builder-deployed
@@ -714,7 +771,7 @@ func (c *Client) hlOrders(ctx context.Context, symbol string, history bool) ([]O
 	if dex, _ := hlSplitCoin(symbol); dex != "" {
 		req["dex"] = dex
 	}
-	v, e := c.hlInfo(ctx, req)
+	v, e := c.hlInfoWithRetry(ctx, req)
 	if e != nil {
 		return nil, e
 	}
