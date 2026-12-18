@@ -29,6 +29,7 @@ var (
 	_ Crypto = MexcPerp{}
 	_ Crypto = Bitget{}
 	_ Crypto = Hyperliquid{}
+	_ Crypto = Bitstamp{}
 	_ Funder = Perp{}
 	_ Funder = Bybit{}
 	_ Funder = MexcPerp{}
@@ -58,6 +59,7 @@ var Exchanges = []Exchange{
 	// Hyperliquid spot pairs are USDC-quoted (HYPERLIQUID:PURRUSDC); the
 	// perpetual feed keeps the older BTCUSDT.P names working.
 	{hyperliquidPrefix, "Hyperliquid", func(c *http.Client) Crypto { return Hyperliquid{HTTP: c, Spot: true} }, func(c *http.Client) Crypto { return Hyperliquid{HTTP: c} }},
+	{bitstampPrefix, "Bitstamp", func(c *http.Client) Crypto { return Bitstamp{HTTP: c} }, func(c *http.Client) Crypto { return Bitstamp{HTTP: c, Perp: true} }},
 }
 
 // ExchangeOf is the exchange a crypto market is on; false for a future's,
