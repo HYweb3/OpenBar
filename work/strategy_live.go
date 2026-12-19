@@ -1071,15 +1071,18 @@ func (a *application) autoOrderAmount(cfg *autoRunCfg, st *autoAccountState, sym
 	if st.Config.Market == trading.Perpetual {
 		freeLabel = balanceModeLabel(st.Balances, "USDT", autoMarginMode(st, symbol))
 	}
-	lev, levKnown := 1.0, false
+	// Spot has no leverage. Perpetuals use the venue-reported figure when we
+	// have one; otherwise the user's agreed fallback is 10x, disclosed in the
+	// journal note so an estimated size is never mistaken for an exchange
+	// setting. A 1x account would reject a 10x-sized order, but the user
+	// explicitly prefers the 10x estimate over skipping the entry.
+	lev := 1.0
 	levText := "1"
 	if st.Config.Market == trading.Perpetual {
-		lev, levKnown = a.autoLeverage(st, symbol)
+		lev, _ = a.autoLeverage(st, symbol)
 		if lev <= 0 {
-			lev, levKnown = 1, false
-		}
-		if !levKnown {
-			levText = lang.T("未知（按 1x 保守估算）")
+			lev = defaultRealLeverage
+			levText = lang.T("未知（按 10x 估算）")
 		} else {
 			levText = leverageText(lev)
 		}

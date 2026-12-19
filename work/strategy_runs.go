@@ -580,6 +580,36 @@ func (a *application) refreshAutoAccounts() {
 	}
 }
 
+// autoLeverageQueryTimeout bounds one account-leverage read. The venues that
+// report leverage even when flat (Binance positionRisk, OKX leverage-info,
+// Bitget account settings) occasionally answer slowly or get rate-limited;
+// one short retry keeps a transient miss from becoming an estimated 10x size.
+const autoLeverageQueryTimeout = 8 * time.Second
+
+func queryAccountLeverages(parent context.Context, client tradingAPI, symbol string) ([]trading.LeverageSetting, error) {
+	var last error
+	for attempt := 0; attempt < 2; attempt++ {
+		if e := parent.Err(); e != nil {
+			return nil, e
+		}
+		ctx, cancel := context.WithTimeout(parent, autoLeverageQueryTimeout)
+		out, e := client.AccountLeverages(ctx, symbol)
+		cancel()
+		if e == nil {
+			return out, nil
+		}
+		last = e
+		if attempt == 0 {
+			select {
+			case <-parent.Done():
+				return nil, parent.Err()
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
+	}
+	return nil, last
+}
+
 func (a *application) refreshAutoAccount(st *autoAccountState, ids []realIdentity) {
 	client, err := a.tradingClient(st.Config)
 	if err != nil {
@@ -599,7 +629,12 @@ func (a *application) refreshAutoAccount(st *autoAccountState, ids []realIdentit
 	gen, cfg := st.gen, st.Config
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	orderCtx, orderCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	stop := func() { cancel(); orderCancel() }
+	// Leverage used to share the 12s balance/position budget. A slow venue
+	// consumed it before the leverage call, so a flat account opened at a
+	// guessed leverage even though the exchange would have answered. Give
+	// leverage its own cancelable root and a per-symbol budget below.
+	levRoot, levCancel := context.WithCancel(context.Background())
+	stop := func() { cancel(); orderCancel(); levCancel() }
 	st.Querying, st.queryStop = true, stop
 	a.spawn(func() {
 		defer stop()
@@ -634,7 +669,7 @@ func (a *application) refreshAutoAccount(st *autoAccountState, ids []realIdentit
 		var leverages []trading.LeverageSetting
 		var le error
 		for _, sym := range symbols {
-			more, e := client.AccountLeverages(ctx, sym)
+			more, e := queryAccountLeverages(levRoot, client, sym)
 			if e != nil {
 				if le == nil {
 					le = e
@@ -828,12 +863,16 @@ func (a *application) autoBalance(st *autoAccountState, symbol string) (float64,
 	return total, free, pnl
 }
 
-// autoLeverage returns the leverage to use for a percent-sized auto order and
-// whether it came from the exchange. A guessed leverage must never inflate an
-// order: on a 1x account, assuming 10x makes the margin equal the whole
-// available balance, which the venue rejects (Bitget 40762). When the exchange
-// did not report a leverage, fall back to 1x — the venue's own default — so
-// sizing stays conservative and the note tells the user the value is a guess.
+// autoLeverage returns the leverage reported by the exchange for a
+// percent-sized auto order and whether the value is authoritative. The
+// caller applies the user's agreed 10x fallback when the venue did not report
+// one, and the journal note always discloses that the figure was a guess.
+//
+// Sources are preferred in this order: an open position's live leverage, then
+// the account setting for the selected margin mode, then any single setting
+// for the symbol. Flat venues that only expose one figure per symbol (and
+// hedge-mode venues that report the same leverage on both sides) are still
+// usable; only genuinely conflicting figures are left unknown.
 func (a *application) autoLeverage(st *autoAccountState, symbol string) (float64, bool) {
 	for _, p := range st.Positions {
 		if p.Symbol != symbol {
@@ -854,16 +893,24 @@ func (a *application) autoLeverage(st *autoAccountState, symbol string) (float64
 			return l.Value, true
 		}
 	}
-	// When the selected mode was not reported (or the venue only echoes one
-	// leverage for the symbol), that single figure is still better than
-	// pretending the account is at 1x. Two different mode figures must never
-	// be guessed between: the wrong one can double the intended exposure.
-	if len(candidates) == 1 {
-		return candidates[0].Value, true
+	// One reported value is always better than a guess. Several rows that
+	// all agree (e.g. Binance long/short in hedge mode, or a venue echoing
+	// cross and isolated with the same setting) are equally authoritative.
+	if len(candidates) > 0 {
+		v := candidates[0].Value
+		agree := true
+		for _, l := range candidates[1:] {
+			if l.Value != v {
+				agree = false
+				break
+			}
+		}
+		if agree {
+			return v, true
+		}
 	}
-	if st.Config.Market == trading.Perpetual {
-		return 1, false
-	}
+	// Conflicting figures must never be guessed between: picking the wrong
+	// one can double the intended exposure. The caller uses the 10x fallback.
 	return 0, false
 }
 

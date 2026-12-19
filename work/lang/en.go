@@ -1839,7 +1839,7 @@ var en = map[string]string{
 	"权益 %s":             "Equity %s",
 	"模拟交易统计":            "Paper trading report",
 	"杠杆":                "Leverage",
-	"未知（按 1x 保守估算）":     "Unknown (conservatively estimated at 1x)",
+	"未知（按 10x 估算）":     "Unknown (estimated at 10x)",
 	"账户余额未刷新到最新，跳过本次下单并等待刷新":         "Account balance is not fresh; skipping this order until it refreshes",
 	"上一笔订单处理中，等待结果":                  "Waiting for the previous order to finish",
 	"正在核对成交保护，暂停下单":                  "Reconciling protective orders; trading paused",

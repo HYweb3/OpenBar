@@ -1416,10 +1416,9 @@ func TestToolbarAccountSwitchKeepsManualOrdersWorking(t *testing.T) {
 	}
 }
 
-// A percentage order must use the exchange's real leverage. Assuming 10x on
-// a 1x account would size an order at the full available balance and get
-// rejected (Bitget 40762). When leverage is unknown, sizing falls back to 1x
-// and the note discloses the guess.
+// A percentage order must use the exchange's real leverage whenever it can
+// be read. When the venue does not report one, the user's agreed fallback is
+// 10x and the journal note discloses that the figure is an estimate.
 func TestAutoPercentSizingUsesRealLeverage(t *testing.T) {
 	a, _ := armedAuto(t)
 	run := a.autoState()
@@ -1430,11 +1429,11 @@ func TestAutoPercentSizingUsesRealLeverage(t *testing.T) {
 	st.Positions = nil
 
 	amount, note := a.autoOrderAmount(&run.Cfg, st, "BTCUSDT", "47400")
-	if got := realValue(amount); math.Abs(got-0.01) > 1e-9 {
-		t.Fatalf("unknown leverage amount = %s (%v), want 0.01 at 1x", amount, got)
+	if got := realValue(amount); math.Abs(got-0.1) > 1e-9 {
+		t.Fatalf("unknown leverage amount = %s (%v), want 0.1 at the 10x fallback", amount, got)
 	}
-	if !strings.Contains(note, "未知") {
-		t.Fatalf("note does not disclose the leverage guess: %q", note)
+	if !strings.Contains(note, "未知") || !strings.Contains(note, "10x") {
+		t.Fatalf("note does not disclose the 10x estimate: %q", note)
 	}
 
 	st.AccountLeverages = []trading.LeverageSetting{{Symbol: "BTCUSDT", MarginMode: "cross", Value: 1}}
