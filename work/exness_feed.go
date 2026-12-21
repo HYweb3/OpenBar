@@ -42,10 +42,20 @@ func (a *application) exnessFeed() market.Exness {
 // account added, changed or deleted, and reads the new one's.
 func (a *application) resetExness() {
 	a.exnessGen++
-	a.exnessList, a.exnessByID, a.exnessLoading = nil, nil, false
+	a.exnessList, a.exnessByID, a.exnessLoading, a.exnessTries = nil, nil, false, 0
 	a.searchGen++
 	a.loadExness()
 }
+
+// exnessLoadRetries bounds the automatic retries after a failed instrument
+// read. A signature can be stale for a moment (a slow route, a clock a few
+// seconds behind) and the client already re-signs once; one more attempt a
+// few seconds later keeps a transient failure from hiding the venue forever.
+const exnessLoadRetries = 2
+
+// exnessLoadWait backs off between failed reads; a variable so tests can
+// exercise the retry without waiting in real time.
+var exnessLoadWait = 3 * time.Second
 
 // loadExness reads the instruments the Exness account may trade, for the
 // search, once there is an account.
@@ -69,8 +79,23 @@ func (a *application) loadExness() {
 			}
 			a.exnessLoading = false
 			if err != nil {
+				if a.exnessTries < exnessLoadRetries {
+					a.exnessTries++
+					wait := time.Duration(a.exnessTries) * exnessLoadWait
+					a.spawn(func() {
+						timer := time.NewTimer(wait)
+						defer timer.Stop()
+						<-timer.C
+						a.post(func() {
+							if gen == a.exnessGen {
+								a.loadExness()
+							}
+						})
+					})
+				}
 				return
 			}
+			a.exnessTries = 0
 			byID := make(map[string]int, len(list))
 			for i, in := range list {
 				byID[in.ID] = i

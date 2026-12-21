@@ -209,35 +209,69 @@ func (c *Client) Account(prefix, rest string) string {
 	return prefix + "/accounts/" + url.PathEscape(strings.TrimSpace(c.Creds.AccountID)) + rest
 }
 
+// signatureRetries re-signs and resends a request whose signature the venue
+// rejected as stale. A slow route or a machine whose clock is a couple of
+// seconds off can age EXN-TIMESTAMP past the accepted window between signing
+// and arrival (seen on real Exness: "timestamp outside allowed window"). The
+// key, method, path, body and — importantly — the idempotency key stay the
+// same across tries, so a retried write cannot be placed twice.
+const signatureRetries = 2
+
 func (c *Client) send(ctx context.Context, base, method, path string, body []byte, idem string) ([]byte, error) {
 	key, err := c.key()
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		// A fresh timestamp on every try: that is the whole point of the retry.
+		for k, v := range Sign(key, c.Creds.APIKey, idem, method, path, body, c.now()) {
+			req.Header[k] = v
+		}
+		req.Header.Set("User-Agent", userAgent)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := c.http().Do(req)
+		if err != nil {
+			return nil, err
+		}
+		data, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+		res.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		if res.StatusCode/100 == 2 {
+			return data, nil
+		}
+		reply := parseError(res.StatusCode, data)
+		var apiErr *Error
+		if !errors.As(reply, &apiErr) || apiErr.Name != "AUTH_INVALID_SIGNATURE" ||
+			!staleSignature(apiErr.Description) || attempt >= signatureRetries {
+			return nil, reply
+		}
+		// Another clock reading, then a short pause so a briefly slow route
+		// has time to clear. Both respect the caller's deadline.
+		pause := time.NewTimer(120 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			pause.Stop()
+			return nil, ctx.Err()
+		case <-pause.C:
+		}
 	}
-	for k, v := range Sign(key, c.Creds.APIKey, idem, method, path, body, c.now()) {
-		req.Header[k] = v
-	}
-	req.Header.Set("User-Agent", userAgent)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	res, err := c.http().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
-	if err != nil {
-		return nil, err
-	}
-	if res.StatusCode/100 != 2 {
-		return nil, parseError(res.StatusCode, data)
-	}
-	return data, nil
+}
+
+// staleSignature is whether the venue rejected the timestamp, as opposed to
+// a genuinely wrong key: only the former is worth re-signing. Exness sends
+// "timestamp outside allowed window" in English; accept its Chinese wording
+// too so the retry works in either display language.
+func staleSignature(description string) bool {
+	d := strings.ToLower(description)
+	return strings.Contains(d, "timestamp") || strings.Contains(d, "时间戳") || strings.Contains(d, "时间")
 }
 
 // Dial opens a signed WebSocket to the account's Access Point at path.

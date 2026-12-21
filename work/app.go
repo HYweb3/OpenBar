@@ -144,6 +144,7 @@ type application struct {
 	exnessByID    map[string]int
 	exnessLoading bool
 	exnessGen     int                 // grows as the account changes; a load from before it is dropped
+	exnessTries   int                 // failed loads, retried a few times; a stale signature must not hide the account forever
 	bqList        []market.Instrument // biquote's markets, quoted in the last week
 	bqByID        map[string]int      // where in bqList each ID is
 	bqKinds       map[string]string   // each of them's section in the search: bq_forex…
@@ -2137,6 +2138,11 @@ func (a *application) openSymSearch(seed string) {
 	a.setSearchQuery(seed)
 	a.symSearch, a.symSearchCompare = true, false
 	a.qb.seed, a.qb.seeded = seed, time.Now()
+	// An Exness read that failed at startup (a signature just outside the
+	// venue's window) must not leave its markets absent from every later
+	// search: opening the search is a free, bounded extra attempt.
+	a.exnessTries = 0
+	a.loadExness()
 }
 
 // choose shows sym on the chart from the symbol search, which closes,
