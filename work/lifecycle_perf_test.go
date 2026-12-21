@@ -36,10 +36,11 @@ func TestFeedPageSharedAcrossReplayAndBackfill(t *testing.T) {
 	next := bars[len(bars)-1]
 	next.T += 3_600_000
 	a.receiveBars(f, []market.Bar{next}, false)
-	if len(backfilled.bars) != 102 || len(replaying.bars) != 26 || len(replaying.live()) != 101 {
+	// The market's other charts follow the replay, cut at its time.
+	if len(backfilled.live()) != 102 || len(backfilled.bars) != 27 || len(replaying.bars) != 26 || len(replaying.live()) != 101 || len(a.cells[3].bars) != 26 {
 		t.Fatal("feed delivery lost the backfill or replay cut")
 	}
-	if &backfilled.bars[0] == &a.bars[0] || &replaying.live()[0] != &a.bars[0] || &a.cells[3].bars[0] != &a.bars[0] {
+	if &backfilled.live()[0] == &a.live()[0] || &replaying.live()[0] != &a.live()[0] || &a.cells[3].live()[0] != &a.live()[0] {
 		t.Fatal("incorrect sharing after append")
 	}
 	for _, c := range a.cells {

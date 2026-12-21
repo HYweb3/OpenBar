@@ -228,21 +228,48 @@ func (m mapper) xy(pt point) (float32, float32) {
 }
 
 // magnetRange is how near, in DIPs, a price must be to an open, high, low or
-// close for the magnet to take it there.
+// close for the weak magnet to take it there.
 const magnetRange = 20
 
+// magnet is how an anchor snaps to prices, as TradingView's: off, weak
+// (to a price within magnetRange) or strong (to the nearest price however
+// far). The prices are the bar's open, high, low and close, and, when more
+// is set, the values it gives for the bar: the overlays', to snap to
+// indicators.
+type magnet struct {
+	strength magnetStrength
+	more     func(i int) []float64
+}
+
+type magnetStrength int
+
+const (
+	magnetOff magnetStrength = iota
+	magnetWeak
+	magnetStrong
+)
+
 // snap is the anchor at x, y: on the nearest bar, and with the magnet on, on
-// that bar's open, high, low or close when one is near.
-func (m mapper) snap(x, y float32, magnet bool) point {
+// the price of that bar it takes.
+func (m mapper) snap(x, y float32, mg magnet) point {
 	n := len(m.bars)
 	i := int(math.Round(float64(m.v.index(x, m.w, n))))
 	pt := point{T: m.timeAt(float64(i)), P: m.sc.at(y, m.ax)}
-	if magnet && i >= 0 && i < n {
-		b, best := m.bars[i], float32(magnetRange)
-		for _, p := range []float64{b.O, b.H, b.L, b.C} {
-			if d := float32(math.Abs(float64(m.y(p) - y))); d < best {
-				pt.P, best = p, d
-			}
+	if mg.strength == magnetOff || i < 0 || i >= n {
+		return pt
+	}
+	b := m.bars[i]
+	prices := []float64{b.O, b.H, b.L, b.C}
+	if mg.more != nil {
+		prices = append(prices, mg.more(i)...)
+	}
+	best := float32(magnetRange)
+	if mg.strength == magnetStrong {
+		best = float32(math.Inf(1))
+	}
+	for _, p := range prices {
+		if d := float32(math.Abs(float64(m.y(p) - y))); d < best {
+			pt.P, best = p, d
 		}
 	}
 	return pt
@@ -257,11 +284,11 @@ func (m mapper) angleSnap(from point, x, y float32) point {
 	tan := math.Tan(math.Pi / 8) // 22.5°, halfway to the next 45°
 	switch {
 	case dy <= dx*tan:
-		return point{T: m.snap(x, y, false).T, P: from.P}
+		return point{T: m.snap(x, y, magnet{}).T, P: from.P}
 	case dx <= dy*tan:
 		return point{T: from.T, P: m.sc.at(y, m.ax)}
 	}
-	t := m.snap(x, y, false).T
+	t := m.snap(x, y, magnet{}).T
 	rise := float32(math.Abs(float64(m.x(t) - x0)))
 	if y < y0 {
 		rise = -rise

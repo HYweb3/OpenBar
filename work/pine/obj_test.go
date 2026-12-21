@@ -436,3 +436,19 @@ if barstate.islast
 		t.Fatalf("pane text anchor: %+v", lb)
 	}
 }
+
+// input() of a color.new or color.rgb is a color input, as TradingView
+// shows it, not a number.
+func TestInputOfMadeColorIsColor(t *testing.T) {
+	s, _ := run(t, `//@version=6
+indicator("c")
+c1 = input(color.new(#ff5b00, 80), "c1")
+c2 = input(color.rgb(255, 91, 0), "c2")
+plot(close)
+`, closes(1, 2, 3))
+	for _, in := range s.Inputs {
+		if in.Kind != "color" {
+			t.Errorf("%s: kind %q", in.Title, in.Kind)
+		}
+	}
+}

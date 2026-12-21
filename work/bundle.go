@@ -69,13 +69,14 @@ type syncOffer struct {
 }
 
 // machineOwn is s with what is this machine's alone as from has it: the
-// 快期 login, the OANDA account and its token, the local API and the sync
+// 快期 login, the OANDA account and its token, the Twelve Data key, the local API and the sync
 // folder. A token trades the account, live ones included, so it stays with
 // the machine the settings page says keeps it: never in an export, never in
 // a sync folder another machine's setup is read from.
 func machineOwn(s, from settings) settings {
-	s.TqUser, s.TqPass = from.TqUser, from.TqPass
+	s.TqUser, s.TqPass, s.TqPassIn = from.TqUser, from.TqPass, from.TqPassIn
 	s.Oanda = from.Oanda
+	s.TwelveData.Key = from.TwelveData.Key
 	s.LocalAPI, s.LocalAPIPort = from.LocalAPI, from.LocalAPIPort
 	s.SyncDir, s.SyncAt = from.SyncDir, from.SyncAt
 	s.TradeNotify.Webhook = from.TradeNotify.Webhook
@@ -140,7 +141,7 @@ func (a *application) takeBundle(b configBundle, s settings) error {
 			return err
 		}
 		for name, src := range b.Scripts {
-			if err := writeAtomic(filepath.Join(dir, name), []byte(src)); err != nil {
+			if err := writeAtomic(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
 				return err
 			}
 		}
@@ -149,6 +150,7 @@ func (a *application) takeBundle(b configBundle, s settings) error {
 		a.on(c, a.park)
 	}
 	a.set = machineOwn(s, a.set)
+	a.twelve.Key = a.set.TwelveData.key() // this machine's key, used as the bundle prefers
 	// A bundle holds the one chart area: its charts are the one tab.
 	a.set.Tab, a.set.Tabs = 0, nil
 	a.set.Tabs = tabsOf(a.set)
@@ -242,7 +244,7 @@ func (a *application) backup() string {
 	}
 	path := filepath.Join(filepath.Dir(a.file), "OpenBar-backup.json")
 	data, _, err := a.bundle(time.Now().UTC())
-	if err != nil || writeAtomic(path, data) != nil {
+	if err != nil || writeAtomic(path, data, 0o644) != nil {
 		return ""
 	}
 	return path
@@ -348,7 +350,7 @@ func (a *application) pushSync() {
 		return
 	}
 	if err == nil {
-		err = writeAtomic(filepath.Join(a.set.SyncDir, bundleFile), data)
+		err = writeAtomic(filepath.Join(a.set.SyncDir, bundleFile), data, 0o644)
 	}
 	if err != nil {
 		a.syncer.err = lang.F("同步文件夹写不进去：%s", err)

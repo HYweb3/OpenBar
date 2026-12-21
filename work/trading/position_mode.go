@@ -35,6 +35,8 @@ func (c *Client) PositionMode(ctx context.Context) (string, error) {
 		return c.coinbaseIntPositionMode(ctx)
 	case KrakenFutures:
 		return "net", nil // Kraken Derivatives uses one-way positions
+	case Exness:
+		return "hedge", nil // each position has its own ID; opposite ones stand side by side
 	case OKX:
 		v, e := c.request(ctx, "GET", "/api/v5/account/config", nil, nil, "")
 		if e != nil {

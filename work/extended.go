@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	mygostyle "github.com/egoist/mygo/style"
@@ -77,6 +79,78 @@ func (a *application) askExtended(sym string) {
 			e.q, e.ok = q, ok
 			a.ext[sym] = e
 		})
+	})
+}
+
+// watchExt is the pre-market or after-hours moves of the watchlist's US
+// stocks, by symbol, for its Ext column: asked of TradingView's scanner
+// all at once, a minute apart, while the column shows.
+type watchExt struct {
+	quotes map[string]market.ExtQuote
+	asked  time.Time
+	syms   string // those asked, joined
+}
+
+// askWatchExt asks for the watchlist's US stocks' pre-market or after-hours
+// moves, again when a minute has passed or the stocks changed.
+func (a *application) askWatchExt() {
+	for _, p := range a.watchColPrefs() {
+		if p.Key == "ext" && p.Hidden {
+			return
+		}
+	}
+	us := slices.DeleteFunc(slices.Clone(a.watchedSymbols()), func(s string) bool { return !market.IsUSStock(s) })
+	key := strings.Join(us, ",")
+	if len(us) == 0 || key == a.watchExt.syms && time.Since(a.watchExt.asked) < time.Minute {
+		return
+	}
+	a.watchExt.asked, a.watchExt.syms = time.Now(), key
+	tv := a.tv
+	a.spawn(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		got, err := tv.Extended(ctx, us, time.Now())
+		if err != nil {
+			return
+		}
+		a.post(func() {
+			a.watchExt.quotes = got
+			a.refreshWatch()
+		})
+	})
+}
+
+// extCell is a watchlist row's Ext, w wide: the US stock's pre-market or
+// after-hours move, a dot in the session's color before it; — without one.
+func (a *application) extCell(t *ui.Theme, k palette, sym string, w float32) {
+	q := ui.NewMemo(func() market.ExtQuote {
+		a.watchRevision.Get()
+		return a.watchExt.quotes[sym]
+	})
+	has := func() bool { return q.Get().Base > 0 }
+	cell := ui.Row().Key("ext-"+sym).Style(mygostyle.Width(w), mygostyle.NoShrink(true), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.End))
+	cell.Tooltip(func() string {
+		if !has() {
+			return ""
+		}
+		return sessionName(q.Get().Session) + " " + a.commaPrice(sym, q.Get().Price)
+	})
+	cell.Children(func() {
+		ui.Show(has, func() {
+			ui.Box().Style(mygostyle.Width(6), mygostyle.Height(6), mygostyle.Radius(3), mygostyle.NoShrink(true), mygostyle.Background(func() mygostyle.Color { return sessionColor(q.Get().Session) })).
+				Label(func() string { return sessionName(q.Get().Session) })
+		})
+		ui.Text(func() string {
+			if !has() {
+				return "—"
+			}
+			return fmt.Sprintf("%+.2f%%", q.Get().Change()*100)
+		}).Style(mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.SingleLine(true), mygostyle.TextColor(func() mygostyle.Color {
+			if !has() {
+				return t.TextMuted
+			}
+			return k.move(q.Get().Change())
+		}))
 	})
 }
 

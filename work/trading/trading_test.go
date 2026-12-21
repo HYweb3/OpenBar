@@ -464,18 +464,18 @@ func TestExchangeErrorsAreTypedAndRedacted(t *testing.T) {
 
 func TestCredentialStoreAndSnapshotIsolation(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trading", "accounts.json")
-	if cs, e := LoadConfigs(file); e != nil || len(cs) != 0 {
+	if cs, e := LoadConfigs(file, nil); e != nil || len(cs) != 0 {
 		t.Fatalf("missing store %v %v", cs, e)
 	}
 	cs := []Config{{Exchange: Bitget, Market: Spot, APIKey: "my-key", Secret: "my-secret", Passphrase: "my-pass", AccountMode: "classic"}, {Exchange: Bitget, Market: Spot, APIKey: "uta-key", Secret: "uta-secret", Passphrase: "uta-pass", AccountMode: "unified"}}
-	if e := SaveConfigs(file, cs); e != nil {
+	if e := SaveConfigs(file, cs, nil); e != nil {
 		t.Fatal(e)
 	}
 	// Legacy accounts gain a stable ID on their first save.
 	for i := range cs {
 		cs[i].ID = ProfileID(cs[i])
 	}
-	got, e := LoadConfigs(file)
+	got, e := LoadConfigs(file, nil)
 	if e != nil || len(got) != 2 || got[1] != cs[1] {
 		t.Fatalf("store round trip %v %v", got, e)
 	}
@@ -492,7 +492,7 @@ func TestCredentialStoreAndSnapshotIsolation(t *testing.T) {
 	}
 	cs[1] = cs[0]
 	cs[1].AccountMode = ""
-	if e := SaveConfigs(file, cs); e == nil {
+	if e := SaveConfigs(file, cs, nil); e == nil {
 		t.Fatal("classic and empty mode duplicate accepted")
 	}
 	if runtime.GOOS != "windows" {
@@ -500,7 +500,7 @@ func TestCredentialStoreAndSnapshotIsolation(t *testing.T) {
 		if e := os.Symlink(file, link); e != nil {
 			t.Fatal(e)
 		}
-		if _, e := LoadConfigs(link); e == nil {
+		if _, e := LoadConfigs(link, nil); e == nil {
 			t.Fatal("symlink credentials accepted")
 		}
 	}

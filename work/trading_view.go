@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +57,43 @@ type tradeAction struct {
 // tradeRegion remounts its controls when their model projection changes.
 func tradeRegion[K comparable](a *application, key func() K, build func()) {
 	ui.DynamicOn(modelValue(a, key).Get, func(K) { build() })
+}
+
+// reportItem is a row of a trade report: its head, or one of its trades.
+type reportItem[T any] struct {
+	head bool
+	tr   T
+}
+
+// tradeReport is a trade report's body, which scrolls as a whole: head,
+// then a row for each trade. Only the rows that show are made, so a report
+// of 20,000 trades costs as much as one of 50 (#162). It is one list rather
+// than a list in a ScrollView, which stops scrolling about 25,000 DIPs down;
+// and it stays as head and trades change, so the place scrolled to stays.
+func tradeReport[T any](trades func() []T, id func(T) int, head func(), row func(T)) {
+	items := func() []reportItem[T] {
+		ts := trades()
+		out := make([]reportItem[T], 1, len(ts)+1)
+		out[0].head = true
+		for _, tr := range ts {
+			out = append(out, reportItem[T]{tr: tr})
+		}
+		return out
+	}
+	key := func(it reportItem[T]) int {
+		if it.head {
+			return 0 // trades count from 1
+		}
+		return id(it.tr)
+	}
+	ui.List(items, key, func(it reportItem[T], _ ui.ListRow) {
+		if it.head {
+			head()
+			return
+		}
+		row(it.tr)
+	}).EstimatedRowHeight(32).RowStyle(mygostyle.Radius(0)).
+		Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0), mygostyle.Padding(0, 0, 10, 0))
 }
 
 // Each chart's floating controls follow their own cell across focus changes.
@@ -109,6 +147,7 @@ type tradingState struct {
 	AutoBalance, AutoOrders, AutoOpenOrders, AutoPositions, AutoAllPositions bool
 	BalanceErr, OrderErr, OpenOrderErr, PositionErr, Message                 string
 	Pending                                                                  *tradeAction
+	deleting                                                                 string // the saved account a first 删除账户 asked about
 	identity                                                                 tradingIdentity
 	resultIdentity                                                           tradingIdentity
 	gen                                                                      int
@@ -260,7 +299,7 @@ func (a *application) openTrading() {
 	s.Open, s.Enabled, s.Tab = true, false, "config"
 	a.clearTradingResults()
 	if path := a.tradingPath(); path != "" {
-		profiles, err := trading.LoadConfigs(path)
+		profiles, err := trading.LoadConfigs(path, vault)
 		if err != nil {
 			s.Message = lang.F("账户配置读取失败：%s", err)
 		} else {
@@ -342,6 +381,8 @@ func apiApplyLink(ex trading.Exchange) (string, string) {
 		return "Kraken API 管理", "https://pro.kraken.com/app/settings/api"
 	case trading.CoinbaseInt:
 		return "Coinbase International", "https://international.coinbase.com/"
+	case trading.Exness:
+		return "Exness API 密钥与 Gateway 设置", "https://www.exness-api.com/authentication/api-key-and-host-setup"
 	}
 	return "", ""
 }
@@ -410,6 +451,8 @@ func (a *application) selectTradingProfile(cfg trading.Config) {
 		s.Symbol = "BTC_USDC-PERPETUAL"
 	} else if cfg.Exchange == trading.KrakenFutures {
 		s.Symbol = "PF_XBTUSD"
+	} else if cfg.Exchange == trading.Exness {
+		s.Symbol = "XAUUSD"
 	} else if cfg.Exchange == trading.Hyperliquid && cfg.Market == trading.Spot {
 		// Hyperliquid's tradable spot book is USDC-quoted (PURR/USDC).
 		s.Symbol = "PURRUSDC"
@@ -464,7 +507,7 @@ func (a *application) saveTradingProfile() {
 		profiles = append(profiles, cfg)
 	}
 	if path := a.tradingPath(); path != "" {
-		if err := trading.SaveConfigs(path, profiles); err != nil {
+		if err := trading.SaveConfigs(path, profiles, vault); err != nil {
 			s.Message = lang.F("账户配置保存失败：%s", err)
 			return
 		}
@@ -478,7 +521,7 @@ func (a *application) saveTradingProfile() {
 func (a *application) defaultTradingProfile() (trading.Config, bool) {
 	s := &a.trading
 	if s.Profiles == nil && a.tradingPath() != "" {
-		profiles, err := trading.LoadConfigs(a.tradingPath())
+		profiles, err := trading.LoadConfigs(a.tradingPath(), vault)
 		if err != nil {
 			s.Message = lang.F("账户配置读取失败：%s", err)
 			return trading.Config{}, false
@@ -490,6 +533,53 @@ func (a *application) defaultTradingProfile() (trading.Config, bool) {
 		return trading.Config{}, false
 	}
 	return cfg, true
+}
+
+// deleteTradingProfile deletes the saved account shown, its keys in the
+// vault with it, on a second click: the first only asks.
+func (a *application) deleteTradingProfile() {
+	defer a.publishUI()
+	s := &a.trading
+	id := trading.ProfileID(s.Config)
+	i := slices.IndexFunc(s.Profiles, func(p trading.Config) bool { return trading.ProfileID(p) == id })
+	if s.Busy || i < 0 {
+		s.Message = lang.T("这个账户还没有保存")
+		return
+	}
+	if s.deleting != id {
+		s.deleting = id
+		s.Message = lang.T("再点一次「删除账户」，删除此账户及其保存的密钥")
+		return
+	}
+	s.deleting = ""
+	profiles := slices.Delete(slices.Clone(s.Profiles), i, i+1)
+	if path := a.tradingPath(); path != "" {
+		if err := trading.SaveConfigs(path, profiles, vault); err != nil {
+			s.Message = lang.F("账户配置保存失败：%s", err)
+			return
+		}
+	}
+	s.Profiles = profiles
+	a.selectTradingProfile(trading.Config{Exchange: s.Config.Exchange, Market: s.Config.Market, AccountMode: s.Config.AccountMode, Demo: s.Config.Demo})
+	a.realProfilesChanged()
+	s.Message = lang.T("账户及其密钥已删除")
+}
+
+// credentialStorage says where keys saved now are kept, and whether the
+// system guards them there.
+func credentialStorage() (string, bool) {
+	if vault == nil {
+		return lang.T("本地明文存储（0600 权限）：本机没有可用的系统凭据库，密钥保存在只有你能读取的账户文件中"), false
+	}
+	switch vault.BackendName() {
+	case "keychain":
+		return lang.T("凭据保存在系统钥匙串（macOS Keychain）"), true
+	case "dpapi":
+		return lang.T("凭据经 Windows 数据保护（DPAPI）加密保存"), true
+	case "secret-service":
+		return lang.T("凭据保存在系统密钥环（Secret Service）"), true
+	}
+	return lang.T("凭据保存在系统凭据库"), vault.IsOSProtected()
 }
 
 func (a *application) newTradingProfile() {
@@ -524,7 +614,7 @@ func (a *application) setDefaultTradingProfile() {
 		return
 	}
 	if path := a.tradingPath(); path != "" {
-		if err := trading.SaveConfigs(path, profiles); err != nil {
+		if err := trading.SaveConfigs(path, profiles, vault); err != nil {
 			s.Message = lang.F("账户配置保存失败：%s", err)
 			return
 		}
@@ -564,12 +654,17 @@ func brokerName(e trading.Exchange) string {
 		return "Coinbase Int"
 	case trading.KrakenFutures:
 		return "Kraken Futures"
+	case trading.Exness:
+		return "Exness"
 	}
 	return string(e)
 }
 
-func marketName(m trading.Market) string {
-	if m == trading.Perpetual {
+func marketName(cfg trading.Config) string {
+	if cfg.Exchange == trading.Exness {
+		return lang.T("差价合约（CFD）")
+	}
+	if cfg.Market == trading.Perpetual {
 		return lang.T("USDT 永续")
 	}
 	return lang.T("现货")
@@ -595,7 +690,7 @@ func tradingAccountKind(c trading.Config) string {
 	if c.Demo {
 		env = lang.T("模拟盘")
 	}
-	kind := marketName(c.Market) + " · " + env
+	kind := marketName(c) + " · " + env
 	if c.Exchange == trading.Bitget {
 		mode := lang.T("经典账户（v2）")
 		if tradingAccountMode(c) == "unified" {
@@ -907,6 +1002,7 @@ func (a *application) tradingDialog(t *ui.Theme, k palette) {
 							{string(trading.OKX), brokerName(trading.OKX)}, {string(trading.Bitget), brokerName(trading.Bitget)},
 							{string(trading.Bybit), brokerName(trading.Bybit)}, {string(trading.Gate), brokerName(trading.Gate)},
 							{string(trading.Coinbase), brokerName(trading.Coinbase)}, {string(trading.Kraken), brokerName(trading.Kraken)},
+							{string(trading.Exness), brokerName(trading.Exness)},
 						}
 						activeExchange := string(s.Config.Exchange)
 						if isKrakenGroup(s.Config.Exchange) {
@@ -919,7 +1015,7 @@ func (a *application) tradingDialog(t *ui.Theme, k palette) {
 						})
 						ui.Box().Style(mygostyle.Grow(1))
 						ui.Text(tradingAccountName(s.Config)).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.MinWidth(0))
-						ui.Text(marketName(s.Config.Market)).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
+						ui.Text(marketName(s.Config)).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
 						tradeEnvBadge(k, s.Config.Demo)
 					})
 					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(22)).Children(func() {
@@ -1165,6 +1261,9 @@ func (a *application) tradeConfigView(t *ui.Theme, k palette) {
 			})
 			tradeField(t, "市场", func() {
 				markets := []tradeOption{{string(trading.Spot), lang.T("现货")}, {string(trading.Perpetual), lang.T("USDT 永续")}}
+				if s.Config.Exchange == trading.Exness {
+					markets = []tradeOption{{string(trading.Perpetual), marketName(s.Config)}}
+				}
 				tradeSegments(t, k, "trade-market", markets, string(s.Config.Market), s.Busy, func(m string) {
 					a.chooseTradingProfile(s.Config.Exchange, trading.Market(m), s.Config.Demo)
 				})
@@ -1190,14 +1289,34 @@ func (a *application) tradeConfigView(t *ui.Theme, k palette) {
 			}
 
 			ui.Box().Style(mygostyle.Height(8))
-			tradeHeading(t, "API 密钥", "密钥仅保存在本机独立账户文件，不随图表配置导出或同步。")
+			tradeHeading(t, "API 密钥", "密钥只保存在本机，不随图表配置导出或同步。")
+			where, guarded := credentialStorage()
+			color := k.up
+			if !guarded {
+				color = k.amber
+			}
+			ui.Text(where).Key("trade-cred-store").Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(color))
+			ui.Text(lang.T("安全提醒：请只使用没有提币权限的交易或只读 API Key，并在交易所为它绑定 IP 白名单。")).Key("trade-key-advice").Style(mygostyle.FontSize(12), mygostyle.TextColor(k.amber))
+			if s.Config.Exchange == trading.Exness {
+				tradeField(t, "Gateway 地址", func() {
+					a.tradeTextInput(k, "trade-exness-gateway", "Exness Gateway 地址", &s.Config.Gateway, false, s.Busy).Placeholder("https://…").Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
+				})
+				tradeField(t, "账户 ID", func() {
+					a.tradeTextInput(k, "trade-exness-account", "Exness 账户 ID", &s.Config.AccountID, false, s.Busy).Placeholder("123456").Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
+				})
+				ui.Text(lang.T("在 Exness 个人区 Key Management 的 DNS 组件里复制 Gateway 地址；私钥填 Exness 生成的 128 位十六进制，或 PKCS#8 PEM 格式的 Ed25519 私钥。配置后 EXNESS: 品种的 K 线和实时报价也用这个账户。")).Key("trade-exness-hint").Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Width(mygostyle.Fill))
+			}
 			tradeField(t, "API Key", func() {
 				a.tradeTextInput(k, "trade-api-key", "API Key", &s.Config.APIKey, false, s.Busy).Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
 			})
-			tradeField(t, "API Secret", func() {
-				a.tradeTextInput(k, "trade-secret", "API Secret", &s.Config.Secret, true, s.Busy).Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
+			secretLabel := "API Secret"
+			if s.Config.Exchange == trading.Exness {
+				secretLabel = "签名私钥"
+			}
+			tradeField(t, secretLabel, func() {
+				a.tradeTextInput(k, "trade-secret", secretLabel, &s.Config.Secret, true, s.Busy).Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
 			})
-			if s.Config.Exchange != trading.Binance {
+			if s.Config.Exchange != trading.Binance && s.Config.Exchange != trading.Exness {
 				tradeField(t, "API Passphrase", func() {
 					a.tradeTextInput(k, "trade-passphrase", "API Passphrase", &s.Config.Passphrase, true, s.Busy).Style(mygostyle.Grow(1), mygostyle.MinWidth(0))
 				})
@@ -1210,6 +1329,9 @@ func (a *application) tradeConfigView(t *ui.Theme, k palette) {
 			}
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(10), mygostyle.Padding(8, 0, 0, 0)).Children(func() {
 				ui.Box().Style(mygostyle.Grow(1))
+				ui.Button(lang.T("删除账户")).Key("trade-delete-profile").Disabled(s.Busy).OnClick(func() {
+					a.deleteTradingProfile()
+				})
 				ui.Button(lang.T("设为默认交易账户")).Key("trade-default-profile").Disabled(s.Busy).OnClick(func() {
 					a.setDefaultTradingProfile()
 				})
@@ -1272,6 +1394,8 @@ func tradeSymbolExample(cfg trading.Config) string {
 		example = "BTC_USDC-PERPETUAL"
 	case trading.KrakenFutures:
 		example = "PF_XBTUSD"
+	case trading.Exness:
+		example = "XAUUSD"
 	}
 	return example
 }
@@ -1711,7 +1835,7 @@ func (a *application) tradeOrderRequest() (trading.OrderRequest, string, string,
 	if cfg.Market == trading.Perpetual {
 		r.MarginMode, r.PositionSide = s.MarginMode, s.PositionSide
 	}
-	if s.Kind == "limit" {
+	if s.Kind != "market" {
 		r.Price = strings.TrimSpace(s.Price)
 	}
 	amount := input
@@ -1771,23 +1895,34 @@ func (a *application) tradeOrderView(t *ui.Theme, k palette) {
 			})
 		})
 		tradeField(t, "类型", func() {
-			tradeSegments(t, k, "trade-type", []tradeOption{{"market", lang.T("市价")}, {"limit", lang.T("限价")}}, s.Kind, s.Busy, func(kind string) {
+			kinds := []tradeOption{{"market", lang.T("市价")}, {"limit", lang.T("限价")}}
+			if s.Config.Exchange == trading.Exness {
+				kinds = append(kinds, tradeOption{"stop", lang.T("止损挂单")})
+			}
+			tradeSegments(t, k, "trade-type", kinds, s.Kind, s.Busy, func(kind string) {
 				s.Kind = kind
 				a.publishUI()
 			})
 		})
-		tradeField(t, "数量单位", func() {
-			units := []tradeOption{{"base", lang.T("按基础币数量")}, {"quote", lang.T("按计价币金额")}}
-			tradeSegments(t, k, "trade-unit", units, s.QuantityUnit, s.Busy, func(unit string) {
-				s.QuantityUnit = unit
-				a.publishUI()
+		exness := s.Config.Exchange == trading.Exness
+		if !exness {
+			tradeField(t, "数量单位", func() {
+				units := []tradeOption{{"base", lang.T("按基础币数量")}, {"quote", lang.T("按计价币金额")}}
+				tradeSegments(t, k, "trade-unit", units, s.QuantityUnit, s.Busy, func(unit string) {
+					s.QuantityUnit = unit
+					a.publishUI()
+				})
 			})
-		})
+		}
 		tradeField(t, "委托数量", func() {
 			a.tradeTextInput(k, "trade-amount", "委托数量", &s.Amount, false, s.Busy).Style(mygostyle.Width(200))
-			ui.Text(lang.F("基础币 %s，计价币 %s；永续会按交易所规则自动换算，无需输入张数。", trading.BaseSymbol(s.Symbol), tradeQuoteCurrency(s.Symbol))).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0))
+			hint := lang.F("基础币 %s，计价币 %s；永续会按交易所规则自动换算，无需输入张数。", trading.BaseSymbol(s.Symbol), tradeQuoteCurrency(s.Symbol))
+			if exness {
+				hint = lang.T("Exness 按手数（lots）下单，须符合品种的最小手数和手数步长。")
+			}
+			ui.Text(hint).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0))
 		})
-		if s.Kind == "limit" {
+		if s.Kind != "market" {
 			tradeField(t, "委托价格", func() {
 				a.tradeTextInput(k, "trade-price", "委托价格", &s.Price, false, s.Busy).Style(mygostyle.Width(200))
 			})
@@ -1795,7 +1930,7 @@ func (a *application) tradeOrderView(t *ui.Theme, k palette) {
 		if s.Config.Market == trading.Spot && s.Kind == "market" && s.Side == "buy" && s.Config.Exchange == trading.Bitget {
 			ui.Text(lang.T("Bitget 现货市价买入按行情价自动换算为计价币金额提交。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.amber), mygostyle.Padding(0, 0, 0, 108))
 		}
-		if s.Config.Market == trading.Perpetual {
+		if s.Config.Market == trading.Perpetual && !exness {
 			tradeField(t, "保证金模式", func() {
 				modes := []tradeOption{{"cross", lang.T("全仓")}, {"isolated", lang.T("逐仓")}}
 				tradeSegments(t, k, "trade-margin", modes, s.MarginMode, s.Busy, func(mode string) {

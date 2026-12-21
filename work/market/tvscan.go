@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // TVScan reads TradingView's screener, scanner.tradingview.com: what its
@@ -49,34 +50,12 @@ func (s TVScan) Snapshot(ctx context.Context, b Board, n int) ([]Stock, error) {
 		q["filter"] = []map[string]any{{"left": "is_primary", "operation": "equal", "right": true}, {"left": "market_cap_basic", "operation": "nempty"}}
 		q["symbols"] = map[string]any{"query": map[string]any{"types": []string{"stock", "dr"}}}
 	}
-	body, _ := json.Marshal(q)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cmp.Or(s.Base, tvScanBase)+"/"+mkt+"/scan?"+url.Values{"label-product": {"heatmap-stock"}}.Encode(), bytes.NewReader(body))
+	rows, err := s.scan(ctx, mkt, "heatmap-stock", q)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "https://www.tradingview.com")
-	req.Header.Set("User-Agent", "Mozilla/5.0")
-	c := cmp.Or(s.HTTP, http.DefaultClient)
-	res, err := c.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("tradingview scan: %w", err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("tradingview scan: %s", res.Status)
-	}
-	var r struct {
-		Data []struct {
-			S string            `json:"s"`
-			D []json.RawMessage `json:"d"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(res.Body).Decode(&r); err != nil {
-		return nil, fmt.Errorf("tradingview scan: %w", err)
-	}
 	var out []Stock
-	for _, row := range r.Data {
+	for _, row := range rows {
 		str := func(i int) string {
 			var v string
 			if i < len(row.D) {
@@ -121,6 +100,90 @@ func (s TVScan) Snapshot(ctx context.Context, b Board, n int) ([]Stock, error) {
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("tradingview scan: no %s stocks", mkt)
+	}
+	return out, nil
+}
+
+// tvRow is a row of the scanner's answer: the symbol, as "NASDAQ:AAPL",
+// and its columns as asked.
+type tvRow struct {
+	S string            `json:"s"`
+	D []json.RawMessage `json:"d"`
+}
+
+// scan asks the scanner's market mkt the query q, as TradingView's product
+// label asks it.
+func (s TVScan) scan(ctx context.Context, mkt, label string, q map[string]any) ([]tvRow, error) {
+	body, _ := json.Marshal(q)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cmp.Or(s.Base, tvScanBase)+"/"+mkt+"/scan?"+url.Values{"label-product": {label}}.Encode(), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://www.tradingview.com")
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	res, err := cmp.Or(s.HTTP, http.DefaultClient).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("tradingview scan: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("tradingview scan: %s", res.Status)
+	}
+	var r struct {
+		Data []tvRow `json:"data"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&r); err != nil {
+		return nil, fmt.Errorf("tradingview scan: %w", err)
+	}
+	return r.Data, nil
+}
+
+// Extended is the pre-market or after-hours price and move of each of the
+// US stocks ids that has one at now, by id, all in one request: the
+// session ExtSession gives. Yahoo has them a request a stock (Extended);
+// TradingView's scanner has a watchlist's at once.
+func (s TVScan) Extended(ctx context.Context, ids []string, now time.Time) (map[string]ExtQuote, error) {
+	var names []string
+	for _, id := range ids {
+		if code, ok := strings.CutPrefix(id, "US:"); ok { // Yahoo's BRK-B is TradingView's BRK.B
+			names = append(names, strings.ReplaceAll(code, "-", "."))
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	session := ExtSession(now)
+	cols := []string{"name", "is_primary", "postmarket_close", "postmarket_change"}
+	if session == SessionPre {
+		cols[2], cols[3] = "premarket_close", "premarket_change"
+	}
+	q := map[string]any{
+		"columns": cols,
+		"filter":  []map[string]any{{"left": "name", "operation": "in_range", "right": names}},
+		"range":   []int{0, 4 * len(names)},
+	}
+	rows, err := s.scan(ctx, "america", "watchlist", q)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]ExtQuote{}
+	primary := map[string]bool{}
+	for _, row := range rows {
+		if len(row.D) < 4 || strings.HasPrefix(row.S, "OTC:") {
+			continue
+		}
+		var name string
+		var first bool
+		json.Unmarshal(row.D[0], &name)
+		json.Unmarshal(row.D[1], &first)
+		id := "US:" + strings.ReplaceAll(name, ".", "-")
+		price, pct := number(row.D[2]), number(row.D[3])
+		if _, seen := out[id]; price <= 0 || seen && (primary[id] || !first) {
+			continue
+		}
+		out[id] = ExtQuote{Session: session, Price: price, Base: price / (1 + pct/100)}
+		primary[id] = first
 	}
 	return out, nil
 }

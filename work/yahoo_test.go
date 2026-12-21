@@ -92,7 +92,7 @@ func TestFutureOnTheChart(t *testing.T) {
 	a.set.Watch = []string{"CME:NQ", "CME:MNQ"} // no coins of Binance's to show
 	a.spawn = func(func()) { spawned++ }
 	tt := newTester(a, true)
-	for _, want := range []string{" 纳指 E-mini", "  ·  1小时  ·  CME · 晚 10 分钟", "晚 10 分"} {
+	for _, want := range []string{" 纳指 E-mini", "  ·  1小时  ·  CME · 晚 10 分钟", "延迟 10 分钟"} {
 		if !tt.HasText(want) {
 			t.Fatalf("no %q on the chart", want)
 		}

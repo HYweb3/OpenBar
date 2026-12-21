@@ -10,18 +10,18 @@ import (
 func TestPaperReportShowsCurrentPositionAndOwnMarketPnL(t *testing.T) {
 	a := testApp()
 	acct := newPaperAccount(10000, 1)
-	acct.Pos = paperPosition{Side: 1, Qty: 25, Entry: 100, Time: 123}
-	acct.Symbol, acct.Last, acct.ReportOpen = "ETHUSDT", 110, true
-	acct.Pos.SL, acct.Pos.TP = 90, 120
+	acct.Positions = []paperPosition{{ID: 1, Symbol: "ETHUSDT", Side: 1, Qty: 25, Entry: 100, Time: 123}}
+	acct.Marks, acct.ReportOpen = map[string]float64{"ETHUSDT": 110}, true
+	acct.Positions[0].SL, acct.Positions[0].TP = 90, 120
 	a.set.Paper.Acct = acct
 	tt := newTester(a, true)
 	if !tt.HasText("当前持仓") {
 		t.Fatal("current position missing from paper report")
 	}
-	if !tt.HasText(lang.F("%s · %s · 持仓数量 %s", "ETHUSDT", lang.T("多"), "25")) {
+	if !tt.HasText(lang.F("%s · %s · 持仓数量 %s", "ETH/USDT", lang.T("多"), "25")) {
 		t.Fatal("current position market or size missing", tt.Texts())
 	}
-	want := lang.F("持仓未实现盈亏 %s", formatSignedUSD(acct.unrealized(110)))
+	want := lang.F("持仓未实现盈亏 %s", formatSignedUSD(acct.unrealized("ETHUSDT", 110)))
 	if !tt.HasText(want) {
 		t.Fatalf("report valued ETH position using another chart: want %q", want)
 	}
@@ -37,8 +37,7 @@ func TestPaperReportShowsEachTradesMarket(t *testing.T) {
 		sym         string
 		entry, exit float64
 	}{{"ETHUSDT", 3000.25, 3100.5}, {"DOGEUSDT", 0.12345, 0.13}} {
-		acct.Symbol = tr.sym
-		if !acct.market(1, 1, tr.entry, 1) || !acct.close(tr.exit, 2, exitManual) {
+		if !acct.open(tr.sym, 1, 1, tr.entry, 1) || !acct.closeAll(tr.sym, 0, tr.exit, 2, exitManual) {
 			t.Fatalf("no %s trade", tr.sym)
 		}
 	}
@@ -67,7 +66,7 @@ func TestPaperReplayReportShowsCurrentPositionInEnglish(t *testing.T) {
 	a := testApp()
 	a.replay.active = true
 	a.replay.sim = newPaperAccount(10000, 1)
-	if !a.replay.sim.market(-1, 0.25, 100, 123) {
+	if !a.replay.sim.open("", -1, 0.25, 100, 123) {
 		t.Fatal("cannot create position")
 	}
 	a.replay.sim.ReportOpen = true

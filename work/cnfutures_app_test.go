@@ -20,7 +20,7 @@ func TestCnFutureRouting(t *testing.T) {
 	if got := byFeed([]string{"SHFE:au", "CME:NQ", "DCE:i", "BTCUSDT"}); len(got) != 3 {
 		t.Fatalf("groups %v", got)
 	}
-	if v := venue("SHFE:au"); v != "上期所" {
+	if v := a.venue("SHFE:au"); v != "上期所" {
 		t.Fatalf("venue %q", v)
 	}
 	// Monday's minutes, from Friday's night to the day's close.

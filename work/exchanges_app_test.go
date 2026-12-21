@@ -92,8 +92,8 @@ func TestOtherExchanges(t *testing.T) {
 		{"BTCUSDT.P", "币安永续", "perp", "/USDT 永续", ""},
 		{"HYPERLIQUID:BTCUSDC.P", "Hyperliquid 永续", "perp", "/USDC 永续", "Hyperliquid"},
 	} {
-		if venue(c.sym) != c.venue || sectionOf(c.sym) != c.section || a.after(c.sym) != c.after || exchangeTag(c.sym) != c.tag {
-			t.Errorf("%s: %q %q %q %q, want %+v", c.sym, venue(c.sym), sectionOf(c.sym), a.after(c.sym), exchangeTag(c.sym), c)
+		if a.venue(c.sym) != c.venue || sectionOf(c.sym) != c.section || a.after(c.sym) != c.after || exchangeTag(c.sym) != c.tag {
+			t.Errorf("%s: %q %q %q %q, want %+v", c.sym, a.venue(c.sym), sectionOf(c.sym), a.after(c.sym), exchangeTag(c.sym), c)
 		}
 	}
 	if base, quote := a.names("MEXC:1000PEPEUSDT.P"); base != "1000PEPE" || quote != "USDT" {

@@ -1,12 +1,13 @@
 package pine
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
-	"candle/lang"
 	"candle/market"
 )
 
@@ -14,8 +15,14 @@ import (
 // chart's bars merged into those of that size, the expression worked out
 // on them by a script of its own, and each of the chart's bars given the
 // value of the longer bar it is in, as TradingView gives it on bars past.
-// Another market, or a shorter bar size, would take bars the chart does
-// not have.
+//
+// Another market, or a shorter bar size, takes bars the chart does not
+// have: Env.Security gives them, and each chart bar sees the newest of them
+// closed when it closes (external.go).
+
+// ErrSecurityPending is what Env.Security answers while the bars it was
+// asked for are on their way: the values are na till they come.
+var ErrSecurityPending = errors.New("request.security: loading")
 
 // secCall is one request.security in the script.
 type secCall struct {
@@ -40,6 +47,7 @@ type secRun struct {
 	lastTime   int64
 	tf         string
 	sym        string
+	ext        *extRun // the bars came from Env.Security
 }
 
 var secParams = []string{"symbol", "timeframe", "expression", "gaps", "lookahead", "ignore_invalid_symbol", "currency", "calc_bars_count"}
@@ -66,8 +74,8 @@ func (c *compiler) security(x *callX, sc *scope) (cx, error) {
 	if err != nil {
 		return cx{}, err
 	}
-	if symV.k != kStr || symV.konst && symV.ks != "" && !strings.HasPrefix(symV.ks, "__ha__:") {
-		return cx{}, errAt(sym.at(), "OpenBar 拿不到别的品种的数据（request.security 只支持 syminfo.tickerid）")
+	if symV.k != kStr {
+		return cx{}, errAt(sym.at(), "request.security 的品种要是文字，如 \"BINANCE:ETHUSDT\"")
 	}
 	tfv, err := c.expr(tfX, sc)
 	if err != nil {
@@ -235,13 +243,20 @@ func (m *Machine) secValue(call *secCall, j int) float64 {
 	tf, sym := call.tf(m), call.sym(m)
 	r := m.secs[call.id]
 	if r == nil || r.generation != m.generation || r.tf != tf || r.sym != sym {
-		r = m.secRun(call, r, tf, sym)
+		if extSym, extTF, ok := m.externalOf(sym, tf); ok {
+			r = m.secExternal(call, r, tf, sym, extSym, extTF)
+		} else {
+			r = m.secRun(call, r, tf, sym)
+		}
 		if m.secs == nil {
 			m.secs = map[int]*secRun{}
 		}
 		m.secs[call.id] = r
 	}
 	lookahead, gaps := call.lookahead(m), call.gaps(m)
+	if r.ext != nil {
+		return r.ext.value(r, call.slots[j], m.i, lookahead, gaps)
+	}
 	at := func(i int) int {
 		if i < 0 {
 			return -1
@@ -263,10 +278,6 @@ func (m *Machine) secValue(call *secCall, j int) float64 {
 // expression on them.
 func (m *Machine) secRun(call *secCall, r *secRun, rawTF, rawSym string) *secRun {
 	heikin := strings.HasPrefix(rawSym, "__ha__:")
-	sym := strings.TrimPrefix(rawSym, "__ha__:")
-	if sym != "" && sym != m.env.Ticker {
-		panic(&RunError{Bar: m.i, Msg: lang.T("OpenBar 拿不到别的品种的数据（request.security 只支持 syminfo.tickerid）")})
-	}
 	bars := m.bars
 	from, dirty := 0, 0
 	if r != nil && r.tf == rawTF && r.sym == rawSym && r.generation+1 == m.generation && m.secFrom > 0 && r.n == m.secFrom+1 && bars[m.secFrom].T == r.lastTime {
@@ -314,16 +325,7 @@ func (m *Machine) secRun(call *secCall, r *secRun, rawTF, rawSym string) *secRun
 		r.of[i] = len(long) - 1
 	}
 	if heikin {
-		for i := dirty; i < len(long); i++ {
-			b := long[i]
-			haC := (b.O + b.H + b.L + b.C) / 4
-			haO := (b.O + b.C) / 2
-			if i > 0 {
-				haO = (long[i-1].O + long[i-1].C) / 2
-			}
-			long[i].O, long[i].C = haO, haC
-			long[i].H, long[i].L = max(b.H, haO, haC), min(b.L, haO, haC)
-		}
+		heikinAshi(long, long, dirty)
 	}
 	env := m.env
 	if tf != "" {
@@ -401,6 +403,38 @@ func tfFromSeconds(sec int64) string {
 	default:
 		return strconv.FormatInt(max(sec/60, 1), 10)
 	}
+}
+
+// IntervalKey is OpenBar's name for a bar size as Pine writes it: "60" is
+// "1h", "5" "5m", "D" "1d", "15S" "15s", "W" "1w", "3M" "3M".
+func IntervalKey(tf string) (string, bool) {
+	n, unit, ok := parseTF(tf)
+	if !ok {
+		return "", false
+	}
+	switch unit {
+	case 0:
+		if n%60 == 0 && n/60 <= 24 {
+			return strconv.Itoa(n/60) + "h", true
+		}
+		return strconv.Itoa(n) + "m", true
+	case 'S':
+		return strconv.Itoa(n) + "s", true
+	case 'D':
+		return strconv.Itoa(n) + "d", true
+	case 'W':
+		return strconv.Itoa(n) + "w", true
+	}
+	return strconv.Itoa(n) + "M", true
+}
+
+// barEnd is when the bar of tf opening at t closes: a month's at the same
+// day of the month after, the others tfMillis on.
+func barEnd(t int64, tf string, env Env) int64 {
+	if n, unit, ok := parseTF(tf); ok && unit == 'M' {
+		return time.UnixMilli(t).UTC().AddDate(0, n, 0).UnixMilli()
+	}
+	return t + tfMillis(tf, env)
 }
 
 // tfMillis is how long a bar of tf is, as "5", "240", "4H", "D", "3D", "W",

@@ -45,7 +45,7 @@ func TestHIP3Probe(t *testing.T) {
 		t.Skip("set LIVE_HIP3=1")
 	}
 	base, _ := os.UserConfigDir()
-	cfgs, err := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"))
+	cfgs, err := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"), vault)
 	if err != nil {
 		t.Fatal(err)
 	}

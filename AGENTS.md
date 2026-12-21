@@ -46,7 +46,7 @@ openbar-release cut 0.12.14 -mode tag     # tag push for GitHub Actions release
 
 1. **Bilingual UI (zh-CN / en)**: Every user-visible Chinese string must go through `lang.T` or `lang.F` with a matching translation in `work/lang/en.go`. `go test ./lang` and `TestEnglishShowsNoChinese` must pass.
 2. **Offline, Deterministic Tests**: Every UI or chart fix must add an offscreen `ui.Tester` test built on `testApp()` (which stubs all HTTP clients and icon loaders). Never make real network requests in default `go test ./...`; live market tests must require `CANDLE_LIVE=1`.
-3. **Cross-Platform Parity**: Account for macOS (`darwin/arm64`) and Windows (`windows/amd64`) differences (HiDPI scaling, font metrics, file paths, hidden files). Keep `go vet ./...` clean on both targets.
+3. **Cross-Platform Parity**: Account for macOS (`darwin/arm64`), Windows (`windows/amd64`) and Linux (`linux/amd64`) differences (HiDPI scaling, font metrics, file paths, hidden files). Keep `go vet ./...` clean on all three targets. On Linux the UI tests need Pango and Noto fonts: `.github/scripts/linux-ui-deps.sh` installs them.
 4. **Pine Script Issues**: Always reproduce first with `go run ./cmd/pinecheck`, then add a focused regression test in `work/pine/`.
 5. **Licenses**: Any change to `work/go.mod` must run `go run tools/licenses.go` so `TestLicensesHaveEveryModule` stays green.
 6. **PR & Worktree Hygiene**: Keep one focused problem per PR. When solving multiple issues concurrently, use separate `git worktree` checkouts instead of stacking unrelated edits on `main`. Never commit scratch tests (`work/zz_*_test.go`) or `outputs/`.

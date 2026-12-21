@@ -23,6 +23,8 @@ import (
 var (
 	cursorIcon = svg("<path d='M4 2.5v10l2.8-2.6 1.8 4 1.7-.8-1.8-3.9H12z'/>")
 	magnetIcon = svg("<path d='M3.5 2.5h3v5a1.5 1.5 0 0 0 3 0v-5h3v5a4.5 4.5 0 0 1-9 0z'/><path d='M3.5 5h3M9.5 5h3'/>")
+	// strongIcon is the magnet with its poles filled in: the strong one.
+	strongIcon = svg("<path d='M3.5 2.5h3v5a1.5 1.5 0 0 0 3 0v-5h3v5a4.5 4.5 0 0 1-9 0z'/><path d='M3.5 2.5h3V5h-3zM9.5 2.5h3V5h-3z' fill='currentColor'/>")
 	eyeIcon    = svg("<path d='M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z'/><circle cx='8' cy='8' r='2'/>")
 	eyeOffIcon = svg("<path d='M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z'/><circle cx='8' cy='8' r='2'/><path d='M2.5 2.5l11 11'/>")
 	trashIcon  = svg("<path d='M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.7 9h6.6l.7-9'/>")
@@ -276,8 +278,8 @@ func (a *application) drawInput(ev ui.PointerEvent, inPlot bool) bool {
 	if a.measureInput(ev, inPlot, m) {
 		return true
 	}
-	magnet, shift := a.set.Magnet != (ev.Mods&ui.Cmd != 0), ev.Mods&ui.Shift != 0
-	snap := func() point { return m.snap(ev.X, ev.Y, magnet) }
+	mg, shift := a.magnet(ev.Mods&ui.Cmd != 0), ev.Mods&ui.Shift != 0
+	snap := func() point { return m.snap(ev.X, ev.Y, mg) }
 	// aim is where the drawing's next point goes: as snap, or, with Shift
 	// held, on a line from the point before across, down or at 45°.
 	aim := func() point {
@@ -373,7 +375,7 @@ func (a *application) drawInput(ev ui.PointerEvent, inPlot bool) bool {
 				a.endDrag()
 				return true
 			}
-			a.dragTo(m, ev.X, ev.Y, magnet, shift)
+			a.dragTo(m, ev.X, ev.Y, mg, shift)
 		default:
 			return false
 		}
@@ -458,14 +460,14 @@ func (a *application) endPath() {
 // whole drawing by whole bars along and as far up or down as the pointer
 // went. With shift, an end of a line stays across, down or at 45° from the
 // other.
-func (a *application) dragTo(m mapper, x, y float32, magnet, shift bool) {
+func (a *application) dragTo(m mapper, x, y float32, mg magnet, shift bool) {
 	d := a.selected()
 	if d == nil || a.drawingLocked(d) {
 		a.drag = dragNone
 		return
 	}
 	if a.handle >= 0 && d.Kind != "brush" { // a stroke's ends move it whole
-		pt := m.snap(x, y, magnet)
+		pt := m.snap(x, y, mg)
 		if shift && a.handle < 2 && angled(d.Kind) {
 			pt = m.angleSnap(d.Pts[1-a.handle], x, y)
 		}
@@ -539,6 +541,7 @@ func (a *application) toolsColumn(t *ui.Theme, k palette) {
 		tool, favorites                                   string
 		last                                              [5]string
 		creating, magnet, stay, hidden, locked, fav, tree bool
+		strong, snapInd                                   bool
 	}
 	state := modelValue(a, func() railState {
 		return railState{
@@ -546,6 +549,7 @@ func (a *application) toolsColumn(t *ui.Theme, k palette) {
 			last:     [5]string{a.set.LineTool, a.set.ProjTool, a.set.BrushTool, a.set.FibTool, a.set.TextTool},
 			creating: a.activeCell().creating != nil, magnet: a.set.Magnet, stay: a.set.StayDrawing,
 			hidden: a.set.HideDrawings, locked: a.set.LockDrawings, fav: a.set.FavBar, tree: a.treeOpen,
+			strong: a.set.StrongMagnet, snapInd: a.set.SnapIndicators,
 		}
 	})
 	panel(ui.Column().Key("tools-rail"), k).Style(s.Width(toolsW), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
@@ -592,15 +596,7 @@ func (a *application) toolControls(t *ui.Theme, k palette) {
 			a.set.FavBar = !a.set.FavBar
 			a.save()
 		})
-		magnetTip := "磁吸：关"
-		if a.set.Magnet {
-			magnetTip = "磁吸：开（靠近时吸到开高低收）"
-		}
-		magnetTip = lang.T(magnetTip) + "\n" + lang.T("按住 ⌘ / Ctrl 临时切换磁吸")
-		toolButton(t, k, "tool-magnet", "磁吸", magnetIcon, a.set.Magnet).Tooltip(magnetTip).OnClick(func() {
-			a.set.Magnet = !a.set.Magnet
-			a.save()
-		})
+		a.magnetButton(t, k)
 		stayTip := "保持绘图模式：关（画完一条回到光标）"
 		if a.set.StayDrawing {
 			stayTip = "保持绘图模式：开（画完接着画，Esc 退出）"
@@ -676,19 +672,7 @@ func (a *application) groupButton(t *ui.Theme, k palette, g toolGroup) {
 	}
 	ui.Box().Key(g.key+"-tools").Style(s.Width(toolBtn), s.Height(toolBtn), s.NoShrink(true)).Children(func() {
 		a.toolWithStar(t, k, shown)
-		more := ui.ButtonBase().Key(g.key+"-tools-more").Style(s.Position(s.Absolute), s.Right(-6), s.Bottom(-2), s.Width(14), s.Height(14), s.Align(s.Center), s.Justify(s.Center), s.Radius(3), s.Cursor(s.CursorPointer)).Label(lang.T(g.more)).Tooltip(lang.T(g.tip))
-		col := t.TextMuted
-		more.Group().Style(s.Hover(s.Background(k.hover)))
-		if *g.menu {
-			more.Style(s.Background(k.hover))
-			col = t.Text
-		}
-		more.Children(func() {
-			ui.Icon(moreIcon).Style(s.Width(14), s.Height(14), s.TextColor(col), s.GroupHover(s.TextColor(t.Text)))
-		})
-		more.OnClick(func() {
-			a.setPopup(g.menu, !*g.menu)
-		})
+		more := a.cornerMore(t, k, g.key+"-tools-more", g.more, g.tip, g.menu)
 		ui.Popover(more, a.popup(g.menu), func(panel ui.Element) {
 			ui.Column().Style(s.Width(184), s.Padding(4), s.Gap(2)).Children(func() {
 				for _, kind := range g.tools {
@@ -726,6 +710,104 @@ func (a *application) groupButton(t *ui.Theme, k palette, g toolGroup) {
 						}
 					})
 				}
+			})
+		})
+	})
+}
+
+// cornerMore is the ◢ in the bottom right corner of a button of the
+// column, named label and explained by tip, opening its menu, open.
+func (a *application) cornerMore(t *ui.Theme, k palette, key, label, tip string, open *bool) ui.Element {
+	more := ui.ButtonBase().Key(key).Style(s.Position(s.Absolute), s.Right(-6), s.Bottom(-2), s.Width(14), s.Height(14), s.Align(s.Center), s.Justify(s.Center), s.Radius(3), s.Cursor(s.CursorPointer)).Label(lang.T(label)).Tooltip(lang.T(tip))
+	col := t.TextMuted
+	more.Group().Style(s.Hover(s.Background(k.hover)))
+	if *open {
+		more.Style(s.Background(k.hover))
+		col = t.Text
+	}
+	more.Children(func() {
+		ui.Icon(moreIcon).Style(s.Width(14), s.Height(14), s.TextColor(col), s.GroupHover(s.TextColor(t.Text)))
+	})
+	return more.OnClick(func() {
+		a.setPopup(open, !*open)
+	})
+}
+
+// magnet is the magnet as the column sets it, flip (⌘ / Ctrl held)
+// switching it on or off: on, as weak or strong as last chosen.
+func (a *application) magnet(flip bool) magnet {
+	if a.set.Magnet == flip {
+		return magnet{}
+	}
+	mg := magnet{strength: magnetWeak}
+	if a.set.StrongMagnet {
+		mg.strength = magnetStrong
+	}
+	if a.set.SnapIndicators {
+		mg.more = a.overlayValues
+	}
+	return mg
+}
+
+// magnetButton is the magnet in the column, as TradingView's: a click
+// turns it on, as weak or strong as last chosen, or off, and the menu from
+// its corner chooses the weak or the strong one and snapping to
+// indicators.
+func (a *application) magnetButton(t *ui.Theme, k palette) {
+	icon, tip := magnetIcon, "磁吸：关"
+	if a.set.StrongMagnet {
+		icon = strongIcon
+	}
+	switch {
+	case a.set.Magnet && a.set.StrongMagnet:
+		tip = "强磁铁：总是吸到最近的开高低收"
+	case a.set.Magnet:
+		tip = "弱磁铁：靠近时吸到开高低收"
+	}
+	tip = lang.T(tip)
+	if a.set.Magnet && a.set.SnapIndicators {
+		tip += "\n" + lang.T("吸附到指标：也吸到主图指标的值")
+	}
+	tip += "\n" + lang.T("按住 ⌘ / Ctrl 临时切换磁吸")
+	ui.Box().Key("magnet-tools").Style(s.Width(toolBtn), s.Height(toolBtn), s.NoShrink(true)).Children(func() {
+		toolButton(t, k, "tool-magnet", "磁吸", icon, a.set.Magnet).Tooltip(tip).OnClick(func() {
+			a.set.Magnet = !a.set.Magnet
+			a.save()
+		})
+		more := a.cornerMore(t, k, "magnet-more", "磁吸选项", "弱磁铁、强磁铁和吸附到指标", &a.magnetMenu)
+		ui.Popover(more, a.popup(&a.magnetMenu), func(panel ui.Element) {
+			ui.Column().Style(s.Width(184), s.Padding(4), s.Gap(2)).Children(func() {
+				row := func(key, label string, icon *ui.SVG, on bool, pick func()) {
+					r := ui.Row().Key(key).Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(lang.T(label))
+					ink := t.Text
+					if on {
+						r.Style(s.Background(k.chosen))
+						ink = k.accent
+					} else {
+						r.Style(s.Hover(s.Background(k.hover)))
+					}
+					r.Children(func() {
+						ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(ink))
+						ui.Text(lang.T(label)).Style(s.FontSize(13), s.TextColor(ink), s.Grow(1), s.SingleLine(true))
+					}).OnClick(func() {
+						pick()
+						a.save()
+					})
+				}
+				for _, strong := range []bool{false, true} {
+					key, label, icon := "magnet-weak", "弱磁铁", magnetIcon
+					if strong {
+						key, label, icon = "magnet-strong", "强磁铁", strongIcon
+					}
+					row(key, label, icon, a.set.Magnet && a.set.StrongMagnet == strong, func() {
+						a.set.Magnet, a.set.StrongMagnet = true, strong
+						a.setPopup(&a.magnetMenu, false)
+					})
+				}
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Margin(2, 0), s.Background(k.line))
+				row("magnet-indicators", "吸附到指标", fxIcon, a.set.SnapIndicators, func() {
+					a.set.SnapIndicators = !a.set.SnapIndicators
+				})
 			})
 		})
 	})
@@ -802,7 +884,7 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 			a.drawingColorControl(t, k, "画线颜色", drawColor(d, k), func(h hexColor) {
 				a.remember("color:" + id)
 				d.Color = h
-				a.save()
+				a.saveDrawingStyle(d)
 			}, true, nil).Tooltip(lang.T("颜色"))
 		}
 		switch d.Kind {
@@ -821,7 +903,7 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 			a.dropdown(tip, sizes, strconv.Itoa(size), func(v string) {
 				a.remember("")
 				d.Size, _ = strconv.ParseFloat(v, 64)
-				a.save()
+				a.saveDrawingStyle(d)
 			}).Style(s.Width(76), s.MinWidth(76)).Tooltip(lang.T(tip)) // Select keeps 140 at least otherwise
 		case "range":
 		case "long", "short":
@@ -848,7 +930,7 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 					if !a.drawingLocked(d) {
 						a.remember(f.key + ":" + id)
 						f.set(pValue.Peek())
-						a.save()
+						a.saveDrawingStyle(d)
 					}
 				}).Key("position-"+f.key).Style(s.Width(150), s.NoShrink(true)).ReadOnly(a.drawingLocked(d)).Label(lang.T(f.name)).Tooltip(lang.T(f.tip))
 			}
@@ -857,7 +939,7 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 			a.dropdown("画线线型", lineStyles, strconv.Itoa(d.Style), func(v string) {
 				a.remember("")
 				d.Style, _ = strconv.Atoi(v)
-				a.save()
+				a.saveDrawingStyle(d)
 			}).Style(s.Width(84), s.MinWidth(84)).Tooltip(lang.T("线型"))
 			if d.Kind == "path" {
 				for _, end := range []struct {
@@ -868,7 +950,7 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 					a.drawingEndpoint(t, k, "drawing-"+end.name, end.name, end.value, end.def, end.start, func(on bool) {
 						a.remember("")
 						*end.value = triOf(on)
-						a.save()
+						a.saveDrawingStyle(d)
 					})
 				}
 			}
@@ -889,7 +971,7 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 			a.dropdown("画线标准差", avwapBands, cur, func(v string) {
 				a.remember("")
 				d.BandMult, _ = strconv.ParseFloat(v, 64)
-				a.save()
+				a.saveDrawingStyle(d)
 			}).Style(s.Width(80), s.MinWidth(80)).Tooltip(lang.T("标准差倍数"))
 		}
 		barButton(t, k, "drawing-settings", "画线设置", "设置（双击画线也能打开）", gearIcon, false).OnClick(func() {
@@ -924,7 +1006,7 @@ func (a *application) drawingWidth(t *ui.Theme, k palette, d *drawing) {
 			if w := width.Peek(); w != d.Width {
 				a.remember("")
 				d.Width = w
-				a.save()
+				a.saveDrawingStyle(d)
 			}
 		}).Children(func() {
 		ui.Box().Style(s.Width(20), s.Height(func() float32 { return float32(width.Get()) }), s.Radius(2), s.Background(t.Text))

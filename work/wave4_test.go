@@ -81,7 +81,7 @@ func TestCallout(t *testing.T) {
 	tt := newTester(a, false)
 	pickTextTool(t, tt, "标注")
 	m := a.mapper()
-	want := []point{m.snap(300, 260, false), m.snap(460, 140, false)}
+	want := []point{m.snap(300, 260, magnet{}), m.snap(460, 140, magnet{})}
 	clickPlot(tt, a, 300, 260)
 	clickPlot(tt, a, 460, 140)
 	tt.Frame()
@@ -574,18 +574,18 @@ func TestBarReplay(t *testing.T) {
 		t.Fatal("MA out of the replay")
 	}
 
-	// Another bar size ends a replay.
+	// Another bar size keeps the replay, to cut its bars once they come.
 	click(t, tt, "回放")
 	tt.MoveTo(testPoint(barX(a, n-50), y))
 	tt.Frame()
 	tt.ClickAt(testPoint(barX(a, n-50), y))
 	tt.Frame()
 	if !r.active {
-		t.Fatal("no replay to end")
+		t.Fatal("no replay to keep")
 	}
 	pickInterval(t, tt, "4小时")
-	if a.interval != "4h" || r.active || r.picking || r.full != nil {
-		t.Fatalf("on 4h: replay %+v", r.active)
+	if a.interval != "4h" || !r.active || !r.restoring() || r.picking || len(a.bars) != 0 {
+		t.Fatalf("on 4h: replay %v, restoring %v, %d bars", r.active, r.restoring(), len(a.bars))
 	}
 }
 
@@ -809,7 +809,7 @@ func TestWave4English(t *testing.T) {
 	for _, kind := range []string{"arrow_up", "arrow_down", "callout", "brush"} {
 		d := a.newDrawing(kind, a.newID(), 2)
 		m := a.mapper()
-		d.Pts = []point{m.snap(200, 200, false), m.snap(400, 300, false)}
+		d.Pts = []point{m.snap(200, 200, magnet{}), m.snap(400, 300, magnet{})}
 		if kind == "arrow_up" || kind == "arrow_down" {
 			d.Pts = d.Pts[:1]
 		}

@@ -163,7 +163,7 @@ func (a *application) toolsButton(t *ui.Theme, k palette) {
 		Label(lang.T("工具")).Tooltip(lang.T("工具：盘口深度、技术扫描器、市场热力图、策略回测、交易笔记"))
 	open := a.popup(&a.toolsMenu)
 	active := modelValue(a, func() bool {
-		return a.set.OrderBook || a.set.GEX || a.scr.Open || a.mkt.Open || a.stratOpen || a.notesOpen || a.set.Paper.On || a.trading.Open || a.realTrade.On
+		return a.set.OrderBook || a.set.GEX || a.scr.Open || a.mkt.Open || a.stratOpen || a.notesOpen || a.sharing.Open || a.news.Open || a.cal.Open || a.set.Paper.On || a.trading.Open || a.realTrade.On
 	})
 	selected := func() bool { return open.Get() || active.Get() }
 	b.Style(popupButtonStyle(k, selected))
@@ -195,6 +195,9 @@ func (a *application) toolsButton(t *ui.Theme, k palette) {
 			{key: "tool-market-map", label: "市场热力图", shortcut: "Alt+H", icon: marketMapIcon, active: a.mkt.Open, do: a.openMarketMap},
 			{key: "tool-strategy", label: "策略回测", shortcut: "Alt+B", icon: strategyIcon, active: a.stratOpen, do: func() { a.openStrategyTester(0) }},
 			{key: "tool-notes", label: "交易笔记", shortcut: "Alt+N", icon: notesIcon, active: a.notesOpen, count: a.notesCount(a.symbol), do: a.openNotes},
+			{key: "tool-news", label: "品种新闻", icon: newsIcon, active: a.news.Open, do: a.openNews},
+			{key: "tool-calendar", label: "财经日历", icon: calendarIcon, active: a.cal.Open, do: a.openCalendar},
+			{key: "tool-share", label: "分享图表…", icon: shareIcon, active: a.sharing.Open, do: a.openShare},
 			{key: "tool-real-trading", label: "真实交易", icon: liveTradeIcon, active: a.realTrade.On, do: a.toggleRealTrading},
 			{key: "tool-paper", label: "模拟交易", icon: paperIcon, active: a.set.Paper.On, do: a.togglePaper},
 			{key: "tool-exchange-trading", label: "交易所 API", icon: exchangeAPIcon, active: a.trading.Open, do: a.openTrading},
@@ -351,7 +354,7 @@ func (a *application) snapshot() ([]byte, error) {
 				a.drawChart(p, rr, k, -1, -1, false, nil)
 				base, quote := a.names(a.symbol)
 				iv, _ := intervalOf(a.interval)
-				title := span(base+suffix(quote)+" · "+iv.name()+" · "+venue(a.symbol), 13, k.text, 600)
+				title := span(base+suffix(quote)+" · "+iv.name()+" · "+a.venue(a.symbol), 13, k.text, 600)
 
 				w, h := paintTextSize(p, 0, title)
 				p.Fill(ui.Rect{X: rr.X + 8, Y: rr.Y + 6, W: w + 12, H: h + 6}, a.set.Chart.Background.or(k.bg).Alpha(0.85), 4)

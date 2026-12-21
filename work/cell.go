@@ -57,6 +57,10 @@ type cell struct {
 	funding          market.Funding // the perpetual on the chart's, once in
 	fundingOf        string         // whose funding is in funding
 
+	pineHistoryFrom    int64
+	pineHistoryPages   int
+	pineHistoryStopped bool
+
 	// The drawing being drawn and the point it is at, the one selected and
 	// the point of it being dragged.
 	creating       *drawing
@@ -82,6 +86,11 @@ type cell struct {
 
 	// The bar replay: the chart cut at a bar of the past and stepped on.
 	replay replayState
+
+	// The paper positions' tags as the last frame drew them, and the stop
+	// of one being dragged.
+	paperHits []paperHit
+	grab      paperGrab
 
 	// What waits for the bars: a range of the bottom bar's to fit, by
 	// key, and a time to go to (Unix ms, 0 for none).
@@ -275,14 +284,17 @@ func (p *feedPage) update(revision uint64, got []market.Bar, refetch bool) {
 
 // A sharedFeed loads and follows one market and interval for every subscriber.
 type sharedFeed struct {
-	revision uint64
-	key      string
-	stop     context.CancelFunc
-	cells    []*cell
+	revision   uint64
+	cacheGroup uint64
+	preview    bool
+	key        string
+	stop       context.CancelFunc
+	cells      []*cell
 }
 
 // feedKey tells feeds apart: the market, the interval and, for a CME
-// future, whether in the regular hours only.
+// future, whether in the regular hours only; and Twelve Data's from the free
+// source's.
 func (a *application) feedKey(sym, iv string) string {
 	key := sym + " " + iv
 	if strings.HasPrefix(sym, "CME:") && a.set.FuturesRTH {
@@ -293,6 +305,9 @@ func (a *application) feedKey(sym, iv string) string {
 	}
 	if market.IsEastmoney(sym) && a.set.Unadjusted {
 		key += " raw"
+	}
+	if a.twelveServes(sym) {
+		key += " twelve"
 	}
 	return key
 }

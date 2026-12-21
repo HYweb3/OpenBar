@@ -37,8 +37,21 @@ func intradayFeedOf(f market.Feed, iv string) market.Feed {
 // intradayFeed is a feed asked for minutes under 分时.
 type intradayFeed struct{ market.Feed }
 
+func (f intradayFeed) InitialKlines(ctx context.Context, sym, iv string, limit int, preview func([]market.Bar)) ([]market.Bar, error) {
+	return initialKlines(ctx, f.Feed, sym, intradayOf(iv), limit, preview)
+}
+
 func (f intradayFeed) Klines(ctx context.Context, sym, iv string, end int64, limit int) ([]market.Bar, error) {
 	return f.Feed.Klines(ctx, sym, intradayOf(iv), end, limit)
+}
+
+func (f intradayFeed) CachedHistoryBefore(ctx context.Context, sym, iv string, before int64) []market.Bar {
+	if cached, ok := f.Feed.(interface {
+		CachedHistoryBefore(context.Context, string, string, int64) []market.Bar
+	}); ok {
+		return cached.CachedHistoryBefore(ctx, sym, intradayOf(iv), before)
+	}
+	return nil
 }
 
 func (f intradayFeed) Stream(ctx context.Context, sym, iv string, fn func(market.Bar, bool, int64)) error {
@@ -85,7 +98,7 @@ func intradayAvgs(bars []market.Bar, day func(int64) int64) []float64 {
 // lines may begin a day elsewhere, where the settings say; the minutes of a
 // day are the ones the day's candle holds, and the dialog reads them so.
 func (a *application) intradayDayOf() func(int64) int64 {
-	if in, ok := market.InstrumentOf(a.symbol); ok {
+	if in, ok := daySession(a.symbol); ok {
 		return in.SessionStart
 	}
 	return midnights(time.UTC)
@@ -174,7 +187,7 @@ func (a *application) intradayFit(w float32, bars []market.Bar) {
 // at trades, as the dialog counts them: the instrument's own, and a day's for
 // a market whose session is unknown — a pair trades round the clock.
 func intradaySlots(sym string, at int64) int {
-	if in, ok := market.InstrumentOf(sym); ok {
+	if in, ok := daySession(sym); ok {
 		if m := dayMinutesOf(in, at); m > 0 {
 			return m
 		}
@@ -183,13 +196,14 @@ func intradaySlots(sym string, at int64) int {
 }
 
 // dayMinutesOf is how many minutes the day of a bar at at trades: the
-// instrument's own, less its night's where no bar of the night's hours is a
-// night at all — a day beginning at its open, the evening before having held
-// none, as after a holiday. The bars are the only place that is written
-// down: the exchange's calendar would have to be, and is not.
+// instrument's own that day (a PSX Friday's, a MOEX weekend's), less its
+// night's where no bar of the night's hours is a night at all — a day
+// beginning at its open, the evening before having held none, as after a
+// holiday. The bars are the only place that is written down: the
+// exchange's calendar would have to be, and is not.
 func dayMinutesOf(in market.Instrument, at int64) int {
 	if in.Night <= 21*time.Hour { // no night session: nothing to leave out
-		return in.Minutes()
+		return in.DayMinutes(at)
 	}
 	loc := in.Loc
 	if loc == nil {

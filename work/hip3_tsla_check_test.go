@@ -17,7 +17,7 @@ import (
 
 func TestHIP3TslaCheck(t *testing.T) {
 	base, _ := os.UserConfigDir()
-	cfgs, _ := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"))
+	cfgs, _ := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"), vault)
 	var cfg trading.Config
 	for _, c := range cfgs {
 		if c.Exchange == trading.Hyperliquid && strings.EqualFold(c.Name, "hyper1") {

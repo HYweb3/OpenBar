@@ -24,7 +24,7 @@ func TestHIP3AltProbe(t *testing.T) {
 		t.Skip("set LIVE_HIP3_ALT_PROBE=1")
 	}
 	base, _ := os.UserConfigDir()
-	cfgs, _ := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"))
+	cfgs, _ := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"), vault)
 	var cfg trading.Config
 	for _, c := range cfgs {
 		if c.Exchange == trading.Hyperliquid && strings.EqualFold(c.Name, "hyper1") {

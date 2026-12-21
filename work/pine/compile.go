@@ -1375,7 +1375,9 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 			konst = konst && a.konst
 		}
 		if konst && v.k == kFloat && v.f != nil {
-			return konstX(v.f(nil)), nil
+			k := konstX(v.f(nil))
+			k.lit = v.lit // input(color.new(#ff5b00, 80)) is a color input
+			return k, nil
 		}
 	}
 	return v, nil

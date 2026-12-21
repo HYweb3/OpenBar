@@ -65,7 +65,7 @@ func TestForexAppLive(t *testing.T) {
 		}
 		run(iv+" live", 30*time.Second, func() bool { return a.stream == live })
 		last := a.bars[len(a.bars)-1]
-		t.Logf("EUR/USD %s: %d bars, last %s %+v, legend %q", iv, len(a.bars), time.UnixMilli(last.T).UTC().Format("Mon 01-02 15:04 UTC"), last, venue(a.symbol))
+		t.Logf("EUR/USD %s: %d bars, last %s %+v, legend %q", iv, len(a.bars), time.UnixMilli(last.T).UTC().Format("Mon 01-02 15:04 UTC"), last, a.venue(a.symbol))
 		tt.Frame()
 		tt.Frame()
 		if tt.HasText("量 ") {

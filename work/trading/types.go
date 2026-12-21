@@ -27,6 +27,7 @@ const (
 	Kraken        Exchange = "kraken"
 	CoinbaseInt   Exchange = "coinbaseint"   // Coinbase International Exchange (Deribit gateway), perpetuals only
 	KrakenFutures Exchange = "krakenfutures" // Kraken Derivatives (Futures), contracts only
+	Exness        Exchange = "exness"        // Exness Trader API 1.0.2: CFDs in lots, hedged positions
 	Spot          Market   = "spot"
 	Perpetual     Market   = "perpetual"
 )
@@ -42,6 +43,9 @@ type Config struct {
 	Secret      string `json:"-"`
 	Passphrase  string `json:"-"`
 	Demo        bool
+	// Gateway and AccountID are an Exness account's: the Gateway host Key
+	// Management shows, and the trading account's number.
+	Gateway, AccountID string `json:",omitempty"`
 }
 
 // Balance is one asset row from an exchange account query.
@@ -65,6 +69,7 @@ type Order struct {
 	Algo                                                                          bool
 }
 type Position struct {
+	ID                                                                                   string // the venue's own, where positions have one (Exness)
 	Symbol, Side, Amount, EntryPrice, MarkPrice, UnrealizedPnL, MarginMode, PositionSide string
 	Leverage, LiquidationPrice                                                           string
 }
@@ -223,7 +228,7 @@ func SupportedMarkets(ex Exchange) []Market {
 	switch ex {
 	case Coinbase, Kraken:
 		return []Market{Spot}
-	case CoinbaseInt, KrakenFutures:
+	case CoinbaseInt, KrakenFutures, Exness:
 		return []Market{Perpetual}
 	case Hyperliquid:
 		return []Market{Spot, Perpetual}
@@ -281,6 +286,9 @@ func (c Config) Validate() error {
 		}
 		return errors.New("Unsupported market")
 	}
+	if c.Exchange == Exness {
+		return exnessCreds(c).Validate()
+	}
 	if strings.TrimSpace(c.APIKey) == "" || strings.TrimSpace(c.Secret) == "" {
 		return errors.New("API key and secret are required")
 	}
@@ -322,6 +330,12 @@ func (c Config) Validate() error {
 }
 
 func (c *Client) validateSymbol(symbol string) error {
+	if c.cfg.Exchange == Exness { // the account's own codes: XAUUSD, XAUUSDm
+		if !exnessSymbol.MatchString(symbol) {
+			return errors.New("Enter an Exness instrument such as XAUUSD")
+		}
+		return nil
+	}
 	// HIP-3 builder-deployed perp symbols look like "xyz:GOLDUSDC" (lower-case
 	// dex, colon separator, mixed-case asset). The generic pattern only allows
 	// A-Z0-9 with -/_ separators, so validate that shape here before the shared
@@ -399,13 +413,13 @@ func (c *Client) validateOrder(r OrderRequest) error {
 	if r.Side != "buy" && r.Side != "sell" {
 		return errors.New("Side must be buy or sell")
 	}
-	if r.Type != "market" && r.Type != "limit" {
+	if r.Type != "market" && r.Type != "limit" && !(c.cfg.Exchange == Exness && r.Type == "stop") {
 		return errors.New("Order type must be market or limit")
 	}
 	if !positive(r.Amount) {
 		return errors.New("Amount must be a positive decimal")
 	}
-	if r.Type == "limit" && !positive(r.Price) {
+	if r.Type != "market" && !positive(r.Price) {
 		return errors.New("Limit price must be a positive decimal")
 	}
 	if r.Type == "market" && r.Price != "" {
@@ -469,6 +483,8 @@ func (c *Client) Place(ctx context.Context, r OrderRequest) (Order, error) {
 		return c.coinbaseIntPlace(ctx, r)
 	case KrakenFutures:
 		return c.krakenFuturesPlace(ctx, r)
+	case Exness:
+		return c.exnessPlace(ctx, r)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaPlace(ctx, r)
@@ -512,6 +528,9 @@ func (c *Client) currentPosition(ctx context.Context, p Position) (Position, err
 }
 
 func (c *Client) Close(ctx context.Context, p Position) (Order, error) {
+	if c.cfg.Exchange == Exness { // by the position's own ID
+		return c.exnessClose(ctx, p)
+	}
 	p, e := c.currentPosition(ctx, p)
 	if e != nil {
 		return Order{}, e
@@ -537,6 +556,9 @@ func (c *Client) ProtectWithClientIDs(ctx context.Context, p Position, stopLoss,
 	}
 	if stopLoss != "" && takeProfit != "" && stopLossID != "" && stopLossID == takeProfitID {
 		return nil, errors.New("Stop loss and take profit must use distinct client IDs")
+	}
+	if c.cfg.Exchange == Exness { // one sltp order per position
+		return c.exnessProtect(ctx, p, stopLoss, takeProfit)
 	}
 	if stopLoss == "" && takeProfit == "" {
 		return nil, errors.New("Enter a stop loss or take profit")

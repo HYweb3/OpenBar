@@ -1,0 +1,56 @@
+package lang
+
+func init() {
+	for zh, enText := range map[string]string{
+		"分享图表":    "Share chart",
+		"分享图表…":   "Share chart…",
+		"关闭分享":    "Close sharing",
+		"复制分享链接":  "Copy share link",
+		"导出快照文件…": "Export snapshot file…",
+		"导入快照文件…": "Import snapshot file…",
+		"导出快照文件":  "Export snapshot file",
+		"导入快照文件":  "Import snapshot file",
+		"粘贴分享链接":  "Paste a share link",
+		"打开链接":    "Open link",
+		"%d 个指标 · %d 个画线 · %d 条笔记": "%d indicators · %d drawings · %d notes",
+		"快照只含品种、周期、图表类型、指标（及其用到的自定义 Pine 源码）、画线和笔记，不含任何账户、密码或 API Key。": "A snapshot holds only the symbol, interval, chart type, indicators (with the custom Pine source they use), drawings and notes: never an account, password or API key.",
+		"分享链接已复制（%d 个字符）":            "Share link copied (%d characters)",
+		"图表快照已导出到 %s":                "Chart snapshot exported to %s",
+		"已打开 %s 的图表快照":               "Opened the chart snapshot of %s",
+		"；本机已有同名脚本，保留了本机版本：%s":       "; kept this machine's version of the same-named scripts: %s",
+		"导出失败：%s":                    "Export failed: %s",
+		"导入失败：%s":                    "Import failed: %s",
+		"这不是 OpenBar 的图表分享链接":        "This is not an OpenBar chart share link",
+		"分享链接太长":                     "The share link is too long",
+		"分享链接已损坏":                    "The share link is damaged",
+		"图表快照太大":                     "The chart snapshot is too large",
+		"这不是 OpenBar 的图表快照":          "This is not an OpenBar chart snapshot",
+		"这个图表快照来自更新版本的 OpenBar，请先升级": "This chart snapshot comes from a newer OpenBar; please update first",
+		"图表快照里的品种不对":                 "The chart snapshot's symbol is invalid",
+		"图表快照里的周期不对":                 "The chart snapshot's interval is invalid",
+		"图表快照里的脚本名不对：%s":             "The chart snapshot has an invalid script name: %s",
+
+		"品种新闻":    "Symbol news",
+		"关闭新闻":    "Close news",
+		"正在加载新闻…": "Loading news…",
+		"新闻加载失败":  "Couldn't load news",
+		"%s。检查网络后点「刷新」重试。": "%s. Check the network, then click Refresh to retry.",
+		"暂时没有 %s 的相关新闻":    "No news about %s right now",
+		"刚刚":               "just now",
+		"%d 分钟前":           "%d min ago",
+		"%d 小时前":           "%d h ago",
+
+		"财经日历":                  "Economic calendar",
+		"关闭财经日历":                "Close economic calendar",
+		"高重要性":                  "High impact",
+		"全部货币":                  "All currencies",
+		"本周 · ForexFactory":     "This week · ForexFactory",
+		"正在加载财经日历…":             "Loading the economic calendar…",
+		"财经日历加载失败":              "Couldn't load the economic calendar",
+		"没有符合筛选的事件":             "No events match the filters",
+		"高|重要性":                 "High",
+		"实际 %s · 预期 %s · 前值 %s": "Actual %s · Forecast %s · Previous %s",
+	} {
+		en[zh] = enText
+	}
+}

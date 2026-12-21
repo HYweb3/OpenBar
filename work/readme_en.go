@@ -6,7 +6,7 @@ const readmeEn = `# OpenBar custom indicators
 The .pine files in this folder are OpenBar's custom indicators, written in TradingView's Pine Script (most of v5 and v6; some of v4 runs too).
 
 - While OpenBar is open it looks at this folder every 1.5 seconds. **A file newly put here is added to the chart on its own**; one already on the chart is worked out again as soon as its file changes.
-- Indicators › Custom on the top bar makes new ones, imports one from the clipboard, edits and deletes them, and adds this folder's to the chart.
+- Indicators › Custom on the top bar makes new ones, imports one from the clipboard or from a URL / Gist (a raw link, a GitHub file link or a Gist link, opened in the editor to look over before saving), edits them, copies their code to share, deletes them, and adds this folder's to the chart.
 - A mistake breaks nothing: the chart says which line is wrong, and the editor marks it.
 
 ## For agents
@@ -39,7 +39,7 @@ When the user asks you to write an indicator for OpenBar:
 - label.all, line.all, linefill.all, box.all, polyline.all, and arrays of them like array<line> (for l in lines and l.delete() work).
 - Types of your own: type pivot with a field a line below it (float price, int bar = bar_index, line ln, array<float> xs, or another type of yours); pivot.new(…) takes values in order or by field name, the rest their defaults (worked out at each new), false for a bool; read p.price, change it with p.price := x or +=, chain as p.ln.delete() or pivots.get(0).price; copy with pivot.copy(p) or p.copy(). An object a var holds stays, and so do the objects and arrays in its fields and arrays.
 - Methods: method touch(pivot this, float x) => …, called as p.touch(x); the first parameter can be a type of yours, an array<…>, a line and so on, and methods of one name are told apart by its type.
-- request.security(syminfo.tickerid, tf, expression): the chart's market at a longer interval, with syminfo.tickerid, "", or ticker.standard / modify / heikinashi, and dynamic intervals such as input.timeframe or timeframe.from_seconds. The expression can be numbers as [a, b], with ta.*, inputs, input.source and outer series in it; lookahead and gaps are honored.
+- request.security(symbol, tf, expression): the chart's market at a longer interval, and other markets ("BINANCE:ETHUSDT", "ETHUSDT", "TVC:DXY", "US:SPY", ticker.heikinashi("ETHUSDT")) or intervals shorter than the chart's: OpenBar loads those bars in the background and works the script out again as they come. Each bar sees only the bars closed by the time it closes, never the future (with lookahead_on, the one it is in, as TradingView); a replay gets them up to its bar. Dynamic intervals such as input.timeframe or timeframe.from_seconds work. The expression can be numbers as [a, b], with ta.*, inputs, input.source and outer series in it; lookahead and gaps are honored.
 - Tables: table.new(position, columns, rows, bgcolor, frame_color, frame_width, border_color, border_width), table.cell(…, text, width, height, text_color, text_halign, text_valign, text_size, bgcolor), cell_set_*, set_position / bgcolor / frame_* / border_*, merge_cells, clear, delete, table.all, or as methods like t.cell(...); the nine position.* places. Tables in Indicator Settings hides them.
 - runtime.error(message) stops the script and its legend says why in red; log.info / warning / error(message, or a "{0}" format and its arguments) keep log entries (the newest 500; pinecheck prints them).
 - alertcondition(condition, title, message) and alert(message, freq): add alerts on custom indicators from Indicator Settings or the Alerts dialog.
@@ -47,7 +47,7 @@ When the user asks you to write an indicator for OpenBar:
 
 ## What does not
 
-- request.security on other markets: an error; at an interval shorter than the chart's, it works on the chart's own bars.
+- request.security for another market or a shorter interval stops with an error where there is no data source, as in pinecheck: nothing stands in for those bars.
 - library, import, enum, matrix / map, arrays of text (array<string>, so str.split too): an error.
 
 ## An example

@@ -54,7 +54,7 @@ func TestErrors(t *testing.T) {
 	for _, c := range []struct{ src, msg string }{
 		{"plot(close)", "缺少 indicator"},
 		{"indicator(\"x\")\nplot(ta.nosuch(close))", "2:OpenBar 不认识函数 ta.nosuch"},
-		{"indicator(\"x\")\nx = request.security(\"AAPL\", \"D\", close)", "2:别的品种"},
+		{"indicator(\"x\")\nx = request.security(1, \"D\", close)", "2:request.security 的品种要是文字"},
 		{"library(\"x\")\nplot(close)", "1:库"},
 		{"indicator(\"x\")\nvar a = array.new<string>()", "2:文字的数组"},
 		{"indicator(\"x\")\nvar a = matrix.new<float>()", "2:matrix"},
@@ -193,6 +193,42 @@ plot(math.round(2.345, 2))
 	checkPlot(t, m, 12, 2.35)
 }
 
+// A switch arm on one line may reassign, as TradingView allows:
+// "a" => x := 1, and with += and the other compound operators.
+func TestSwitchArmReassigns(t *testing.T) {
+	_, m := run(t, `//@version=6
+indicator("x")
+mode = input.string("pct", "Mode", options = ["pct", "abs"])
+dist = 0.0
+switch mode
+    "pct" => dist := close * 10
+    "abs" => dist := 1
+w = 1.0
+switch
+    close > 2 => w += close
+    => w -= 1
+plot(dist)
+plot(w)
+`, closes(1, 3, 5))
+	checkPlot(t, m, 0, 10, 30, 50)
+	checkPlot(t, m, 1, 0, 4, 6)
+}
+
+// A one-line switch arm ends at its line's end. A comma after a
+// reassignment is an error, as after a value, and must not leave the rest of
+// the line to run outside the switch on every bar.
+func TestSwitchArmReassignEndsLine(t *testing.T) {
+	for _, arms := range []string{
+		"    close > 9 => a := 1, b := 2\n    => a := -1",
+		"    close > 9 => a := 1\n    => a := -1, b := 2",
+	} {
+		src := "indicator(\"x\")\na = 0.0\nb = 0.0\nswitch\n" + arms + "\nplot(a)\nplot(b)\n"
+		if _, err := Compile(src); err == nil {
+			t.Errorf("compiled a comma after a reassigning arm:\n%s", arms)
+		}
+	}
+}
+
 // Each call of a function keeps its own history: two moving averages in one
 // function, called twice, are four.
 func TestCallsKeepTheirOwnState(t *testing.T) {
@@ -241,7 +277,7 @@ plot(ta.rising(close, 1) ? 1 : 0)
 	// The newest of equal highs: 9, 9 at bars 4 and 5.
 	checkPlot(t, m, 3, na, na, 0, -1, 0, 0, -1)
 	checkPlot(t, m, 4, na, na, -1, -2, -1, -2, 0)
-	checkPlot(t, m, 5, na, na, na, 8, na, na, na)
+	checkPlot(t, m, 5, na, na, na, 8, na, na, 9) // the newer of the equal 9s
 	checkPlot(t, m, 6, 0, 0, 1, 0, 1, 0, 0)
 	checkPlot(t, m, 7, na, na, na, na, 0, 0, 1)
 	checkPlot(t, m, 8, na, 1, 1, 1, 1, 1, 6)
@@ -253,6 +289,20 @@ plot(ta.rising(close, 1) ? 1 : 0)
 	checkPlot(t, m, 12, na, (trs[0]+trs[1])/2, ((trs[0]+trs[1])/2+trs[2])/2)
 	checkPlot(t, m, 13, na, -40, 100*5/3.0)
 	checkPlot(t, m, 14, 0, 0, 1, 0, 1, 0, 0)
+}
+
+// Of equal highs (or lows) in a pivot's window, TradingView takes the newest:
+// a tie with a bar on the left is still a pivot, one with a bar on the right
+// is not.
+func TestPivotTies(t *testing.T) {
+	_, m := run(t, `indicator("x")
+plot(ta.pivothigh(close, 1, 1))
+plot(ta.pivotlow(close, 1, 1))
+plot(ta.pivothigh(close, 2, 2))
+`, closes(1, 5, 5, 2, 2, 4, 3, 1))
+	checkPlot(t, m, 0, na, na, na, 5, na, na, 4, na)
+	checkPlot(t, m, 1, na, na, na, na, na, 2, na, na)
+	checkPlot(t, m, 2, na, na, na, na, 5, na, na, 4)
 }
 
 // VWAP starts again with each trading day, and its bands are the standard

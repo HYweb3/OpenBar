@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,13 +97,49 @@ func TestEnglishShowsNoChinese(t *testing.T) {
 	look("script editor")
 	a.closeEditor(true)
 	tt.Key(0, ui.KeyEscape)
+	a.indList, a.indPage = true, indPageMine
+	look("my scripts")
+	a.openScriptImport()
+	a.urlImport.URL = "file:///x.pine"
+	a.fetchScript()
+	a.urlImport.Busy, a.urlImport.Err = false, lang.T("只能导入 http 或 https 链接")
+	a.urlImport.rev++
+	look("import from URL")
+	a.closeScriptImport()
+	a.indList = false
 
 	// Live trading: the exchange API dialog, the chart's bar with a
 	// position, an order and a protection order, its report, the
 	// strategy tester and the auto-trade dialog.
 	a.openTrading()
 	look("exchange API")
+	a.chooseTradingProfileByTab(trading.Exness, trading.Perpetual, false)
+	look("exchange API Exness")
+	a.trading.Tab = "place"
+	a.trading.Kind = "stop"
+	look("exchange API Exness order")
+	a.trading.Tab = "config"
 	a.closeTrading()
+
+	// Sharing the chart, its market's news in each state, the calendar.
+	a.openShare()
+	a.copyShareLink()
+	look("share chart")
+	a.sharing.Open = false
+	a.openNews()
+	look("symbol news loading")
+	for _, n := range []newsState{{Err: "HTTP 503"}, {Items: []newsItem{}}, {Items: []newsItem{{Title: "Bitcoin rallies", Link: "https://example.com", At: time.Now().Add(-time.Hour)}}}} {
+		a.news.Loading, a.news.Err, a.news.Items = false, n.Err, n.Items
+		a.news.rev++
+		a.publishUI()
+		look("symbol news " + strconv.Itoa(len(n.Items)) + n.Err)
+	}
+	a.news.Open = false
+	a.cal.Events, a.cal.at = []econEvent{{At: time.Now(), Currency: "USD", Title: "CPI m/m", Impact: impactHigh}}, time.Now()
+	a.openCalendar()
+	look("economic calendar")
+	a.cal.Open = false
+	a.publishUI()
 	s := &a.realTrade
 	s.On = true
 	s.Symbol, s.Chart = "BTCUSDT", a.symbol

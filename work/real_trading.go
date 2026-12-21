@@ -198,6 +198,13 @@ type entryTradingAPI interface {
 }
 
 func realChartSymbol(cfg trading.Config, chart string) (string, error) {
+	if cfg.Exchange == trading.Exness || market.IsExness(chart) {
+		code, ok := strings.CutPrefix(chart, "EXNESS:")
+		if !ok || cfg.Exchange != trading.Exness {
+			return "", errors.New(lang.T("Exness 账户只在 EXNESS: 品种的图表上交易，EXNESS: 品种也只用 Exness 账户交易"))
+		}
+		return code, nil
+	}
 	if market.IsListed(chart) || market.IsCnFuture(chart) {
 		return "", errors.New(lang.T("真实交易仅支持加密货币图表"))
 	}
@@ -494,6 +501,7 @@ func (a *application) syncRealIdentity() {
 }
 
 func (a *application) realProfilesChanged() {
+	a.resetExness()
 	s := &a.realTrade
 	if !s.On {
 		return

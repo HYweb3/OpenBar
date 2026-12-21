@@ -27,6 +27,67 @@ func withIndicators(keys ...string) *application {
 	return a
 }
 
+func TestLegendInputVisibilityOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode   string
+		global, want bool
+	}{
+		{name: "global on", global: true, want: true},
+		{name: "global off", global: false},
+		{name: "force show", mode: "show", want: true},
+		{name: "force hide", mode: "hide", global: true, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := withIndicators("ma")
+			a.set.Chart.IndInputs = tc.global
+			a.indicators[0].LegendInputs = tc.mode
+			tt := newTester(a, true)
+			if got := tt.HasText("MA 5"); got != tc.want {
+				t.Fatalf("input visible = %v, want %v; texts=%v", got, tc.want, tt.Texts())
+			}
+		})
+	}
+}
+
+func TestLegendInputVisibilityModePersists(t *testing.T) {
+	a := withIndicators("ma")
+	a.set.Chart.IndInputs = false
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	tt := newTester(a, true)
+	if tt.HasText("MA 5") {
+		t.Fatal("chart setting should hide inputs before the override")
+	}
+	hoverRow(t, tt, "MA")
+	click(t, tt, "指标设置")
+	click(t, tt, "样式")
+	click(t, tt, "状态行中的输入")
+	click(t, tt, "始终显示")
+	if !tt.HasText("MA 5") {
+		t.Fatal("show override did not bypass the chart setting")
+	}
+	click(t, tt, "确认")
+	b := testAppFrom(loadSettings(a.file))
+	if tt = newTester(b, true); !tt.HasText("MA 5") {
+		t.Fatal("show override was not saved")
+	}
+}
+
+func TestGlobalLegendValuesDoNotHidePriceScaleLabels(t *testing.T) {
+	a := withIndicators("ma")
+	a.set.Chart.IndLegendValues = false
+	tt := newTester(a, true)
+	ind := &a.indicators[0]
+	kind := kindOfMust(t, ind.Kind)
+	s := a.seriesFor(ind)
+	value := a.valueText(kind, s.at(0, len(a.bars)-1))
+	if tt.HasText(value) {
+		t.Fatal("global status line setting left the indicator value visible")
+	}
+	if len(a.newestTags(ind, kind, s, true)) == 0 {
+		t.Fatal("global status line setting hid the price scale label")
+	}
+}
+
 // chartTop and chartBottom are where the chart starts and ends in a test
 // window, as the last frame laid it out: under the title bar, over the
 // bottom bar.
@@ -111,11 +172,11 @@ func TestCustomKindEditButtonDoesNotOverlap(t *testing.T) {
 	click(t, tt, lang.T(indPageMine))
 	tt.Frame()
 	tt.Frame()
-	row := findBounds(t, tt, lang.F("添加 %s", kind.short))
+	row := findBounds(t, tt, lang.F("添加 %s", "overlap"))
 	for _, label := range []string{
 		lang.F("已添加 %d", 1),
-		lang.F("删除 %s", kind.short),
-		lang.F("编辑 %s", kind.short),
+		lang.F("删除 %s", "overlap"),
+		lang.F("编辑 %s", "overlap"),
 	} {
 		b := findBounds(t, tt, label)
 		if !containsBounds(row, b) {
@@ -123,6 +184,102 @@ func TestCustomKindEditButtonDoesNotOverlap(t *testing.T) {
 		}
 	}
 	shot(t, tt, "custom-kind-edit-fits")
+}
+
+// In 我的脚本, a custom script shows two lines under 脚本名称: the full .pine
+// file name on top and the script's indicator() title (or its error) beneath,
+// across the whole column, so long names are not cut at indNameW; 收藏 and
+// 搜索结果 keep 名称 + 说明, and the chart legend keeps its shorttitle/title.
+func TestCustomScriptListShowsFileNameAndTitle(t *testing.T) {
+	a, dir := customApp(t)
+	longFile := "BigBeluga - Smart Money Concepts"
+	write(t, filepath.Join(dir, longFile+".pine"), `//@version=6
+indicator("Custom Script Title", "CST", overlay = true)
+plot(close, "Close")
+`)
+	files, _ := readScripts(dir, nil)
+	a.takeScripts(files, true)
+
+	tt := newTester(a, true)
+	click(t, tt, "指标")
+	click(t, tt, lang.T(indPageMine))
+	tt.Frame()
+	tt.Frame()
+
+	if !tt.HasText(lang.T("脚本名称")) || tt.HasText(lang.T("说明")) {
+		t.Fatalf("我的脚本 should have one 脚本名称 column, got %v", tt.Texts())
+	}
+	row := findBounds(t, tt, lang.F("添加 %s", longFile))
+	name, ok := tt.Find(longFile)
+	if !ok || name.W <= indNameW {
+		t.Fatalf("file name box %v (found %v) is no wider than indNameW %v", name, ok, indNameW)
+	}
+	sub := findBounds(t, tt, "Custom Script Title")
+	if sub.Y < name.Y+name.H-1 || sub.Y+sub.H > row.Y+row.H+1 {
+		t.Fatalf("title at %v is not the second line under file name %v in row %v", sub, name, row)
+	}
+	if _, ok := tt.Find(lang.F("添加 %s", "CST")); ok {
+		t.Fatal("我的脚本 used shorttitle instead of the file name")
+	}
+
+	// Starring works against the file name, and 收藏 keeps 名称 + 说明.
+	tt.MoveTo(testPoint(row.X+8, row.Y+row.H/2))
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, lang.F("收藏 %s", longFile))
+	click(t, tt, lang.T(indPageFav))
+	tt.Frame()
+	if _, ok := tt.Find(lang.F("添加 %s", longFile)); !ok || !tt.HasText("Custom Script Title") {
+		t.Fatalf("收藏 did not show filename + indicator title: %v", tt.Texts())
+	}
+
+	// Searching by shorttitle or title still matches, and adding puts shorttitle on the chart legend.
+	click(t, tt, "搜索指标")
+	tt.Type("CST")
+	tt.Frame()
+	click(t, tt, lang.F("添加 %s", longFile))
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("CST"); !ok {
+		t.Fatalf("chart legend did not keep shorttitle CST: %v", tt.Texts())
+	}
+}
+
+// A file name too long for its column ends short of the row's 位置 and
+// buttons, a Chinese one shows as written, and a script that does not compile
+// has its error as the second line.
+func TestMyScriptsLongChineseAndBrokenNames(t *testing.T) {
+	a, dir := customApp(t)
+	long := "Smart Money Concepts with Order Blocks, Fair Value Gaps and Liquidity Sweeps v3"
+	write(t, filepath.Join(dir, long+".pine"), "//@version=6\nindicator(\"SMC\", overlay = true)\nplot(close)\n")
+	write(t, filepath.Join(dir, "双均线金叉.pine"), "//@version=6\nindicator(\"双均线交叉\")\nplot(ta.ema(close, 9))\n")
+	write(t, filepath.Join(dir, "坏的脚本.pine"), "//@version=6\nindicator(\"坏\")\nplot(ta.nosuch(close))\n")
+	files, _ := readScripts(dir, nil)
+	a.takeScripts(files, true)
+
+	tt := newTester(a, true)
+	click(t, tt, "指标")
+	click(t, tt, lang.T(indPageMine))
+	tt.Frame()
+	tt.Frame()
+
+	row := findBounds(t, tt, lang.F("添加 %s", long))
+	name := findBounds(t, tt, long)
+	place := findBounds(t, tt, lang.T("位置"))
+	if name.X+name.W > place.X || !containsBounds(row, name) {
+		t.Fatalf("long name %v runs past 位置 at %v or out of its row %v", name, place, row)
+	}
+	findBounds(t, tt, "双均线金叉")
+	if sub := findBounds(t, tt, "双均线交叉"); !containsBounds(findBounds(t, tt, lang.F("添加 %s", "双均线金叉")), sub) {
+		t.Fatalf("双均线金叉's title %v is not in its row", sub)
+	}
+	why := customs["pine:坏的脚本"].broken
+	broken := findBounds(t, tt, lang.F("添加 %s", "坏的脚本"))
+	if b, ok := tt.Find(why); !strings.Contains(why, "ta.nosuch") || !ok || !containsBounds(broken, b) || b.Y < broken.Y+broken.H/2 {
+		t.Fatalf("坏的脚本 row %v does not end with its error %q at %v", broken, why, b)
+	}
+	shot(t, tt, "my-scripts-long-chinese-broken")
 }
 
 func TestIndicatorSearchArrowSelection(t *testing.T) {
@@ -1046,5 +1203,78 @@ func TestIndicatorStyleSwitches(t *testing.T) {
 	click(t, tt, "取消")
 	if ma.NoLabels || ma.plotHidden(kind, 0) || len(a.newestTags(ma, kind, s, true)) == 0 {
 		t.Fatalf("after 取消: NoLabels %v, plot hidden %v", ma.NoLabels, ma.plotHidden(kind, 0))
+	}
+}
+
+// A script's long inputs stop short in its legend row, its buttons on the
+// chart (#128); 指标输入 and 指标名称 in the settings take them and the name away,
+// the buttons still there on hover.
+func TestLegendLongInputsKeepButtons(t *testing.T) {
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	var src strings.Builder
+	src.WriteString("//@version=6\nindicator(\"SMC\", overlay = true)\n")
+	for _, name := range "ABCDEFGH" {
+		src.WriteString(`m` + string(name) + ` = input.string("实体折线 (默认)", "` + string(name) + `", options = ["实体折线 (默认)", "影线判 Sweep"])` + "\n")
+	}
+	src.WriteString("len = input.int(14, \"Length\")\nplot(ta.sma(close, len), \"MA\")\n")
+	before := readClipboard
+	readClipboard = func() string { return src.String() }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	ind := findInd(a, "pine:SMC")
+	if ind == nil {
+		t.Fatal("SMC was not imported")
+	}
+	label := "SMC " + ind.paramText()
+	edge := a.cell.chartEl.Bounds().X + a.cell.chartEl.Bounds().W - axisW
+	gear := func() ui.Rect {
+		t.Helper()
+		hoverRow(t, tt, label)
+		return findBounds(t, tt, "指标设置")
+	}
+	if g := gear(); g.X+g.W > edge {
+		t.Fatalf("指标设置 at %+v, past the chart's edge at %v", g, edge)
+	}
+	full := gear().X
+	shot(t, tt, "legend-long-inputs")
+
+	legendSettings := func() {
+		t.Helper()
+		tt.MoveTo(testPoint(1000, 600))
+		openSettings(t, tt, "图表")
+		r := findBounds(t, tt, "开高低收")
+		tt.Scroll(testPoint(r.X+r.W/2, r.Y), 0, 600)
+		tt.Frame()
+	}
+	legendSettings()
+	shot(t, tt, "legend-settings")
+	click(t, tt, "指标输入")
+	click(t, tt, "确认")
+	label = "SMC"
+	named := gear().X
+	if a.set.Chart.IndInputs || named >= full-50 {
+		t.Fatalf("without 指标输入 指标设置 is at x %v, %v with them", named, full)
+	}
+	legendSettings()
+	click(t, tt, "指标名称")
+	click(t, tt, "确认")
+	x := gear().X
+	shot(t, tt, "legend-no-title")
+	if a.set.Chart.IndTitles || x >= named {
+		t.Fatalf("without 指标名称 指标设置 is at x %v, %v with it", x, named)
+	}
+}
+
+// An indicator whose inputs a file from before the three choices hid keeps
+// them hidden, whatever the chart's 指标输入 says.
+func TestLegacyHiddenInputsStayHidden(t *testing.T) {
+	s := parseSettings([]byte(`{"Charts":[{"Symbol":"BTCUSDT","Interval":"1h","Indicators":[{"ID":1,"Kind":"ma","Params":[5],"NoStatusInputs":true}]}]}`))
+	if got := s.Charts[0].Indicators[0].LegendInputs; got != "hide" {
+		t.Fatalf("LegendInputs %q, want hide", got)
 	}
 }

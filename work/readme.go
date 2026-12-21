@@ -7,7 +7,7 @@ const readme = `# OpenBar 自定义指标
 这个文件夹里的 .pine 文件就是 OpenBar 的自定义指标。写法是 TradingView 的 Pine Script（v5 / v6 的大部分，v4 也能跑一部分）。
 
 - OpenBar 开着时，每 1.5 秒看一次这个文件夹。**新放进来的文件会自动加到当前图表上**；已经在图上的，文件一改马上重算。
-- 顶栏「指标」›「自定义」里能新建、从剪贴板导入、编辑、删除，也能把这里的指标加到图上。
+- 顶栏「指标」›「自定义」里能新建、从剪贴板导入、从 URL / Gist 导入（raw 链接、GitHub 文件链接或 Gist 链接，先在编辑器里看过再保存）、编辑、复制代码分享、删除，也能把这里的指标加到图上。
 - 写错了不会崩：图上会提示错在第几行，编辑器里也会标出来。
 
 ## 给 Agent 的说明
@@ -40,7 +40,7 @@ const readme = `# OpenBar 自定义指标
 - label.all、line.all、linefill.all、box.all、polyline.all，和 array<line> 这类放对象的数组（for l in lines、l.delete() 都行）。
 - 自定义类型：type pivot 下面每行一个字段（float price、int bar = bar_index、line ln、array<float> xs，也可以是别的自定义类型），pivot.new(…) 按顺序或字段名给值，没给的用默认值（每次 new 时现算），bool 默认 false；p.price 读，p.price := x、+= 改，p.ln.delete()、pivots.get(0).price 这样连着写也行；pivot.copy(p) 或 p.copy() 复制。var 拿着的对象一直留着，它字段里、数组里的对象和数组也留着。
 - 方法：method touch(pivot this, float x) => …，用 p.touch(x) 调用；第一个参数可以是自定义类型、array<…>、line 这些，同名方法按第一个参数的类型选。
-- request.security(syminfo.tickerid, tf, 表达式)：本品种更大周期的数据，如 1 小时图上取 4 小时、日线、周线、月线；品种支持 syminfo.tickerid、""、ticker.standard / modify / heikinashi，周期支持 input.timeframe、timeframe.from_seconds 等动态文字。表达式可以是 [a, b] 这样几个数，里面能用 ta.*、输入、input.source 和外层序列；lookahead、gaps 都认。
+- request.security(品种, tf, 表达式)：本品种更大周期的数据，如 1 小时图上取 4 小时、日线、周线、月线；也能取别的品种（"BINANCE:ETHUSDT"、"ETHUSDT"、"TVC:DXY"、"US:SPY"、ticker.heikinashi("ETHUSDT")）和比图表更小的周期，OpenBar 在后台取来那些 K 线，取到后自动重算。每根 K 线只看到它收盘时已经收盘的那根，不会偷看未来（lookahead_on 时按 TradingView 取它所在的那根）；回放时只给到回放的那根为止。周期支持 input.timeframe、timeframe.from_seconds 等动态文字。表达式可以是 [a, b] 这样几个数，里面能用 ta.*、输入、input.source 和外层序列；lookahead、gaps 都认。
 - table：table.new(position, columns, rows, bgcolor, frame_color, frame_width, border_color, border_width)、table.cell(…, text, width, height, text_color, text_halign, text_valign, text_size, bgcolor)、cell_set_*、set_position / bgcolor / frame_* / border_*、merge_cells、clear、delete、table.all，也能写成 t.cell(...)；position.* 九个位置。指标设置里的「表格」可以把它藏起来。
 - runtime.error(消息) 让脚本停下，图例里用红字写出原因；log.info / warning / error(消息或 "{0}" 格式, 参数…) 记下日志（最新 500 条，pinecheck 会打出来）。
 - alertcondition(条件, 标题, 消息) 和 alert(消息, 频率)：可在指标设置或警报弹窗里直接为自定义指标创建条件警报或画线穿过警报。
@@ -48,7 +48,7 @@ const readme = `# OpenBar 自定义指标
 
 ## 不支持什么
 
-- request.security 拿别的品种的数据：会报错；比图表更小的周期按图表本身的 K 线算。
+- request.security 要别的品种或更小周期的 K 线时，pinecheck 这类没有行情源的地方会报错，不拿别的数据顶替。
 - library、import、enum、matrix / map、文字的数组（array<string>，所以 str.split 也不行）：会报错。
 
 ## 一个例子

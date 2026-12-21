@@ -1,7 +1,10 @@
 package main
 
 import (
+	"slices"
+
 	"candle/lang"
+	"candle/market"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -10,12 +13,14 @@ import (
 // watchTable fits the same numeric columns to a sidebar row or a cell of the bottom grid.
 func (a *application) watchTable(t *ui.Theme, k palette, width func() float32, band bool) {
 	prefs := modelValue(a, a.watchColPrefs)
+	us := modelValue(a, func() bool { return slices.ContainsFunc(a.watchedSymbols(), market.IsUSStock) })
 	type layout struct {
 		cols   int
 		widths [len(watchColumns)]float32
 	}
 	columns := ui.NewMemo(func() layout {
 		prefs.Get()
+		us.Get()
 		w := width()
 		l := layout{cols: 1}
 		if band {

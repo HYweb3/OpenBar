@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"fmt"
 	"math"
 	"slices"
 
@@ -195,7 +196,15 @@ func (a *application) seriesFor(ind *indicator) *series {
 		s.barsTag = tag
 	}
 	env, key := a.pineEnv()
+	// Keep the local incremental revision path (barRev/dirtyFrom) so a small
+	// tick does not rerun every script. The author's history recovery still
+	// applies when a script reaches past the cached bars.
 	s.updateRev(k, ind.Params, ind.Source, bars, a.gen, env, key, a.barRev, a.dirtyDisplayFrom(a.barDirtyFrom, bars), a)
+	if k.script != nil && !k.script.IsStrategy && s.vm != nil {
+		if err, ok := s.vm.Err.(*pine.RunError); ok && err.ArrayIndexOutOfBounds && err.Bar == len(bars)-1 {
+			a.recoverPineHistory()
+		}
+	}
 	return s
 }
 
@@ -333,6 +342,44 @@ func (a *application) overlayRange(from, to int, lo, hi float64, log bool) (floa
 		}
 	})
 	return lo, hi
+}
+
+// overlayValues are the values the overlays drawn over the candles show on
+// bar i, of their lines shown: what the magnet takes with 吸附到指标 on.
+// Indicators in a pane of their own are on another scale, and are left out.
+func (a *application) overlayValues(i int) []float64 {
+	var out []float64
+	add := func(vals []float64, at int) {
+		if at >= 0 && at < len(vals) && !math.IsNaN(vals[at]) && !math.IsInf(vals[at], 0) {
+			out = append(out, vals[at])
+		}
+	}
+	a.overlays(func(ind *indicator, k *indKind, s *series) {
+		if k.key == "vpvr" {
+			return
+		}
+		if k.script != nil {
+			if s == nil || s.vm == nil || s.vm.Err != nil {
+				return
+			}
+			for j, pl := range k.script.Plots {
+				if plotOff(ind, k, s, j) || j >= len(s.out) || !onCandles(k.pane, pl.ForceOverlay) {
+					continue
+				}
+				if at := i - plotShift(s, j); at >= firstShown(s.vm, fmt.Sprintf("plot:%d", j)) {
+					add(s.out[j], at)
+				}
+			}
+			return
+		}
+		off := ind.shift()
+		for j := range k.plots {
+			if !ind.plotHidden(k, j) && !k.plots[j].free {
+				add(s.out[j], i-off)
+			}
+		}
+	})
+	return out
 }
 
 // strokeSeries draws vals as a line where they land on bars from to to, each

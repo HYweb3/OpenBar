@@ -40,13 +40,13 @@ func TestSnapMagnet(t *testing.T) {
 		sc: prices{lo: 80, hi: 130}, ax: axis{h: 400, top: 0, bottom: 1}}
 	x := m.v.x(1, m.w, 2) + 3
 	y := m.y(118.5) // 4 DIPs from the high
-	if got := m.snap(x, y, true); got != (point{T: 60_000, P: 120}) {
+	if got := m.snap(x, y, magnet{strength: magnetWeak}); got != (point{T: 60_000, P: 120}) {
 		t.Fatalf("near the high: %+v", got)
 	}
-	if got := m.snap(x, y, false); got.T != 60_000 || math.Abs(got.P-118.5) > 1e-4 {
+	if got := m.snap(x, y, magnet{}); got.T != 60_000 || math.Abs(got.P-118.5) > 1e-4 {
 		t.Fatalf("without the magnet: %+v", got)
 	}
-	if got := m.snap(x, m.y(85), true); math.Abs(got.P-85) > 1e-4 { // float32 DIPs
+	if got := m.snap(x, m.y(85), magnet{strength: magnetWeak}); math.Abs(got.P-85) > 1e-4 { // float32 DIPs
 		t.Fatalf("far from every price the magnet took it to %v", got.P)
 	}
 }
@@ -111,7 +111,7 @@ func TestShiftHoldsTheAngle(t *testing.T) {
 	if d := draw("trend", 0, [2]float32{300, 300}, [2]float32{460, 330}); d.Pts[1].P == d.Pts[0].P {
 		t.Fatal("held across without Shift")
 	}
-	if d := draw("trend", ui.Shift, [2]float32{300, 300}, [2]float32{460, 330}); d.Pts[1] != (point{T: m.snap(460, 330, false).T, P: d.Pts[0].P}) {
+	if d := draw("trend", ui.Shift, [2]float32{300, 300}, [2]float32{460, 330}); d.Pts[1] != (point{T: m.snap(460, 330, magnet{}).T, P: d.Pts[0].P}) {
 		t.Errorf("near across: %+v", d.Pts)
 	}
 	if d := draw("ray", ui.Shift, [2]float32{300, 300}, [2]float32{320, 140}); d.Pts[1].T != d.Pts[0].T || math.Abs(float64(m.y(d.Pts[1].P)-140)) > 0.01 {
@@ -123,7 +123,7 @@ func TestShiftHoldsTheAngle(t *testing.T) {
 		return x1-x0 > 50 && math.Abs(float64((x1-x0)-(y0-y1))) < 0.01
 	}
 	d := draw("trend", ui.Shift, [2]float32{300, 300}, [2]float32{420, 196})
-	if !diagonal(d) || d.Pts[1].T != m.snap(420, 196, false).T {
+	if !diagonal(d) || d.Pts[1].T != m.snap(420, 196, magnet{}).T {
 		t.Errorf("near 45° up: %+v", d.Pts)
 	}
 	if c := draw("fib_channel", ui.Shift, [2]float32{300, 300}, [2]float32{440, 288}, [2]float32{400, 380}); c.Pts[1].P != c.Pts[0].P {
@@ -140,7 +140,7 @@ func TestShiftHoldsTheAngle(t *testing.T) {
 	feedPlot(tt, a, ui.PointerEvent{Kind: ui.PointerMove, X: x1 + 60, Y: y1 + 98, Mods: ui.Shift})
 	feedPlot(tt, a, ui.PointerEvent{Kind: ui.PointerRelease, X: x1 + 60, Y: y1 + 98, Mods: ui.Shift})
 	got := *a.drawingByID(d.ID)
-	if a.ruler.state != rulerOff || got.Pts[0] != d.Pts[0] || got.Pts[1].P != d.Pts[0].P || got.Pts[1].T != m.snap(x1+60, 0, false).T {
+	if a.ruler.state != rulerOff || got.Pts[0] != d.Pts[0] || got.Pts[1].P != d.Pts[0].P || got.Pts[1].T != m.snap(x1+60, 0, magnet{}).T {
 		t.Fatalf("its end dragged with Shift: %+v, from %+v; measure %+v", got.Pts, d.Pts, a.ruler)
 	}
 	feedPlot(tt, a, ui.PointerEvent{Kind: ui.PointerPress, X: 650, Y: 420, Clicks: 1, Mods: ui.Shift})
@@ -152,7 +152,7 @@ func TestShiftHoldsTheAngle(t *testing.T) {
 func TestDrawTrendLineByClicks(t *testing.T) {
 	a, tt := drawApp(t)
 	m := a.mapper()
-	want := []point{m.snap(300, 200, false), m.snap(500, 120, false)}
+	want := []point{m.snap(300, 200, magnet{}), m.snap(500, 120, magnet{})}
 	clickTool(t, tt, "趋势线")
 	clickPlot(tt, a, 300, 200)
 	if a.creating == nil || len(drawings(a)) != 0 {
@@ -190,7 +190,7 @@ func TestDrawingMagnetModifier(t *testing.T) {
 	i := len(m.bars) - 25
 	x := m.v.x(i, m.w, len(m.bars))
 	y := max(m.y(m.bars[i].H)-4, 100)
-	wantSnap, wantFree := m.snap(x, y, true), m.snap(x, y, false)
+	wantSnap, wantFree := m.snap(x, y, magnet{strength: magnetWeak}), m.snap(x, y, magnet{})
 	if wantSnap == wantFree {
 		t.Fatal("test point must distinguish snapping from free placement")
 	}
@@ -250,7 +250,7 @@ func TestDrawRectangleByDragging(t *testing.T) {
 	tt.Release(testPoint(x1, y1))
 	tt.Frame()
 	ds := drawings(a)
-	if len(ds) != 1 || ds[0].Pts[0] != m.snap(200, 150, false) || ds[0].Pts[1] != m.snap(420, 300, false) {
+	if len(ds) != 1 || ds[0].Pts[0] != m.snap(200, 150, magnet{}) || ds[0].Pts[1] != m.snap(420, 300, magnet{}) {
 		t.Fatalf("dragged a rectangle: %+v", ds)
 	}
 	if a.view.offset != a.home() {
@@ -310,7 +310,7 @@ func TestDragAPoint(t *testing.T) {
 	tt.Release(testPoint(x+80, y+80))
 	tt.Frame()
 	d := drawings(a)[0]
-	if d.Pts[0] != first || d.Pts[1] != a.mapper().snap(580, 200, false) {
+	if d.Pts[0] != first || d.Pts[1] != a.mapper().snap(580, 200, magnet{}) {
 		t.Fatalf("dragging the end moved %+v", d.Pts)
 	}
 }

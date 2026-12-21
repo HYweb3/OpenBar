@@ -1110,7 +1110,9 @@ func (a *application) autoRunBarsFor(run *autoTradeRuntime) ([]market.Bar, bool)
 		return a.transformAutoBars(raw), true
 	}
 	cl := a.autoRunCell(run)
-	if cl == nil || cl.loading || cl.stream != live {
+	// The author's preview guard: cached history on a shared feed is not a
+	// live trading bar, so a run bound to it must not trade from the preview.
+	if cl == nil || cl.loading || cl.stream != live || cl.share != nil && cl.share.preview {
 		return nil, false
 	}
 	return a.autoRunBars(cl), true
@@ -1119,6 +1121,9 @@ func (a *application) autoRunBarsFor(run *autoTradeRuntime) ([]market.Bar, bool)
 // runBarTimes uses the same live bars as signal calculation, including when
 // the bound chart lives on a hidden tab or is displaying a historical replay.
 func (a *application) runBarTimes(run *autoTradeRuntime) (closed, prev int64, ok bool) {
+	// Keep the local helper so a background run's frozen snapshot is used as
+	// signal bars; it also applies the author's share-preview guard for
+	// chart-bound runs.
 	bars, ready := a.autoRunBarsFor(run)
 	if !ready {
 		return 0, 0, false

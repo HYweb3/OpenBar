@@ -46,7 +46,7 @@ func TestHIP3SmallRoundTrip(t *testing.T) {
 		t.Skip("set LIVE_HIP3_TRADE=1 to run the real-money HIP-3 round trip")
 	}
 	base, _ := os.UserConfigDir()
-	cfgs, err := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"))
+	cfgs, err := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"), vault)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,14 +14,17 @@ import (
 // volume); India's NSE shares and indices from Yahoo as they trade, and the
 // BSE's Sensex 15 minutes late; the S&P 500, the Nasdaq Composite and the
 // Dow from Yahoo as they trade, the FTSE 100, Brazil's B3 shares and its
-// Ibovespa 15 minutes late, the US dollar index 30.
+// Ibovespa 15 minutes late, the US dollar index 30; Europe's exchanges'
+// shares and UCITS ETFs 15 (europe.go); Pakistan's from the PSX's Data
+// Portal 5 minutes late (psx.go), Russia's from the Moscow Exchange's ISS,
+// its shares 15 minutes late and its indices as they move (moex.go).
 //
 // OpenBar names them by exchange, as TradingView does: SSE:600795 (国电电力),
 // SSE:000001 (上证指数), SZSE:000001 (平安银行), HKEX:00700, HKEX:HSI,
 // KRX:000660, TSE:7203 (丰田汽车), NSE:RELIANCE, NSE:NIFTY, BSE:SENSEX,
 // CBOE:VIX, TVC:NI225, TVC:SPX, TVC:DXY, BMFBOVESPA:PETR4 (Petrobras),
-// BMFBOVESPA:IBOV; and the currency pairs FX:EURUSD, from Yahoo too, as
-// they trade.
+// BMFBOVESPA:IBOV, PSX:HBL, PSX:KSE100, MOEX:SBER, MOEX:IMOEX; and the
+// currency pairs FX:EURUSD, from Yahoo too, as they trade.
 
 // The exchanges' clocks.
 var (
@@ -74,6 +77,12 @@ var Indices = []Instrument{
 		Loc: london, Opens: hm(8, 0), Delay: 15 * time.Minute, Venue: "富时罗素"},
 	{ID: "BMFBOVESPA:IBOV", Code: "IBOV", Name: "巴西 Ibovespa 指数", Alias: "Ibovespa BVSP", Pinyin: "ba xi", Ticker: "^BVSP", Tick: 1, Index: true,
 		Loc: saoPaulo, Opens: hm(10, 0), Delay: 15 * time.Minute, Venue: "B3"},
+	psxIndex("KSE100", "巴基斯坦 KSE-100 指数", "KSE-100"),
+	psxIndex("KSE30", "巴基斯坦 KSE-30 指数", "KSE-30"),
+	psxIndex("KMI30", "巴基斯坦 KMI-30 指数", "KMI-30"),
+	psxIndex("ALLSHR", "巴基斯坦全股指数", "PSX All Share"),
+	moexIndex("IMOEX", "俄罗斯 MOEX 指数", "MOEX Russia Index"),
+	moexIndex("RTSI", "俄罗斯 RTS 指数", "RTS Index"),
 }
 
 // Forex are the currency pairs OpenBar offers, from Yahoo (EURUSD=X): the
@@ -236,8 +245,12 @@ func listedOf(id string) (Instrument, bool) {
 		return inStock(code), true
 	case ex == "BMFBOVESPA" && b3Code(code):
 		return b3Stock(code), true
+	case ex == "PSX" && psxCode(code):
+		return psxStock(code), true
+	case ex == "MOEX" && moexCode(code):
+		return moexStock(code), true
 	}
-	return Instrument{}, false
+	return euOf(id)
 }
 
 func digits(s string, n int) bool {
@@ -252,7 +265,9 @@ func IsEastmoney(id string) bool {
 
 // IsListed is whether a market is one of an exchange's, a future, a stock
 // or an index, rather than Binance's.
-func IsListed(id string) bool { return IsYahoo(id) || IsEastmoney(id) || IsCnFuture(id) }
+func IsListed(id string) bool {
+	return IsYahoo(id) || IsEastmoney(id) || IsCnFuture(id) || IsPSX(id) || IsMOEX(id)
+}
 
 // session is when a market trades on a day, from its open: the morning's and
 // the afternoon's, as times of day on its exchange's clock.
@@ -260,14 +275,19 @@ type session struct{ open, close time.Duration }
 
 // sessions are the parts of in's trading day: A shares break for lunch from
 // 11:30 to 13:00, Hong Kong's from 12:00, Tokyo's from 11:30 to 12:30 and
-// closes at 15:30; India's trades from 9:15 to 15:30 straight; a currency
-// pair trades the whole day.
+// closes at 15:30; India's trades from 9:15 to 15:30 straight, Pakistan's
+// from 9:30 to 15:30 (a Friday's: DayMinutes); a currency pair trades the
+// whole day; Europe's exchanges straight from their open to their close.
 func (in Instrument) sessions() []session {
 	switch {
 	case IsCnFuture(in.ID):
 		return in.cnSessions()
+	case in.Spot > 0:
+		return []session{{in.Opens, in.Opens + in.Spot}}
 	case in.FX:
 		return []session{{0, 24 * time.Hour}}
+	case in.Closes > 0:
+		return []session{{in.Opens, in.Closes}}
 	case in.Loc == shanghai:
 		return []session{{hm(9, 30), hm(11, 30)}, {hm(13, 0), hm(15, 0)}}
 	case in.Loc == hongKong:
@@ -276,15 +296,37 @@ func (in Instrument) sessions() []session {
 		return []session{{hm(9, 0), hm(11, 30)}, {hm(12, 30), hm(15, 30)}}
 	case in.Loc == kolkata:
 		return []session{{hm(9, 15), hm(15, 30)}}
+	case in.Loc == karachi:
+		return psxSessions(time.Monday)
 	}
 	return nil
+}
+
+// DayMinutes is how many minutes in trades on the day holding t (Unix ms):
+// the PSX's Friday breaks for the prayers, MOEX trades shorter at the
+// weekend; every other market its Minutes.
+func (in Instrument) DayMinutes(t int64) int {
+	var parts []session
+	switch in.Loc {
+	case karachi:
+		parts = psxSessions(time.UnixMilli(t).In(karachi).Weekday())
+	case moscow:
+		parts = moexSessions(time.UnixMilli(t).In(moscow).Weekday())
+	default:
+		return in.Minutes()
+	}
+	var d time.Duration
+	for _, s := range parts {
+		d += s.close - s.open
+	}
+	return int(d / time.Minute)
 }
 
 // Minutes is how long in's trading day is: A shares' 240 minutes, Hong
 // Kong's 330, a US stock's regular 390, a currency pair's 1440; 0 where
 // OpenBar does not know it.
 func (in Instrument) Minutes() int {
-	if in.Loc == nil && !in.Future && !in.Index {
+	if in.Loc == nil && !in.Future && !in.Index && in.Spot == 0 {
 		return 390
 	}
 	var d time.Duration

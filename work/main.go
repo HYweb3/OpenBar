@@ -6,6 +6,7 @@ package main
 import (
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 	_ "time/tzdata" // the zones the settings offer, on machines without Go
 
@@ -16,6 +17,7 @@ import (
 
 	"candle/lang"
 	"candle/market"
+	"candle/secret"
 )
 
 func main() {
@@ -24,6 +26,9 @@ func main() {
 	}
 	hideAppFiles()
 	file := settingsPath()
+	if file != "" {
+		vault = secret.System(filepath.Dir(file))
+	}
 	// MyGo's updater asks GitHub with http.DefaultClient: the system proxy
 	// for it too.
 	http.DefaultTransport.(*http.Transport).Proxy = market.SystemProxy
@@ -85,6 +90,20 @@ func main() {
 	}
 	a.syncer.openFile = func() ([]byte, error) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("导入配置"), Filters: jsonFiles})
+		if err != nil || len(paths) == 0 {
+			return nil, err
+		}
+		return os.ReadFile(paths[0])
+	}
+	a.sharing.saveFile = func(name string, data []byte) (string, error) {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: lang.T("导出快照文件"), DefaultPath: name, Filters: jsonFiles})
+		if err != nil || path == "" {
+			return "", err
+		}
+		return path, os.WriteFile(path, data, 0o644)
+	}
+	a.sharing.openFile = func() ([]byte, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("导入快照文件"), Filters: jsonFiles})
 		if err != nil || len(paths) == 0 {
 			return nil, err
 		}

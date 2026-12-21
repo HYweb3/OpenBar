@@ -97,7 +97,7 @@ func (c *Client) PlaceEntry(ctx context.Context, r OrderRequest, stopLoss, takeP
 // Coinbase International) rewrites the entry into a trigger order.
 func exchangeAttachesEntryProtection(x Exchange) bool {
 	switch x {
-	case OKX, Bitget, Bybit, Hyperliquid:
+	case OKX, Bitget, Bybit, Hyperliquid, Exness:
 		return true
 	}
 	return false
@@ -111,6 +111,9 @@ func AttachesEntryProtection(x Exchange) bool { return exchangeAttachesEntryProt
 
 // ReplaceProtection keeps the old exits until every replacement is acknowledged.
 func (c *Client) ReplaceProtection(ctx context.Context, p Position, old []Order, stopLoss, takeProfit string) ([]Order, error) {
+	if c.cfg.Exchange == Exness { // the position's sltp order changes in place
+		return c.exnessProtect(ctx, p, stopLoss, takeProfit)
+	}
 	for _, o := range old {
 		if !o.Algo || !isProtectionType(o.Type) || o.Symbol != p.Symbol || o.ID == "" && o.ClientID == "" {
 			return nil, errors.New("Only selected protective orders for this position may be replaced")

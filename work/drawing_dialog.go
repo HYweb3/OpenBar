@@ -18,7 +18,7 @@ import (
 // points are, and on which bar sizes it shows. Double-clicking a drawing,
 // or the gear on its bar, opens them. As the chart settings, what changes
 // shows at once; 确认 keeps it as one step to undo, 取消, Escape or a click
-// beside the dialog puts it back. 存为默认 makes the tool draw so from then on.
+// beside the dialog puts it back. Confirmed styles carry over to the same tool.
 
 const timeLayout = "2006-01-02 15:04"
 
@@ -91,6 +91,13 @@ func (a *application) closeDrawing(keep bool) {
 	default:
 		a.pushUndo(a.drawBefore)
 		a.lastEdit = ""
+		d := a.drawingByID(a.drawEdit)
+		for _, before := range a.drawOpened {
+			if before.ID == d.ID && !reflect.DeepEqual(styleOf(before), styleOf(*d)) {
+				a.rememberDrawingStyle(d)
+				break
+			}
+		}
 	}
 	a.drawDialog, a.drawEditing, a.drawEdit, a.drawBefore, a.drawOpened = false, false, 0, nil, nil
 	a.save()
@@ -163,38 +170,17 @@ func (a *application) drawingDialog(t *ui.Theme, k palette) {
 					})
 				})
 			})
-			a.drawDialogButtons(k, d, tool, func() { reset.Set(reset.Peek() + 1) })
+			a.drawDialogButtons(k, d, func() { reset.Set(reset.Peek() + 1) })
 		})
 	}, func() { a.closeDrawing(false) })
 }
 
-func (a *application) drawDialogButtons(k palette, d *drawing, tool drawTool, reset func()) {
+func (a *application) drawDialogButtons(k palette, d *drawing, reset func()) {
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(64), mygostyle.NoShrink(true), mygostyle.Padding(0, 20), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() {
-		isDefault := modelValue(a, func() bool {
-			def, kept := a.set.DrawDefaults[d.Kind]
-			return kept && reflect.DeepEqual(def, styleOf(*d))
-		})
-		ui.Button(func() string {
-			if isDefault.Get() {
-				return lang.T("已是默认")
-			}
-			return lang.T("存为默认")
-		}).Key("drawing-save-default").Tooltip(lang.F("以后新画的%s都用这个样式", lang.T(tool.label))).OnClick(func() {
-			if !isDefault.Peek() {
-				if a.set.DrawDefaults == nil {
-					a.set.DrawDefaults = map[string]drawing{}
-				}
-				a.set.DrawDefaults[d.Kind] = styleOf(*d)
-				a.save()
-			}
-		})
 		ui.Button(lang.T("恢复默认")).Key("drawing-reset").Tooltip(lang.T("换回默认的样式，位置不变")).OnClick(func() {
-			fresh := a.newDrawing(d.Kind, d.ID, 0)
-			fresh.Pts, fresh.Locked, fresh.Text = d.Pts, d.Locked, d.Text
+			fresh := builtinDrawing(d.Kind) // the style kept is this one's, as last confirmed
+			fresh.ID, fresh.Pts, fresh.Locked, fresh.Text = d.ID, d.Pts, d.Locked, d.Text
 			*d = fresh
-			if hasLevels(d.Kind) && len(d.Levels) == 0 {
-				d.Levels = builtinDrawing(d.Kind).Levels
-			}
 			reset()
 			a.previewDrawing()
 		})

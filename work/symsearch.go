@@ -75,6 +75,8 @@ func sectionLabel(key string) string {
 		return "Oanda"
 	case "bq":
 		return "Biquote"
+	case "exness":
+		return "Exness"
 	}
 	for _, list := range [][]watchSection{sections, oandaSections, bqSections} {
 		if i := slices.IndexFunc(list, func(s watchSection) bool { return s.key == key }); i >= 0 {
@@ -84,10 +86,12 @@ func sectionLabel(key string) string {
 	return key
 }
 
-var searchVenues = []struct {
+type searchVenue struct {
 	option
 	kinds string
-}{
+}
+
+var searchVenues = slices.Concat([]searchVenue{
 	{option{"Binance", "Binance"}, "crypto perp"},
 	{option{"Bybit", "Bybit"}, "crypto perp"},
 	{option{"MEXC", "MEXC"}, "crypto perp"},
@@ -110,13 +114,30 @@ var searchVenues = []struct {
 	{option{"TSE", "东京证券交易所"}, "jp"},
 	{option{"NSE", "印度国家证券交易所"}, "in"},
 	{option{"BMFBOVESPA", "B3"}, "br"},
+	{option{"PSX", "巴基斯坦证券交易所"}, "pk"},
+	{option{"MOEX", "莫斯科交易所"}, "ru"},
+}, europeVenues(), []searchVenue{
 	{option{"Oanda", "Oanda"}, "oanda"},
 	{option{"Biquote", "Biquote"}, "bq"},
+	{option{"Exness", "Exness"}, "exness"},
+})
+
+// europeVenues are Europe's exchanges, as the filter offers them: London's
+// under 英股, the others under 欧股.
+func europeVenues() []searchVenue {
+	var out []searchVenue
+	for _, v := range market.EuropeVenues() {
+		out = append(out, searchVenue{option{v.Prefix, v.Name}, v.Section})
+	}
+	return out
 }
 
 func symbolExchange(sym string) string {
 	if market.IsOanda(sym) {
 		return "Oanda"
+	}
+	if market.IsExness(sym) {
+		return "Exness"
 	}
 	if market.IsBiquote(sym) {
 		return "Biquote"
@@ -328,7 +349,6 @@ func (a *application) pickRow(t *ui.Theme, k palette, sym string) {
 		label += "  " + tag
 	}
 	listed := market.IsListed(sym)
-	in, _ := market.InstrumentOf(sym)
 	row := ui.Row().Key("row-"+sym).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(pickRowH), mygostyle.NoShrink(true), mygostyle.Padding(0, 22, 0, 28), mygostyle.Gap(16), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label)
 	selected := ui.NewMemo(func() bool { return a.qb.selected.Get() == sym })
 	row.AccessSelected(selected).Style(mygostyle.Dynamic(func() mygostyle.Attr {
@@ -355,7 +375,7 @@ func (a *application) pickRow(t *ui.Theme, k palette, sym string) {
 					name = append(name, ui.Span{Text: suffix(quote), Style: mygostyle.Of(mygostyle.FontSize(15), mygostyle.TextColor(t.TextMuted))})
 				}
 				ui.Spans(name).Style(mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
-				if in.Delay > 0 { // TradingView's D, high beside the name
+				if a.feedMeta(sym).Delay > 0 { // TradingView's D, high beside the name
 					ui.Text("D").Style(mygostyle.FontSize(10), mygostyle.FontWeight(700), mygostyle.TextColor(k.amber), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 				}
 			})
@@ -609,7 +629,7 @@ func (a *application) navShortcuts() {
 
 // modalOpen is whether a dialog takes the keys.
 func (a *application) modalOpen() bool {
-	return a.dialog || a.indList || a.indDialog || a.drawDialog || a.ed != nil || a.intra != nil || a.symSearch || a.ivq.open || a.alertsOpen || a.gotoOpen || a.treeOpen || a.replay.sim.ReportOpen || a.set.Paper.Acct.ReportOpen || a.stratOpen || a.scr.Open || a.mkt.Open || a.notesOpen || a.trading.Open || a.realTrade.ReportOpen || a.realTrade.Pending != nil || a.realTrade.Editing != nil
+	return a.dialog || a.indList || a.indDialog || a.drawDialog || a.ed != nil || a.intra != nil || a.symSearch || a.ivq.open || a.alertsOpen || a.gotoOpen || a.treeOpen || a.replay.sim.ReportOpen || a.set.Paper.Acct.ReportOpen || a.stratOpen || a.scr.Open || a.mkt.Open || a.notesOpen || a.sharing.Open || a.urlImport.Open || a.news.Open || a.cal.Open || a.trading.Open || a.realTrade.ReportOpen || a.realTrade.Pending != nil || a.realTrade.Editing != nil
 }
 
 // typing is whether text is being typed outside a dialog: in the search,

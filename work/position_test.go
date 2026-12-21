@@ -32,7 +32,7 @@ func TestLongPosition(t *testing.T) {
 	a, tt := drawApp(t)
 	a.file = filepath.Join(t.TempDir(), "settings.json")
 	m := a.mapper()
-	entry := m.snap(300, 300, false)
+	entry := m.snap(300, 300, magnet{})
 	clickTool(t, tt, "多头盈亏比")
 	clickPlot(tt, a, 300, 300)
 	ds := drawings(a)

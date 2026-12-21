@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/market"
 )
 
 // watchColumn is one of the watchlist's columns of numbers: its key, which
@@ -22,12 +23,13 @@ var watchColumns = [...]watchColumn{
 	{"last", "最新价", priceColW, false},
 	{"chg", "涨跌", amountColW, false},
 	{"pct", "涨跌%", pctColW, false},
+	{"ext", "盘前/后", extColW, false},
 	{"vol", "成交额", volColW, true},
 }
 
 // A column's edge drags it between colMinW and colMaxW wide; a market's
 // name keeps symMinW at least, the columns that leave it less going.
-const volColW, colMinW, colMaxW, symMinW = 72, 48, 200, 62
+const volColW, extColW, colMinW, colMaxW, symMinW = 72, 62, 48, 200, 62
 
 // watchColPref is a column as set from the watchlist's header: hidden or
 // not, and its width as dragged, 0 for its own.
@@ -70,12 +72,14 @@ type shownCol struct {
 }
 
 // watchCols are the columns of the watchlist's rows rowW wide: those shown,
-// as wide as dragged; where the market's name would have less than
-// symMinW, the move in price goes, as it always did, then turnover.
+// as wide as dragged, the pre-market and after-hours move (Ext) while a US
+// stock is watched; where the market's name would have less than symMinW,
+// the move in price goes, as it always did, then turnover, then Ext.
 func (a *application) watchCols(rowW float32) []shownCol {
 	var cols []shownCol
+	us := slices.ContainsFunc(a.watchedSymbols(), market.IsUSStock)
 	for i, p := range a.watchColPrefs() {
-		if p.Hidden {
+		if p.Hidden || p.Key == "ext" && !us {
 			continue
 		}
 		w := watchColumns[i].w
@@ -84,7 +88,7 @@ func (a *application) watchCols(rowW float32) []shownCol {
 		}
 		cols = append(cols, shownCol{p.Key, watchColumns[i].label, w})
 	}
-	for _, drop := range []string{"chg", "vol"} {
+	for _, drop := range []string{"chg", "vol", "ext"} {
 		left := rowW - 12 - watchRemovePad
 		for _, col := range cols {
 			left -= col.w + 6

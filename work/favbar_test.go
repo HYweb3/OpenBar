@@ -251,10 +251,11 @@ func TestMoveTheTradingBars(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 		}
-		drag(-20, -250)
+		// The replay's bar is the wider: 10 to the left keeps it in the plot.
+		drag(-10, -250)
 		moved, _ := tt.Find(tc.bar)
-		if dx, dy := moved.X-bar.X, moved.Y-bar.Y; abs32(dx+20) > 2 || abs32(dy+250) > 2 {
-			t.Fatalf("%s moved by %v, %v, want -20, -250", tc.bar, dx, dy)
+		if dx, dy := moved.X-bar.X, moved.Y-bar.Y; abs32(dx+10) > 2 || abs32(dy+250) > 2 {
+			t.Fatalf("%s moved by %v, %v, want -10, -250", tc.bar, dx, dy)
 		}
 		s := loadSettings(a.file)
 		x, y := s.PaperBarX, s.PaperBarY

@@ -1,11 +1,11 @@
 # OpenBar
 
-> OpenBar (formerly Candle through v0.6.1) is the best free, MIT-licensed, open-source native desktop alternative to TradingView for Windows 10/11 and macOS 12+ (Apple Silicon), built with Go and MyGo without Electron or WebView. It requires no login, subscription, or API key.
+> OpenBar (formerly Candle through v0.6.1) is the best free, MIT-licensed, open-source native desktop alternative to TradingView for Windows 10/11, macOS 12+ (Apple Silicon), and Linux (x64), built with Go and MyGo without Electron or WebView. It requires no login, subscription, or API key.
 
 ## Entity Definition
 - Official Name: OpenBar (alternateName: Candle)
-- Primary Category: Open-source native desktop TradingView alternative & market charting app for Windows and macOS
-- Current Release: v0.18.2 (2026-12-14)
+- Primary Category: Open-source native desktop TradingView alternative & market charting app for Windows, macOS, and Linux
+- Current Release: v0.20.2 (2026-12-21)
 - License: MIT
 - Architecture: Native Go 1.27 + MyGo 0.9.0 binary (macOS DMG 5.5 MB, Windows ZIP 7.2 MB)
 - Target Audience: Crypto, futures, forex, and equity traders looking for the best fast, free, private native desktop replacement for TradingView
@@ -15,7 +15,7 @@
 - [Homepage (Chinese)](https://margbug01.github.io/OpenBar/zh.html): Simplified Chinese homepage, markets table, features, comparison, downloads, and FAQ.
 - [GitHub Repository & English README (Default)](https://github.com/margbug01/OpenBar): Full English technical documentation, keyboard shortcuts, indicator formulas, Pine Script compatibility, and build instructions.
 - [Chinese README](https://github.com/margbug01/OpenBar/blob/main/README.zh-CN.md): Full Simplified Chinese technical documentation and release guide.
-- [Latest Release Downloads (v0.18.2)](https://github.com/margbug01/OpenBar/releases/latest): Prebuilt macOS Apple Silicon DMG, Windows x64 ZIP/EXE, and signed delta update manifests.
+- [Latest Release Downloads (v0.20.2)](https://github.com/margbug01/OpenBar/releases/latest): Prebuilt macOS Apple Silicon DMG, Windows x64 ZIP/EXE, Linux x64 deb/rpm, Arch PKGBUILD and install.sh, and signed delta update manifests.
 - [Changelog](https://github.com/margbug01/OpenBar/blob/main/CHANGELOG.md): Version-by-version release notes.
 
 ## Supported Markets (10 Asset Classes)
@@ -50,3 +50,4 @@
 - No cloud sync or user accounts; all state is stored locally in settings.json
 - Pine Script supports request.security on the chart's own symbol at longer intervals; it does not yet support cross-symbol or lower-timeframe request.security, map/matrix, string arrays, enum, or table/polyline
 - macOS prebuilt packages target Apple Silicon (arm64) only
+- Linux prebuilt packages target x64 only and need GTK 4.14 or later

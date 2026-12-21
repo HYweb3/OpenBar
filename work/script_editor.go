@@ -216,6 +216,11 @@ func (a *application) editorButtons(t *ui.Theme, k palette, ed *scriptEditor) {
 				showInFolder(kind.custom)
 			})
 		}
+		ui.Button(lang.T("复制代码")).Label(lang.T("复制脚本代码")).OnClick(func() {
+			defer a.publishUI()
+			a.copyText(ed.st.Buffer.String())
+			ed.message = lang.T("代码已复制，可以发给别人")
+		})
 		ui.Box().Style(mygostyle.Grow(1))
 		cancel := lang.T("取消")
 		if armed("cancel") {

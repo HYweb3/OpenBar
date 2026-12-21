@@ -229,13 +229,13 @@ func TestImportFromTheClipboard(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "双均线交叉 2.pine")); err != nil {
 		t.Fatal(err)
 	}
-	clip = "indicator(\"x\")\nplot(request.security(\"AAPL\", \"D\", close))"
+	clip = "indicator(\"x\")\nplot(request.security(1, \"D\", close))"
 	a.importClipboard()
 	if a.ed == nil || a.ed.key != "" || !strings.Contains(a.ed.st.Buffer.String(), "request.security") {
 		t.Fatal("the editor did not open on the script that does not run")
 	}
 	a.ed.check()
-	if !strings.Contains(a.ed.err, "第 2 行") || !strings.Contains(a.ed.err, "别的品种") {
+	if !strings.Contains(a.ed.err, "第 2 行") || !strings.Contains(a.ed.err, "品种要是文字") {
 		t.Fatalf("editor's error %q", a.ed.err)
 	}
 }
@@ -850,12 +850,13 @@ if barstate.islast
 	tt.Advance(time.Second)
 	tt.Frame()
 	click(t, tt, "状态行中的输入")
-	if !ind.NoStatusInputs || tt.HasText("Shape Style Test 14") {
-		t.Fatalf("状态行中的输入 left NoStatusInputs %v, legend row still shows 14", ind.NoStatusInputs)
+	click(t, tt, "始终隐藏")
+	if ind.LegendInputs != "hide" || tt.HasText("Shape Style Test 14") {
+		t.Fatalf("状态行中的输入 left LegendInputs %q, legend row still shows 14", ind.LegendInputs)
 	}
 	click(t, tt, "取消")
-	if ind.itemHidden("shape:0") || ind.itemHidden("boxes") || ind.NoStatusValues || ind.NoStatusInputs {
-		t.Fatalf("取消 kept changes: Hide %v NoStatusValues %v NoStatusInputs %v", ind.Hide, ind.NoStatusValues, ind.NoStatusInputs)
+	if ind.itemHidden("shape:0") || ind.itemHidden("boxes") || ind.NoStatusValues || ind.LegendInputs != "" {
+		t.Fatalf("取消 kept changes: Hide %v NoStatusValues %v LegendInputs %q", ind.Hide, ind.NoStatusValues, ind.LegendInputs)
 	}
 	// Shape location and precision overrides persist through fix and clone.
 	ind.setShapeLoc(0, pine.LocAboveBar)
@@ -967,6 +968,51 @@ if barstate.islast
 	cp := cloneIndicator(*ind)
 	if !cp.fix() || len(cp.DrawColors) != 5 || cp.DrawColors["boxes"] != ind.DrawColors["boxes"] {
 		t.Fatalf("copied drawing colors %v", cp.DrawColors)
+	}
+}
+
+// A shape's color and location set in 样式 move and recolor it on the chart;
+// a bar the script gives na stays empty, as TradingView keeps it.
+func TestCustomIndicatorShapeOverrides(t *testing.T) {
+	a, dir := customApp(t)
+	files, _ := readScripts(dir, nil)
+	write(t, filepath.Join(dir, "Shape Override Test.pine"), `//@version=6
+indicator("Shape Override Test", overlay = true)
+plotshape(bar_index == last_bar_index - 70 or bar_index == last_bar_index - 50, "Dot", shape.square, location.top, bar_index == last_bar_index - 50 ? na : color.rgb(255, 0, 255), size = size.large)
+`)
+	files, _ = readScripts(dir, files)
+	a.takeScripts(files, false)
+	ind := findInd(a, "pine:Shape Override Test")
+	if ind == nil {
+		t.Fatalf("not on the chart: %+v", a.indicators)
+	}
+	tt := newTester(a, true)
+	m := a.mapper()
+	last := len(m.bars) - 1
+	top, bottom := int(chartTop(a)), int(chartTop(a)+a.plotH)
+	// Whether bar i has want in the strip at the plot's top, or its bottom.
+	at := func(i int, upper bool, want color.RGBA) bool {
+		x, _ := win(a, m.v.x(i, m.w, len(m.bars)), 0)
+		y0, y1 := top, top+60
+		if !upper {
+			y0, y1 = bottom-60, bottom
+		}
+		return findColor(tt.Image(), int(x)-4, y0, int(x)+4, y1, want) >= 0
+	}
+	magenta, blue := color.RGBA{255, 0, 255, 255}, color.RGBA{0, 0, 255, 255}
+	tt.Frame()
+	if !at(last-70, true, magenta) || at(last-50, true, magenta) {
+		t.Fatal("the script's own shape is not at the top in magenta, or its na bar is drawn")
+	}
+	ind.setShapeColor(0, hexColor{R: 0, G: 0, B: 255, A: 255})
+	ind.setShapeLoc(0, pine.LocBottom)
+	a.cell.repaintData()
+	tt.Frame()
+	if at(last-70, true, magenta) || !at(last-70, false, blue) {
+		t.Fatal("the shape did not move to the bottom in the color set for it")
+	}
+	if at(last-50, false, blue) {
+		t.Fatal("the color set for the shape drew the bar the script gives na")
 	}
 }
 
@@ -1176,4 +1222,23 @@ func TestDialogBoxesInside(t *testing.T) {
 	}
 	fillMinutes(tt, a.intra)
 	inside("the intraday chart", "分时图", min(880, winW-60))
+}
+
+// A script's inputs keep their values over a restart: a color made with
+// color.new, and a number past a billion (#164).
+func TestScriptInputsSurviveRestart(t *testing.T) {
+	a, _ := customApp(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	key, err := a.saveScript("", "//@version=6\nindicator(\"t\", overlay=true)\nc = input(color.new(#ff5b00, 80), 'c')\nv = input(5e9, 'v')\nplot(close)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _ := kindOf(key)
+	a.addIndicator(k)
+	want := slices.Clone(findInd(a, key).Params)
+	a.save()
+	b := testAppFrom(loadSettings(a.file))
+	if got := findInd(b, key).Params; !slices.Equal(got, want) {
+		t.Fatalf("after a restart %v, want %v", got, want)
+	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"image/color"
 	"math"
+	"strconv"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -33,16 +34,16 @@ func TestReplayPaperTradingUI(t *testing.T) {
 		t.Fatalf("expected initial pill 模拟 $10,000 in %v", tt.Texts())
 	}
 	// Flatten button is disabled while flat: clicking it must do nothing.
-	click(t, tt, "平仓")
-	if len(a.replay.sim.Trades) != 0 || a.replay.sim.Pos.Side != 0 {
+	click(t, tt, "全部平仓")
+	if len(a.replay.sim.Trades) != 0 || a.replay.sim.only().Side != 0 {
 		t.Fatalf("clicking disabled flatten changed state: %+v", a.replay.sim)
 	}
 
 	// 2. Click "买入" at cut bar, then step forward 10 bars with "步进".
 	entryBar := a.bars[len(a.bars)-1]
 	click(t, tt, "买入")
-	if a.replay.sim.Pos.Side != 1 || a.replay.sim.Pos.Entry != entryBar.C || a.replay.sim.Pos.Time != entryBar.T {
-		t.Fatalf("after 买入: pos=%+v want entry %.2f at %d", a.replay.sim.Pos, entryBar.C, entryBar.T)
+	if a.replay.sim.only().Side != 1 || a.replay.sim.only().Entry != entryBar.C || a.replay.sim.only().Time != entryBar.T {
+		t.Fatalf("after 买入: pos=%+v want entry %.2f at %d", a.replay.sim.only(), entryBar.C, entryBar.T)
 	}
 	for range 10 {
 		click(t, tt, "步进")
@@ -67,9 +68,9 @@ func TestReplayPaperTradingUI(t *testing.T) {
 
 	// 3. Click "平仓" -> realized trade recorded, PnL updated, pill shows trade count.
 	exitBar := a.bars[len(a.bars)-1]
-	click(t, tt, "平仓")
-	if a.replay.sim.Pos.Side != 0 || len(a.replay.sim.Trades) != 1 {
-		t.Fatalf("after 平仓: pos=%+v trades=%d", a.replay.sim.Pos, len(a.replay.sim.Trades))
+	click(t, tt, "全部平仓")
+	if a.replay.sim.only().Side != 0 || len(a.replay.sim.Trades) != 1 {
+		t.Fatalf("after 平仓: pos=%+v trades=%d", a.replay.sim.only(), len(a.replay.sim.Trades))
 	}
 	tr1 := a.replay.sim.Trades[0]
 	if tr1.Entry != entryBar.C || tr1.Exit != exitBar.C || tr1.EntryTime != entryBar.T || tr1.ExitTime != exitBar.T {
@@ -85,8 +86,8 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	click(t, tt, "步进")
 	shortEntry := a.bars[len(a.bars)-1]
 	click(t, tt, "卖出")
-	if a.replay.sim.Pos.Side != -1 || a.replay.sim.Pos.Entry != shortEntry.C {
-		t.Fatalf("after 卖出: pos=%+v", a.replay.sim.Pos)
+	if a.replay.sim.only().Side != -1 || a.replay.sim.only().Entry != shortEntry.C {
+		t.Fatalf("after 卖出: pos=%+v", a.replay.sim.only())
 	}
 	for range 12 {
 		click(t, tt, "步进")
@@ -118,7 +119,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 		if barR.X < plotL-1 || barR.X+barR.W > plotR+1 {
 			t.Errorf("%dpx (tools=%v): replay bar [%.1f..%.1f] overflows plot [%.1f..%.1f]", w, drawTools, barR.X, barR.X+barR.W, plotL, plotR)
 		}
-		for _, lbl := range []string{"买入", "卖出", "平仓", "回放统计", "退出回放"} {
+		for _, lbl := range []string{"买入", "卖出", "全部平仓", "回放统计", "退出回放"} {
 			if r, ok := tt.Find(lbl); !ok || r.W <= 0 || r.X < barR.X-1 || r.X+r.W > barR.X+barR.W+1 {
 				t.Errorf("%dpx (tools=%v): control %q at %+v outside bar %+v", w, drawTools, lbl, r, barR)
 			}
@@ -135,7 +136,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	tt.Frame()
 
 	// Flatten the short so we have 2 closed trades in the Performance Report too, then open another short to show live + history.
-	click(t, tt, "平仓")
+	click(t, tt, "全部平仓")
 	if len(a.replay.sim.Trades) != 2 {
 		t.Fatalf("expected 2 closed trades, got %d", len(a.replay.sim.Trades))
 	}
@@ -151,7 +152,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 		}
 	}
 	// Verify native Equity Curve painted colored curve/fill pixels inside the modal canvas.
-	st := a.replay.sim.stats(a.bars[len(a.bars)-1].C)
+	st := a.replay.sim.stats("", a.bars[len(a.bars)-1].C)
 	curveCol := k.up
 	if st.NetPnL < 0 {
 		curveCol = k.down
@@ -172,7 +173,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 
 	// 6. Click "重置模拟账户" -> clears trades & restores $10,000 initial capital and empty state.
 	click(t, tt, "重置模拟账户")
-	if len(a.replay.sim.Trades) != 0 || a.replay.sim.Pos.Side != 0 || a.replay.sim.Cash != paperDefaultCapital {
+	if len(a.replay.sim.Trades) != 0 || a.replay.sim.only().Side != 0 || a.replay.sim.Cash != paperDefaultCapital {
 		t.Fatalf("after 重置模拟账户: %+v", a.replay.sim)
 	}
 	if !tt.HasText("回放时点「买入」或「卖出」即可记录模拟成交") {
@@ -186,7 +187,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	}
 	click(t, tt, "买入")
 	click(t, tt, "退出回放")
-	if a.replay.active || a.replay.sim.Pos.Side != 0 || a.replay.sim.ReportOpen {
+	if a.replay.active || a.replay.sim.only().Side != 0 || a.replay.sim.ReportOpen {
 		t.Fatalf("exit replay left state behind: active=%v sim=%+v", a.replay.active, a.replay.sim)
 	}
 
@@ -213,7 +214,7 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	click(t, ttEn, "Step forward")
 	click(t, ttEn, "Step forward")
 	noChinese("replay long")
-	click(t, ttEn, "Flatten")
+	click(t, ttEn, "Close all")
 	click(t, ttEn, "Sell")
 	click(t, ttEn, "Step forward")
 	noChinese("replay short")
@@ -240,4 +241,45 @@ func TestReplayPaperTradingUI(t *testing.T) {
 	shot(t, ttEn, "replay-trade-report-light-en")
 	click(t, ttEn, "Reset account")
 	noChinese("replay report empty")
+}
+
+// A report of thousands of trades makes only the rows that show, and
+// scrolling down shows the rest, to the last (#162).
+func TestPaperReportListsManyTrades(t *testing.T) {
+	a := testApp()
+	a.set.DrawTools = false
+	tt := newTester(a, true)
+	click(t, tt, "回放")
+	tt.ClickAt(testPoint(barX(a, len(a.bars)-80), chartTop(a)+200))
+	tt.Frame()
+	const n = 5000
+	for i := range n {
+		a.replay.sim.Trades = append(a.replay.sim.Trades, paperTrade{ID: i + 1, Side: 1, Qty: 1, Entry: 100, Exit: 101, PnL: 1, ReturnPct: 1})
+	}
+	a.replay.sim.ReportOpen = true
+	a.publishUI()
+	tt.Frame()
+	sides := func() int {
+		c := 0
+		for _, s := range tt.Texts() {
+			if s == "多" {
+				c++
+			}
+		}
+		return c
+	}
+	if got := sides(); got == 0 || got > 100 {
+		t.Fatalf("%d trade rows made of %d", got, n)
+	}
+	panel, _ := tt.Find("回放交易统计")
+	for range 40 {
+		tt.Wheel(testPoint(panel.X+panel.W/2, panel.Y+panel.H/2), 0, 6000, false, 0)
+		tt.Frame()
+	}
+	if !tt.HasText(strconv.Itoa(n)) || !tt.HasText(strconv.Itoa(n-1)) {
+		t.Fatalf("scrolled to the end, trades %d and %d not shown", n-1, n)
+	}
+	if got := sides(); got > 100 {
+		t.Fatalf("%d trade rows made after scrolling", got)
+	}
 }

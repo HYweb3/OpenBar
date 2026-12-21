@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -73,6 +74,9 @@ type fakeTq struct {
 	bars map[string][]Bar // by symbol and duration in ns: "KQ.m@SHFE.au/3600000000000"
 	push chan map[string]any
 	nfmd bool // serves /t/nfmd/front/mobile and drops connections that send focus_datetime
+
+	mu        sync.Mutex
+	durations []int64 // of each set_chart with a market, as sent
 }
 
 func newFakeTq(t *testing.T, bars map[string][]Bar) *fakeTq {
@@ -180,6 +184,9 @@ func (f *fakeTq) chart(m map[string]any) []map[string]any {
 	if sym == "" {
 		return []map[string]any{{"charts": map[string]any{id: nil}}}
 	}
+	f.mu.Lock()
+	f.durations = append(f.durations, int64(m["duration"].(float64)))
+	f.mu.Unlock()
 	dur := strconv.FormatInt(int64(m["duration"].(float64)), 10)
 	bars := f.bars[sym+"/"+dur]
 	width := int(m["view_width"].(float64))

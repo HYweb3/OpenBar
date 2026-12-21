@@ -35,7 +35,7 @@ const (
 // measureInput takes the pointer for the measure, before the drawings do:
 // it reports whether it took the event.
 func (a *application) measureInput(ev ui.PointerEvent, inPlot bool, m mapper) bool {
-	at := func() point { return m.snap(ev.X, ev.Y, a.set.Magnet) }
+	at := func() point { return m.snap(ev.X, ev.Y, a.magnet(false)) }
 
 	switch ev.Kind {
 	case ui.PointerPress:

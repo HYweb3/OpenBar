@@ -334,7 +334,14 @@ const autoCloseGuardTimeout = 90 * time.Second
 // the bar before it. The last bar is still forming unless its whole
 // interval has elapsed.
 func (a *application) closedBarTimes() (closed, prev int64, ok bool) {
+	if a.replay.active || a.share != nil && a.share.preview {
+		return 0, 0, false
+	}
 	bars, _ := a.displayBars()
+	return a.closedBarTimesOf(bars)
+}
+
+func (a *application) closedBarTimesOf(bars []market.Bar) (closed, prev int64, ok bool) {
 	n := len(bars)
 	if n == 0 {
 		return 0, 0, false
@@ -2143,8 +2150,11 @@ func (a *application) postSignalAlert(key, symbol, interval string, e strategyEn
 // latest closed bar when enabled, so history is never replayed as alerts.
 func (a *application) strategySignalHook() {
 	at := a.autoState()
-	if a.replay.active || a.replay.picking {
+	if a.share != nil && a.share.preview {
 		at.SignalT = 0
+		return
+	}
+	if a.replay.active || a.replay.picking {
 		return
 	}
 	e, ok := a.webhookStrategyEntry()

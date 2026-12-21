@@ -786,6 +786,9 @@ func searchAll(query string, pairs []market.Ticker, futures, stocks, found []mar
 	}
 	for i, in := range futures {
 		if r := marketRank(in, in.Name+" "+in.Alias); r >= 0 {
+			if rankOf(in.Code) == 0 { // the code itself before a name's word: PSX's HBL, then the NSE's HBL Engineering
+				i -= len(futures)
+			}
 			hits = append(hits, hit{t: market.Ticker{Symbol: in.ID}, rank: r, from: 2, at: i})
 		}
 	}

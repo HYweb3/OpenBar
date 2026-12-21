@@ -25,7 +25,7 @@ func TestOandaMarkets(t *testing.T) {
 	if tag := exchangeTag("Oanda:XAUUSD"); tag != "Oanda" {
 		t.Errorf("tag %q", tag)
 	}
-	if got := venue("Oanda:XAUUSD"); got != "Oanda" {
+	if got := a.venue("Oanda:XAUUSD"); got != "Oanda" {
 		t.Errorf("venue %q", got)
 	}
 	if got := a.tick("Oanda:XAUUSD"); got != 0.01 {

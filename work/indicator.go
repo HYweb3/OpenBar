@@ -251,10 +251,15 @@ type indicator struct {
 	// NoLabels hides its newest values on the axes, as TradingView's last
 	// value label switch does.
 	NoLabels bool `json:",omitempty"`
-	// NoStatusValues and NoStatusInputs hide the values and the inputs in the
-	// legend's status line, as TradingView's switches do.
+	// NoStatusValues hides the values in the legend's status line, as
+	// TradingView's switch does.
 	NoStatusValues bool `json:",omitempty"`
-	NoStatusInputs bool `json:",omitempty"`
+	// LegendInputs shows the inputs in the legend's status line: "" as the
+	// chart's 指标输入 says, "show" or "hide" whatever it says.
+	LegendInputs string `json:",omitempty"`
+	// LegacyNoInputs is the inputs' switch of a file from before
+	// LegendInputs; fix turns it into "hide".
+	LegacyNoInputs bool `json:"NoStatusInputs,omitzero"`
 	// Precision is the decimals of its values, encoded as the decimals plus
 	// one; zero is the kind's system preset.
 	Precision int     `json:",omitempty"`
@@ -446,6 +451,10 @@ const (
 // fix fits what a damaged or older file holds to the kind, and reports
 // whether the kind is one this program knows.
 func (ind *indicator) fix() bool {
+	if ind.LegacyNoInputs && ind.LegendInputs == "" {
+		ind.LegendInputs = "hide"
+	}
+	ind.LegacyNoInputs = false
 	if ind.Precision < 0 || ind.Precision > 9 {
 		ind.Precision = 0
 	}

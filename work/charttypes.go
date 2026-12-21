@@ -405,16 +405,20 @@ type displayBarCache struct {
 // along with the active Renko brick size (0 for non-Renko types).
 // a.bars is never mutated, and transformed series are cached on the cell.
 func (a *application) displayBars() ([]market.Bar, float64) {
-	n := len(a.bars)
+	return a.displayBarsOf(a.bars)
+}
+
+func (a *application) displayBarsOf(bars []market.Bar) ([]market.Bar, float64) {
+	n := len(bars)
 	if n == 0 {
 		return nil, 0
 	}
 	typ := a.set.Chart.Type
 	if typ != "heikin" && typ != "renko" {
-		return a.bars, 0
+		return bars, 0
 	}
 	box := a.set.Chart.RenkoBox
-	first, last := a.bars[0], a.bars[n-1]
+	first, last := bars[0], bars[n-1]
 	c := &a.dispCache
 	if c.typ == typ && c.renkoBox == box && c.gen == a.gen && c.rev == a.barRev &&
 		c.n == n && c.first == first && c.last == last && len(c.bars) > 0 {
@@ -423,9 +427,9 @@ func (a *application) displayBars() ([]market.Bar, float64) {
 	var out []market.Bar
 	var brick float64
 	if typ == "heikin" {
-		out = heikinAshiBars(a.bars)
+		out = heikinAshiBars(bars)
 	} else {
-		out, brick = renkoBars(a.bars, box)
+		out, brick = renkoBars(bars, box)
 	}
 	*c = displayBarCache{typ: typ, renkoBox: box, gen: a.gen, rev: a.barRev, dirtyFrom: a.barDirtyFrom,
 		n: n, first: first, last: last, bars: out, brickSize: brick}

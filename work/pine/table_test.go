@@ -150,7 +150,7 @@ func TestLogsKeepTheNewest(t *testing.T) {
 	_, m := run(t, `//@version=6
 indicator("t")
 for i = 0 to 299
-    log.info("{0}", bar_index * 1000 + i)
+    log.info("{0,number,#}", bar_index * 1000 + i)
 plot(close)
 `, closes(1, 2, 3))
 	if len(m.Logs) != maxLogs || m.Logs[0].Msg != "1100" || m.Logs[maxLogs-1].Msg != "2299" {
@@ -175,7 +175,7 @@ func TestRuntimeAndLogCompileErrors(t *testing.T) {
 }
 
 // str.format's {0,number,style} and str.tostring's format write a number by
-// a pattern or a named style, as the cells of #93 ask; {0} stays as it was.
+// a pattern or a named style, as the cells of #93 ask.
 func TestNumberPatterns(t *testing.T) {
 	cases := []struct{ expr, want string }{
 		{`str.format("{0,number,#.#}%", 12.345)`, "12.3%"},
@@ -191,6 +191,7 @@ func TestNumberPatterns(t *testing.T) {
 		{`str.tostring(85.68, format.percent) + " " + str.tostring(0.99609, format.percent)`, "85.68% 1.00%"},
 		{`str.tostring(85679, format.volume) + " " + str.tostring(-14002.323, format.volume) + " " + str.tostring(512, format.volume)`, "85.679K -14.002K 512"},
 		{`str.tostring(1712.585, "0.0") + " " + str.tostring(1.98, "#") + " " + str.tostring(1391428.6, "#,###")`, "1712.6 2 1,391,429"},
+		{`str.tostring(1.5, "+#.##;-#.##") + " " + str.tostring(-1.5, "+#.##;-#.##") + " " + str.tostring(-2, "0.0;(0.0)")`, "+1.5 -1.5 (2.0)"},
 	}
 	src := "//@version=6\nindicator(\"n\")\nvar table tb = table.new(position.top_left, 1, " + strconv.Itoa(len(cases)) + ")\nif barstate.islast\n"
 	for i, c := range cases {

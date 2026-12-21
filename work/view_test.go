@@ -55,11 +55,14 @@ func testApp() *application { return testAppFrom(defaultSettings()) }
 func testAppFrom(set settings) *application {
 	a := newApplication(set, "", market.Binance{HTTP: offlineHTTP}, func(f func()) { f() })
 	a.yahoo.HTTP = offlineHTTP
+	a.news.HTTP, a.cal.HTTP = offlineHTTP, offlineHTTP
 	a.east.HTTP = offlineHTTP
 	a.tv.HTTP = offlineHTTP
+	a.twelve.HTTP = offlineHTTP
 	a.webhookHTTP = offlineHTTP
 	a.us.fetch = func(context.Context) ([]byte, error) { return nil, errors.New("offline test") }
 	a.nse.fetch = a.us.fetch
+	a.psx.fetch, a.moex.fetch = a.us.fetch, a.us.fetch
 	a.spawn = func(func()) {}
 	a.set.DrawTools = true // the tests draw from the column, which starts folded away
 	a.open("BTCUSDT", "1h")

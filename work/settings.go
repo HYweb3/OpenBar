@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"candle/secret"
 )
 
 // settings are kept between runs in %APPDATA%\OpenBar\settings.json, and on
@@ -33,8 +35,14 @@ type settings struct {
 	Chart      style
 	Drawings   map[string][]drawing // by market
 	DrawColors []hexColor           `json:",omitempty"`
-	Magnet     bool
-	AutoUpdate bool // check for a new version now and then
+	// Magnet snaps drawings' points to prices, weak or, with StrongMagnet,
+	// strong; SnapIndicators to the overlays' values too. Both are kept
+	// with the magnet off, for when it comes back on.
+	Magnet         bool
+	StrongMagnet   bool `json:",omitempty"`
+	SnapIndicators bool `json:",omitempty"`
+	AutoUpdate     bool // check for a new version now and then
+	KlineCacheMB   int  // per data.json, in MiB
 	// FuturesRTH shows futures' intraday bars in the regular trading hours
 	// only (RTH), not the whole electronic session (ETH).
 	FuturesRTH bool `json:",omitempty"`
@@ -44,9 +52,15 @@ type settings struct {
 	// Unadjusted shows A shares' and Hong Kong's days, weeks and months as
 	// traded (不复权), not adjusted from the newest back (前复权).
 	Unadjusted bool `json:",omitempty"`
-	// TqUser and TqPass are the 快期 account China's futures come with,
-	// kept as they are typed, as the rest of the file.
+	// TqUser and TqPass are the 快期 account China's futures come with.
+	// With a credential store (vault) the file keeps the password there:
+	// TqPassIn names it, TqPass blank. In memory TqPassIn is set only while
+	// the store could not give the password back, so a save keeps the entry.
 	TqUser, TqPass string `json:",omitempty"`
+	TqPassIn       string `json:",omitempty"`
+	// TwelveData is the user's own Twelve Data account, for the currency
+	// pairs and the markets the free sources have late.
+	TwelveData twelveSettings `json:",omitzero"`
 	// Sections are the watchlist's sections in the order they show, by key
 	// (crypto, futures, us); Folded those folded away.
 	Sections []string `json:",omitempty"`
@@ -100,8 +114,8 @@ type settings struct {
 	StayDrawing  bool `json:",omitzero"`
 	LockDrawings bool `json:",omitzero"`
 
-	// DrawDefaults are how the tools draw, by kind, as kept with 存为默认 in
-	// a drawing's settings: its look, not its points.
+	// DrawDefaults are how the tools draw, by kind: the look a drawing of
+	// the kind was last given, not its points.
 	DrawDefaults map[string]drawing `json:",omitempty"`
 
 	DrawBarX, DrawBarY float64
@@ -315,6 +329,7 @@ func defaultSettings() settings {
 		Chart:        defaultStyle(),
 		Magnet:       true,
 		AutoUpdate:   true,
+		KlineCacheMB: defaultKlineCacheMB,
 		FavTools:     []string{"trend", "hline", "rect", "fib", "long", "short"},
 		FavBar:       true,
 		FavX:         1,
@@ -361,10 +376,29 @@ func appDir(base string) string {
 	return dir
 }
 
+// vault is the system's credential store, where the 快期 password and the
+// exchanges' keys are kept; nil, as in the tests, keeps them in their files,
+// which only the user can read. main sets it.
+var vault secret.Store
+
+const tqPassKey = "tq-pass"
+
 // loadSettings reads the file; what is missing or damaged keeps its default.
+// The 快期 password comes from the vault, and a file from before the vault
+// has its password moved there, and out of the file, as it is read.
 func loadSettings(file string) settings {
 	data, _ := os.ReadFile(file)
-	return parseSettings(data)
+	s := parseSettings(data)
+	switch {
+	case vault == nil:
+	case s.TqPassIn != "":
+		if pass, err := vault.Get(tqPassKey); err == nil {
+			s.TqPass, s.TqPassIn = pass, ""
+		}
+	case s.TqPass != "":
+		saveSettings(file, s)
+	}
+	return s
 }
 
 // parseSettings are the settings data holds, as a settings file or a
@@ -375,6 +409,7 @@ func parseSettings(data []byte) settings {
 	saved.Charts = nil
 	json.Unmarshal(data, &saved)
 	s := saved.settings
+	s.KlineCacheMB = normalizedKlineCacheMB(s.KlineCacheMB)
 	if len(s.Charts) == 0 {
 		s.Charts = []chartSettings{{Symbol: saved.Symbol, Interval: saved.Interval, Indicators: saved.Indicators}}
 	}
@@ -464,15 +499,30 @@ var settingsJSON = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 // saveSettings writes beside the file and renames over it, so a crash halfway
 // leaves the old one. An empty name saves nothing, for the tests. On Windows
 // an antivirus or a synced folder can hold the file a moment, failing the
-// rename: it is tried a few more times, 150ms in all.
+// rename: it is tried a few more times, 150ms in all. The file and its
+// folder are the user's alone (0600, 0700), whatever they were before, and
+// the 快期 password goes into the vault when there is one.
 func saveSettings(file string, s settings) error {
 	if file == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+	dir := filepath.Dir(file)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
 	saved := savedSettings{settings: s}
+	switch {
+	case vault == nil:
+	case s.TqPass != "":
+		if vault.Set(tqPassKey, s.TqPass) == nil {
+			saved.TqPass, saved.TqPassIn = "", vault.BackendName()
+		}
+	case s.TqPassIn == "":
+		vault.Delete(tqPassKey)
+	}
 	if len(s.Charts) > 0 {
 		cs := s.Charts[min(max(s.Active, 0), len(s.Charts)-1)]
 		saved.Symbol, saved.Interval, saved.Indicators = cs.Symbol, cs.Interval, cs.Indicators
@@ -484,21 +534,24 @@ func saveSettings(file string, s settings) error {
 	buf := settingsJSON.Get().(*bytes.Buffer)
 	buf.Reset()
 	if err = json.Indent(buf, data, "", "  "); err == nil {
-		err = writeAtomic(file, buf.Bytes())
+		err = writeAtomic(file, buf.Bytes(), 0o600)
 	}
 	settingsJSON.Put(buf)
 	return err
 }
 
 // writeAtomic writes data beside file and renames it over file, tried a few
-// times as saveSettings says.
-func writeAtomic(file string, data []byte) error {
+// times as saveSettings says. The file ends with perm, a tmp left behind
+// by a crash with other bits included.
+func writeAtomic(file string, data []byte, perm os.FileMode) error {
 	tmp := file + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(data)
+	if err = f.Chmod(perm); err == nil {
+		_, err = f.Write(data)
+	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}

@@ -364,7 +364,7 @@ func TestRealAccountSwitchFromToolbar(t *testing.T) {
 	if !strings.Contains(s.Message, "账户B") {
 		t.Fatalf("switch message = %q", s.Message)
 	}
-	saved, err := trading.LoadConfigs(a.tradingPath())
+	saved, err := trading.LoadConfigs(a.tradingPath(), vault)
 	if err != nil || len(saved) != 2 || !saved[1].Default || saved[0].Default {
 		t.Fatalf("persisted defaults = %+v, err %v", saved, err)
 	}

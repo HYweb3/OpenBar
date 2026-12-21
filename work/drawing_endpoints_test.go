@@ -173,7 +173,7 @@ func TestPathEndpointSaveCloneDefaults(t *testing.T) {
 				t.Cleanup(tt.Close)
 				m := a.mapper()
 				d := drawing{ID: 1, Kind: "path", Width: 2, StartHead: triOf(start), EndHead: triOf(end),
-					Pts: []point{m.snap(200, 300, false), m.snap(400, 250, false)}}
+					Pts: []point{m.snap(200, 300, magnet{}), m.snap(400, 250, magnet{})}}
 				a.setDrawings([]drawing{d})
 				a.nextID, a.sel = 1, 1
 				a.set.DrawDefaults = map[string]drawing{"path": styleOf(d)}

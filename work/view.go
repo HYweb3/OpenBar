@@ -260,6 +260,10 @@ func (a *application) render() {
 			{func() bool { return a.scr.Open }, a.screenerDialog},
 			{func() bool { return a.mkt.Open }, a.marketMapDialog},
 			{func() bool { return a.notesOpen }, a.notesDialog},
+			{func() bool { return a.sharing.Open }, a.shareDialog},
+			{func() bool { return a.urlImport.Open }, a.scriptImportDialog},
+			{func() bool { return a.news.Open }, a.newsDialog},
+			{func() bool { return a.cal.Open }, a.calendarDialog},
 			{func() bool { return a.trading.Open }, a.tradingDialog},
 			{func() bool { return a.realTrade.Pending != nil || a.realTrade.Editing != nil || a.realTrade.ReportOpen }, a.realTradingDialog},
 		}
@@ -322,9 +326,11 @@ func (a *application) toolbar(t *ui.Theme, k palette) {
 				state  int
 				replay bool
 				err    string
+				sym    string
+				feed   market.FeedMeta
 			}
 			ui.DynamicOn(modelValue(a, func() streamStatus {
-				return streamStatus{a.stream, a.replay.active, a.err}
+				return streamStatus{a.stream, a.replay.active, a.err, a.symbol, a.feedMeta(a.symbol)}
 			}).Get, func(streamStatus) {
 				a.status(t, k)
 			})
@@ -612,32 +618,47 @@ func (a *application) status(t *ui.Theme, k palette) {
 	}
 	// Folded, its dot only, its word told on hover and to a screen reader.
 	folded := a.bar.fold >= foldMore
-	row := ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.End), mygostyle.Padding(0, 14, 0, 0))
-	if !folded {
-		row.Style(mygostyle.Width(84))
+	row := ui.Row().Key("feed-status").Style(mygostyle.NoShrink(true), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.End), mygostyle.Padding(0, 14, 0, 0))
+	if !folded { // wide enough for 延迟 15 分钟, as for 实时
+		w := ui.Current().ShapeText(text, mygostyle.Of(mygostyle.FontSize(12)), 0).Width
+		row.Style(mygostyle.Width(max(84, float32(math.Ceil(float64(w)))+28)))
 	} else {
-		row.Style(mygostyle.Height(28), mygostyle.Padding(0, 14, 0, 8)).Label(text).Tooltip(text)
+		row.Style(mygostyle.Height(28), mygostyle.Padding(0, 14, 0, 8)).Label(text)
 	}
+	row.Tooltip(text + " · " + a.feedTip(a.symbol))
 	row.Children(func() {
 		ui.Box().Style(mygostyle.Width(7), mygostyle.Height(7), mygostyle.Radius(3.5), mygostyle.Background(col))
 		if !folded {
 			ui.Text(text).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 		}
 	})
-	if d := a.delay(); d > 0 {
-		row.Tooltip(lang.F("%s的行情免费的都晚 %d 分钟：价格是交易所的真实成交，只是晚到", lateWhat(a.symbol), int(d.Minutes())))
-	}
 }
 
-// streamState is how the chart's prices come, in a word and a color: 实时,
-// 晚 10 分, 连接中.
+// feedTip says where sym's prices come from and, for a market late, why,
+// and that the user's own Twelve Data key would have it as it trades.
+func (a *application) feedTip(sym string) string {
+	m := a.feedMeta(sym)
+	src, mins := lang.T(m.Source), int(m.Delay.Minutes())
+	switch {
+	case m.Delay > 0 && market.TwelveServes(sym):
+		return lang.F("行情来自 %s，延迟 %d 分钟：%s的免费行情都晚到，价格是交易所的真实成交。在「设置 › 数据源」填上 Twelve Data API Key 可以换成实时行情", src, mins, lateWhat(sym))
+	case m.Delay > 0:
+		return lang.F("行情来自 %s，延迟 %d 分钟：%s的免费行情都晚到，价格是交易所的真实成交", src, mins, lateWhat(sym))
+	case a.twelveServes(sym):
+		return lang.F("实时行情，来自 %s（你的 API Key）", src)
+	}
+	return lang.F("实时行情，来自 %s", src)
+}
+
+// streamState is how the chart's prices come, in a word and a color: 实时
+// green, 延迟 10 分钟 amber, 连接中.
 func (a *application) streamState(t *ui.Theme, k palette) (string, mygostyle.Color) {
 	text, col := lang.T("连接中"), k.muted
 	switch {
 	case a.err != "":
 		text, col = lang.T("加载失败"), k.down
 	case a.stream == live && a.delay() > 0:
-		text, col = lang.F("晚 %d 分", int(a.delay().Minutes())), k.amber
+		text, col = lang.F("延迟 %d 分钟", int(a.delay().Minutes())), k.amber
 	case a.stream == live:
 		text, col = lang.T("实时"), paletteFor(t.Dark).up // green whichever way the bars are colored
 	case a.stream == reconnecting:
@@ -695,7 +716,7 @@ func (a *application) cellBox(t *ui.Theme, k palette, i int, box ui.Element) {
 					}
 					a.homeShown = h
 				}
-				if cl.legendRevision != nil && (now.Logo != old.Logo || now.Title != old.Title || now.Values != old.Values || now.VolumeValue != old.VolumeValue || now.Change != old.Change) {
+				if cl.legendRevision != nil && (now.Logo != old.Logo || now.Title != old.Title || now.Values != old.Values || now.VolumeValue != old.VolumeValue || now.Change != old.Change || now.IndTitles != old.IndTitles || now.IndInputs != old.IndInputs || now.IndLegendValues != old.IndLegendValues) {
 					cl.legendRevision.Set(cl.legendRevision.Peek() + 1)
 				}
 				cl.repaintData()
@@ -720,6 +741,13 @@ func (a *application) chart(t *ui.Theme, k palette) {
 	cl := a.cell
 	cl.chartEl = box
 	cl.dataRevision = ui.NewSignal(uint64(0))
+	ui.Watch(box.Size().Get, func(size, _ ui.Size) {
+		a.on(cl, func() {
+			a.plotW = size.Width - axisW
+			a.seekPending()
+			a.syncChart()
+		})
+	})
 	cl.legendRevision = ui.NewSignal(uint64(0))
 	cl.hoveredBar = ui.NewSignal(a.legendBar(0, 0, false))
 	ui.OnCleanup(func() {
@@ -746,15 +774,22 @@ func (a *application) chart(t *ui.Theme, k palette) {
 			// pointer hides and the chart draws a dot where it is, as TradingView's
 			// dot cursor. Dragged off the chart, it is the arrow.
 			dot = false
+			tag, _ := a.paperHitAt(hx, hy)
+			tagPart := tag.part
 			switch {
 			case a.drag == dragSep || a.drag == dragNone && over && len(a.bars) > 0 && a.sepAt(hy) >= 0:
 				cursor = mygostyle.CursorResizeRow
 			case a.drag == dragDrawing || a.drag == dragChart && math.Hypot(float64(hx-a.pressX), float64(hy-a.pressY)) > 3:
 				dot = true
-			case a.drag == dragAxis || a.drag == dragPaneAxis || (len(a.bars) > 0 && hx > a.plotW && hy < a.boxH-timeH):
+			case a.drag == dragAxis || a.drag == dragPaneAxis || a.drag == dragPaper || (len(a.bars) > 0 && hx > a.plotW && hy < a.boxH-timeH):
 				cursor = mygostyle.CursorResizeNS
 			case len(a.bars) == 0 || hx > a.plotW:
 				cursor = mygostyle.CursorDefault
+			case a.drag == dragNone && over && a.tool == "" && a.creating == nil && tagPart != partNone:
+				cursor = mygostyle.CursorPointer
+				if tagPart == partSL || tagPart == partTP {
+					cursor = mygostyle.CursorResizeNS
+				}
 			case a.tool == "" && a.creating == nil && over && hy < a.plotH && a.mapReady():
 				if d, h := a.hitDrawing(a.mapper(), hx, hy); h >= 0 {
 					dot = true
@@ -951,10 +986,14 @@ func (a *application) chart(t *ui.Theme, k palette) {
 				active, playing, picking, stepping, atStart, atEnd bool
 				step                                               string
 				speed                                              float64
+				lead                                               *cell
 			}
 			replay := modelValue(a, func() transport {
 				r := &cl.replay
-				return transport{r.active, r.playing, r.picking, r.stepping, r.active && r.atStart(), r.active && r.atEnd(), r.step, a.replayRate()}
+				if r.lead != nil { // its bar's buttons are of the replay it follows
+					r = &r.lead.replay
+				}
+				return transport{r.active, r.playing, r.picking, r.stepping || r.restoring(), r.active && r.atStart(), r.active && r.atEnd(), r.step, a.replayRate(), cl.replay.lead}
 			})
 			ui.Dynamic(func() {
 				r := replay.Get()
@@ -1289,7 +1328,7 @@ func (a *application) chartInput(ev ui.PointerEvent) bool {
 		a.cutAt(a.rawBarIndex(a.hoverBar(ev.X, ev.Y, true)))
 		return true
 	}
-	if a.paneInput(ev) || a.drawInput(ev, !onAxis && inMain) {
+	if a.paperInput(ev) || a.paneInput(ev) || a.drawInput(ev, !onAxis && inMain) {
 		return true
 	}
 
@@ -1450,6 +1489,7 @@ func (a *application) glideStep(now time.Time, still bool) bool {
 	a.view.pan(dp)
 	a.clampView(&a.view, a.plotW, n)
 	a.syncTime()
+	a.syncChart()
 	if done {
 		*g = glide{}
 		return false
@@ -1748,7 +1788,6 @@ func (a *application) quoteRow(t *ui.Theme, k palette, sym string, nums []shownC
 	if market.IsListed(sym) {
 		head, sub = "", strings.TrimSpace(a.after(sym))
 	}
-	in, _ := market.InstrumentOf(sym)
 	row := ui.Row().Key("row-"+sym).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(quoteRowH), mygostyle.NoShrink(true), mygostyle.Padding(0, watchRemovePad, 0, 16), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).ContextMenu(func(m *ui.Menu) { a.rowMenu(m, sym) })
 	hovered := ui.NewSignal(false)
 	row.OnHover(hovered.Set).OnClick(func() {
@@ -1785,7 +1824,7 @@ func (a *application) quoteRow(t *ui.Theme, k palette, sym string, nums []shownC
 						ui.Text(head).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
 					}).
 						Style(mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
-					if in.Delay > 0 { // TradingView's D, high beside the name
+					if a.feedMeta(sym).Delay > 0 { // TradingView's D, high beside the name
 
 						ui.Text("D").Style(mygostyle.FontSize(9), mygostyle.FontWeight(700), mygostyle.TextColor(k.amber), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 					}
@@ -1830,6 +1869,8 @@ func (a *application) quoteRow(t *ui.Theme, k palette, sym string, nums []shownC
 				cell(func() string { return quote.Get().pct }, 13, func() mygostyle.Color { return quote.Get().ink }).Style(mygostyle.FontWeight(500))
 			case "vol":
 				cell(func() string { return quote.Get().vol }, 13, func() mygostyle.Color { return t.TextMuted })
+			case "ext":
+				a.extCell(t, k, sym, n.w)
 			}
 		}
 		a.flagRibbon(k, sym, hovered)
@@ -1946,7 +1987,7 @@ func commas(s string) string {
 }
 
 // sortBy is how the watchlist's sections are sorted: by col ("sym", "last",
-// "chg", "pct"), high to low when desc; "" as dragged.
+// "chg", "pct", "ext", "vol"), high to low when desc; "" as dragged.
 type sortBy struct {
 	Col  string `json:",omitempty"`
 	Desc bool   `json:",omitempty"`

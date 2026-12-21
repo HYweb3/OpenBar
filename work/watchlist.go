@@ -24,7 +24,8 @@ type watchSection struct{ key, label string }
 
 // sections are the markets the watchlist parts, in their first order.
 var sections = []watchSection{{"crypto", "加密货币"}, {"perp", "永续合约"}, {"futures", "期货"}, {"fx", "外汇"}, {"us", "美股"},
-	{"cn", "A股"}, {"hk", "港股"}, {"kr", "韩股"}, {"jp", "日股"}, {"in", "印股"}, {"br", "巴西股"}, {"uk", "英股"}}
+	{"cn", "A股"}, {"hk", "港股"}, {"kr", "韩股"}, {"jp", "日股"}, {"in", "印股"}, {"br", "巴西股"}, {"uk", "英股"}, {"eu", "欧股"},
+	{"pk", "巴基斯坦股"}, {"ru", "俄股"}}
 
 // indexSections are the sections of the indices named on TradingView's TVC:
 // their markets'.
@@ -33,7 +34,7 @@ var indexSections = map[string]string{"TVC:NI225": "jp", "TVC:SPX": "us", "TVC:I
 // venueSections are the data sources that are no asset class of their own: a
 // market of theirs goes into a section of the source, which shows while one of
 // its markets is watched.
-var venueSections = []watchSection{{"oanda", "Oanda"}, {"bq", "Biquote"}}
+var venueSections = []watchSection{{"oanda", "Oanda"}, {"bq", "Biquote"}, {"exness", "Exness"}}
 
 // sectionOf is the section a market goes in.
 func sectionOf(sym string) string {
@@ -59,8 +60,16 @@ func sectionOf(sym string) string {
 		return "in"
 	case strings.HasPrefix(sym, "BMFBOVESPA:"):
 		return "br"
+	case market.IsPSX(sym):
+		return "pk"
+	case market.IsMOEX(sym):
+		return "ru"
+	case market.IsEurope(sym):
+		return market.EuropeSection(sym)
 	case market.IsOanda(sym):
 		return "oanda"
+	case market.IsExness(sym):
+		return "exness"
 	case market.IsBiquote(sym):
 		return "bq"
 	case market.IsPerp(sym):
@@ -276,6 +285,12 @@ func (a *application) sortWatch(syms []string) {
 		return
 	}
 	value := func(sym string) (float64, bool) {
+		if s.Col == "ext" {
+			if e := a.watchExt.quotes[sym]; e.Base > 0 {
+				return e.Change(), true
+			}
+			return 0, false
+		}
 		q, ok := a.quotes[sym]
 		if !ok {
 			return 0, false
@@ -1096,7 +1111,7 @@ func (a *application) describe(sym string) string {
 		base, quote := a.names(sym)
 		what = base + suffix(quote)
 	}
-	return strings.TrimPrefix(what+" · "+venue(sym), " · ")
+	return strings.TrimPrefix(what+" · "+a.venue(sym), " · ")
 }
 
 // detailStats are, as names and values, what came in about the chart's

@@ -344,7 +344,7 @@ func (a *application) orderBookPanel(t *ui.Theme, k palette) {
 
 			// Footer aligned with the chart bottom bar: venue badge + click-to-alert hint.
 			ui.Row().Key("ob-footer").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(bottomBarH), mygostyle.NoShrink(true), mygostyle.Padding(0, 10), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() {
-				ui.Text(venue(a.symbol)).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
+				ui.Text(a.venue(a.symbol)).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 				ui.Box().Style(mygostyle.Grow(1))
 				ui.Text(lang.T("点击价格设警报")).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 			})

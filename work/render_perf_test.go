@@ -3,9 +3,8 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
-	"image"
+	"math"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -36,11 +35,6 @@ func renderFixture() *application {
 	a.ob.Symbol, a.ob.Book = a.symbol, sampleOrderBook(a.symbol)
 	return a
 }
-
-// samePixels says whether the retained base draws the very pixels the chart
-// drawn directly does. On Windows its cached text loses ClearType
-// (egoist/mygo#3693) and paths get text gamma (egoist/mygo#3692).
-const samePixels = runtime.GOOS != "windows"
 
 // keyChange names the fields of the base's key that differ: none when the
 // base painted again without being asked to.
@@ -106,11 +100,49 @@ func TestChartCanvasCrosshair(t *testing.T) {
 						t.Fatal("static base stayed stale after chart change")
 					}
 				}
+				for _, step := range []struct {
+					background s.Color
+					dragging   bool
+					retained   bool
+				}{
+					{s.Hex("#32527a"), false, true},
+					{s.Hex("#712d26"), true, false},
+					{s.Hex("#32527a80"), false, false},
+					{s.Hex("#32527a"), false, true},
+				} {
+					a.set.Chart.Background = hexColor(step.background)
+					a.drag = dragNone
+					if step.dragging {
+						a.drag = dragChart
+					}
+					a.chartEl.Repaint()
+					tt.Frame()
+					capture()
+					if cache && state.active != step.retained {
+						t.Errorf("retained = %t with background %v and dragging = %t, want %t", state.active, step.background, step.dragging, step.retained)
+					}
+				}
+				// The theme's own background, light then dark: the base
+				// takes the new one, with none of the old left.
+				a.set.Chart.Background = hexColor{}
+				for _, dark := range []bool{false, true} {
+					tt.SetDark(dark)
+					tt.Frame()
+					move(2) // the direct chart lays its high mark by the legend only as it paints again
+					capture()
+					// A new theme builds the chart anew, and with it its state.
+					if state = a.renderState(); cache && !state.active {
+						t.Errorf("theme background (dark = %t) not retained", dark)
+					}
+				}
+				if frames[len(frames)-2] == frames[len(frames)-1] {
+					t.Error("switching the theme left the chart unchanged")
+				}
 				return frames
 			}
 			direct, cached := render(false), render(true)
 			for i := range direct {
-				if samePixels && direct[i] != cached[i] {
+				if direct[i] != cached[i] {
 					t.Fatalf("frame %d differs between direct and retained rendering", i)
 				}
 			}
@@ -118,6 +150,62 @@ func TestChartCanvasCrosshair(t *testing.T) {
 				t.Fatal("crosshair stayed still")
 			}
 		})
+	}
+}
+
+// The paper account's position, its TP and SL and an order waiting paint the
+// same retained as drawn directly: still, while the TP is dragged, which
+// draws directly, and once it is let go at its new price.
+func TestChartCanvasPaperTrades(t *testing.T) {
+	render := func(cache bool) [][32]byte {
+		testChartCanvas = cache
+		defer func() { testChartCanvas = false }()
+		a := renderFixture()
+		a.set.Drawings[a.symbol] = nil // with drawings the chart keeps paper trades out of the layer
+		last := a.bars[len(a.bars)-1].C
+		acct := &a.set.Paper.Acct
+		*acct = newPaperAccount(1e7, 1)
+		acct.open(a.symbol, 1, 0.5, last, a.bars[len(a.bars)-40].T)
+		pos := &acct.Positions[0]
+		pos.SL, pos.TP = last*0.995, last*1.005
+		acct.place(a.symbol, orderLimit, 1, 0.1, last*0.997, last, a.bars[len(a.bars)-20].T)
+		a.set.Paper.On = true
+
+		tt := newTester(a, false)
+		defer tt.Close()
+		tt.SetScale(2)
+		r := a.chartEl.Bounds()
+		tt.MoveTo(ui.Point{X: r.X + r.W/3, Y: r.Y + r.H/2})
+		tt.Frame()
+		tt.Frame()
+		var frames [][32]byte
+		step := func(retained bool) {
+			t.Helper()
+			a.chartEl.Repaint()
+			tt.Frame()
+			frames = append(frames, sha256.Sum256(tt.Image().Pix))
+			if state := a.renderState(); cache && state.active != retained {
+				t.Errorf("frame %d: retained = %t, want %t", len(frames)-1, state.active, retained)
+			}
+		}
+		step(true)
+		a.drag, a.grab = dragPaper, paperGrab{id: pos.ID, part: partTP, price: last * 1.008}
+		step(false)
+		a.drag, a.grab = dragNone, paperGrab{}
+		acct.setStop(pos.ID, false, last*1.008, last)
+		a.publishUI()
+		step(true)
+		shot(t, tt, fmt.Sprintf("paper-retained-%t", cache))
+		if frames[0] == frames[2] {
+			t.Error("moving the TP left the chart unchanged")
+		}
+		return frames
+	}
+	direct, cached := render(false), render(true)
+	for i := range direct {
+		if direct[i] != cached[i] {
+			t.Fatalf("frame %d differs between direct and retained rendering", i)
+		}
 	}
 }
 
@@ -155,7 +243,7 @@ func TestChartCanvasSyncedCells(t *testing.T) {
 		}
 		return sha256.Sum256(tt.Image().Pix)
 	}
-	if direct, cached := render(false), render(true); samePixels && direct != cached {
+	if direct, cached := render(false), render(true); direct != cached {
 		t.Fatal("synchronized crosshairs differ across the four charts")
 	}
 }
@@ -215,35 +303,62 @@ func TestRenderDeriveCache(t *testing.T) {
 }
 
 func TestRenderGradientQuads(t *testing.T) {
-	if !samePixels {
-		t.Skip("Windows draws the path's edge with text gamma (egoist/mygo#3692)")
-	}
+	// Path masks also receive MyGo's platform text gamma correction. Check
+	// geometric pixel coverage directly instead of using those masks as an oracle.
 	for _, base := range []float32{3, 60} {
-		points := [][2]float32{{2, 10}, {12, 50}, {31, 14}, {59, 20}}
-		g := ui.LinearGradient{From: s.RGBA(30, 100, 220, .28), To: s.RGBA(30, 100, 220, .04), Angle: 180}
-		render := func(quads bool) *image.RGBA {
+		for _, scale := range []float32{1, 2} {
+			points := [][2]float32{{2, 10}, {12, 50}, {31, 14}, {59, 20}}
+			g := ui.LinearGradient{From: s.RGBA(30, 100, 220, .28), To: s.RGBA(30, 100, 220, .04), Angle: 180}
 			tt := ui.NewTester(func() {
 				ui.Box().Style(s.Width(64), s.Height(64)).Draw(func(p *ui.Painter, r ui.Rect) {
 					p.Fill(r, s.RGB(255, 255, 255), 0)
-					if quads {
-						drawGradientQuads(p, points, base, g)
-					} else {
-						fillCurveGradient(p, points, base, g)
-					}
+					drawGradientQuads(p, points, base, g)
 				})
 			}, 64, 64)
 			defer tt.Close()
-			tt.SetScale(2)
+			tt.SetScale(scale)
 			tt.Frame()
-			return tt.Image()
-		}
-		a, b := render(false), render(true)
-		for i, v := range a.Pix {
-			if d := int(v) - int(b.Pix[i]); d < -1 || d > 1 {
-				t.Fatalf("base %g, pixel (%d,%d) channel %d differs by %d", base, (i%a.Stride)/4, i/a.Stride, i%4, d)
+			img := tt.Image()
+			top, bottom := math.Min(float64(base), 10), math.Max(float64(base), 50)
+			for y := 0; y < img.Rect.Dy(); y++ {
+				for x := 0; x < img.Rect.Dx(); x++ {
+					coverage := gradientPixelCoverage(points, float64(base), x, y, float64(scale))
+					fraction := math.Min(math.Max(((float64(y)+.5)/float64(scale)-top)/(bottom-top), 0), 1)
+					alpha := (float64(g.From.A)*(1-fraction) + float64(g.To.A)*fraction) / 255 * coverage
+					got := img.RGBAAt(x, y)
+					for channel, ink := range []uint8{30, 100, 220} {
+						want := int(math.Round(255*(1-alpha) + float64(ink)*alpha))
+						actual := []uint8{got.R, got.G, got.B}[channel]
+						if delta := int(actual) - want; delta < -1 || delta > 1 {
+							t.Fatalf("scale %g, base %g, pixel (%d,%d) channel %d = %d, want %d", scale, base, x, y, channel, actual, want)
+						}
+					}
+					if got.A != 255 {
+						t.Fatalf("gradient over white has alpha %d", got.A)
+					}
+				}
 			}
 		}
 	}
+}
+
+func gradientPixelCoverage(points [][2]float32, base float64, x, y int, scale float64) float64 {
+	const samples = 256
+	var coverage float64
+	for sample := range samples {
+		xx := (float64(x) + (float64(sample)+.5)/samples) / scale
+		for i := 1; i < len(points); i++ {
+			a, b := points[i-1], points[i]
+			if xx < float64(a[0]) || xx >= float64(b[0]) {
+				continue
+			}
+			edge := float64(a[1]) + (xx-float64(a[0]))*float64(b[1]-a[1])/float64(b[0]-a[0])
+			lo, hi := math.Min(edge, base), math.Max(edge, base)
+			coverage += math.Max(0, math.Min(float64(y+1)/scale, hi)-math.Max(float64(y)/scale, lo)) * scale / samples
+			break
+		}
+	}
+	return coverage
 }
 
 func BenchmarkRenderHeavyCrosshair(b *testing.B) {

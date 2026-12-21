@@ -180,7 +180,7 @@ func (c *fpCacheFile) write(file string) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}
-	return writeAtomic(file, data)
+	return writeAtomic(file, data, 0o644)
 }
 
 func flushFootprint(file string) {

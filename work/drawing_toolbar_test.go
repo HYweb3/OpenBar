@@ -21,10 +21,10 @@ func drawingToolbarApp(t *testing.T, kind string) (*application, *ui.Tester) {
 	a.set.Drawings = map[string][]drawing{a.symbol: {{
 		ID: 1, Kind: kind, Width: 2,
 		Pts: []point{
-			m.snap(300, 300, false),
-			m.snap(600, 200, false),
-			m.snap(450, 400, false),
-			m.snap(650, 250, false),
+			m.snap(300, 300, magnet{}),
+			m.snap(600, 200, magnet{}),
+			m.snap(450, 400, magnet{}),
+			m.snap(650, 250, magnet{}),
 		},
 	}}}
 	switch kind {

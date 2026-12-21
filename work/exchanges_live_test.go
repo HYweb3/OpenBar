@@ -66,7 +66,7 @@ func TestExchangesAppLive(t *testing.T) {
 		if market.IsPerp(id) {
 			run(id+" funding", 30*time.Second, func() bool { return a.fundingOf == id })
 		}
-		t.Logf("%s: %d bars, live after %v, legend %q", id, len(a.bars), time.Since(t0).Round(time.Millisecond), venue(id))
+		t.Logf("%s: %d bars, live after %v, legend %q", id, len(a.bars), time.Since(t0).Round(time.Millisecond), a.venue(id))
 		if market.IsPerp(id) {
 			t.Logf("%s: mark %v, funding %+.4f%%", id, a.funding.Mark, a.funding.Rate*100)
 		}

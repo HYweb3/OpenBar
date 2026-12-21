@@ -626,6 +626,8 @@ func (c *Client) Balances(ctx context.Context) ([]Balance, error) {
 		return c.coinbaseIntBalances(ctx)
 	case KrakenFutures:
 		return c.krakenFuturesBalances(ctx)
+	case Exness:
+		return c.exnessBalances(ctx)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaBalances(ctx)
@@ -659,6 +661,8 @@ func (c *Client) Orders(ctx context.Context, symbol string, history bool) ([]Ord
 		return c.coinbaseIntOrders(ctx, symbol, history)
 	case KrakenFutures:
 		return c.krakenFuturesOrders(ctx, symbol, history)
+	case Exness:
+		return c.exnessOrders(ctx, symbol, history)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaOrders(ctx, symbol, history)
@@ -694,6 +698,8 @@ func (c *Client) Positions(ctx context.Context, symbol string) ([]Position, erro
 		return c.coinbaseIntPositions(ctx, symbol)
 	case KrakenFutures:
 		return c.krakenFuturesPositions(ctx, symbol)
+	case Exness:
+		return c.exnessPositions(ctx, symbol)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaPositions(ctx, symbol)
@@ -730,6 +736,8 @@ func (c *Client) Cancel(ctx context.Context, o Order) error {
 		return c.coinbaseIntCancel(ctx, o)
 	case KrakenFutures:
 		return c.krakenFuturesCancel(ctx, o)
+	case Exness:
+		return c.exnessCancel(ctx, o)
 	default:
 		if c.cfg.AccountMode == "unified" {
 			return c.utaCancel(ctx, o)

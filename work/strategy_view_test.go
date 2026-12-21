@@ -38,8 +38,8 @@ func TestTradingDialogsScrollAtSmallHeight(t *testing.T) {
 				a.stratOpen = true
 			} else {
 				a.cutAt(300)
-				a.replay.sim.market(1, 1, 12345, 1000)
-				a.replay.sim.market(-1, 1, 13000, 2000)
+				a.replay.sim.open("", 1, 1, 12345, 1000)
+				a.replay.sim.closeAll("", 0, 13000, 2000, exitManual)
 				a.replay.sim.ReportOpen = true
 				panelLabel, tradeLabel, footerLabel = "回放交易统计", a.commaPrice(a.symbol, 12345), "重置模拟账户"
 			}

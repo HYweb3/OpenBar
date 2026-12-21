@@ -35,7 +35,7 @@ func (a *application) refreshAllPositions() {
 	}
 	profiles := append([]trading.Config(nil), s.Profiles...)
 	if len(profiles) == 0 {
-		if saved, err := trading.LoadConfigs(a.tradingPath()); err == nil {
+		if saved, err := trading.LoadConfigs(a.tradingPath(), vault); err == nil {
 			profiles = saved
 		}
 	}
@@ -139,7 +139,7 @@ func (a *application) tradePortfolioView(t *ui.Theme, k palette) {
 					if r.Config.Demo {
 						env = lang.T("模拟盘")
 					}
-					ui.Text(brokerName(r.Config.Exchange)+" · "+marketName(r.Config.Market)+" · "+env).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+					ui.Text(brokerName(r.Config.Exchange)+" · "+marketName(r.Config)+" · "+env).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 				})
 			})
 			cell(1, func() { tradeCellText(p.Symbol, t.Text) })

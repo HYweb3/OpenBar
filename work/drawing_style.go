@@ -245,9 +245,22 @@ func hiddenOn(d *drawing, iv string) bool { return slices.Contains(d.HideOn, iv)
 // The parts of a drawing that are its look, which a tool's default keeps.
 func styleOf(d drawing) drawing {
 	d.ID, d.Pts, d.Locked, d.Text = 0, nil, false, ""
+	d.Hidden, d.Behind = false, false
 	d.Levels = slices.Clone(d.Levels)
 	d.HideOn = slices.Clone(d.HideOn)
 	return d
+}
+
+func (a *application) rememberDrawingStyle(d *drawing) {
+	if a.set.DrawDefaults == nil {
+		a.set.DrawDefaults = map[string]drawing{}
+	}
+	a.set.DrawDefaults[d.Kind] = styleOf(*d)
+}
+
+func (a *application) saveDrawingStyle(d *drawing) {
+	a.rememberDrawingStyle(d)
+	a.save()
 }
 
 // newDrawing is a drawing of kind as its tool draws it: as the user kept

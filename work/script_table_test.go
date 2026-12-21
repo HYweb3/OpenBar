@@ -9,7 +9,10 @@ import (
 // findColor is the leftmost x in the window between x0 and x1, y0 and y1,
 // of a pixel near want; -1 for none.
 func findColor(img interface{ RGBAAt(x, y int) color.RGBA }, x0, y0, x1, y1 int, want color.RGBA) int {
-	near := func(a, b uint8) bool { return a > b-30 && a < b+30 || a == b }
+	// Within 30 of each channel: antialiased text on Linux (Pango, unhinted)
+	// may cover no pixel fully. In int, as b±30 wraps around in uint8 and
+	// left 0 and 255 matching only themselves.
+	near := func(a, b uint8) bool { return max(int(a)-int(b), int(b)-int(a)) <= 30 }
 	for x := x0; x < x1; x++ {
 		for y := y0; y < y1; y++ {
 			if c := img.RGBAAt(x, y); near(c.R, want.R) && near(c.G, want.G) && near(c.B, want.B) {

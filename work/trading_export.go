@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"sort"
 	"time"
@@ -89,10 +90,11 @@ func (a *application) exportPaperTradingExcel(sim *paperAccount, symbol string) 
 	if len(a.bars) > 0 {
 		price = a.bars[len(a.bars)-1].C
 	}
+	valued := ""
 	if !a.replay.active {
-		price = a.paperMark()
+		price, valued = a.paperMark(), a.symbol
 	}
-	st := sim.stats(price)
+	st := sim.stats(valued, price)
 	label := "paper"
 	if a.replay.active {
 		label = "replay"
@@ -112,11 +114,17 @@ func (a *application) exportPaperTradingExcel(sim *paperAccount, symbol string) 
 }
 
 // paperTradeSheets builds the workbook for a simulated account: live is the
-// live paper account, otherwise the replay's, whose market is symbol.
+// live paper account, its positions and orders each in its market,
+// otherwise the replay's, whose market is symbol.
 func paperTradeSheets(sim *paperAccount, symbol string, live bool, st paperStats) []xlsxSheet {
+	market := func(sym string) string { return cmp.Or(sym, symbol) }
 	summary := xlsxSheet{Name: lang.T("绩效摘要"), Rows: [][]any{
 		{lang.T("指标"), lang.T("数值")},
-		{lang.T("品种"), symbol},
+	}}
+	if !live {
+		summary.Rows = append(summary.Rows, []any{lang.T("品种"), symbol})
+	}
+	summary.Rows = append(summary.Rows, [][]any{
 		{lang.T("初始资金"), st.Initial},
 		{lang.T("当前权益"), st.Equity},
 		{lang.T("现金"), st.Cash},
@@ -130,7 +138,7 @@ func paperTradeSheets(sim *paperAccount, symbol string, live bool, st paperStats
 		{lang.T("胜率 %"), st.WinRate},
 		{lang.T("盈亏比"), st.ProfitFactor},
 		{lang.T("最大回撤 %"), st.MaxDrawdown},
-	}}
+	}...)
 
 	tradeRows := [][]any{{lang.T("序号"), lang.T("品种"), lang.T("方向"), lang.T("数量"), lang.T("开仓时间"), lang.T("平仓时间"), lang.T("开仓价"), lang.T("平仓价"), lang.T("手续费"), lang.T("盈亏"), lang.T("收益率 %"), lang.T("平仓原因")}}
 	for _, tr := range sim.Trades {
@@ -151,24 +159,23 @@ func paperTradeSheets(sim *paperAccount, symbol string, live bool, st paperStats
 	}
 	trades := xlsxSheet{Name: lang.T("成交明细"), Rows: tradeRows}
 
-	orderRows := [][]any{{lang.T("订单 ID"), lang.T("类型"), lang.T("方向"), lang.T("数量"), lang.T("价格"), lang.T("下单时间")}}
+	orderRows := [][]any{{lang.T("订单 ID"), lang.T("品种"), lang.T("类型"), lang.T("方向"), lang.T("数量"), lang.T("价格"), lang.T("下单时间")}}
 	for _, o := range sim.Orders {
 		orderRows = append(orderRows, []any{
-			o.ID, kindText(o.Kind), sideText(o.Side), o.Qty, o.Price, xlsxTime(o.Placed),
+			o.ID, market(o.Symbol), kindText(o.Kind), sideText(o.Side), o.Qty, o.Price, xlsxTime(o.Placed),
 		})
 	}
 	orders := xlsxSheet{Name: lang.T("当前挂单"), Rows: orderRows}
 
-	side := lang.T("空仓")
-	if sim.Pos.Side > 0 {
-		side = lang.T("多")
-	} else if sim.Pos.Side < 0 {
-		side = lang.T("空")
-	}
 	pos := xlsxSheet{Name: lang.T("当前持仓"), Rows: [][]any{
-		{lang.T("方向"), lang.T("数量"), lang.T("开仓价"), lang.T("手续费"), lang.T("开仓时间"), lang.T("止损"), lang.T("止盈")},
-		{side, sim.Pos.Qty, sim.Pos.Entry, sim.Pos.Fee, xlsxTime(sim.Pos.Time), sim.Pos.SL, sim.Pos.TP},
+		{lang.T("品种"), lang.T("方向"), lang.T("数量"), lang.T("开仓价"), lang.T("手续费"), lang.T("开仓时间"), lang.T("止损"), lang.T("止盈")},
 	}}
+	for _, p := range sim.Positions {
+		pos.Rows = append(pos.Rows, []any{market(p.Symbol), positionSideText(p.Side), p.Qty, p.Entry, p.Fee, xlsxTime(p.Time), p.SL, p.TP})
+	}
+	if len(sim.Positions) == 0 {
+		pos.Rows = append(pos.Rows, []any{"—", lang.T("空仓"), 0.0, 0.0, 0.0, xlsxTime(0), 0.0, 0.0})
+	}
 
 	curve := xlsxSheet{Name: lang.T("权益曲线"), Rows: [][]any{{lang.T("序号"), lang.T("权益")}}}
 	for i, v := range sim.Curve {

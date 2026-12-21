@@ -60,7 +60,7 @@ func TestBitgetLiveMultiSymbolAuto(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfgs, err := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"))
+	cfgs, err := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"), vault)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestBitgetLiveStockPerpAuto(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfgs, err := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"))
+	cfgs, err := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"), vault)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +564,7 @@ func TestBinanceLiveStockPerpAuto(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfgs, err := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"))
+	cfgs, err := trading.LoadConfigs(filepath.Join(base, "OpenBar", "trading", "accounts.json"), vault)
 	if err != nil {
 		t.Fatal(err)
 	}

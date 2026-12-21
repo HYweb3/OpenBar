@@ -254,8 +254,9 @@ func equalPts(a, b []point) bool {
 	return true
 }
 
-// 存为默认 makes the tool draw so from then on: its look, not its place.
-func TestSaveAsDefault(t *testing.T) {
+// A drawing's look, once confirmed, is how its tool draws from then on, not
+// its place; 恢复默认 brings back the tool's own look.
+func TestConfirmedStyleIsTheDefault(t *testing.T) {
 	a, tt := drawApp(t)
 	click(t, tt, "矩形")
 	clickPlot(tt, a, 300, 300)
@@ -265,17 +266,27 @@ func TestSaveAsDefault(t *testing.T) {
 	tt.Frame()
 	click(t, tt, "中线")
 	click(t, tt, "向左延伸")
-	click(t, tt, "存为默认")
 	click(t, tt, "确认")
 	click(t, tt, "矩形")
 	clickPlot(tt, a, 500, 300)
 	clickPlot(tt, a, 600, 250)
 	ds := drawings(a)
 	if len(ds) != 2 || !midOn(&ds[1]) || !ds[1].ExtL || ds[1].ID == ds[0].ID {
-		t.Fatalf("a box drawn after 存为默认: %+v", ds)
+		t.Fatalf("a box drawn after one was confirmed: %+v", ds)
 	}
 	if equalPts(ds[0].Pts, ds[1].Pts) {
 		t.Fatal("the default kept the points")
+	}
+	a.openDrawing(ds[1].ID)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "恢复默认")
+	click(t, tt, "确认")
+	if d := drawings(a)[1]; midOn(&d) || d.ExtL || !equalPts(d.Pts, ds[1].Pts) {
+		t.Fatalf("恢复默认 left %+v", d)
+	}
+	if d := a.newDrawing("rect", 9, 2); midOn(&d) || d.ExtL {
+		t.Fatalf("after 恢复默认 the tool draws %+v", d)
 	}
 }
 

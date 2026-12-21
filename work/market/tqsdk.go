@@ -69,6 +69,14 @@ func (t *TqSdk) SetLogin(user, pass string) {
 	}
 }
 
+// HasLogin is whether a 快期 account is set: without one TqSdk has no bars
+// at all, with one bars of any length, seconds' among them.
+func (t *TqSdk) HasLogin() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.TrimSpace(t.user) != "" && t.pass != ""
+}
+
 // open is the connection, logging in when there is none.
 func (t *TqSdk) open(ctx context.Context) (*tqConn, error) {
 	t.dialing.Lock()

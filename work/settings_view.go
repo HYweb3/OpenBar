@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -42,6 +43,7 @@ var settingsPages = []struct {
 	{"图表", chartIcon, (*application).chartPage, true},
 	{"坐标", scaleIcon, (*application).scalesPage, true},
 	{"数据源", dataIcon, (*application).dataPage, false},
+	{"缓存管理", dataIcon, (*application).klineCachePage, false},
 	{"本地接口", apiIcon, (*application).apiPage, false},
 	{"同步", syncIcon, (*application).syncPage, false},
 	{"交易", tradeIcon, (*application).tradePage, false},
@@ -52,12 +54,15 @@ var settingsPages = []struct {
 type choice[T comparable] struct{}
 
 func (a *application) openSettings() {
+	a.refreshKlineCache()
 	defer a.publishUI()
 	a.before, a.editing, a.dialog = a.set.Chart, true, true
 	a.oandaBefore = a.set.Oanda
 	a.beforeTq = [2]string{a.set.TqUser, a.set.TqPass}
+	a.twelveBefore, a.twelveCheck = a.set.TwelveData, twelveCheck{}
 	a.beforeAPI, a.beforeAPIPort = a.set.LocalAPI, a.set.LocalAPIPort
 	a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
+	a.klineCacheInput = strconv.Itoa(normalizedKlineCacheMB(a.set.KlineCacheMB))
 	c := a.set.OrderConfirm
 	a.confirmAll, a.confirmBuy, a.confirmSell = !c.SkipAll, !c.SkipBuy, !c.SkipSell
 	a.confirmClose, a.confirmStop, a.confirmCancel = !c.SkipClose, !c.SkipStop, !c.SkipCancel
@@ -82,6 +87,12 @@ func (a *application) closeSettings(keep bool) {
 	defer a.publishUI()
 	a.editing, a.dialog = false, false
 	if keep {
+		if limit, ok := validateKlineCacheInput(a.klineCacheInput); ok {
+			a.set.KlineCacheMB = limit
+			a.klines.setLimitMB(a.set.KlineCacheMB)
+		} else {
+			a.notify(lang.T("缓存上限无效，已保留原值"), "")
+		}
 		if port, ok := validatePortInput(a.apiPortInput); ok {
 			if port == defaultLocalAPIPort && a.beforeAPIPort == 0 {
 				a.set.LocalAPIPort = 0
@@ -105,6 +116,9 @@ func (a *application) closeSettings(keep bool) {
 			a.applyOanda()
 		}
 		a.syncLocalAPI()
+		if a.set.TwelveData != a.twelveBefore {
+			a.applyTwelve()
+		}
 		if [2]string{a.set.TqUser, a.set.TqPass} != a.beforeTq {
 			a.tq.SetLogin(a.set.TqUser, a.set.TqPass)
 			for _, cl := range a.allCells() { // their charts, failed for the account, load again
@@ -120,6 +134,7 @@ func (a *application) closeSettings(keep bool) {
 		a.set.Chart = a.before
 		a.set.Oanda = a.oandaBefore
 		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
+		a.set.TwelveData = a.twelveBefore
 		a.set.LocalAPI, a.set.LocalAPIPort = a.beforeAPI, a.beforeAPIPort
 		a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
 		a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook, a.set.AutoTrade.SignalMessage = a.signalHookBefore, a.signalWebhookBefore, a.signalMessageBefore
@@ -469,6 +484,14 @@ func (a *application) chartPage(t *ui.Theme, k palette) {
 	a.checkRow(&st.Values, "开高低收", nil)
 	a.checkRow(&st.Change, "K线涨跌", nil)
 	a.checkRow(&st.VolumeValue, "成交量", nil)
+	a.checkRow(&st.IndTitles, "指标名称", nil)
+	if st.IndTitles {
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(0, 0, 0, checkW), s.Align(s.Center)).Children(func() {
+			inputsValue := ui.NewSignal(st.IndInputs)
+			ui.Checkbox(inputsValue, lang.T("指标输入")).OnChange(func() { st.IndInputs = inputsValue.Peek() }).Key("check-指标输入")
+		})
+	}
+	a.checkRow(&st.IndLegendValues, "指标数值", nil)
 
 	section(t, "边距")
 	margin := func(name string, v *float64, hi float64, unit string) {
@@ -524,7 +547,7 @@ func (a *application) scalesPage(t *ui.Theme, k palette) {
 	row("时区", func() { a.dropdown("时区", timeZones, st.Zone, func(v string) { st.Zone = v }) })
 	row("一天的起点", func() {
 		a.dropdown("一天的起点", dayStarts(st), st.BreakZone, func(v string) { st.BreakZone = v }).Style(s.Width(300)).
-			Tooltip(lang.T("自选和顶栏里币安交易对的涨跌幅从这个时刻的价格算起（搜索结果是 24 小时）；交易日分隔线也画在这个时刻，只在 1 天以下的周期画。美股、期货、A 股、港股跟昨收比，分隔线按各自的交易时段画，不看这里"))
+			Tooltip(lang.T("自选和顶栏里币安交易对的涨跌幅从这个时刻的价格算起（搜索结果是 24 小时）；交易日分隔线也画在这个时刻，只在 1 天以下的周期画。美股、期货、A 股、港股跟昨收比，分隔线按各自的交易时段画，不看这里；OANDA 和 biquote 的贵金属、指数 CFD、美油和天然气（以及 OANDA 的铜）按纽约 18:00 的交易时段画，布伦特原油（UKOIL、BCOUSD）和 biquote 的 LME 工业金属（铜、铝、锌、铅、镍）按伦敦 01:00 开盘画，货币对按各自日线的开盘时刻画（OANDA 是伦敦 0:00，biquote 是 UTC 0:00）"))
 	})
 	row("日期格式", func() {
 		a.dropdown("日期格式", dateFormats, st.DateFormat, func(v string) { st.DateFormat = v })
@@ -548,8 +571,18 @@ func dayStarts(st *style) []option {
 	return []option{{"", "图表时区 0 点"}, {"utc", utc}}
 }
 
+func validateKlineCacheInput(input string) (int, bool) {
+	input = strings.TrimSpace(input)
+	if input == "" {
+		return defaultKlineCacheMB, true
+	}
+	limit, err := strconv.Atoi(input)
+	return limit, err == nil && limit >= 1 && limit <= maxKlineCacheMB
+}
+
 // dataPage is the 快期 account China's futures come with, from
-// Shinnytech's market data (天勤).
+// Shinnytech's market data (天勤), the user's Twelve Data key and OANDA's
+// account.
 func (a *application) dataPage(t *ui.Theme, k palette) {
 	section(t, "国内期货")
 	sectionNote(t, "上期所、大商所、郑商所、中金所、广期所和上期能源的期货，行情来自信易科技（天勤），要一个免费的快期账号。搜 au、黄金、hj 都能找到主力连续，具体合约写 SHFE:au2606。")
@@ -566,6 +599,7 @@ func (a *application) dataPage(t *ui.Theme, k palette) {
 		ui.Text(lang.T("账号和密码原样存在这台电脑的 OpenBar 设置文件里，只用来登录天勤行情。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		ui.Link(lang.T("没有账号？到信易科技免费注册"), "https://www.shinnytech.com/register-intro/")
 	})
+	a.twelveSection(t, k)
 	a.oandaSettings(t, k)
 }
 
