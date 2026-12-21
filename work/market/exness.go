@@ -224,7 +224,13 @@ func (e Exness) ticks(ctx context.Context, codes []string, fn func(code string, 
 			}
 			return err
 		}
-		if t.Code != 0 || t.ErrorMessage != "" {
+		// The gateway answers the subscribe with a control frame
+		// {"code":200,"id":...} before any tick. Code 200 is success, not an
+		// error: treating every non-zero code as a failure makes Watch return
+		// immediately with no quotes, leaving Exness prices blank in the
+		// watchlist. Only a real error (message/description, or a code that is
+		// neither the 0 of a tick nor the 200 of an ack) is an error.
+		if t.ErrorMessage != "" || t.Description != "" || (t.Code != 0 && t.Code != 200) {
 			return &exness.Error{Code: t.Code, Name: t.ErrorMessage, Description: t.Description}
 		}
 		if t.Instrument == "" || t.Bid <= 0 || math.IsNaN(t.Bid) {

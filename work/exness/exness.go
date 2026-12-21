@@ -137,6 +137,16 @@ type Client struct {
 
 const userAgent = "OpenBar"
 
+// wsSubprotocol is the Sec-WebSocket-Protocol Exness requires on its signed
+// streams. If the client does not offer it, the gateway still answers 101 but
+// names that protocol, and coder/websocket drops the connection as a protocol
+// violation -- so no ticks (and no watchlist prices) ever arrive.
+const wsSubprotocol = "exness-ws-protocol"
+
+// WSSubprotocol is the subprotocol the streams require, exposed for the
+// offline test server to mirror the gateway's negotiation.
+func WSSubprotocol() string { return wsSubprotocol }
+
 // accessPoints are the accounts' Access Points by Gateway, account and key:
 // discovery is rate limited, so each is asked for once a run.
 var accessPoints sync.Map
@@ -288,18 +298,44 @@ func (c *Client) Dial(ctx context.Context, path string) (*websocket.Conn, error)
 	if strings.HasPrefix(ap, "http://") { // a test server
 		u = "ws" + strings.TrimPrefix(ap, "http")
 	}
-	h := Sign(key, c.Creds.APIKey, "", http.MethodGet, path, nil, c.now())
-	h.Set("User-Agent", userAgent)
-	conn, res, err := websocket.Dial(ctx, u+path, &websocket.DialOptions{HTTPClient: c.HTTP, HTTPHeader: h})
-	if err != nil {
+	for attempt := 0; ; attempt++ {
+		// A fresh timestamp on every try: a slow route can age the signature
+		// past Exness's window before the handshake arrives (the same stale
+		// signature the REST send() re-signs).
+		h := Sign(key, c.Creds.APIKey, "", http.MethodGet, path, nil, c.now())
+		h.Set("User-Agent", userAgent)
+		// Exness's streams answer the 101 handshake with
+		// Sec-WebSocket-Protocol: exness-ws-protocol. coder/websocket rejects
+		// a subprotocol the client did not offer ("unexpected
+		// Sec-WebSocket-Protocol") and drops the connection, so the price
+		// stream never delivers a tick. Offer it explicitly: the gateway then
+		// completes the handshake and quotes flow to the watchlist.
+		conn, res, err := websocket.Dial(ctx, u+path, &websocket.DialOptions{
+			HTTPClient: c.HTTP, HTTPHeader: h,
+			Subprotocols: []string{wsSubprotocol},
+		})
+		if err == nil {
+			conn.SetReadLimit(1 << 20)
+			return conn, nil
+		}
+		reply := err
 		if res != nil && res.Body != nil {
 			data, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
-			return nil, parseError(res.StatusCode, data)
+			reply = parseError(res.StatusCode, data)
 		}
-		return nil, err
+		var apiErr *Error
+		if !errors.As(reply, &apiErr) || apiErr.Name != "AUTH_INVALID_SIGNATURE" ||
+			!staleSignature(apiErr.Description) || attempt >= signatureRetries {
+			return nil, reply
+		}
+		pause := time.NewTimer(120 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			pause.Stop()
+			return nil, ctx.Err()
+		case <-pause.C:
+		}
 	}
-	conn.SetReadLimit(1 << 20)
-	return conn, nil
 }
 
 // Error is an Exness API error: its public code and name, and the HTTP

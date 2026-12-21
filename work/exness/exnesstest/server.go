@@ -40,6 +40,24 @@ type Server struct {
 	mu          sync.Mutex
 	discoveries int
 	requests    []Request
+	dialFails   int    // reject this many ticks handshakes before accepting
+	dialFailMsg string // description in the injected 401
+	dialTries   int    // total ticks handshake attempts seen
+}
+
+// FailNextDials rejects the next n ticks handshakes with a 401 whose
+// description is msg, so a client's retry policy can be tested.
+func (s *Server) FailNextDials(n int, msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dialFails, s.dialFailMsg, s.dialTries = n, msg, 0
+}
+
+// DialTries is how many ticks handshake attempts reached the server.
+func (s *Server) DialTries() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dialTries
 }
 
 // New starts a server for account 123456 and API key exnsk-test.
@@ -106,7 +124,26 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Idem: r.Header.Get("EXN-IDEMPOTENCY-KEY"), Body: body})
 	s.mu.Unlock()
 	if strings.HasSuffix(r.URL.Path, "/ws/ticks") && s.Ticks != nil {
-		conn, err := websocket.Accept(w, r, nil)
+		s.mu.Lock()
+		s.dialTries++
+		stale := s.dialFails > 0
+		failMsg := s.dialFailMsg
+		if stale {
+			s.dialFails--
+		}
+		s.mu.Unlock()
+		if stale {
+			fail(w, failMsg)
+			return
+		}
+		// As the real gateway does, demand the subprotocol on the handshake:
+		// a client that does not offer it cannot complete the stream. Mirror
+		// that here so a Dial that forgets Subprotocols fails its ticks test.
+		if !strings.Contains(r.Header.Get("Sec-WebSocket-Protocol"), exness.WSSubprotocol()) {
+			http.Error(w, "missing "+exness.WSSubprotocol()+" subprotocol", http.StatusBadRequest)
+			return
+		}
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{exness.WSSubprotocol()}})
 		if err != nil {
 			return
 		}
