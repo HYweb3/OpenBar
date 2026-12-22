@@ -55,20 +55,27 @@ type cx struct {
 // chart.point or of a type of the script's own (see obj.go and udt.go).
 // The zero ref is a plain number.
 type ref struct {
-	arr  bool
+	arr  bool   // the id of an array, a map or a matrix, kept among the machine's arrays
+	coll string // collMap or collMatrix for those; "" an array's
+	key  string // a map's keys' type
 	elem string // as written, as float or line; "" when not followed
 	obj  string
 }
 
+const (
+	collMap    = "map"
+	collMatrix = "matrix"
+)
+
 // or is r, with what it does not know taken from o.
 func (r ref) or(o ref) ref {
-	return ref{arr: r.arr || o.arr, elem: cmp.Or(r.elem, o.elem), obj: cmp.Or(r.obj, o.obj)}
+	return ref{arr: r.arr || o.arr, coll: cmp.Or(r.coll, o.coll), key: cmp.Or(r.key, o.key), elem: cmp.Or(r.elem, o.elem), obj: cmp.Or(r.obj, o.obj)}
 }
 
 // elemRef is what an element of the array r refers to.
 func (r ref) elemRef() ref {
 	switch r.elem {
-	case "", "int", "float", "bool", "color", "table":
+	case "", "int", "float", "bool", "color", "table", "string":
 		return ref{}
 	}
 	return ref{obj: r.elem}
@@ -120,6 +127,7 @@ type compiler struct {
 	funcs   map[string]*funcS
 	methods map[string][]*funcS // by name, of each type they are of
 	types   map[string]*udt
+	enums   map[string]*enumT
 	held    []*variable // the vars of numbers: what they hold lives on to the next bar
 	global  *scope
 	depth   int  // functions being inlined
@@ -172,7 +180,7 @@ func Compile(src string) (*Script, error) {
 	if v := versionRE.FindStringSubmatch(src); v != nil {
 		s.Version, _ = strconv.Atoi(v[1])
 	}
-	c := &compiler{s: s, funcs: map[string]*funcS{}, methods: map[string][]*funcS{}, types: map[string]*udt{},
+	c := &compiler{s: s, funcs: map[string]*funcS{}, methods: map[string][]*funcS{}, types: map[string]*udt{}, enums: map[string]*enumT{},
 		global: &scope{vars: map[string]*variable{}}, lazy: s.Version >= 6, version: s.Version}
 	for name, f := range preludeFuncs() {
 		c.funcs[name] = f
@@ -186,10 +194,14 @@ func Compile(src string) (*Script, error) {
 				c.funcs[st.name] = st
 			}
 		case *typeS:
-			if c.types[st.name] != nil {
+			if c.types[st.name] != nil || c.enums[st.name] != nil {
 				return nil, errAt(st.t, "类型 %s 已经定义过了", st.name)
 			}
 			c.types[st.name] = &udt{name: st.name}
+		case *enumS:
+			if err := c.declareEnum(st); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, st := range body {
@@ -351,6 +363,11 @@ func (c *compiler) stmt(st stmt, sc *scope) (func(*Machine), error) {
 	case *funcS:
 		if c.local > 0 || c.depth > 0 {
 			return nil, errAt(st.t, "函数只能在最外层定义")
+		}
+		return nil, nil
+	case *enumS:
+		if c.local > 0 || c.depth > 0 {
+			return nil, errAt(st.t, "enum 只能在最外层定义")
 		}
 		return nil, nil
 	case *typeS:
@@ -1163,6 +1180,9 @@ func (c *compiler) name(t token, sc *scope) (cx, error) {
 			}
 			return c.fields(recv, path, t)
 		}
+		if e := c.enums[head]; e != nil { // tz.utc
+			return e.value(path, t)
+		}
 		if skipped[head] { // a constant of what OpenBar skips
 			return naX, nil
 		}
@@ -1223,6 +1243,12 @@ func (c *compiler) method(recv cx, name string, x *callX, sc *scope) (cx, error)
 		return c.udtCall(u, name, &recv, x, sc)
 	}
 	if recv.arr {
+		switch recv.coll {
+		case collMap:
+			return c.mapCall(name, &recv, x, sc)
+		case collMatrix:
+			return c.matrixCall(name, &recv, x, sc)
+		}
 		return c.arrayCall(name, &recv, x, sc)
 	}
 	raw, err := c.rawArgs(x, sc)
@@ -1325,8 +1351,10 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 		return cx{}, errAt(x.t, "OpenBar 还不支持 %s", x.fn)
 	case "array":
 		return c.arrayCall(name, nil, x, sc)
-	case "matrix", "map":
-		return cx{}, errAt(x.t, "OpenBar 不支持 %s（矩阵、map）", x.fn)
+	case "map":
+		return c.mapCall(name, nil, x, sc)
+	case "matrix":
+		return c.matrixCall(name, nil, x, sc)
 	}
 	b, ok := builtinFuncs[x.fn]
 	if !ok && c.version < 5 {

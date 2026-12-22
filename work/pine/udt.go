@@ -57,13 +57,39 @@ func (m *Machine) addInst(o inst) float64 {
 func (c *compiler) typeRef(typ string, t token) (r ref, str bool, err error) {
 	if elem, ok := strings.CutPrefix(typ, "array<"); ok {
 		elem = strings.TrimSuffix(elem, ">")
-		if elem == "string" {
-			return ref{}, false, errAt(t, "OpenBar 还不支持文字的数组")
-		}
 		if _, _, err := c.typeRef(elem, t); err != nil {
 			return ref{}, false, err
 		}
 		return ref{arr: true, elem: elem}, false, nil
+	}
+	if args, ok := strings.CutPrefix(typ, "map<"); ok {
+		key, elem, _ := strings.Cut(strings.TrimSuffix(args, ">"), ",")
+		kr, _, err := c.typeRef(key, t)
+		if err != nil {
+			return ref{}, false, err
+		}
+		if kr != (ref{}) && c.enums[kr.obj] == nil {
+			return ref{}, false, errAt(t, "map 的键要是数值、文字或 enum")
+		}
+		er, _, err := c.typeRef(elem, t)
+		if err != nil {
+			return ref{}, false, err
+		}
+		if er.arr {
+			return ref{}, false, errAt(t, "map 的值不能是数组、matrix 或 map")
+		}
+		return ref{arr: true, coll: collMap, key: key, elem: elem}, false, nil
+	}
+	if elem, ok := strings.CutPrefix(typ, "matrix<"); ok {
+		elem = strings.TrimSuffix(elem, ">")
+		er, _, err := c.typeRef(elem, t)
+		if err != nil {
+			return ref{}, false, err
+		}
+		if er != (ref{}) {
+			return ref{}, false, errAt(t, "OpenBar 的 matrix 只装数值和文字")
+		}
+		return ref{arr: true, coll: collMatrix, elem: elem}, false, nil
 	}
 	switch typ {
 	case "string":
@@ -73,7 +99,7 @@ func (c *compiler) typeRef(typ string, t token) (r ref, str bool, err error) {
 	case objLabel, objLine, objBox, objLineFill, objPolyline, objTable, objPoint:
 		return ref{obj: typ}, false, nil
 	}
-	if c.types[typ] == nil {
+	if c.types[typ] == nil && c.enums[typ] == nil {
 		return ref{}, false, errAt(t, "不认识类型 %s", typ)
 	}
 	return ref{obj: typ}, false, nil
@@ -351,7 +377,7 @@ func (c *compiler) takes(typ string, v cx, loose bool) bool {
 		return false
 	case str || v.k == kStr:
 		return str && v.k == kStr
-	case v.k != kFloat || r.arr != v.arr:
+	case v.k != kFloat || r.arr != v.arr || r.coll != v.coll:
 		return false
 	case r.arr && v.elem == "":
 		return loose

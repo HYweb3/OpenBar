@@ -25,7 +25,7 @@ type watchSection struct{ key, label string }
 // sections are the markets the watchlist parts, in their first order.
 var sections = []watchSection{{"crypto", "加密货币"}, {"perp", "永续合约"}, {"futures", "期货"}, {"fx", "外汇"}, {"us", "美股"},
 	{"cn", "A股"}, {"hk", "港股"}, {"kr", "韩股"}, {"jp", "日股"}, {"in", "印股"}, {"br", "巴西股"}, {"uk", "英股"}, {"eu", "欧股"},
-	{"pk", "巴基斯坦股"}, {"ru", "俄股"}}
+	{"pk", "巴基斯坦股"}, {"ru", "俄股"}, {"sa", "沙特股"}}
 
 // indexSections are the sections of the indices named on TradingView's TVC:
 // their markets'.
@@ -64,6 +64,8 @@ func sectionOf(sym string) string {
 		return "pk"
 	case market.IsMOEX(sym):
 		return "ru"
+	case market.IsTadawul(sym):
+		return "sa"
 	case market.IsEurope(sym):
 		return market.EuropeSection(sym)
 	case market.IsOanda(sym):
@@ -639,8 +641,8 @@ func (a *application) watchlistRows(t *ui.Theme, k palette, cols int, nums []sho
 	}
 	unwatch := func(e ui.Element) {
 		e.TabStop(false)
-		for _, key := range []ui.Key{ui.KeyDelete, ui.KeyBackspace} {
-			e.OnShortcut(0, key, func() {
+		for _, k := range keyUnwatch.keys {
+			e.OnShortcut(k.Mods, k.Key, func() {
 				if a.watched(a.symbol) {
 					a.unwatch(a.symbol)
 				}
@@ -813,7 +815,7 @@ func (a *application) watchBar(t *ui.Theme, k palette) {
 				ui.Icon(icon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(t.TextMuted), mygostyle.GroupHover(mygostyle.TextColor(t.Text)))
 			})
 		}
-		barButton("watch-search", lang.T("打开品种搜索"), lang.T("搜索品种")+"  "+cmdKey+"K", searchIcon).OnClick(func() {
+		barButton("watch-search", lang.T("打开品种搜索"), a.tip(lang.T("搜索品种"), cmdSearch), searchIcon).OnClick(func() {
 			a.openSymSearch("")
 		})
 		barButton("watch-columns", lang.T("自选列表的列"), lang.T("选择显示的列"), columnsIcon).Menu(a.watchColsMenu)
@@ -862,6 +864,7 @@ func (a *application) deckMenu(m *ui.Menu) {
 	m.Item(lang.T("复制当前为自定义列表")).Tooltip(lang.T("分区可以改名、增删，品种可以拖到任意分区")).OnClick(func() {
 		a.copyDeck()
 	})
+	m.Item(lang.T("从文件导入品种…")).Tooltip(lang.T("加到当前列表。代码用换行、逗号或空格隔开，TradingView 导出的列表也行")).OnClick(a.importWatchFile)
 	if d := a.deck(); d != nil {
 		name := d.Name
 		m.Separator()

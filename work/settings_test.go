@@ -305,7 +305,7 @@ func TestInkShowsOnTheBackground(t *testing.T) {
 	st := &a.set.Chart
 	st.Up, st.Down, st.BorderUp, st.Background = hexColor(mygostyle.Hex("#ffffff")), hexColor(mygostyle.Hex("#000000")), hexColor(mygostyle.Hex("#000000")), hexColor(mygostyle.Hex("#ffffff"))
 	k := paletteFor(false)
-	k.up, k.down = st.Up.or(k.up), st.Down.or(k.down)
+	k.bodyUp, k.bodyDown = st.Up.or(k.up), st.Down.or(k.down)
 	up, down := -1, -1
 	for i := range a.bars {
 		if a.rising(i) && up < 0 {

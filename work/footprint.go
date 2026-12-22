@@ -1051,9 +1051,9 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 		left := snap(xc - colW/2)
 		cells := ui.Rect{X: left + 4, W: colW - 4}
 		xm := cells.X + cells.W/2
-		body := k.down
+		body := k.bodyDown
 		if b.C >= b.O {
-			body = k.up
+			body = k.bodyUp
 		}
 		wx := left + 1
 		p.Line(wx, snap(y(b.H)), wx, snap(y(b.L)), px, body)
@@ -1099,10 +1099,10 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 			sell, buy := k.text, k.text
 			sellWeight, buyWeight := 0, 0
 			if l.sellHot {
-				sell, sellWeight = ki.downInk, 700
+				sell, sellWeight = ki.down, 700
 			}
 			if l.buyHot {
-				buy, buyWeight = ki.upInk, 700
+				buy, buyWeight = ki.up, 700
 			}
 			fp.labels.paint(p, l.Bid, size, sellWeight, false, sell, xm-3, cy, alignEnd)
 			fp.labels.paint(p, l.Ask, size, buyWeight, false, buy, xm+3, cy, alignStart)

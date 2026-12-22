@@ -695,13 +695,13 @@ func (a *application) realOrderControls(t *ui.Theme, k palette, compact bool) {
 	}
 	for _, o := range []struct {
 		key, label string
-		tint, ink  mygostyle.Color
+		col        mygostyle.Color
 		side       string
-	}{{"real-buy", lang.T("买入"), k.up, k.upInk, "buy"}, {"real-sell", lang.T("卖出"), k.down, k.downInk, "sell"}} {
-		b := ui.ButtonBase().Key(o.key).Style(mygostyle.Height(28), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(o.tint.Alpha(0.45))).Label(o.label).Disabled(modelValue(a, func() bool { return !a.realCanWrite() }))
-		b.Style(mygostyle.Background(o.tint.Alpha(0.16)), mygostyle.Hover(mygostyle.Background(o.tint.Alpha(0.28))))
+	}{{"real-buy", lang.T("买入"), k.up, "buy"}, {"real-sell", lang.T("卖出"), k.down, "sell"}} {
+		b := ui.ButtonBase().Key(o.key).Style(mygostyle.Height(28), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(o.col.Alpha(0.45))).Label(o.label).Disabled(modelValue(a, func() bool { return !a.realCanWrite() }))
+		b.Style(mygostyle.Background(o.col.Alpha(0.16)), mygostyle.Hover(mygostyle.Background(o.col.Alpha(0.28))))
 		b.Children(func() {
-			fixedText(ui.Span{Text: o.label, Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(o.ink))})
+			fixedText(ui.Span{Text: o.label, Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(o.col))})
 		}).OnClick(func() {
 			defer a.publishUI()
 			a.reviewRealEntryUI(o.side)
@@ -1074,8 +1074,8 @@ func (a *application) buildRealTradingOverlay(t *ui.Theme, k palette) {
 }
 
 // realPositionTint picks the left pill's background and a readable ink for
-// "side + entry price". The ink must contrast with the tint: reusing upInk /
-// downInk paints red text on a red field (a profitable short) or green text on
+// "side + entry price". The ink must contrast with the tint: reusing up /
+// down paints red text on a red field (a profitable short) or green text on
 // a green field, which makes the entry price disappear.
 func realPositionTint(p trading.Position, k palette) (mygostyle.Color, mygostyle.Color, string) {
 	tint, side := k.up, lang.T("多")
@@ -1166,7 +1166,7 @@ func (a *application) realReportStats(t *ui.Theme, k palette, st realStats) {
 	ddText, ddCol := "0.00%", t.Text
 	if st.MaxDrawdown >= 0.005 {
 		ddText = fmt.Sprintf("-%.2f%%", st.MaxDrawdown)
-		ddCol = k.downInk
+		ddCol = k.down
 	}
 	kpiCard := func(title, value, note string, valCol, noteCol mygostyle.Color) {
 		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(74), mygostyle.Padding(10, 12), mygostyle.Gap(2), mygostyle.Radius(8), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Children(func() {
@@ -1325,9 +1325,9 @@ func (a *application) buildRealTradingDialog(t *ui.Theme, k palette) {
 							}
 							ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(2, 0, 10, 0)).Children(func() {
 								for i, o := range orders {
-									sideText, sideTint, sideInk := lang.T("买入"), k.up, k.upInk
+									sideText, sideCol := lang.T("买入"), k.up
 									if o.Side == "sell" {
-										sideText, sideTint, sideInk = lang.T("卖出"), k.down, k.downInk
+										sideText, sideCol = lang.T("卖出"), k.down
 									}
 									statusInk := t.Text
 									if strings.Contains(strings.ToLower(o.Status), "cancel") || strings.Contains(strings.ToLower(o.Status), "reject") || strings.Contains(strings.ToLower(o.Status), "expire") {
@@ -1336,8 +1336,8 @@ func (a *application) buildRealTradingDialog(t *ui.Theme, k palette) {
 									ui.Row().Key(fmt.Sprintf("real-report-%s-row-%d", title, i)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.NoShrink(true), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line.Alpha(0.5)), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
 										ui.Text(trading.OrderTimeText(o.Time)).Style(mygostyle.FontSize(11.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(176), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 										ui.Row().Style(mygostyle.Width(52), mygostyle.NoShrink(true), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center)).Children(func() {
-											ui.Box().Style(mygostyle.Padding(2, 6), mygostyle.Radius(4), mygostyle.Background(sideTint.Alpha(0.16))).Children(func() {
-												ui.Text(sideText).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(sideInk), mygostyle.SingleLine(true))
+											ui.Box().Style(mygostyle.Padding(2, 6), mygostyle.Radius(4), mygostyle.Background(sideCol.Alpha(0.16))).Children(func() {
+												ui.Text(sideText).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(sideCol), mygostyle.SingleLine(true))
 											})
 										})
 										typeText := o.Type

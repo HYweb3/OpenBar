@@ -86,6 +86,7 @@ type settings struct {
 	HideDrawings bool    `json:",omitempty"`
 	TextTool     string  `json:",omitempty"`
 	BrushTool    string  `json:",omitempty"`
+	ShapeTool    string  `json:",omitempty"`
 	FibTool      string  `json:",omitempty"`
 	LineTool     string  `json:",omitempty"`
 	ProjTool     string  `json:",omitempty"`
@@ -119,6 +120,10 @@ type settings struct {
 	DrawDefaults map[string]drawing `json:",omitempty"`
 
 	DrawBarX, DrawBarY float64
+
+	// Keys are the keys the user bound to commands in place of theirs: see
+	// keys.go.
+	Keys keyBinds `json:",omitempty"`
 
 	// Templates are indicators kept by name, Workspaces layouts with their
 	// charts: see workspace.go.

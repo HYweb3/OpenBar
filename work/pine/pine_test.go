@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"candle/market"
 )
@@ -56,8 +57,6 @@ func TestErrors(t *testing.T) {
 		{"indicator(\"x\")\nplot(ta.nosuch(close))", "2:OpenBar 不认识函数 ta.nosuch"},
 		{"indicator(\"x\")\nx = request.security(1, \"D\", close)", "2:request.security 的品种要是文字"},
 		{"library(\"x\")\nplot(close)", "1:库"},
-		{"indicator(\"x\")\nvar a = array.new<string>()", "2:文字的数组"},
-		{"indicator(\"x\")\nvar a = matrix.new<float>()", "2:matrix"},
 		{"indicator(\"x\")\na = array.new_float()\na := 1", "3:数组"},
 		{"indicator(\"x\")\n    plot(close)", "2:缩进"},
 		{"indicator(\"x\")\ns = \"abc", "2:引号"},
@@ -130,6 +129,68 @@ plot(tr)
 	checkPlot(t, m, 0, na, 1.5, 2.5, 4)
 	checkPlot(t, m, 1, 0, 0, 1, 1)
 	checkPlot(t, m, 2, na, 2, 2, 3)
+}
+
+// timestamp(dateString) reads ISO 8601's and RFC 2822's dates, their zone
+// UTC unless they name one, as an input.time's default too.
+func TestTimestampDateString(t *testing.T) {
+	ms := func(y, mo, d, h, mi, s int, off int) float64 {
+		return float64(time.Date(y, time.Month(mo), d, h, mi, s, 0, time.FixedZone("", off*3600)).UnixMilli())
+	}
+	for date, want := range map[string]float64{
+		"2026-01-01 00:00 +0000":          ms(2026, 1, 1, 0, 0, 0, 0),
+		"2020-02-20T15:30:00+02:00":       ms(2020, 2, 20, 15, 30, 0, 2),
+		"2011-10-10T14:48:00+0300":        ms(2011, 10, 10, 14, 48, 0, 3),
+		"2011-10-10T14:48:00Z":            ms(2011, 10, 10, 14, 48, 0, 0),
+		"2011-10-10T14:48:00":             ms(2011, 10, 10, 14, 48, 0, 0),
+		"2020-02-20":                      ms(2020, 2, 20, 0, 0, 0, 0),
+		"20 Feb 2020 15:30 +0200":         ms(2020, 2, 20, 15, 30, 0, 2),
+		"Feb 01 2020 22:10:05":            ms(2020, 2, 1, 22, 10, 5, 0),
+		"04 Dec 1995 00:12:00 GMT+5":      ms(1995, 12, 4, 0, 12, 0, 5),
+		"Thu, 01 Jan 1970 00:00:00 -0500": ms(1970, 1, 1, 0, 0, 0, -5),
+	} {
+		_, m := run(t, `//@version=6
+indicator("x")
+plot(timestamp("`+date+`"))
+`, closes(1))
+		if got := m.Plots[0][0]; got != want {
+			t.Errorf("%s: %v, want %v", date, got, want)
+		}
+	}
+	_, m := run(t, `//@version=6
+indicator("x")
+entryT = input.time(timestamp("2026-01-01 00:00 +0000"), "Entry candle", confirm = true)
+plot(entryT)
+`, closes(1))
+	checkPlot(t, m, 0, ms(2026, 1, 1, 0, 0, 0, 0))
+	for _, src := range []string{`timestamp("next tuesday")`, `timestamp(syminfo.tickerid)`, `timestamp("UTC", 2020, 1, 1)`} {
+		if _, err := Compile("//@version=6\nindicator(\"x\")\nplot(" + src + ")"); err == nil {
+			t.Errorf("%s compiled", src)
+		}
+	}
+}
+
+// options given in their place, not named, as input.string("A", "Mode",
+// ["A", "B"], group = G) and input.int(10, "Len", 1, 50, 1, [10, 20]).
+func TestPositionalOptions(t *testing.T) {
+	s, _ := run(t, `//@version=6
+indicator("x")
+G = "1 · Entry"
+mode = input.string("Auto", "Entry", ["Pick", "Auto"], group = G,
+     tooltip = "how")
+dir = input.string("Long", "Direction", ["Long", "Short"], group = G)
+len = input.int(20, "Length", 1, 50, 1, [10, 20])
+plot(mode == "Auto" and dir == "Long" ? len : 0)
+`, closes(1, 2, 3))
+	if in := s.Inputs[0]; strings.Join(in.Options, "|") != "Pick|Auto" || in.Def != 1 || in.Group != "1 · Entry" || in.Tooltip != "how" {
+		t.Fatalf("mode %+v", in)
+	}
+	if in := s.Inputs[1]; strings.Join(in.Options, "|") != "Long|Short" || in.Def != 0 {
+		t.Fatalf("dir %+v", in)
+	}
+	if in := s.Inputs[2]; len(in.NumOptions) != 2 || in.NumOptions[0] != 10 || in.NumOptions[1] != 20 || in.Def != 20 {
+		t.Fatalf("len %+v", in)
+	}
 }
 
 // The language: var, history, functions with their own state, if, switch,

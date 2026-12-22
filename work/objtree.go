@@ -22,7 +22,7 @@ import (
 
 func (a *application) openTree() {
 	defer a.publishUI()
-	a.treeOpen, a.textMenu, a.brushMenu, a.fibMenu = true, false, false, false
+	a.treeOpen, a.textMenu, a.brushMenu, a.fibMenu, a.shapeMenu = true, false, false, false, false
 }
 
 func (a *application) treeDialog(t *ui.Theme, k palette) {

@@ -17,7 +17,8 @@ var TwelveMeta = FeedMeta{Source: "Twelve Data"}
 // Yahoo, late by the market's Delay (the CME's 10 minutes; Cboe's, the
 // LSE's, B3's and Europe's 15; Seoul's and Tokyo's 20; the Nikkei 225's and
 // the dollar index's 30), the PSX's Data Portal 5, the Moscow Exchange's
-// shares from ISS 15, and the others as they trade.
+// shares from ISS 15, the Saudi Exchange's from CNBC 15, and the others as
+// they trade.
 func FeedMetaOf(id string) FeedMeta {
 	switch {
 	case IsYahoo(id):
@@ -39,6 +40,9 @@ func FeedMetaOf(id string) FeedMeta {
 	case IsMOEX(id):
 		in, _ := InstrumentOf(id)
 		return FeedMeta{Source: "MOEX ISS", Delay: in.Delay}
+	case IsTadawul(id):
+		in, _ := InstrumentOf(id)
+		return FeedMeta{Source: "CNBC", Delay: in.Delay}
 	}
 	ex, _ := ExchangeOf(id)
 	return FeedMeta{Source: ex.Name}

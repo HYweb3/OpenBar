@@ -563,7 +563,7 @@ func (a *application) tabText(t *ui.Theme, k palette, i int, sym string) {
 // after that answer.
 func (a *application) tabAddButton(t *ui.Theme, k palette) {
 	// Level with the tabs' text, on the room above the tab shown's foot.
-	b := ui.ButtonBase().Key("tab-add").Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Margin(0, 0, 4+(tabHeight-4-28)/2, 6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("新建标签")).Tooltip(lang.T("新建标签"))
+	b := ui.ButtonBase().Key("tab-add").Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Margin(0, 0, 4+(tabHeight-4-28)/2, 6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("新建标签")).Tooltip(a.tip(lang.T("新建标签"), cmdNewTab))
 	open := a.popup(&a.tabMenu)
 	b.Style(popupButtonStyle(k, open.Get))
 	b.Children(func() {

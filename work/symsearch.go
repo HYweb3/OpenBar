@@ -116,6 +116,7 @@ var searchVenues = slices.Concat([]searchVenue{
 	{option{"BMFBOVESPA", "B3"}, "br"},
 	{option{"PSX", "巴基斯坦证券交易所"}, "pk"},
 	{option{"MOEX", "莫斯科交易所"}, "ru"},
+	{option{"TADAWUL", "沙特交易所"}, "sa"},
 }, europeVenues(), []searchVenue{
 	{option{"Oanda", "Oanda"}, "oanda"},
 	{option{"Biquote", "Biquote"}, "bq"},
@@ -580,49 +581,34 @@ func (a *application) navShortcuts() {
 			return
 		}
 
-		ui.Shortcut(ui.Cmd, ui.KeyK, func() { a.openSymSearch("") })
-		ui.Shortcut(ui.Cmd, ui.KeyT, func() { a.setPopup(&a.tabMenu, true) })
+		a.commandShortcuts()
 		// ⌘/Ctrl and a digit show a tab, as in a browser: 1 to 8 that one, 9 the last.
-		for key := ui.Key1; key <= ui.Key9; key++ {
-			ui.Shortcut(ui.Cmd, key, func() {
-				i := int(key - ui.Key1)
-				if key == ui.Key9 {
-					i = len(a.tabs) - 1
+		for i, k := range keyShowTab.keys {
+			ui.Shortcut(k.Mods, k.Key, func() {
+				if i == len(keyShowTab.keys)-1 {
+					a.showTab(len(a.tabs) - 1)
+				} else {
+					a.showTab(i)
 				}
-				a.showTab(i)
 			})
 		}
-		ui.Shortcut(ui.Alt, ui.KeyA, func() { a.openAlerts(0) })
-		ui.Shortcut(ui.Alt, ui.KeyB, func() { a.openStrategyTester(0) })
-		ui.Shortcut(ui.Alt, ui.KeyD, a.toggleOrderBook)
-		ui.Shortcut(ui.Alt, ui.KeyG, a.openGoto)
-		ui.Shortcut(ui.Alt, ui.KeyN, a.openNotes)
-		ui.Shortcut(ui.Alt, ui.KeyH, a.openMarketMap)
-		ui.Shortcut(ui.Alt, ui.KeyO, a.openTree)
-		ui.Shortcut(ui.Alt, ui.KeyS, a.openScreener)
-		ui.Shortcut(ui.Alt, ui.KeyW, a.toggleWatchCurrent)
 		if block[1] {
 			return
 		}
-		for _, s := range []struct {
-			mods ui.Modifiers
-			key  ui.Key
-			by   int
-		}{{0, ui.KeySpace, 1}, {0, ui.KeyDown, 1}, {ui.Shift, ui.KeySpace, -1}, {0, ui.KeyUp, -1}} {
-			ui.Shortcut(s.mods, s.key, func() { a.stepWatch(s.by) })
-		}
+		keyNextSymbol.on(func() { a.stepWatch(1) })
+		keyPrevSymbol.on(func() { a.stepWatch(-1) })
 		typed := func(mods ui.Modifiers, key ui.Key, s string) {
 			ui.Shortcut(mods, key, func() { a.openSymSearch(s) })
 		}
-		for key := ui.KeyA; key <= ui.KeyZ; key++ {
-			s := string(rune('a' + int(key-ui.KeyA)))
-			typed(0, key, s)
-			typed(ui.Shift, key, strings.ToUpper(s))
+		for _, k := range keyTypeSearch.keys {
+			s := string(rune('a' + int(k.Key-ui.KeyA)))
+			typed(0, k.Key, s)
+			typed(ui.Shift, k.Key, strings.ToUpper(s))
 		}
 		typed(0, ui.Key0, "0")
-		for key := ui.Key1; key <= ui.Key9; key++ {
-			d := string(rune('0' + int(key-ui.Key0)))
-			ui.Shortcut(0, key, func() { a.openIntervalQuick(d) })
+		for _, k := range keyTypeIv.keys {
+			d := string(rune('0' + int(k.Key-ui.Key0)))
+			ui.Shortcut(k.Mods, k.Key, func() { a.openIntervalQuick(d) })
 		}
 	})
 }

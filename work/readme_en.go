@@ -44,11 +44,15 @@ When the user asks you to write an indicator for OpenBar:
 - runtime.error(message) stops the script and its legend says why in red; log.info / warning / error(message, or a "{0}" format and its arguments) keep log entries (the newest 500; pinecheck prints them).
 - alertcondition(condition, title, message) and alert(message, freq): add alerts on custom indicators from Indicator Settings or the Alerts dialog.
 - size.*, line.style_*, shape.*, extend.* and the like are text, as in TradingView: they go in input.string's options, string fields and constants of your own (TINY = size.tiny).
+- Arrays of text: array<string>, string[], array.new<string>(), array.from("a", "b"), str.split(s, ","), a.join("-"), a.sort().
+- Maps: map.new<string, float>(), put, get, contains, remove, size, keys, values, clear, copy, put_all, and for [k, v] in m; keys are numbers, text or enums, kept in the order put.
+- Matrices: matrix.new<float>(rows, columns, initial value), get, set, rows, columns, row, col, add_row, add_col, remove_row, remove_col, fill, copy, submatrix, reshape, reverse, transpose, swap_rows, swap_columns, concat, sum, diff, mult, avg, min, max, median, det, inv, trace, is_square, sort.
+- Enums: enum Side with a field a line below it, each perhaps = "its title"; used as Side.long, compared, switched on and kept as map keys, and str.tostring gives the title; input.enum(Side.long, "Side") is a dropdown in Indicator Settings.
 
 ## What does not
 
 - request.security for another market or a shorter interval stops with an error where there is no data source, as in pinecheck: nothing stands in for those bars.
-- library, import, enum, matrix / map, arrays of text (array<string>, so str.split too): an error.
+- library, import: an error.
 
 ## An example
 

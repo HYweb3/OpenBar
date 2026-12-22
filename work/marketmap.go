@@ -861,9 +861,9 @@ func (a *application) marketTable(t *ui.Theme, k palette) {
 					ink, weight := t.Text, 400
 					if col.key == "change" || col.key == "ytd" {
 						if v := col.val(s); v > 0 {
-							ink, weight = k.upInk, 600
+							ink, weight = k.up, 600
 						} else if v < 0 {
-							ink, weight = k.downInk, 600
+							ink, weight = k.down, 600
 						}
 					}
 					cell(col.text(s), col.w, ink, weight)

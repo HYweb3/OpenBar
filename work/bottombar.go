@@ -75,7 +75,7 @@ func (a *application) bottomBar(t *ui.Theme, k palette) {
 			ui.ButtonBase().Key("range-"+preset.key).Label(text).Style(mygostyle.Height(22), mygostyle.Padding(0, 8), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.TextColor(t.TextMuted), mygostyle.Hover(mygostyle.Background(k.hover), mygostyle.TextColor(t.Text)), mygostyle.Collapse(func() bool { width := row.Size().Get().Width; return width > 0 && width < required+clockWidth.Get() })).Children(func() { ui.Text(text).Style(font, mygostyle.SingleLine(true)) }).OnClick(func() { a.pickRange(preset) })
 		}
 		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(16), mygostyle.NoShrink(true), mygostyle.Margin(0, 6), mygostyle.Background(k.line))
-		g := ui.ButtonBase().Key("goto-date").Style(mygostyle.Width(26), mygostyle.Height(22), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.TextColor(t.TextMuted), mygostyle.Hover(mygostyle.Background(k.hover), mygostyle.TextColor(t.Text))).Label(lang.T("转到日期")).Tooltip(lang.T("转到日期（Alt+G）"))
+		g := ui.ButtonBase().Key("goto-date").Style(mygostyle.Width(26), mygostyle.Height(22), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.TextColor(t.TextMuted), mygostyle.Hover(mygostyle.Background(k.hover), mygostyle.TextColor(t.Text))).Label(lang.T("转到日期")).Tooltip(a.tip(lang.T("转到日期"), cmdGoto))
 		if a.gotoOpen {
 			g.Style(mygostyle.Background(k.hover), mygostyle.TextColor(t.Text))
 		}

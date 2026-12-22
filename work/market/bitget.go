@@ -246,11 +246,12 @@ type bitgetInstrument struct {
 	Symbol     string `json:"symbol"`
 	Base       string `json:"baseCoin"`
 	Quote      string `json:"quoteCoin"`
-	Status     string `json:"status"`       // the spot's: "online"
-	SymStatus  string `json:"symbolStatus"` // the futures': "normal"
-	Type       string `json:"symbolType"`   // the futures': "perpetual"
-	PricePlace string `json:"pricePrecision"`
-	PriceStep  string `json:"priceEndStep"` // the futures' tick, in decimals
+	Status     string `json:"status"`         // the spot's: "online"
+	SymStatus  string `json:"symbolStatus"`   // the futures': "normal"
+	Type       string `json:"symbolType"`     // the futures': "perpetual"
+	Precision  string `json:"pricePrecision"` // the spot's decimals
+	PricePlace string `json:"pricePlace"`     // the futures' decimals
+	PriceStep  string `json:"priceEndStep"`   // the futures' tick, in units of the last decimal
 }
 
 // Symbols looks markets up by name: one by itself, more among them all. One
@@ -294,11 +295,13 @@ func (b Bitget) symbols(list []bitgetInstrument) []Symbol {
 			continue
 		}
 		tick := 0.0
-		place := s.PricePlace
 		if b.perp() {
-			place = s.PriceStep
-		}
-		if n, err := strconv.Atoi(place); err == nil {
+			n, err1 := strconv.Atoi(s.PricePlace)
+			step, err2 := strconv.ParseFloat(s.PriceStep, 64)
+			if err1 == nil && err2 == nil {
+				tick = step * math.Pow10(-n)
+			}
+		} else if n, err := strconv.Atoi(s.Precision); err == nil {
 			tick = math.Pow10(-n)
 		}
 		out = append(out, Symbol{Name: b.id(s.Symbol), Base: s.Base, Quote: s.Quote, Tick: tick})

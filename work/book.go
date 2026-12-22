@@ -438,9 +438,9 @@ func (a *application) orderBookWalls(t *ui.Theme, k palette, f *bookFeed) {
 	var spans []ui.Span
 	for _, bid := range []bool{true, false} {
 		i := slices.IndexFunc(f.walls, func(w bookWall) bool { return w.bid == bid })
-		name, col := lang.T("卖墙"), k.downInk
+		name, col := lang.T("卖墙"), k.down
 		if bid {
-			name, col = lang.T("买墙"), k.upInk
+			name, col = lang.T("买墙"), k.up
 		}
 		if len(spans) > 0 {
 			spans = append(spans, span("   ", 11, t.TextMuted, 0))

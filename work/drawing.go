@@ -108,6 +108,12 @@ var drawTools = []drawTool{
 	{"vline", "垂直线", 1, svg("<path d='M8 1.5v4.6M8 9.9v4.6'/><circle cx='8' cy='8' r='1.6'/>")},
 	{"channel", "平行通道", 3, svg("<path d='M2 9.5 9.5 2M6.5 14 14 6.5'/><path d='M4.5 11.5l7-7' stroke-dasharray='1.4 1.8'/>")},
 	{"rect", "矩形", 2, svg("<rect x='2.5' y='4' width='11' height='8' rx='1'/>")},
+	{"rotrect", "旋转矩形", 3, svg("<path d='M2.5 9.5 8.5 3.5l5 5-6 6z'/>")},
+	{"circle", "圆形", 2, svg("<circle cx='8' cy='8' r='5.5'/>")},
+	{"ellipse", "椭圆", 2, svg("<ellipse cx='8' cy='8' rx='5.5' ry='4'/>")},
+	{"triangle", "三角形", 3, svg("<path d='M8 2.8 13.5 13H2.5z'/>")},
+	{"curve", "曲线", 3, svg("<path d='M2.5 12Q8 2 13.5 12'/>")},
+	{"double_curve", "双曲线", 4, svg("<path d='M2 12C5 2 11 14 14 4'/>")},
 	{"fib", "斐波那契回撤", 2, svg("<path d='M2 3h12M2 6h12M2 8.5h12M2 13h12'/>")},
 	{"fib_channel", "斐波那契通道", 3, svg("<path d='M2 7.5 7.5 2M2 11 11 2M2 14.5 14.5 2M5.5 14.5 14.5 5.5'/>")},
 	{"gann_box", "江恩箱", 2, svg("<rect x='2.5' y='2.5' width='11' height='11'/><path d='M2.5 13.5 13.5 2.5M2.5 2.5l11 11M8 2.5v11M2.5 8h11' stroke-width='.8'/>")},
@@ -405,6 +411,17 @@ func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 		ym := (y0 + y1) / 2
 		return near(l, y0, r, y0) || near(l, y1, r, y1) || near(l, y0, l, y1) || near(r, y0, r, y1) ||
 			midOn(d) && near(l, ym, r, ym)
+	case "rotrect", "circle", "ellipse", "triangle", "curve", "double_curve":
+		pts, closed := shapeOutline(m.xy, d)
+		if closed && backOn(d) && inPolygon(x, y, pts) {
+			return true
+		}
+		for i := 1; i < len(pts); i++ {
+			if near(pts[i-1][0], pts[i-1][1], pts[i][0], pts[i][1]) {
+				return true
+			}
+		}
+		return false
 	case "range":
 		return inside(x0, y0, x1, y1)
 	case "vprange":
@@ -785,6 +802,22 @@ func (a *application) drawOne(p *ui.Painter, plot ui.Rect, m mapper, k palette, 
 			strokeLine(p, l, box.Y+box.H/2, r, box.Y+box.H/2, 1, col.Alpha(0.6), lineDashed)
 		}
 		boxText(p, d, box, textColor(d, col))
+	case "rotrect", "circle", "ellipse", "triangle", "curve", "double_curve":
+		pts, closed := shapeOutline(at, d)
+		if closed && backOn(d) {
+			var path ui.Path
+			path.MoveTo(pts[0][0], pts[0][1])
+			for _, q := range pts[1:] {
+				path.LineTo(q[0], q[1])
+			}
+			p.FillPath(&path, backColor(d, col))
+		}
+		on, off := dashOf(style, w)
+		l := liner{p: p, w: w, c: col, on: on, off: off}
+		for _, q := range pts {
+			l.lineTo(q[0], q[1])
+		}
+		l.flush()
 	case "fib":
 		a.drawFib(p, plot, m, d, x0, y0, x1, y1, col, w)
 	case "fib_channel":
@@ -1252,4 +1285,77 @@ func drawCallout(p *ui.Painter, d *drawing, x0, y0, x1, y1 float32, col, bg, ink
 	p.Border(box, col, 1.5, 6)
 	p.RichText(x1-tw/2, y1-th/2, 0, sp)
 	return box
+}
+
+// shapeOutline is the line a shape drawing runs along, its points placed by
+// xy, and whether it closes on itself: a closed one ends where it starts.
+// Curves and rounds come as short straight steps, so that one path both
+// draws, dashes included, and takes the pointer.
+func shapeOutline(xy func(point) (float32, float32), d *drawing) (pts [][2]float32, closed bool) {
+	x0, y0 := xy(d.Pts[0])
+	x1, y1 := xy(d.Pts[1])
+	round := func(cx, cy, rx, ry float32) {
+		const steps = 64
+		for i := range steps + 1 {
+			a := 2 * math.Pi * float64(i) / steps
+			pts = append(pts, [2]float32{cx + rx*float32(math.Cos(a)), cy + ry*float32(math.Sin(a))})
+		}
+	}
+	// bezier runs from the first point to the second, pulled by the rest.
+	bezier := func(ctrl ...[2]float32) {
+		const steps = 40
+		ps := append([][2]float32{{x0, y0}}, append(ctrl, [2]float32{x1, y1})...)
+		for i := range steps + 1 {
+			t := float32(i) / steps
+			q := slices.Clone(ps)
+			for n := len(q) - 1; n > 0; n-- { // de Casteljau
+				for j := range n {
+					q[j] = [2]float32{q[j][0] + (q[j+1][0]-q[j][0])*t, q[j][1] + (q[j+1][1]-q[j][1])*t}
+				}
+			}
+			pts = append(pts, q[0])
+		}
+	}
+	third := func(i int) [2]float32 {
+		x, y := xy(d.Pts[i])
+		return [2]float32{x, y}
+	}
+	switch d.Kind {
+	case "circle": // around the first point, through the second
+		r := float32(math.Hypot(float64(x1-x0), float64(y1-y0)))
+		round(x0, y0, r, r)
+		return pts, true
+	case "ellipse": // in the box the two points span
+		round((x0+x1)/2, (y0+y1)/2, abs32(x1-x0)/2, abs32(y1-y0)/2)
+		return pts, true
+	case "triangle":
+		p2 := third(2)
+		return [][2]float32{{x0, y0}, {x1, y1}, p2, {x0, y0}}, true
+	case "rotrect": // the first two points' edge, moved square to it as far as the third
+		p2 := third(2)
+		var ox, oy float32
+		if l := float32(math.Hypot(float64(x1-x0), float64(y1-y0))); l > 0 {
+			nx, ny := -(y1-y0)/l, (x1-x0)/l
+			dist := (p2[0]-x0)*nx + (p2[1]-y0)*ny
+			ox, oy = nx*dist, ny*dist
+		}
+		return [][2]float32{{x0, y0}, {x1, y1}, {x1 + ox, y1 + oy}, {x0 + ox, y0 + oy}, {x0, y0}}, true
+	case "curve":
+		bezier(third(2))
+	case "double_curve":
+		bezier(third(2), third(3))
+	}
+	return pts, false
+}
+
+// inPolygon reports whether x, y is inside the closed line pts (even-odd).
+func inPolygon(x, y float32, pts [][2]float32) bool {
+	in := false
+	for i := 1; i < len(pts); i++ {
+		a, b := pts[i-1], pts[i]
+		if (a[1] > y) != (b[1] > y) && x < a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]) {
+			in = !in
+		}
+	}
+	return in
 }

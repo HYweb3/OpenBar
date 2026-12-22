@@ -133,3 +133,67 @@ func equalInts(a, b []int) bool {
 	}
 	return true
 }
+
+// VStop trails factor ATRs off the extreme close of the trend and turns when
+// a close crosses it, as TradingView's Volatility Stop does: worked out bar by
+// bar here, the uptrend's stop in the first plot, the downtrend's in the
+// second.
+func TestVolatilityStop(t *testing.T) {
+	bars := fakeBars(600, 3_600_000)
+	_, m := runShippedScript(t, "vstop", bars, nil)
+	const n, factor = 20, 2.0
+	na := math.NaN()
+	hi, lo, up, stop, atr, sum := bars[0].C, bars[0].C, true, na, na, 0.0
+	flips := 0
+	for i, b := range bars {
+		tr, trOrNa := b.H-b.L, na
+		if i > 0 {
+			p := bars[i-1].C
+			tr = math.Max(b.H-b.L, math.Max(math.Abs(b.H-p), math.Abs(b.L-p)))
+			trOrNa = tr
+		}
+		switch {
+		case i < n-1:
+			sum += tr
+		case i == n-1:
+			atr = (sum + tr) / n
+		default:
+			atr = (atr*(n-1) + tr) / n
+		}
+		atrM := atr * factor
+		if math.IsNaN(atrM) {
+			atrM = trOrNa
+		}
+		hi, lo = math.Max(hi, b.C), math.Min(lo, b.C)
+		next := math.Max(stop, hi-atrM)
+		if !up {
+			next = math.Min(stop, lo+atrM)
+		}
+		if math.IsNaN(stop) || math.IsNaN(atrM) {
+			next = na
+		}
+		if stop = next; math.IsNaN(stop) {
+			stop = b.C
+		}
+		wasUp := up
+		if up = b.C-stop >= 0; up != wasUp {
+			flips++
+			hi, lo = b.C, b.C
+			if stop = lo + atrM; up {
+				stop = hi - atrM
+			}
+		}
+		upStop, downStop := na, stop
+		if up {
+			upStop, downStop = stop, na
+		}
+		for j, want := range []float64{upStop, downStop} {
+			if got := m.Plots[j][i]; !(math.IsNaN(got) && math.IsNaN(want)) && math.Abs(got-want) > 1e-9 {
+				t.Fatalf("bar %d plot %d: %v, want %v", i, j, got, want)
+			}
+		}
+	}
+	if flips < 4 {
+		t.Fatalf("the trend turned %d times over %d bars", flips, len(bars))
+	}
+}

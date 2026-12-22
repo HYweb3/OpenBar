@@ -9,7 +9,7 @@
 **English** · [简体中文](README.zh-CN.md) · [Website](https://margbug01.github.io/OpenBar/) · [中文官网](https://margbug01.github.io/OpenBar/zh.html) · [Download Latest](https://github.com/margbug01/OpenBar/releases/latest) · [Changelog](CHANGELOG.md)
 
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-23272e?style=flat-square&logo=windows&logoColor=white)](https://github.com/margbug01/OpenBar/releases/latest)
-[![macOS 12+ Apple Silicon](https://img.shields.io/badge/macOS-12%2B%20Apple%20Silicon-23272e?style=flat-square&logo=apple&logoColor=white)](https://github.com/margbug01/OpenBar/releases/latest)
+[![macOS 13+ Apple Silicon](https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon-23272e?style=flat-square&logo=apple&logoColor=white)](https://github.com/margbug01/OpenBar/releases/latest)
 [![Linux x64](https://img.shields.io/badge/Linux-x64-23272e?style=flat-square&logo=linux&logoColor=white)](https://github.com/margbug01/OpenBar/releases/latest)
 [![Go 1.27](https://img.shields.io/badge/Go-1.27-23272e?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![UI MyGo](https://img.shields.io/badge/UI-MyGo-15624a?style=flat-square)](https://github.com/egoist/mygo)
@@ -20,7 +20,7 @@
 
 </div>
 
-> **OpenBar** (formerly Candle through v0.6.1) is a free, open-source native desktop alternative to TradingView for Windows 10/11, macOS 12+ (Apple Silicon), and Linux (x64). Compiled directly in Go + MyGo with no Electron or WebView shell, no login wall, no subscription, and no exchange API key requirement for public charting, OpenBar ships 8 chart types (including Heikin Ashi, Renko, and Baseline), 38 built-in indicators and strategies (including VPVR, SMC, Candlestick Patterns, RSI Divergence, and Linear Regression Channel), Pine Script v5/v6 indicators and `strategy()` backtesting, 17 drawing tools (including Anchored VWAP and risk/reward sizing), multi-symbol percentage compare, all 41 multi-chart layouts, background desktop price alerts, Bar Replay with paper trading, a watchlist technical screener, live crypto L2 order book depth, chart notes, CSV export, and an opt-in loopback HTTP API for local AI agents inside a single lightweight binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP).
+> **OpenBar** (formerly Candle through v0.6.1) is a free, open-source native desktop alternative to TradingView for Windows 10/11, macOS 13+ (Apple Silicon), and Linux (x64). Compiled directly in Go + MyGo with no Electron or WebView shell, no login wall, no subscription, and no exchange API key requirement for public charting, OpenBar ships 8 chart types (including Heikin Ashi, Renko, and Baseline), 38 built-in indicators and strategies (including VPVR, SMC, Candlestick Patterns, RSI Divergence, and Linear Regression Channel), Pine Script v5/v6 indicators and `strategy()` backtesting, 17 drawing tools (including Anchored VWAP and risk/reward sizing), multi-symbol percentage compare, all 41 multi-chart layouts, background desktop price alerts, Bar Replay with paper trading, a watchlist technical screener, live crypto L2 order book depth, chart notes, CSV export, and an opt-in loopback HTTP API for local AI agents inside a single lightweight binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP).
 
 ## Contents
 
@@ -143,7 +143,7 @@ The exchange validates tick size, quantity precision, minimum notional, permissi
 
 ## OpenBar vs. TradingView Desktop
 
-| Criterion | OpenBar (v0.20.2) | TradingView Desktop (Free tier) |
+| Criterion | OpenBar (v0.20.4) | TradingView Desktop (Free tier) |
 |---|---|---|
 | **Runtime & package size** | Native Go + MyGo binary (5.5 MB macOS DMG / 7.2 MB Windows ZIP) | Electron / Chromium wrapper with larger footprint |
 | **Account & pricing** | MIT open-source, free, no login or API key for charting, no ads | Account required; paid plans unlock core charting limits |
@@ -175,11 +175,11 @@ The exchange validates tick size, quantity precision, minimum notional, permissi
 
 ## Download & Quick Start
 
-Download `v0.20.2` from [GitHub Releases](https://github.com/margbug01/OpenBar/releases/latest):
+Download `v0.20.4` from [GitHub Releases](https://github.com/margbug01/OpenBar/releases/latest):
 
-- **macOS 12+ (Apple Silicon)**: Download `OpenBar-v0.20.2-macos-arm64.dmg` and drag `OpenBar.app` into **Applications** before opening.
-- **Windows 10 / 11 (x64)**: Download `OpenBar-v0.20.2-windows-x64.zip`, extract to a user-writable folder (avoid `Program Files` so in-app updates can replace the binary), and launch `OpenBar.exe`.
-- **Linux (x64, GTK 4.14+)**: Install `OpenBar-v0.20.2-linux-amd64.deb` (Debian 13+, Ubuntu 24.04+) or `OpenBar-v0.20.2-linux-amd64.rpm` (Fedora, openSUSE), which pull in GTK and add the `openbar` command; on Arch Linux, download `PKGBUILD` and run `makepkg -si`; or install for your user in `~/.local`, where in-app updates work, with `curl -fsSL https://github.com/margbug01/OpenBar/releases/latest/download/install.sh | sh`. Packages from deb, rpm or the PKGBUILD update with the next package, not in the app.
+- **macOS 13+ (Apple Silicon)**: Download `OpenBar-v0.20.4-macos-arm64.dmg` and drag `OpenBar.app` into **Applications** before opening.
+- **Windows 10 / 11 (x64)**: Download `OpenBar-v0.20.4-windows-x64.zip`, extract to a user-writable folder (avoid `Program Files` so in-app updates can replace the binary), and launch `OpenBar.exe`.
+- **Linux (x64, GTK 4.14+)**: Install `OpenBar-v0.20.4-linux-amd64.deb` (Debian 13+, Ubuntu 24.04+) or `OpenBar-v0.20.4-linux-amd64.rpm` (Fedora, openSUSE), which pull in GTK and add the `openbar` command; on Arch Linux, download `PKGBUILD` and run `makepkg -si`; or install for your user in `~/.local`, where in-app updates work, with `curl -fsSL https://github.com/margbug01/OpenBar/releases/latest/download/install.sh | sh`. Packages from deb, rpm or the PKGBUILD update with the next package, not in the app.
 - **Language & self-updates**: Follows OS locale automatically (English or Simplified Chinese; switchable under **Settings › Canvas › Language**). Checks GitHub on startup and every 12 hours, applying Ed25519-verified binary delta patches via **Settings › About**.
 
 ### Build from Source
@@ -245,7 +245,7 @@ go build -trimpath -ldflags="-s -w" -o ../outputs/openbar .
 The remaining 30 built-ins (27 indicators and 3 strategies) are written in Pine Script (`work/indicators`) with TradingView default parameters:
 - **Moving averages**: WMA (9), HMA (9), VWMA (20)
 - **Channels**: Keltner Channels KC (20, 2, ATR 10), Donchian Channels DC (20), Linear Regression Channel LinReg (100, 2σ, with R² readout)
-- **Trend**: Ichimoku Cloud (9, 26, 52, 26), Parabolic SAR (0.02, 0.02, 0.2), SuperTrend (10, 3), DMI (14, 14), Aroon (14), Pivots HL (10, 10)
+- **Trend**: Ichimoku Cloud (9, 26, 52, 26), Parabolic SAR (0.02, 0.02, 0.2), SuperTrend (10, 3), Volatility Stop (20, 2), DMI (14, 14), Aroon (14), Pivots HL (10, 10)
 - **Oscillators**: StochRSI (3, 3, 14, 14), CCI (20), Williams %R (14), ROC (9), TRIX (18), BIAS (6, 12, 24), RSI Divergence (14, 5/5 pivots, regular and optional hidden)
 - **Volatility**: ATR (14, RMA)
 - **Volume**: Session VWAP (optional std-dev bands), OBV, MFI (14), CMF (20)
@@ -258,8 +258,8 @@ The remaining 30 built-ins (27 indicators and 3 strategies) are written in Pine 
 
 Place `.pine` files in `%APPDATA%\OpenBar\indicators` (Windows), `~/Library/Application Support/OpenBar/indicators` (macOS), or `~/.config/OpenBar/indicators` (Linux). OpenBar watches the directory every 1.5s, writes parse/runtime diagnostics into `_status.json`, and ships an agent-friendly `README.md` inside the folder.
 
-- **Supported**: `indicator`/`study`, `strategy()` (`strategy.entry`, `strategy.close`, `strategy.close_all`, `strategy.exit`, `strategy.cancel`, `strategy.cancel_all`, sizing/commission/slippage/pyramiding with per-entry-ID lots, `strategy.*` metrics), `input.*`, `var`, `:=`, `if`/`for`/`while`/`switch`, user functions, user-defined types (`type`) and methods (`method`), `x[n]`, `ta.*`, `math.*`, `color.*`, `plot`, `hline`, `fill`, `bgcolor`, `plotshape`, `plotchar`, `plotarrow`, `array.*`, `label`, `line`, `box` (`new`, `delete`, `copy`, `get_*`, `set_*`, styles, extend, arrows, `max_*_count`), `linefill`, `chart.point`, and `request.security` on the chart's own symbol at any interval and on other symbols (`BINANCE:ETHUSDT`, `TVC:DXY`, `US:SPY`…), loaded in the background and aligned by bar close so history never repaints (lookahead, gaps, tuples and Heikin-Ashi included). Scripts import from the clipboard or from a raw URL / GitHub Gist link, and the editor copies a script's code to share.
-- **Not yet supported**: `map`/`matrix`, string arrays, `enum`, `import`/libraries. The full, generated list is in [docs/pine-compatibility.md](docs/pine-compatibility.md).
+- **Supported**: `indicator`/`study`, `strategy()` (`strategy.entry`, `strategy.close`, `strategy.close_all`, `strategy.exit`, `strategy.cancel`, `strategy.cancel_all`, sizing/commission/slippage/pyramiding with per-entry-ID lots, `strategy.*` metrics), `input.*`, `var`, `:=`, `if`/`for`/`while`/`switch`, user functions, user-defined types (`type`) and methods (`method`), `enum` and `input.enum`, `x[n]`, `ta.*`, `math.*`, `color.*`, `plot`, `hline`, `fill`, `bgcolor`, `plotshape`, `plotchar`, `plotarrow`, `array.*` (string arrays, `str.split`, `array.join` included), `map.*`, `matrix.*`, `label`, `line`, `box` (`new`, `delete`, `copy`, `get_*`, `set_*`, styles, extend, arrows, `max_*_count`), `linefill`, `chart.point`, and `request.security` on the chart's own symbol at any interval and on other symbols (`BINANCE:ETHUSDT`, `TVC:DXY`, `US:SPY`…), loaded in the background and aligned by bar close so history never repaints (lookahead, gaps, tuples and Heikin-Ashi included). Scripts import from the clipboard or from a raw URL / GitHub Gist link, and the editor copies a script's code to share.
+- **Not yet supported**: `import`/libraries. The full, generated list is in [docs/pine-compatibility.md](docs/pine-compatibility.md).
 
 ---
 

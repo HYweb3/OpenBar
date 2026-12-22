@@ -20,15 +20,23 @@ type palette struct {
 	sel                                        mygostyle.Color // the market shown, in the watchlist: a grey, not the accent
 	strip                                      mygostyle.Color // the tabs' strip, the tab shown cut out of it in bg
 	text, muted, accent                        mygostyle.Color
-	up, down, amber                            mygostyle.Color
-	upInk, downInk                             mygostyle.Color // up and down for text and lines, set by withInk
+	up, down, amber                            mygostyle.Color // up and down for text, lines and labels, set by withInk
+	bodyUp, bodyDown                           mygostyle.Color // the candles' bodies, rising and falling
 	cross, label, onLabel                      mygostyle.Color
 }
 
 func paletteFor(dark bool) palette {
 	k := themePalette(dark)
-	k.upInk, k.downInk = k.up, k.down
+	k.bodyUp, k.bodyDown = k.up, k.down
 	return k
+}
+
+// chartPalette is the theme's palette as the chart's style colors it: its
+// candles, and up and down as text and lines read them on its background.
+func chartPalette(dark bool, st *style) palette {
+	k := paletteFor(dark)
+	k.bodyUp, k.bodyDown = st.Up.or(k.up), st.Down.or(k.down)
+	return k.withInk(st, st.Background.or(k.bg))
 }
 
 func themePalette(dark bool) palette {
@@ -67,23 +75,23 @@ func (k palette) breaks() mygostyle.Color { return k.accent.Alpha(0.55) }
 // move is the color of text telling a move up or down.
 func (k palette) move(v float64) mygostyle.Color {
 	if v >= 0 {
-		return k.upInk
+		return k.up
 	}
-	return k.downInk
+	return k.down
 }
 
 // withInk sets the colors labels, text and lines take for up and down, as
 // st.Ink says. Automatic, they are up and down, unless one is lost on the
 // background bg: then its border's, then the text's.
 func (k palette) withInk(st *style, bg mygostyle.Color) palette {
-	up, down := readable(k.up, st.BorderUp.or(k.up), bg, k.text), readable(k.down, st.BorderDown.or(k.down), bg, k.text)
+	up, down := readable(k.bodyUp, st.BorderUp.or(k.bodyUp), bg, k.text), readable(k.bodyDown, st.BorderDown.or(k.bodyDown), bg, k.text)
 	switch st.Ink {
 	case "body":
-		up, down = k.up, k.down
+		up, down = k.bodyUp, k.bodyDown
 	case "custom":
 		up, down = st.InkUp.or(up), st.InkDown.or(down)
 	}
-	k.upInk, k.downInk = up, down
+	k.up, k.down = up, down
 	return k
 }
 
@@ -438,9 +446,9 @@ func onColor(c mygostyle.Color) mygostyle.Color {
 func (a *application) barInkColor(bars []market.Bar, i int, k palette) mygostyle.Color {
 	k = k.withInk(&a.set.Chart, a.set.Chart.Background.or(k.bg))
 	if a.barRising(bars, i) {
-		return k.upInk
+		return k.up
 	}
-	return k.downInk
+	return k.down
 }
 
 // inkColor is bar i's color for what is drawn as a line or as text.
@@ -490,13 +498,6 @@ func (a *application) scriptBarColors() func(i int) (mygostyle.Color, bool) {
 		}
 		return mygostyle.Color{}, false
 	}
-}
-
-func (a *application) barColor(i int, k palette) mygostyle.Color {
-	if a.rising(i) {
-		return k.up
-	}
-	return k.down
 }
 
 // midPixel is where the middle of the device pixel holding v is, at s device
@@ -833,9 +834,9 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 	case "baseline":
 		ki := k.withInk(st, st.Background.or(k.bg))
 		if last.C >= basePrice {
-			lastCol = ki.upInk
+			lastCol = ki.up
 		} else {
-			lastCol = ki.downInk
+			lastCol = ki.down
 		}
 	}
 	var fixed []fixedLabel // what the indicators' labels make way for
@@ -964,7 +965,7 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 	// The volume takes the candles' colors, but one lost on the background
 	// (white rising candles on white) gives way to the bars' own.
 	bg := st.Background.or(k.bg)
-	volUp, volDown := readable(k.up, mygostyle.Hex(barUp), bg, mygostyle.Hex(barUp)), readable(k.down, mygostyle.Hex(barDown), bg, mygostyle.Hex(barDown))
+	volUp, volDown := readable(k.bodyUp, mygostyle.Hex(barUp), bg, mygostyle.Hex(barUp)), readable(k.bodyDown, mygostyle.Hex(barDown), bg, mygostyle.Hex(barDown))
 	p.Clip(plot, 0, func() {
 		a.shadeSessions(p, plot, bars, from, to, func(i int) float32 { return mid(xAt(i)) }, v.spacing)
 		for i := from; i <= to && volCap > 0; {
@@ -1238,9 +1239,9 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 				up = i == 0 || b.C >= bars[i-1].C
 				filled, edged = b.C < b.O, true
 			}
-			body, edge, wick := k.down, st.BorderDown.or(k.down), st.WickDown.or(k.down)
+			body, edge, wick := k.bodyDown, st.BorderDown.or(k.bodyDown), st.WickDown.or(k.bodyDown)
 			if up {
-				body, edge, wick = k.up, st.BorderUp.or(k.up), st.WickUp.or(k.up)
+				body, edge, wick = k.bodyUp, st.BorderUp.or(k.bodyUp), st.WickUp.or(k.bodyUp)
 			}
 			if barCol != nil {
 				if c, ok := barCol(j); ok {
@@ -1283,14 +1284,14 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 		line.flush()
 	case "baseline":
 		ki := k.withInk(st, st.Background.or(k.bg))
-		drawBaseline(p, plot, bars, v, from, to, y, basePrice, ki.upInk, ki.downInk, k.muted.Alpha(0.6), px, mid)
+		drawBaseline(p, plot, bars, v, from, to, y, basePrice, ki.up, ki.down, k.muted.Alpha(0.6), px, mid)
 	case "renko":
 		for i := from; i <= to; i++ {
 			b := bars[i]
 			up := b.C >= b.O
-			body, edge := k.down, st.BorderDown.or(k.down)
+			body, edge := k.bodyDown, st.BorderDown.or(k.bodyDown)
 			if up {
-				body, edge = k.up, st.BorderUp.or(k.up)
+				body, edge = k.bodyUp, st.BorderUp.or(k.bodyUp)
 			}
 			xc := plot.X + v.x(i, plot.W, n)
 			left, right := snap(xc-v.spacing/2), snap(xc+v.spacing/2)

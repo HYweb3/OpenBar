@@ -104,7 +104,7 @@ func (a *application) startPicking() {
 		return
 	}
 	a.clearRuler()
-	a.tool, a.creating, a.textMenu, a.brushMenu, a.fibMenu = "", nil, false, false, false
+	a.tool, a.creating, a.textMenu, a.brushMenu, a.fibMenu, a.shapeMenu = "", nil, false, false, false, false
 	r.picking, r.playing, r.menu = true, false, false
 	if r.active { // the bars past the cut come back to pick from, those in sight staying
 		a.bars = slices.Clone(r.full)
@@ -662,7 +662,7 @@ func (a *application) replayBar(t *ui.Theme, k palette, width float32) {
 			a.replayIconButton(t, k, "replay-play", playLabel, playLabel, icon, !r.playing && (r.atEnd() || busy), tight).OnClick(func() {
 				a.togglePlay(c.Now())
 			})
-			a.replayIconButton(t, k, "replay-step", "步进", "步进（Shift+→）", stepIcon, r.atEnd() || busy, tight).OnClick(func() {
+			a.replayIconButton(t, k, "replay-step", "步进", withKey(lang.T("步进"), keyReplayStep.String()), stepIcon, r.atEnd() || busy, tight).OnClick(func() {
 				r.playing = false
 				a.replayStep(1)
 			})
@@ -696,7 +696,7 @@ func (a *application) followBar(t *ui.Theme, k palette) {
 			ui.Icon(replayIcon).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(k.accent), mygostyle.Margin(0, 4, 0, 6))
 			ui.Text(lang.F("跟随 %s 图表回放", iv.name())).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.Margin(0, 8, 0, 0))
 			lr := &lead.replay
-			a.replayIconButton(t, k, "replay-follow-step", "同步步进", "让正在回放的图表步进（Shift+→）", stepIcon, lr.atEnd() || lr.stepping || lr.restoring(), false).OnClick(func() {
+			a.replayIconButton(t, k, "replay-follow-step", "同步步进", withKey(lang.T("让正在回放的图表步进"), keyReplayStep.String()), stepIcon, lr.atEnd() || lr.stepping || lr.restoring(), false).OnClick(func() {
 				a.on(lead, func() {
 					lr.playing = false
 					a.replayStep(1)
@@ -825,10 +825,10 @@ func (a *application) replayShortcuts() {
 	}
 	r := &a.replay
 	if r.picking {
-		ui.Shortcut(0, ui.KeyEscape, a.cancelPicking)
+		keyPickCancel.on(a.cancelPicking)
 	}
 	if r.active && !r.picking {
-		ui.Shortcut(ui.Shift, ui.KeyRight, func() {
+		keyReplayStep.on(func() {
 			r.playing = false
 			a.replayStep(1)
 		})

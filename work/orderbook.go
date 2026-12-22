@@ -330,7 +330,7 @@ func (a *application) orderBookPanel(t *ui.Theme, k palette) {
 			// Transient poll failure bar while displaying the last good snapshot.
 			if a.ob.Err != "" {
 				ui.Row().Key("ob-stale-err").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Padding(0, 10), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Background(k.field), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() {
-					ui.Text(a.ob.Err).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.downInk), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+					ui.Text(a.ob.Err).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.down), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 					b := ui.ButtonBase().Key("ob-stale-retry").Style(mygostyle.Height(20), mygostyle.Padding(0, 6, 0, 6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("重试"))
 					b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 					b.Children(func() {
@@ -391,9 +391,9 @@ func (a *application) orderBookImbalance(t *ui.Theme, k palette, m bookMetrics) 
 	}
 	ui.Column().Key("ob-imbalance").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(6, 12, 7, 12), mygostyle.Gap(5), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center)).Children(func() {
-			ui.Text(lang.F("买盘 %d%%", bidPct)).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.upInk), mygostyle.SingleLine(true))
+			ui.Text(lang.F("买盘 %d%%", bidPct)).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.up), mygostyle.SingleLine(true))
 			ui.Box().Style(mygostyle.Grow(1))
-			ui.Text(lang.F("卖盘 %d%%", askPct)).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.downInk), mygostyle.SingleLine(true))
+			ui.Text(lang.F("卖盘 %d%%", askPct)).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.down), mygostyle.SingleLine(true))
 		})
 		ui.Box().Key("ob-imbalance-bar").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(6)).Draw(func(p *ui.Painter, r ui.Rect) {
 			if r.W <= 0 || r.H <= 0 {
@@ -443,9 +443,9 @@ func (a *application) orderBookRow(t *ui.Theme, k palette, key string, lvl marke
 	qtyStr := formatOrderQty(lvl.Qty)
 	totStr := formatOrderQty(lvl.Total)
 
-	priceCol, barCol, rowLabel := k.downInk, k.down.Alpha(0.18), lang.F("卖盘 %s", priceStr)
+	priceCol, barCol, rowLabel := k.down, k.down.Alpha(0.18), lang.F("卖盘 %s", priceStr)
 	if isBid {
-		priceCol, barCol, rowLabel = k.upInk, k.up.Alpha(0.18), lang.F("买盘 %s", priceStr)
+		priceCol, barCol, rowLabel = k.up, k.up.Alpha(0.18), lang.F("买盘 %s", priceStr)
 	}
 	frac := 0.0
 	if maxCum > 0 {

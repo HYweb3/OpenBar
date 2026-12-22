@@ -115,8 +115,8 @@ func TestOtherExchanges(t *testing.T) {
 	spawned = nil
 	a.watch("BYBIT:BTCUSDT.P")
 	a.choose("BYBIT:BTCUSDT.P")
-	if a.set.Watch[0] != "BYBIT:BTCUSDT.P" || a.symbol != "BYBIT:BTCUSDT.P" {
-		t.Fatalf("picked: %v %s", a.set.Watch[:2], a.symbol)
+	if a.set.Watch[len(a.set.Watch)-1] != "BYBIT:BTCUSDT.P" || a.symbol != "BYBIT:BTCUSDT.P" {
+		t.Fatalf("picked: %v %s", a.set.Watch, a.symbol)
 	}
 	a.loading, a.bars, a.stream = false, fakeBars(600, 3_600_000), live
 	// What the chart starts last follows the funding: its first answer.

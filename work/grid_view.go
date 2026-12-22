@@ -619,9 +619,9 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 		priceRow := func(label, side string, price, step float64, o *gridOrder, planned bool) {
 			tint, ink := k.field, t.Text
 			if side == gridBuy {
-				tint, ink = k.up.Alpha(0.16), k.upInk
+				tint, ink = k.bodyUp.Alpha(0.16), k.up
 			} else if side == gridSell {
-				tint, ink = k.down.Alpha(0.16), k.downInk
+				tint, ink = k.bodyDown.Alpha(0.16), k.down
 			}
 			amount, status := "", ""
 			if o != nil {
@@ -650,7 +650,7 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 		}
 		breakRow := func(label string, price float64) {
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Padding(1, 6)).Children(func() {
-				ui.Text(label).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.downInk), mygostyle.Width(44), mygostyle.SingleLine(true))
+				ui.Text(label).Style(mygostyle.FontSize(10.5), mygostyle.TextColor(k.down), mygostyle.Width(44), mygostyle.SingleLine(true))
 				ui.Text(formatGridPrice(price, r.Step)).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(58), mygostyle.SingleLine(true))
 				ui.Text("→").Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
 				ui.Text(breakAction).Style(mygostyle.FontSize(10), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
@@ -736,7 +736,7 @@ func (a *application) gridDiagram(t *ui.Theme, k palette, cfg *gridSettings) {
 			Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted))
 
 		if a.grid.On && a.grid.Breached {
-			ui.Text(lang.F("已触发突破：%s", a.grid.Status)).Style(mygostyle.FontSize(11), mygostyle.TextColor(k.downInk))
+			ui.Text(lang.F("已触发突破：%s", a.grid.Status)).Style(mygostyle.FontSize(11), mygostyle.TextColor(k.down))
 		}
 		buysTxt, sellsTxt := []string{}, []string{}
 		for _, rung := range rungs {
@@ -1135,9 +1135,9 @@ func (a *application) gridTableRow(t *ui.Theme, labelText func(string, float32, 
 // gridSideBadge renders a buy/sell direction as a coloured background tag,
 // matching the real-trade order/fill tables. width <= 0 grows to fill.
 func gridSideBadge(text string, k palette, size, width float32) {
-	tint, ink := k.up, k.upInk
+	tint, ink := k.bodyUp, k.up
 	if mapSideValue(text) < 0 {
-		tint, ink = k.down, k.downInk
+		tint, ink = k.bodyDown, k.down
 	}
 	attrs := []mygostyle.Attr{mygostyle.NoShrink(true)}
 	if width > 0 {

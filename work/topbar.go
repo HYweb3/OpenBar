@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"image/png"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -115,11 +114,7 @@ func (a *application) currentWatchButton(t *ui.Theme, k palette) {
 		if watched {
 			label, icon, ink = lang.T("将当前品种移出自选"), starFillIcon, k.amber
 		}
-		shortcut := "Alt+W"
-		if runtime.GOOS == "darwin" {
-			shortcut = "⌥W"
-		}
-		b := ui.ButtonBase().Key("watch-current").Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(label).Tooltip(label + " (" + shortcut + ")").AccessSelected(watched)
+		b := ui.ButtonBase().Key("watch-current").Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(label).Tooltip(a.tip(label, cmdWatch)).AccessSelected(watched)
 		b.Group().Style(s.Hover(s.Background(k.hover)))
 		b.Children(func() {
 			ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(ink))
@@ -189,12 +184,12 @@ func (a *application) toolsButton(t *ui.Theme, k palette) {
 			do                   func()
 		}
 		items := []toolItem{
-			{key: "tool-orderbook", label: "盘口深度", shortcut: "Alt+D", icon: orderBookIcon, active: a.set.OrderBook, do: a.toggleOrderBook},
+			{key: "tool-orderbook", label: "盘口深度", shortcut: a.keyOf(cmdOrderBook).String(), icon: orderBookIcon, active: a.set.OrderBook, do: a.toggleOrderBook},
 			{key: "tool-gex", label: "期权 Gamma（GEX）", icon: gexIcon, active: a.set.GEX, do: a.toggleGEX},
-			{key: "tool-screener", label: "技术扫描器", shortcut: "Alt+S", icon: screenerIcon, active: a.scr.Open, do: a.openScreener},
-			{key: "tool-market-map", label: "市场热力图", shortcut: "Alt+H", icon: marketMapIcon, active: a.mkt.Open, do: a.openMarketMap},
-			{key: "tool-strategy", label: "策略回测", shortcut: "Alt+B", icon: strategyIcon, active: a.stratOpen, do: func() { a.openStrategyTester(0) }},
-			{key: "tool-notes", label: "交易笔记", shortcut: "Alt+N", icon: notesIcon, active: a.notesOpen, count: a.notesCount(a.symbol), do: a.openNotes},
+			{key: "tool-screener", label: "技术扫描器", shortcut: a.keyOf(cmdScreener).String(), icon: screenerIcon, active: a.scr.Open, do: a.openScreener},
+			{key: "tool-market-map", label: "市场热力图", shortcut: a.keyOf(cmdMarketMap).String(), icon: marketMapIcon, active: a.mkt.Open, do: a.openMarketMap},
+			{key: "tool-strategy", label: "策略回测", shortcut: a.keyOf(cmdStrategy).String(), icon: strategyIcon, active: a.stratOpen, do: func() { a.openStrategyTester(0) }},
+			{key: "tool-notes", label: "交易笔记", shortcut: a.keyOf(cmdNotes).String(), icon: notesIcon, active: a.notesOpen, count: a.notesCount(a.symbol), do: a.openNotes},
 			{key: "tool-news", label: "品种新闻", icon: newsIcon, active: a.news.Open, do: a.openNews},
 			{key: "tool-calendar", label: "财经日历", icon: calendarIcon, active: a.cal.Open, do: a.openCalendar},
 			{key: "tool-share", label: "分享图表…", icon: shareIcon, active: a.sharing.Open, do: a.openShare},
@@ -253,7 +248,7 @@ func (a *application) undoButtons(t *ui.Theme, k palette) {
 			none            bool
 			do              func()
 		}{
-			{"undo", "撤销画线", lang.F("撤销画线（%sZ）", cmdKey), undoIcon, len(a.undo) == 0, a.undoDrawings},
+			{"undo", "撤销画线", withKey(lang.T("撤销画线"), keyUndo.keys[0].String()), undoIcon, len(a.undo) == 0, a.undoDrawings},
 			{"redo", "重做画线", lang.T("重做画线"), redoIcon, len(a.redo) == 0, a.redoDrawings},
 		} {
 			b := ui.ButtonBase().Key(o.key).Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(4)).Label(lang.T(o.label)).Tooltip(o.tip)

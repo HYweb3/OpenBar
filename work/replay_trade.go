@@ -123,17 +123,17 @@ func (a *application) buildReplayTradeControls(t *ui.Theme, k palette, compact, 
 	if compact {
 		padX = 6
 	}
-	orderBtn := func(key, label, tip string, tint, ink mygostyle.Color, side int) {
-		b := ui.ButtonBase().Key(key).Style(mygostyle.Height(28), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.45))).Label(label).Tooltip(tip)
-		b.Style(mygostyle.Background(tint.Alpha(0.16)), mygostyle.Hover(mygostyle.Background(tint.Alpha(0.28))))
+	orderBtn := func(key, label, tip string, col mygostyle.Color, side int) {
+		b := ui.ButtonBase().Key(key).Style(mygostyle.Height(28), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.45))).Label(label).Tooltip(tip)
+		b.Style(mygostyle.Background(col.Alpha(0.16)), mygostyle.Hover(mygostyle.Background(col.Alpha(0.28))))
 		b.Children(func() {
-			fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink))})
+			fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(col))})
 		}).OnClick(func() {
 			a.replayOrder(side)
 		})
 	}
-	orderBtn("replay-buy", lang.T("买入"), lang.T("按当前回放收盘价开一笔多单，可连续开多笔"), k.up, k.upInk, 1)
-	orderBtn("replay-sell", lang.T("卖出"), lang.T("按当前回放收盘价开一笔空单，可连续开多笔"), k.down, k.downInk, -1)
+	orderBtn("replay-buy", lang.T("买入"), lang.T("按当前回放收盘价开一笔多单，可连续开多笔"), k.up, 1)
+	orderBtn("replay-sell", lang.T("卖出"), lang.T("按当前回放收盘价开一笔空单，可连续开多笔"), k.down, -1)
 
 	flatOff := len(r.sim.Positions) == 0
 	// Tight, it is its icon only, as the paper bar's 平仓 is.
@@ -338,7 +338,7 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 						ddCol := t.Text
 						if st.MaxDrawdown >= 0.005 {
 							ddText = fmt.Sprintf("-%.2f%%", st.MaxDrawdown)
-							ddCol = k.downInk
+							ddCol = k.down
 						}
 						tradesSub := lang.T("空仓")
 						if len(sim.Positions) > 0 {
@@ -398,9 +398,9 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 					})
 				})
 			}, func(tr paperTrade) {
-				sideText, sideTint, sideInk := lang.T("多"), k.up, k.upInk
+				sideText, sideCol := lang.T("多"), k.up
 				if tr.Side < 0 {
-					sideText, sideTint, sideInk = lang.T("空"), k.down, k.downInk
+					sideText, sideCol = lang.T("空"), k.down
 				}
 				pnlCol := k.move(tr.PnL)
 				sym, name := tr.market(live, a.symbol), "—"
@@ -414,8 +414,8 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 					ui.Text(strconv.Itoa(tr.ID)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(32), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 					ui.Text(name).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.Text), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 					ui.Row().Style(mygostyle.Width(96), mygostyle.NoShrink(true), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center)).Children(func() {
-						ui.Box().Style(mygostyle.Padding(2, 7), mygostyle.Radius(4), mygostyle.Background(sideTint.Alpha(0.16))).Children(func() {
-							ui.Text(sideText).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(sideInk), mygostyle.SingleLine(true))
+						ui.Box().Style(mygostyle.Padding(2, 7), mygostyle.Radius(4), mygostyle.Background(sideCol.Alpha(0.16))).Children(func() {
+							ui.Text(sideText).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(sideCol), mygostyle.SingleLine(true))
 						})
 						if why := exitText(tr.Why); why != "" {
 							ui.Text(why).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
@@ -513,10 +513,10 @@ func drawReplayEquityCurve(p *ui.Painter, r ui.Rect, st paperStats, k palette) {
 	mid := func(v float32) float32 { return (float32(math.Floor(float64(v*s))) + 0.5) / s }
 
 	col := k.up
-	ink := k.upInk
+	ink := k.up
 	if st.NetPnL < 0 {
 		col = k.down
-		ink = k.downInk
+		ink = k.down
 	}
 
 	p.Clip(cr, 0, func() {

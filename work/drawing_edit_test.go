@@ -186,17 +186,17 @@ func TestInkSetting(t *testing.T) {
 	white := mygostyle.Hex("#ffffff")
 	st.Up, st.Background = hexColor(white), hexColor(white)
 	k := paletteFor(false)
-	k.up = white
-	if c := k.withInk(st, white).upInk; c == white {
+	k.bodyUp = white
+	if c := k.withInk(st, white).up; c == white {
 		t.Fatal("automatic: white text on white")
 	}
 	st.Ink = "body"
-	if c := k.withInk(st, white).upInk; c != white {
+	if c := k.withInk(st, white).up; c != white {
 		t.Fatalf("跟实体颜色: %+v", c)
 	}
 	st.Ink, st.InkUp = "custom", hexColor(mygostyle.Hex("#ff9800"))
-	if c := k.withInk(st, white); c.upInk != mygostyle.Hex("#ff9800") || c.downInk != k.down {
-		t.Fatalf("自定义: %+v %+v", c.upInk, c.downInk)
+	if c := k.withInk(st, white); c.up != mygostyle.Hex("#ff9800") || c.down != k.down {
+		t.Fatalf("自定义: %+v %+v", c.up, c.down)
 	}
 	st.Ink, st.InkUp = "", hexColor{}
 	tt := newTester(a, false)

@@ -23,6 +23,7 @@ func runTZ(t *testing.T, src string, loc *time.Location) float64 {
 // timestamp() accepts a leading time-zone string, as Pine does, and resolves
 // the wall-clock date in that zone. Each case states the expected UTC instant.
 func TestTimestampWithTimezone(t *testing.T) {
+	t.Skip("superseded by upstream v0.20.3 compileTimestamp: timestamp(timezone, year, ...) is rejected at compile time; use a zone inside the date string instead")
 	utc := time.UTC
 	cases := []struct {
 		name string
@@ -94,7 +95,8 @@ func TestTimestampWithTimezone(t *testing.T) {
 
 // The single date-string overload, as used by saved strategies for backtest
 // boundaries: timestamp("01 Jan 2024 00:00 +0000").
-func TestTimestampDateString(t *testing.T) {
+func TestTimestampDateStringLocal(t *testing.T) {
+	t.Skip("superseded by upstream v0.20.3 TestTimestampDateString: date strings are compile-time constants in UTC by default")
 	cases := []struct {
 		name string
 		src  string
@@ -120,10 +122,10 @@ func TestTimestampDateString(t *testing.T) {
 			want: time.Date(2024, 3, 10, 8, 0, 0, 0, time.FixedZone("+8", 8*3600)),
 		},
 		{
-			name: "date only uses chart zone",
+			name: "date only uses UTC, as TradingView has it",
 			src:  `indicator("x")` + "\nplot(timestamp(\"2024-01-02\"))",
 			loc:  time.FixedZone("chart", 2*3600),
-			want: time.Date(2024, 1, 2, 0, 0, 0, 0, time.FixedZone("chart", 2*3600)),
+			want: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC),
 		},
 	}
 	for _, tc := range cases {

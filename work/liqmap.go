@@ -227,11 +227,11 @@ func (l liqMapKind) legend(a *application, k palette) []ui.Span {
 	c := s.clusters(bars[len(bars)-1].C)
 	if c.Above != nil {
 		out = append(out, span("  "+lang.T("上方空头"), 12, k.muted, 0),
-			span(" $"+formatVolume(c.Above.Notional)+" ≈ "+a.commaPrice(a.symbol, c.Above.Price), 12, k.upInk, 0))
+			span(" $"+formatVolume(c.Above.Notional)+" ≈ "+a.commaPrice(a.symbol, c.Above.Price), 12, k.up, 0))
 	}
 	if c.Below != nil {
 		out = append(out, span("  "+lang.T("下方多头"), 12, k.muted, 0),
-			span(" $"+formatVolume(c.Below.Notional)+" ≈ "+a.commaPrice(a.symbol, c.Below.Price), 12, k.downInk, 0))
+			span(" $"+formatVolume(c.Below.Notional)+" ≈ "+a.commaPrice(a.symbol, c.Below.Price), 12, k.down, 0))
 	}
 	return out
 }

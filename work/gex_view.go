@@ -195,9 +195,9 @@ func gexLevelName(l gexLevel) string {
 // for negative.
 func gexInk(v float64, k palette) s.Color {
 	if v < 0 {
-		return k.downInk
+		return k.down
 	}
-	return k.upInk
+	return k.up
 }
 
 // gexPanel is the docked GEX side panel: the gamma regime, and each strike's
@@ -244,7 +244,7 @@ func (a *application) gexPanel(t *ui.Theme, k palette) {
 			a.gexTable(t, k, r)
 			if a.gex.err != "" {
 				ui.Row().Key("gex-stale").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(5, 10), s.Gap(6), s.Align(s.Center), s.Background(k.field), s.BorderColor(k.line), s.BorderWidth(1, 0, 0, 0)).Children(func() {
-					ui.Text(gexAge(r.at, time.Now())+" · "+a.gex.err).Style(s.FontSize(10.5), s.TextColor(k.downInk), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+					ui.Text(gexAge(r.at, time.Now())+" · "+a.gex.err).Style(s.FontSize(10.5), s.TextColor(k.down), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 					ui.Button(lang.T("重试")).Key("gex-stale-retry").OnClick(func() {
 						a.refreshGEX()
 					})
@@ -293,9 +293,9 @@ func (a *application) gexHeader(t *ui.Theme, k palette, coin string, r gexReport
 // gexRegime is the dealers' gamma at the price, whether it damps or
 // amplifies moves, and where it flips.
 func (a *application) gexRegime(t *ui.Theme, k palette, r gexReport) {
-	state, ink := lang.T("正 Gamma · 波动被压制"), k.upInk
+	state, ink := lang.T("正 Gamma · 波动被压制"), k.up
 	if r.atPrice < 0 {
-		state, ink = lang.T("负 Gamma · 波动被放大"), k.downInk
+		state, ink = lang.T("负 Gamma · 波动被放大"), k.down
 	}
 	pct := func(p float64) string { return pctText((p/r.spot-1)*100, 1) }
 	flip := lang.T("±30% 内没有")

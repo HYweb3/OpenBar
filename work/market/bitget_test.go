@@ -248,7 +248,8 @@ func TestBitgetSymbols(t *testing.T) {
 
 func TestBitgetPerpSymbolsAndFunding(t *testing.T) {
 	symbols := `{"code":"00000","data":[
-		{"symbol":"BTCUSDT","baseCoin":"BTC","quoteCoin":"USDT","symbolStatus":"normal","symbolType":"perpetual","priceEndStep":"1"},
+		{"symbol":"BTCUSDT","baseCoin":"BTC","quoteCoin":"USDT","symbolStatus":"normal","symbolType":"perpetual","pricePlace":"1","priceEndStep":"1"},
+		{"symbol":"DOGEUSDT","baseCoin":"DOGE","quoteCoin":"USDT","symbolStatus":"normal","symbolType":"perpetual","pricePlace":"5","priceEndStep":"1"},
 		{"symbol":"BTCUSD_250326","baseCoin":"BTC","quoteCoin":"USD","symbolStatus":"normal","symbolType":"futures","priceEndStep":"1"}
 	]}`
 	tickers := `{"code":"00000","data":[{"symbol":"BTCUSDT","open":"100","lastPr":"110","quoteVolume":"1000","markPrice":"109","fundingRate":"-0.0001"}]}`
@@ -256,11 +257,14 @@ func TestBitgetPerpSymbolsAndFunding(t *testing.T) {
 	var asked []string
 	c := answers(&asked, "market/contracts", symbols, "market/tickers", tickers, "current-fund-rate", rates)
 	b := Bitget{HTTP: c, Market: "USDT-FUTURES"}
-	syms, err := b.Symbols(context.Background(), "BITGET:BTCUSDT.P")
+	syms, err := b.Symbols(context.Background(), "BITGET:BTCUSDT.P", "BITGET:DOGEUSDT.P")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Symbol{{Name: "BITGET:BTCUSDT.P", Base: "BTC", Quote: "USDT", Tick: 0.1}}
+	want := []Symbol{
+		{Name: "BITGET:BTCUSDT.P", Base: "BTC", Quote: "USDT", Tick: 0.1},
+		{Name: "BITGET:DOGEUSDT.P", Base: "DOGE", Quote: "USDT", Tick: 0.00001},
+	}
 	if !reflect.DeepEqual(syms, want) {
 		t.Fatalf("perp symbols = %+v, want %+v", syms, want)
 	}

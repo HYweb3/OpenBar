@@ -1,22 +1,290 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"runtime"
+	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
 )
 
-// Shortcuts take ui.Cmd: Command on macOS, Ctrl elsewhere. Redo answers to
-// both Cmd+Y and Cmd+Shift+Z everywhere; the menu shows the one the platform
-// uses. cmdKey is how a tip writes the modifier.
-var (
-	redoMods, redoKey = ui.Cmd, ui.KeyY
-	cmdKey            = "Ctrl+"
+// The keyboard's shortcuts, all of them listed in the settings' 快捷键 page.
+// Commands are the app's own, run from anywhere the chart takes the keys;
+// the user binds each to a key of their own there. The fixed keys go with
+// what is being done (a drawing, the replay, the list, the window's zoom)
+// and stay as they are. Every tip and menu writing a key takes it from here.
+
+// cmdID is a command the user can bind a key to.
+type cmdID int
+
+const (
+	cmdSearch cmdID = iota
+	cmdNewTab
+	cmdAlerts
+	cmdStrategy
+	cmdOrderBook
+	cmdGoto
+	cmdNotes
+	cmdMarketMap
+	cmdTree
+	cmdScreener
+	cmdWatch
+	cmdCount
 )
+
+// command is a command's row: id keys it in the settings file, name says it
+// (a lang key), def is its key until the user binds another.
+type command struct {
+	id   string
+	name string
+	def  ui.KeyShortcut
+	run  func(a *application)
+}
+
+var commands = [cmdCount]command{
+	cmdSearch:    {"search", "搜索品种", ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyK}, func(a *application) { a.openSymSearch("") }},
+	cmdNewTab:    {"new-tab", "新建标签", ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyT}, func(a *application) { a.setPopup(&a.tabMenu, true) }},
+	cmdAlerts:    {"alerts", "价格警报", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyA}, func(a *application) { a.openAlerts(0) }},
+	cmdStrategy:  {"strategy", "策略回测", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyB}, func(a *application) { a.openStrategyTester(0) }},
+	cmdOrderBook: {"order-book", "盘口深度", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyD}, (*application).toggleOrderBook},
+	cmdGoto:      {"goto", "转到日期", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyG}, (*application).openGoto},
+	cmdNotes:     {"notes", "交易笔记", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyN}, (*application).openNotes},
+	cmdMarketMap: {"market-map", "市场热力图", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyH}, (*application).openMarketMap},
+	cmdTree:      {"tree", "对象树", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyO}, (*application).openTree},
+	cmdScreener:  {"screener", "技术扫描器", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyS}, (*application).openScreener},
+	cmdWatch:     {"watch", "加入或移出自选", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyW}, (*application).toggleWatchCurrent},
+}
+
+// keyBinds are the keys the user bound in place of commands' defaults, by
+// command id: only those changed, a zero KeyShortcut for none. The file
+// keeps each as an accelerator, "Alt+J"; one no longer read is dropped.
+type keyBinds map[string]ui.KeyShortcut
+
+func (b keyBinds) MarshalJSON() ([]byte, error) {
+	m := make(map[string]string, len(b))
+	for id, k := range b {
+		m[id] = k.Accelerator()
+	}
+	return json.Marshal(m)
+}
+
+func (b *keyBinds) UnmarshalJSON(data []byte) error {
+	var m map[string]string
+	if err := json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	*b = keyBinds{}
+	for id, acc := range m {
+		if k, err := ui.ParseKeyShortcut(acc); err == nil {
+			(*b)[id] = k
+		}
+	}
+	return nil
+}
+
+// keyOf is the key that runs c now.
+func (a *application) keyOf(c cmdID) ui.KeyShortcut {
+	if k, ok := a.set.Keys[commands[c].id]; ok {
+		return k
+	}
+	return commands[c].def
+}
+
+// bindKey binds k to c, keeping only what differs from the default.
+func (a *application) bindKey(c cmdID, k ui.KeyShortcut) {
+	if k == commands[c].def {
+		delete(a.set.Keys, commands[c].id)
+		return
+	}
+	if a.set.Keys == nil {
+		a.set.Keys = keyBinds{}
+	}
+	a.set.Keys[commands[c].id] = k
+}
+
+// commandShortcuts registers the commands' keys.
+func (a *application) commandShortcuts() {
+	for c := range cmdCount {
+		if k := a.keyOf(c); !k.IsZero() {
+			ui.Shortcut(k.Mods, k.Key, func() { commands[c].run(a) })
+		}
+	}
+}
+
+// withKey is a tip naming what label does, with the key that does it.
+func withKey(label, key string) string {
+	if key == "" {
+		return label
+	}
+	return lang.F("%s（%s）", label, key)
+}
+
+// tip is withKey for a command.
+func (a *application) tip(label string, c cmdID) string {
+	return withKey(label, a.keyOf(c).String())
+}
+
+// fixedKey is a key that goes with what is being done: name says it (a
+// lang key), keys are those that do it, the first the one menus show; span
+// writes them as a range, first to last.
+type fixedKey struct {
+	name string
+	keys []ui.KeyShortcut
+	span bool
+}
+
+// on registers every key of f to do fn.
+func (f fixedKey) on(fn func()) {
+	for _, k := range f.keys {
+		ui.Shortcut(k.Mods, k.Key, fn)
+	}
+}
+
+// String writes f's keys, as the 快捷键 page and the tips show them.
+func (f fixedKey) String() string {
+	if f.span {
+		return f.keys[0].String() + " – " + f.keys[len(f.keys)-1].String()
+	}
+	parts := make([]string, len(f.keys))
+	for i, k := range f.keys {
+		parts[i] = k.String()
+	}
+	return strings.Join(parts, " / ")
+}
+
+func chord(mods ui.Modifiers, key ui.Key) ui.KeyShortcut { return ui.KeyShortcut{Mods: mods, Key: key} }
+
+// keyRange is the keys from first to last with mods.
+func keyRange(mods ui.Modifiers, first, last ui.Key) []ui.KeyShortcut {
+	var ks []ui.KeyShortcut
+	for k := first; k <= last; k++ {
+		ks = append(ks, chord(mods, k))
+	}
+	return ks
+}
+
+var (
+	keyZoomIn     = fixedKey{name: "放大", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.KeyEqual), chord(ui.Cmd|ui.Shift, ui.KeyEqual)}}
+	keyZoomOut    = fixedKey{name: "缩小", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.KeyMinus)}}
+	keyZoomReset  = fixedKey{name: "实际大小", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.Key0)}}
+	keyShowTab    = fixedKey{name: "切换到第 1–8 个标签，9 为最后一个", keys: keyRange(ui.Cmd, ui.Key1, ui.Key9), span: true}
+	keySettings   = fixedKey{name: "设置…", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.KeyComma)}}
+	keyNextSymbol = fixedKey{name: "下一个品种", keys: []ui.KeyShortcut{chord(0, ui.KeySpace), chord(0, ui.KeyDown)}}
+	keyPrevSymbol = fixedKey{name: "上一个品种", keys: []ui.KeyShortcut{chord(ui.Shift, ui.KeySpace), chord(0, ui.KeyUp)}}
+	keyTypeSearch = fixedKey{name: "输入代码打开品种搜索", keys: keyRange(0, ui.KeyA, ui.KeyZ), span: true}
+	keyTypeIv     = fixedKey{name: "输入数字切换周期", keys: keyRange(0, ui.Key1, ui.Key9), span: true}
+	keyUnwatch    = fixedKey{name: "将当前品种移出自选", keys: []ui.KeyShortcut{chord(0, ui.KeyDelete), chord(0, ui.KeyBackspace)}}
+	keyDrawEsc    = fixedKey{name: "放下工具、取消选中", keys: []ui.KeyShortcut{chord(0, ui.KeyEscape)}}
+	keyEndPath    = fixedKey{name: "结束路径", keys: []ui.KeyShortcut{chord(0, ui.KeyEnter)}}
+	keyDelete     = fixedKey{name: "删除画线", keys: []ui.KeyShortcut{chord(0, ui.KeyDelete), chord(0, ui.KeyBackspace)}}
+	keyUndo       = fixedKey{name: "撤销画线", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.KeyZ)}}
+	keyRedo       = fixedKey{name: "重做画线", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.KeyY), chord(ui.Cmd|ui.Shift, ui.KeyZ)}}
+	keyCopy       = fixedKey{name: "复制选中的画线", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.KeyC)}}
+	keyPaste      = fixedKey{name: "粘贴画线", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.KeyV)}}
+	keyReplayStep = fixedKey{name: "步进", keys: []ui.KeyShortcut{chord(ui.Shift, ui.KeyRight)}}
+	keyPickCancel = fixedKey{name: "取消选择起点", keys: []ui.KeyShortcut{chord(0, ui.KeyEscape)}}
+	keyDayBefore  = fixedKey{name: "前一天", keys: []ui.KeyShortcut{chord(0, ui.KeyLeft), chord(0, ui.KeyPageUp)}}
+	keyDayAfter   = fixedKey{name: "后一天", keys: []ui.KeyShortcut{chord(0, ui.KeyRight), chord(0, ui.KeyPageDown)}}
+)
+
+// fixedGroup is a section of the fixed keys on the 快捷键 page.
+type fixedGroup struct {
+	name string
+	keys []fixedKey
+}
+
+// fixedKeys are the fixed keys by what they go with. Settings (⌘,) is the
+// macOS menu's only.
+var fixedKeys []fixedGroup
 
 func init() {
+	window := []fixedKey{keyZoomIn, keyZoomOut, keyZoomReset, keyShowTab}
 	if runtime.GOOS == "darwin" {
-		redoMods, redoKey = ui.Cmd|ui.Shift, ui.KeyZ
-		cmdKey = "⌘"
+		// The menu shows redo as the Mac writes it.
+		keyRedo.keys[0], keyRedo.keys[1] = keyRedo.keys[1], keyRedo.keys[0]
+		window = append(window, keySettings)
 	}
+	fixedKeys = []fixedGroup{
+		{"窗口", window},
+		{"自选列表", []fixedKey{keyNextSymbol, keyPrevSymbol, keyTypeSearch, keyTypeIv, keyUnwatch}},
+		{"画线", []fixedKey{keyDrawEsc, keyEndPath, keyDelete, keyUndo, keyRedo, keyCopy, keyPaste}},
+		{"回放", []fixedKey{keyReplayStep, keyPickCancel}},
+		{"分时图", []fixedKey{keyDayBefore, keyDayAfter}},
+	}
+}
+
+var keysIcon = svg("<rect x='1.5' y='3.5' width='13' height='9' rx='1.5'/><path d='M4 6.5h1M7.5 6.5h1M11 6.5h1M5 9.5h6'/>")
+
+// keysPage, the settings' 快捷键, lists every key: a click on a command's
+// and the next key pressed binds that one, a key taken refused; the fixed
+// keys only show.
+func (a *application) keysPage(t *ui.Theme, k palette) {
+	keyRow := func(name string, controls func()) {
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(36), s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Text(lang.T(name)).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
+			ui.Row().Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(controls)
+		})
+	}
+	section(t, "可修改的快捷键")
+	sectionNote(t, "点一下快捷键再按新的组合键；Esc 取消，Delete 清除，已占用的键不接受。")
+	for c := range cmdCount {
+		cmd := commands[c]
+		keyRow(cmd.name, func() {
+			bound := modelValue(a, func() bool { return a.keyOf(c) != cmd.def })
+			ui.Show(bound.Get, func() {
+				ui.Button(lang.T("重置")).Label(lang.F("恢复「%s」的默认快捷键", lang.T(cmd.name))).OnClick(func() {
+					a.bindKey(c, cmd.def)
+					a.settingsRevision++
+					a.publishUI()
+				})
+			})
+			key := ui.NewSignal(a.keyOf(c))
+			ui.Watch(key.Get, func(v, _ ui.KeyShortcut) {
+				if v != a.keyOf(c) {
+					a.bindKey(c, v)
+					a.publishUI()
+				}
+			})
+			ui.ShortcutRecorder(key).Label(lang.T(cmd.name)).Placeholder(lang.T("未设置")).
+				Validate(func(ks ui.KeyShortcut) error {
+					if name := a.keyTaken(c, ks); name != "" {
+						return errors.New(lang.F("已被「%s」占用", lang.T(name)))
+					}
+					return nil
+				}).Style(s.Width(200))
+		})
+	}
+	section(t, "固定快捷键")
+	sectionNote(t, "这些键跟着正在做的事走：画线、回放、自选列表和窗口缩放，不能修改。")
+	for _, g := range fixedKeys {
+		ui.Text(lang.T(g.name)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.TextMuted), s.Padding(10, 0, 2, 0))
+		for _, f := range g.keys {
+			keyRow(f.name, func() {
+				ui.Text(f.String()).Style(s.FontSize(13), s.TextColor(t.TextMuted), s.SingleLine(true))
+			})
+		}
+	}
+}
+
+// keyTaken is the name of what k already does other than c, "" for nothing.
+func (a *application) keyTaken(c cmdID, k ui.KeyShortcut) string {
+	for o := range cmdCount {
+		if o != c && a.keyOf(o) == k {
+			return commands[o].name
+		}
+	}
+	for _, g := range fixedKeys {
+		for _, f := range g.keys {
+			for _, fk := range f.keys {
+				if fk == k {
+					return f.name
+				}
+			}
+		}
+	}
+	return ""
 }

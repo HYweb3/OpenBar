@@ -395,9 +395,9 @@ func (o oiKind) legend(a *application, k palette) []ui.Span {
 			switch {
 			case c.Regime == deriv.Flat:
 			case c.Price > 0:
-				col = k.upInk
+				col = k.up
 			default:
-				col = k.downInk
+				col = k.down
 			}
 		}
 		out = append(out, span("  "+w.name+" ", 12, k.muted, 0), span(text, 12, col, 0))

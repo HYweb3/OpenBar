@@ -210,7 +210,7 @@ func TestOrderBookUI(t *testing.T) {
 
 	// 1. Open Order Book via top-bar "工具" popover -> "盘口深度".
 	click(t, tt, "工具")
-	for _, want := range []string{"盘口深度", "Alt+D", "技术扫描器", "策略回测"} {
+	for _, want := range []string{"盘口深度", a.keyOf(cmdOrderBook).String(), "技术扫描器", "策略回测"} {
 		if !tt.HasText(want) {
 			t.Errorf("Tools popover missing %q in %v", want, tt.Texts())
 		}

@@ -52,6 +52,7 @@ func (a *application) toolGroups() []toolGroup {
 		{"line", "更多线条工具", "趋势线、射线、水平线和垂直线", []string{"trend", "ray", "hline", "hray", "vline"}, &a.set.LineTool, &a.lineMenu},
 		{"proj", "更多预测和测量工具", "盈亏比、价格区间、锚定 VWAP 和固定范围成交量分布", []string{"long", "short", "range", "avwap", "vprange"}, &a.set.ProjTool, &a.projMenu},
 		{"brush", "更多画笔工具", "画笔和路径", []string{"brush", "path"}, &a.set.BrushTool, &a.brushMenu},
+		{"shape", "更多形状工具", "矩形、旋转矩形、圆形、椭圆、三角形、曲线和双曲线", []string{"rect", "rotrect", "circle", "ellipse", "triangle", "curve", "double_curve"}, &a.set.ShapeTool, &a.shapeMenu},
 		{"fib", "更多斐波那契工具", "斐波那契回撤、通道和江恩箱", []string{"fib", "fib_channel", "gann_box"}, &a.set.FibTool, &a.fibMenu},
 		{"text", "更多文字工具", "文字、标注和箭头", []string{"text", "callout", "arrow_up", "arrow_down"}, &a.set.TextTool, &a.textMenu},
 	}
@@ -539,14 +540,14 @@ func (a *application) toolsToggle(t *ui.Theme, k palette) ui.Element {
 func (a *application) toolsColumn(t *ui.Theme, k palette) {
 	type railState struct {
 		tool, favorites                                   string
-		last                                              [5]string
+		last                                              [6]string
 		creating, magnet, stay, hidden, locked, fav, tree bool
 		strong, snapInd                                   bool
 	}
 	state := modelValue(a, func() railState {
 		return railState{
 			tool: a.tool, favorites: strings.Join(a.set.FavTools, "|"),
-			last:     [5]string{a.set.LineTool, a.set.ProjTool, a.set.BrushTool, a.set.FibTool, a.set.TextTool},
+			last:     [6]string{a.set.LineTool, a.set.ProjTool, a.set.BrushTool, a.set.FibTool, a.set.TextTool, a.set.ShapeTool},
 			creating: a.activeCell().creating != nil, magnet: a.set.Magnet, stay: a.set.StayDrawing,
 			hidden: a.set.HideDrawings, locked: a.set.LockDrawings, fav: a.set.FavBar, tree: a.treeOpen,
 			strong: a.set.StrongMagnet, snapInd: a.set.SnapIndicators,
@@ -625,7 +626,7 @@ func (a *application) toolControls(t *ui.Theme, k palette) {
 			a.sel, a.creating = 0, nil
 			a.save()
 		})
-		toolButton(t, k, "tool-tree", "对象树", layersIcon, a.treeOpen).Tooltip(lang.T("对象树：图上的指标、画线和警报（Alt+O）")).OnClick(func() {
+		toolButton(t, k, "tool-tree", "对象树", layersIcon, a.treeOpen).Tooltip(a.tip(lang.T("对象树：图上的指标、画线和警报"), cmdTree)).OnClick(func() {
 			a.openTree()
 		})
 		armed := ui.NewSignal(false)
@@ -978,7 +979,7 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 			id := d.ID
 			a.openDrawing(id)
 		})
-		barButton(t, k, "drawing-copy", "复制画线", lang.F("复制一份（%sC、%sV）", cmdKey, cmdKey), copyIcon, false).OnClick(func() {
+		barButton(t, k, "drawing-copy", "复制画线", lang.F("复制一份（%s、%s）", keyCopy, keyPaste), copyIcon, false).OnClick(func() {
 			a.duplicate(*d)
 			return // d now points into the list before the copy was added
 		})
@@ -991,7 +992,7 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 			d.Locked = !d.Locked
 			a.save()
 		})
-		barButton(t, k, "drawing-delete", "删除画线", "删除（Delete）", trashIcon, false).OnClick(func() {
+		barButton(t, k, "drawing-delete", "删除画线", withKey(lang.T("删除画线"), keyDelete.keys[0].String()), trashIcon, false).OnClick(func() {
 			a.deleteSelected()
 		})
 	})
@@ -1035,7 +1036,7 @@ func (a *application) drawingShortcuts() {
 		return
 	}
 	if (a.creating != nil || a.tool != "" || a.sel != 0 || a.ruler.state != rulerOff) && !a.replay.picking {
-		ui.Shortcut(0, ui.KeyEscape, func() {
+		keyDrawEsc.on(func() {
 			defer a.publishUI()
 			a.clearRuler()
 			if d := a.creating; d != nil && d.Kind == "path" { // kept as far as it was placed
@@ -1048,23 +1049,21 @@ func (a *application) drawingShortcuts() {
 		})
 	}
 	if d := a.creating; d != nil && d.Kind == "path" {
-		ui.Shortcut(0, ui.KeyEnter, a.endPath)
+		keyEndPath.on(a.endPath)
 	}
 	if a.sel != 0 {
-		ui.Shortcut(0, ui.KeyDelete, a.deleteSelected)
-		ui.Shortcut(0, ui.KeyBackspace, a.deleteSelected)
+		keyDelete.on(a.deleteSelected)
 	}
 	if len(a.undo) > 0 {
-		ui.Shortcut(ui.Cmd, ui.KeyZ, a.undoDrawings)
+		keyUndo.on(a.undoDrawings)
 	}
 	if len(a.redo) > 0 {
-		ui.Shortcut(ui.Cmd, ui.KeyY, a.redoDrawings)
-		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ, a.redoDrawings)
+		keyRedo.on(a.redoDrawings)
 	}
 	if a.sel != 0 {
-		ui.Shortcut(ui.Cmd, ui.KeyC, a.copySelected)
+		keyCopy.on(a.copySelected)
 	}
 	if a.clip != nil && a.clipSym == a.symbol {
-		ui.Shortcut(ui.Cmd, ui.KeyV, a.pasteClip)
+		keyPaste.on(a.pasteClip)
 	}
 }

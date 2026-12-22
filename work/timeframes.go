@@ -130,7 +130,7 @@ func (a *application) newIntervalRow(t *ui.Theme, k palette) {
 		})
 		msg := modelValue(a, func() string { return f.err })
 		ui.Show(func() bool { return msg.Get() != "" }, func() {
-			ui.Text(msg).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(k.downInk), mygostyle.Padding(0, 2))
+			ui.Text(msg).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(k.down), mygostyle.Padding(0, 2))
 		})
 	})
 }

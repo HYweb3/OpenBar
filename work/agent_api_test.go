@@ -466,7 +466,7 @@ func TestNotesCSVAndSettingsUI(t *testing.T) {
 
 	// 1. Open Chart Notes via top-bar "工具" -> "交易笔记".
 	click(t, tt, "工具")
-	for _, want := range []string{"交易笔记", "Alt+N", "导出 CSV 数据…", "本地 AI / API"} {
+	for _, want := range []string{"交易笔记", a.keyOf(cmdNotes).String(), "导出 CSV 数据…", "本地 AI / API"} {
 		if !tt.HasText(want) {
 			t.Errorf("Tools popover missing %q in %v", want, tt.Texts())
 		}

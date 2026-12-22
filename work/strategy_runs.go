@@ -2295,14 +2295,14 @@ func (a *application) autoJournalWarning(t *ui.Theme, k palette) {
 	if a.autoArchiveErr != "" {
 		ui.Row().Key("auto-archive-warning").Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(7, 9)).Style(mygostyle.Margin(0, 0, 6, 0)).
 			Style(mygostyle.Background(k.down.Alpha(0.12))).Style(mygostyle.Radius(6)).Children(func() {
-			ui.Text(a.autoArchiveErr).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(k.downInk))
+			ui.Text(a.autoArchiveErr).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(k.down))
 		})
 	}
 	if a.autoOrdersErr == "" {
 		return
 	}
 	ui.Row().Key("auto-journal-warning").Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(7, 9)).Style(mygostyle.Margin(0, 0, 6, 0)).Style(mygostyle.Background(k.down.Alpha(0.12))).Style(mygostyle.Radius(6)).Children(func() {
-		ui.Text(lang.F("交易记录写入失败：%s；本次信号已暂存内存，写入恢复后会自动补齐。", a.autoOrdersErr)).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(k.downInk))
+		ui.Text(lang.F("交易记录写入失败：%s；本次信号已暂存内存，写入恢复后会自动补齐。", a.autoOrdersErr)).Style(mygostyle.FontSize(11)).Style(mygostyle.TextColor(k.down))
 	})
 }
 
@@ -2847,9 +2847,9 @@ func (a *application) buildAutoOrdersView(t *ui.Theme, k palette) {
 					o := o
 					sideText, sideTint, sideInk := o.Action, k.field, t.Text
 					if strings.Contains(o.Action, lang.T("买入")) {
-						sideTint, sideInk = k.up.Alpha(0.16), k.upInk
+						sideTint, sideInk = k.up.Alpha(0.16), k.up
 					} else if strings.Contains(o.Action, lang.T("平仓")) || strings.Contains(o.Action, lang.T("卖出")) {
-						sideTint, sideInk = k.down.Alpha(0.16), k.downInk
+						sideTint, sideInk = k.down.Alpha(0.16), k.down
 					}
 					ui.Row().Key("auto-order-" + strconv.Itoa(i)).Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.MinHeight(64)).Style(mygostyle.Gap(6)).Style(mygostyle.Align(mygostyle.Center)).Style(mygostyle.BorderWidth(0, 0, 1, 0)).Style(mygostyle.BorderColor(k.line.Alpha(0.5))).Children(func() {
 						ui.Text(autoOrderTime(o.Time)).Style(mygostyle.FontSize(10.5)).Style(mygostyle.FontFeatures("tnum")).Style(mygostyle.TextColor(t.TextMuted)).Style(mygostyle.Width(92)).Style(mygostyle.Shrink(0)).Style(mygostyle.SingleLine(true))

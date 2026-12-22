@@ -1405,7 +1405,7 @@ func (a *application) autoDialog(t *ui.Theme, k palette) {
 			// above the scroll body, wrapped and in the warning colour.
 			ui.Show(modelValue(a, func() bool { return a.autoAlert != "" }), func() {
 				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(8, 22), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Background(k.down.Alpha(0.14)), mygostyle.BorderColor(k.down), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
-					ui.Text(modelValue(a, func() string { return a.autoAlert })).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(k.downInk), mygostyle.Grow(1), mygostyle.MinWidth(0))
+					ui.Text(modelValue(a, func() string { return a.autoAlert })).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(k.down), mygostyle.Grow(1), mygostyle.MinWidth(0))
 					legendButton(t, k, "auto-alert-close", lang.T("关闭提示"), clearIcon).OnClick(func() { a.autoAlert = ""; a.publishUI() })
 				})
 			})

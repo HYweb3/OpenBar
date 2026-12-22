@@ -113,6 +113,8 @@ func (a *application) klineProfile(sym string) (source, kind, profile string) {
 		source, kind, profile = "PSX", "psx", "default"
 	case market.IsMOEX(sym):
 		source, kind, profile = "MOEX", "moex", "default"
+	case market.IsTadawul(sym):
+		source, kind, profile = "CNBC", "tadawul", "default"
 	default:
 		ex, _ := market.ExchangeOf(sym)
 		source, kind, profile = ex.Name, "spot", "default"

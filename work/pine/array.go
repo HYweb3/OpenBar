@@ -19,7 +19,69 @@ type arrays struct {
 	recording bool
 	cutoff    int
 	before    []arrayPrior
+	// The texts they hold, each held as its place here: one text, one
+	// number, so that comparing the numbers compares the texts.
+	texts   []string
+	textIDs map[string]float64
 }
+
+// intern is the number a container holds s as.
+func (m *Machine) intern(s string) float64 {
+	if id, ok := m.arrs.textIDs[s]; ok {
+		return id
+	}
+	if m.arrs.textIDs == nil {
+		m.arrs.textIDs = map[string]float64{}
+	}
+	id := float64(len(m.arrs.texts))
+	m.arrs.textIDs[s] = id
+	m.arrs.texts = append(m.arrs.texts, s)
+	return id
+}
+
+// text is the text a container holds as id; na, "".
+func (m *Machine) text(id float64) string {
+	if math.IsNaN(id) || id < 0 || int(id) >= len(m.arrs.texts) {
+		return ""
+	}
+	return m.arrs.texts[int(id)]
+}
+
+// elemIn is v as a container of elem holds it: a text by its number.
+func elemIn(elem string, v cx, fn string) (cx, error) {
+	switch {
+	case !given(v) || isNaX(v):
+		return v, nil
+	case elem == "string" && v.k == kStr:
+		s := v.s
+		return numX(func(m *Machine) float64 { return m.intern(s(m)) }), nil
+	case elem == "string":
+		return cx{}, errAt(v.tok, "%s 这里要文字", fn)
+	case v.k != kFloat:
+		return cx{}, errAt(v.tok, "%s 这里要数值", fn)
+	}
+	return v, nil
+}
+
+// elemOut is an element of a container r, f its number, as a value.
+func elemOut(r ref, f func(*Machine) float64) cx {
+	if r.elem == "string" {
+		return cx{k: kStr, s: func(m *Machine) string { return m.text(f(m)) }}
+	}
+	out := numX(f)
+	out.ref = r.elemRef()
+	return out
+}
+
+// elemText is an element of a container of elem as text, as str.tostring
+// writes a number.
+func (m *Machine) elemText(elem string, v float64) string {
+	if elem == "string" {
+		return m.text(v)
+	}
+	return numText(v)
+}
+
 type arrayPrior struct {
 	id, index      int
 	old            float64
@@ -435,6 +497,9 @@ func init() {
 	builtinVars["order.descending"] = func(*compiler) cx { return konstX(-1) }
 }
 
+// elemParams are the parameters of array functions that take an element.
+var elemParams = map[string]bool{"value": true, "val": true, "initial_value": true, "value…": true}
+
 // arrayCall compiles array.name(…), or recv.name(…) for an array recv.
 func (c *compiler) arrayCall(name string, recv *cx, x *callX, sc *scope) (cx, error) {
 	c.s.arrays = true
@@ -445,24 +510,27 @@ func (c *compiler) arrayCall(name string, recv *cx, x *callX, sc *scope) (cx, er
 		}
 		params := []string{"size", "initial_value"}
 		def, known := arrayElems[elem]
-		if c.types[elem] != nil {
+		if c.types[elem] != nil || elem == "string" {
 			def, known = nan, true
 		}
 		if name == "from" {
 			params, def, known = []string{"value…"}, nan, true
 		}
-		if elem == "string" {
-			return cx{}, errAt(x.t, "OpenBar 还不支持文字的数组")
-		}
 		if !known {
 			return cx{}, errAt(x.t, "OpenBar 不认识函数 %s", fn)
 		}
-		a, err := c.arrayArgs(x, params, sc)
+		a, err := c.args(x, params, sc)
 		if err != nil {
 			return cx{}, err
 		}
 		if name == "from" && len(a) > 0 {
 			elem = a[0].obj
+			if a[0].k == kStr {
+				elem = "string"
+			}
+		}
+		if a, err = c.arrayArgs(x, elem, params, a); err != nil {
+			return cx{}, err
 		}
 		refs := elem == objPoint || c.types[elem] != nil
 		out := numX(func(m *Machine) float64 {
@@ -493,6 +561,9 @@ func (c *compiler) arrayCall(name string, recv *cx, x *callX, sc *scope) (cx, er
 		return out, nil
 	}
 	op, ok := arrOps[name]
+	if name == "join" {
+		op, ok = arrOp{params: []string{"separator"}}, true
+	}
 	if !ok {
 		return cx{}, errAt(x.t, "OpenBar 不认识函数 %s", fn)
 	}
@@ -500,7 +571,7 @@ func (c *compiler) arrayCall(name string, recv *cx, x *callX, sc *scope) (cx, er
 	if recv == nil {
 		params = append([]string{"id"}, params...)
 	}
-	a, err := c.arrayArgs(x, params, sc)
+	a, err := c.args(x, params, sc)
 	if err != nil {
 		return cx{}, err
 	}
@@ -510,15 +581,45 @@ func (c *compiler) arrayCall(name string, recv *cx, x *callX, sc *scope) (cx, er
 	if err := need(x, a[1:], op.params, op.params[:op.required]...); err != nil {
 		return cx{}, err
 	}
-	if !given(a[0]) || !a[0].arr && !isNaX(a[0]) {
+	if !given(a[0]) || (!a[0].arr || a[0].coll != "") && !isNaX(a[0]) {
 		return cx{}, errAt(x.t, "%s 的第一个参数要是数组", fn)
 	}
+	id := a[0]
+	rest, err := c.arrayArgs(x, id.elem, op.params, a[1:])
+	if err != nil {
+		return cx{}, err
+	}
 	for i, p := range op.params {
-		if (p == "id2") != a[i+1].arr && given(a[i+1]) && !isNaX(a[i+1]) {
-			return cx{}, errAt(a[i+1].tok, "%s 的参数 %s 不对", fn, p)
+		if (p == "id2") != rest[i].arr && given(rest[i]) && !isNaX(rest[i]) {
+			return cx{}, errAt(rest[i].tok, "%s 的参数 %s 不对", fn, p)
 		}
 	}
-	id, rest := a[0], a[1:]
+	if name == "join" {
+		elem, sep := id.elem, rest[0]
+		return cx{k: kStr, s: func(m *Machine) string {
+			parts := make([]string, 0, 16)
+			for _, v := range m.array(id.f(m)) {
+				parts = append(parts, m.elemText(elem, v))
+			}
+			s := ""
+			if given(sep) {
+				s = sep.s(m)
+			}
+			return strings.Join(parts, s)
+		}}, nil
+	}
+	if name == "sort" && id.elem == "string" { // by the texts, not their numbers
+		op.run = func(m *Machine, _ float64, a []float64, v [3]float64) float64 {
+			desc := v[0] < 0
+			slices.SortStableFunc(a, func(x, y float64) int {
+				if desc {
+					x, y = y, x
+				}
+				return strings.Compare(m.text(x), m.text(y))
+			})
+			return nan
+		}
+	}
 	run := func(m *Machine) float64 {
 		var v [3]float64
 		for i, e := range rest {
@@ -543,33 +644,40 @@ func (c *compiler) arrayCall(name string, recv *cx, x *callX, sc *scope) (cx, er
 		}
 		return op.run(m, h, a, v)
 	}
-	if op.gives == kVoid {
+	switch {
+	case op.gives == kVoid:
 		return cx{k: kVoid, f: run}, nil
+	case op.elem:
+		return elemOut(id.ref, run), nil
 	}
 	out := numX(run)
 	if op.newArr {
 		out.ref = id.ref
-	} else if op.elem {
-		out.ref = id.elemRef()
 	}
 	return out, nil
 }
 
-// arrayArgs are a call's arguments, numbers all: strings have no arrays yet.
-func (c *compiler) arrayArgs(x *callX, params []string, sc *scope) ([]cx, error) {
-	a, err := c.args(x, params, sc)
-	if err != nil {
-		return nil, err
-	}
-	for _, v := range a {
-		if v.k == kStr {
-			return nil, errAt(v.tok, "OpenBar 还不支持文字的数组")
-		}
-		if given(v) && v.k != kFloat {
+// arrayArgs are a call's arguments to params as an array of elem takes
+// them: an element as the array holds it, separator text, the rest numbers.
+func (c *compiler) arrayArgs(x *callX, elem string, params []string, a []cx) ([]cx, error) {
+	out := slices.Clone(a)
+	for i, v := range out {
+		p := params[min(i, len(params)-1)]
+		switch {
+		case elemParams[p]:
+			var err error
+			if out[i], err = elemIn(elem, v, x.fn); err != nil {
+				return nil, err
+			}
+		case p == "separator":
+			if given(v) && v.k != kStr {
+				return nil, errAt(v.tok, "%s 的参数 %s 要是文字", x.fn, p)
+			}
+		case given(v) && v.k != kFloat:
 			return nil, errAt(v.tok, "%s 的参数要是数值", x.fn)
 		}
 	}
-	return a, nil
+	return out, nil
 }
 
 // forIn compiles for x in a and for [i, x] in a.
@@ -578,17 +686,34 @@ func (c *compiler) forIn(st *forInS, sc *scope) (func(*Machine), error) {
 	if err != nil {
 		return nil, err
 	}
-	if !arr.arr {
-		return nil, errAt(st.arr.at(), "for … in 后面要是数组")
+	isMap := arr.coll == collMap
+	switch {
+	case !arr.arr || arr.coll == collMatrix:
+		return nil, errAt(st.arr.at(), "for … in 后面要是数组或 map")
+	case isMap && st.idx == "":
+		return nil, errAt(st.t, "map 要写成 for [key, value] in m")
 	}
 	inner := &scope{parent: sc, vars: map[string]*variable{}}
-	idx := -1
-	if st.idx != "" {
-		idx = c.newLocal(false)
-		inner.vars[st.idx] = &variable{k: kFloat, slot: idx, tok: st.t}
+	// bind declares name, a variable of type elem, and gives what sets it.
+	bind := func(name, elem string, r ref) func(m *Machine, v float64) {
+		if elem == "string" {
+			slot := c.newStr()
+			inner.vars[name] = &variable{k: kStr, slot: slot, tok: st.t}
+			return func(m *Machine, v float64) { m.str[slot] = m.text(v) }
+		}
+		slot := c.newLocal(false)
+		inner.vars[name] = &variable{k: kFloat, slot: slot, ref: r, tok: st.t}
+		return func(m *Machine, v float64) { m.regs[slot] = v }
 	}
-	val := c.newLocal(false)
-	inner.vars[st.v] = &variable{k: kFloat, slot: val, ref: arr.elemRef(), tok: st.t}
+	var setIdx func(*Machine, float64)
+	if st.idx != "" {
+		key := ""
+		if isMap {
+			key = arr.key
+		}
+		setIdx = bind(st.idx, key, ref{})
+	}
+	setVal := bind(st.v, arr.elem, arr.elemRef())
 	c.local++
 	c.loops++
 	body, err := c.block(st.body, inner)
@@ -597,18 +722,26 @@ func (c *compiler) forIn(st *forInS, sc *scope) (func(*Machine), error) {
 	if err != nil {
 		return nil, err
 	}
+	step := 1
+	if isMap { // its keys and values in turn
+		step = 2
+	}
 	return func(m *Machine) {
 		id := arr.f(m)
 		for n := 0; ; n++ {
 			a := m.array(id)
-			if n >= len(a) {
+			at := n * step
+			if at >= len(a) {
 				return
 			}
 			m.loop(n)
-			if idx >= 0 {
-				m.regs[idx] = float64(n)
+			switch {
+			case isMap:
+				setIdx(m, a[at])
+			case setIdx != nil:
+				setIdx(m, float64(n))
 			}
-			m.regs[val] = a[n]
+			setVal(m, a[at+step-1])
 			runBlock(m, body)
 			if m.jump == jumpBreak {
 				m.jump = 0

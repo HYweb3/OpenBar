@@ -874,3 +874,27 @@ func TestAdvancedIndicatorsUI(t *testing.T) {
 		savePNG(t, filepath.Join(dir, "indicators-catalog-en.png"), catalogImg)
 	}
 }
+
+// VStop is found in the catalog by its name and draws over the candles.
+func TestVStopFromCatalog(t *testing.T) {
+	bare := newTester(readmeApp(), true).Image()
+	a := readmeApp()
+	tt := newTester(a, true)
+	click(t, tt, "指标")
+	if err := tt.Focus(lang.T("搜索指标")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("VStop")
+	click(t, tt, "添加 VStop")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	if len(a.indicators) != 1 || a.indicators[0].Kind != "vstop" {
+		t.Fatalf("added %+v", a.indicators)
+	}
+	main := ui.Rect{X: chartLeft(a), Y: chartTop(a), W: a.plotW, H: a.plotH}
+	if d := pixelDiffCount(bare, tt.Image(), main); d < 300 {
+		t.Fatalf("VStop changed the chart by %d pixels", d)
+	}
+	shot(t, tt, "vstop")
+}

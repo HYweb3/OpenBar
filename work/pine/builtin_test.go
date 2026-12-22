@@ -41,13 +41,23 @@ func TestShippedIndicatorsRun(t *testing.T) {
 			t.Errorf("%s: %v", f, m.Err)
 			continue
 		}
+		// A trend's stop is drawn by its uptrend's plot or its downtrend's,
+		// one of them on any bar.
+		oneSide := map[string]bool{"supertrend.pine": true, "vstop.pine": true}[filepath.Base(f)]
+		shown := 0
 		for j, p := range s.Plots {
 			if p.Hidden {
 				continue
 			}
-			if v := m.Plots[j][len(bars)-1]; math.IsNaN(v) && !(filepath.Base(f) == "vwap.pine" && j > 0) && filepath.Base(f) != "supertrend.pine" {
+			v := m.Plots[j][len(bars)-1]
+			if !math.IsNaN(v) {
+				shown++
+			} else if !oneSide && !(filepath.Base(f) == "vwap.pine" && j > 0) {
 				t.Errorf("%s: %s has no value on the last bar", f, p.Title)
 			}
+		}
+		if oneSide && shown != 1 {
+			t.Errorf("%s: %d of its trends drawn on the last bar", f, shown)
 		}
 		if len(s.Warnings) > 0 {
 			t.Errorf("%s: warnings %v", f, s.Warnings[0])

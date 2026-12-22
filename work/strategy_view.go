@@ -340,14 +340,14 @@ func (a *application) addBuiltinStrategy(key string) {
 }
 
 func (a *application) strategyLegendPill(t *ui.Theme, k palette, id int64, kind *indKind, res *pine.StrategyResult) {
-	tint, ink := k.up, k.upInk
+	tint, ink := k.up, k.up
 	if res.NetProfit < 0 {
-		tint, ink = k.down, k.downInk
+		tint, ink = k.down, k.down
 	} else if res.TotalTrades == 0 && res.PosSide == 0 {
 		tint, ink = k.muted, t.TextMuted
 	}
 	pillText := lang.F("回测 %s (%d笔)", pctText(res.NetProfitPct, 1), res.TotalTrades)
-	b := ui.ButtonBase().Key(fmt.Sprintf("strat-pill-%d", id)).Style(mygostyle.Height(19), mygostyle.Padding(0, 6, 0, 6), mygostyle.Margin(0, 4, 0, 0), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.45))).Label(lang.F("%s 策略回测", kind.short)).Tooltip(lang.T("打开策略回测报告（Alt+B）"))
+	b := ui.ButtonBase().Key(fmt.Sprintf("strat-pill-%d", id)).Style(mygostyle.Height(19), mygostyle.Padding(0, 6, 0, 6), mygostyle.Margin(0, 4, 0, 0), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.45))).Label(lang.F("%s 策略回测", kind.short)).Tooltip(a.tip(lang.T("打开策略回测报告"), cmdStrategy))
 
 	b.Style(mygostyle.Background(tint.Alpha(0.14)), mygostyle.Hover(mygostyle.Background(tint.Alpha(0.24))))
 	b.Children(func() {
@@ -567,9 +567,9 @@ func (a *application) strategyDialog(t *ui.Theme, k palette) {
 						})
 					})
 				}, func(trade pine.StrategyTrade) {
-					sideText, sideTint, sideInk := lang.T("多"), k.up, k.upInk
+					sideText, sideCol := lang.T("多"), k.up
 					if trade.Side < 0 {
-						sideText, sideTint, sideInk = lang.T("空"), k.down, k.downInk
+						sideText, sideCol = lang.T("空"), k.down
 					}
 					pnlCol := k.move(trade.PnL)
 					row := ui.Row().Key(fmt.Sprintf("strat-trade-%d", trade.ID)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.NoShrink(true), mygostyle.Padding(0, 24), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line.Alpha(0.5)), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(0, 0, 1, 0)).Label(lang.F("跳转到第 %d 笔交易", trade.ID))
@@ -578,8 +578,8 @@ func (a *application) strategyDialog(t *ui.Theme, k palette) {
 						ui.Text(strategyTradeTime(trade)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(116), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 						ui.Text(strconv.Itoa(trade.ID)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(32), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 						ui.Row().Style(mygostyle.Width(48), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center)).Children(func() {
-							ui.Box().Style(mygostyle.Padding(2, 7), mygostyle.Radius(4), mygostyle.Background(sideTint.Alpha(0.16))).Children(func() {
-								ui.Text(sideText).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(sideInk), mygostyle.SingleLine(true))
+							ui.Box().Style(mygostyle.Padding(2, 7), mygostyle.Radius(4), mygostyle.Background(sideCol.Alpha(0.16))).Children(func() {
+								ui.Text(sideText).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(sideCol), mygostyle.SingleLine(true))
 							})
 						})
 						ui.Text(strategySignalText(trade)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Width(164), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
@@ -687,16 +687,16 @@ func (a *application) strategyKPIs(t *ui.Theme, k palette, res *pine.StrategyRes
 	if res.MaxDrawdownPct >= 0.005 {
 		ddText = fmt.Sprintf("-%.2f%%", res.MaxDrawdownPct)
 		ddSub = "-" + formatUSD(res.MaxDrawdown)
-		ddCol = k.downInk
+		ddCol = k.down
 	}
 	sharpeText := "—"
 	sharpeCol := t.Text
 	if res.TotalTrades > 0 || res.PosSide != 0 {
 		sharpeText = fmt.Sprintf("%.2f", res.SharpeRatio)
 		if res.SharpeRatio > 0 {
-			sharpeCol = k.upInk
+			sharpeCol = k.up
 		} else if res.SharpeRatio < 0 {
-			sharpeCol = k.downInk
+			sharpeCol = k.down
 		}
 	}
 	tradesSub := lang.T("空仓")
@@ -707,13 +707,13 @@ func (a *application) strategyKPIs(t *ui.Theme, k palette, res *pine.StrategyRes
 	avgWinCol := t.TextMuted
 	if res.WinningTrades > 0 {
 		avgWinText = formatSignedUSD(res.AvgWin)
-		avgWinCol = k.upInk
+		avgWinCol = k.up
 	}
 	avgLossText := "—"
 	avgLossCol := t.TextMuted
 	if res.LosingTrades > 0 {
 		avgLossText = formatSignedUSD(res.AvgLoss)
-		avgLossCol = k.downInk
+		avgLossCol = k.down
 	}
 
 	kpiCard := func(title, value, note string, valCol, noteCol mygostyle.Color) {
@@ -819,10 +819,10 @@ func drawStrategyEquityCurve(p *ui.Painter, r ui.Rect, res *pine.StrategyResult,
 	mid := func(v float32) float32 { return (float32(math.Floor(float64(v*s))) + 0.5) / s }
 
 	col := k.up
-	ink := k.upInk
+	ink := k.up
 	if res.NetProfit < 0 {
 		col = k.down
-		ink = k.downInk
+		ink = k.down
 	}
 
 	// Equity pane.
@@ -890,6 +890,6 @@ func drawStrategyEquityCurve(p *ui.Painter, r ui.Rect, res *pine.StrategyResult,
 
 	label(p, axX, ddRect.Y+5, span("0%", 9.5, k.muted, 0), alignStart)
 	if maxDD >= 0.01 {
-		label(p, axX, ddRect.Y+ddRect.H-4, span(fmt.Sprintf("-%.1f%%", maxDD), 9.5, k.downInk, 500), alignStart)
+		label(p, axX, ddRect.Y+ddRect.H-4, span(fmt.Sprintf("-%.1f%%", maxDD), 9.5, k.down, 500), alignStart)
 	}
 }

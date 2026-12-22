@@ -143,9 +143,7 @@ func (a *application) render() {
 	ui.Watch(func() float32 { return float32(styleSignal.Get().Zoom) }, func(_, _ float32) { c.SetZoom(float32(a.uiZoom())) })
 	makePalette := func(dark bool) palette {
 		st := styleSignal.Get()
-		k := paletteFor(dark)
-		k.up, k.down = st.Up.or(k.up), st.Down.or(k.down)
-		return k.withInk(&st, st.Background.or(k.bg))
+		return chartPalette(dark, &st)
 	}
 	ui.Watch(func() [2]palette { return [2]palette{makePalette(false), makePalette(true)} }, func(k, _ [2]palette) {
 		l, d := ui.LightTheme(), ui.DarkTheme()
@@ -407,13 +405,9 @@ func (a *application) zoom(dir int) {
 // zoomShortcuts are the zoom's keys. On macOS the menu's 放大, 缩小 and 实际大小
 // take them first; on Windows, with no menu, these do.
 func (a *application) zoomShortcuts() {
-	for _, s := range []struct {
-		mods ui.Modifiers
-		key  ui.Key
-		dir  int
-	}{{ui.Cmd, ui.KeyEqual, 1}, {ui.Cmd | ui.Shift, ui.KeyEqual, 1}, {ui.Cmd, ui.KeyMinus, -1}, {ui.Cmd, ui.Key0, 0}} {
-		ui.Shortcut(s.mods, s.key, func() { a.zoom(s.dir) })
-	}
+	keyZoomIn.on(func() { a.zoom(1) })
+	keyZoomOut.on(func() { a.zoom(-1) })
+	keyZoomReset.on(func() { a.zoom(0) })
 }
 
 // lastPrice is the chart's market's last price, the price its move counts
@@ -484,7 +478,7 @@ func (a *application) headline(t *ui.Theme, k palette) {
 		nameW = max(nameW, float32(math.Ceil(float64(w)))+1)
 	}
 	ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Gap(6), mygostyle.Padding(0, 14, 0, 6), mygostyle.Align(mygostyle.Center)).Children(func() {
-		name := ui.Row().Key("headline-symbol").Style(mygostyle.NoShrink(true), mygostyle.Height(28), mygostyle.Padding(0, 6, 0, 6), mygostyle.Gap(5), mygostyle.Radius(6), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("切换品种")).Tooltip(lang.F("切换品种（%sK）", cmdKey))
+		name := ui.Row().Key("headline-symbol").Style(mygostyle.NoShrink(true), mygostyle.Height(28), mygostyle.Padding(0, 6, 0, 6), mygostyle.Gap(5), mygostyle.Radius(6), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("切换品种")).Tooltip(a.tip(lang.T("切换品种"), cmdSearch))
 		name.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		name.Children(func() {
 			ui.Text(base).Style(mygostyle.FontSize(15), mygostyle.FontWeight(700), mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.Width(nameW))
@@ -1262,10 +1256,10 @@ func (a *application) chartMenu(m *ui.Menu, price float64) {
 		})
 	}
 	m.Separator()
-	m.Item(lang.T("撤销画线")).ID("undo").Shortcut(ui.Cmd, ui.KeyZ).Disabled(len(a.undo) == 0).OnClick(func() {
+	m.Item(lang.T("撤销画线")).ID("undo").Shortcut(keyUndo.keys[0].Mods, keyUndo.keys[0].Key).Disabled(len(a.undo) == 0).OnClick(func() {
 		a.undoDrawings()
 	})
-	m.Item(lang.T("重做画线")).ID("redo").Shortcut(redoMods, redoKey).Disabled(len(a.redo) == 0).OnClick(func() {
+	m.Item(lang.T("重做画线")).ID("redo").Shortcut(keyRedo.keys[0].Mods, keyRedo.keys[0].Key).Disabled(len(a.redo) == 0).OnClick(func() {
 		a.redoDrawings()
 	})
 	m.Item(lang.T("隐藏画线")).ID("hide").Checked(a.set.HideDrawings).OnClick(func() {

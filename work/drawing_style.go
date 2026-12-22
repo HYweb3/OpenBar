@@ -146,7 +146,7 @@ func backColor(d *drawing, line mygostyle.Color) mygostyle.Color {
 	if d.Fill.set() {
 		return mygostyle.Color(d.Fill)
 	}
-	a := map[string]float32{"rect": 0.15, "channel": 0.1, "text": 0.15}[d.Kind]
+	a := map[string]float32{"rect": 0.15, "rotrect": 0.15, "circle": 0.15, "ellipse": 0.15, "triangle": 0.15, "channel": 0.1, "text": 0.15}[d.Kind]
 	return line.Alpha(max(a, 0.1))
 }
 
@@ -223,7 +223,7 @@ func hasExtend(kind string) bool {
 	return kind == "trend" || kind == "ray" || kind == "channel" || kind == "rect" || kind == "fib" || kind == "fib_channel"
 }
 func hasBack(kind string) bool {
-	return kind == "rect" || kind == "channel" || hasLevels(kind) || kind == "avwap" || kind == "text" || kind == "range" || kind == "callout"
+	return kind == "rect" || kind == "rotrect" || kind == "circle" || kind == "ellipse" || kind == "triangle" || kind == "channel" || hasLevels(kind) || kind == "avwap" || kind == "text" || kind == "range" || kind == "callout"
 }
 func hasMid(kind string) bool { return kind == "channel" || kind == "rect" }
 func hasLabels(kind string) bool {

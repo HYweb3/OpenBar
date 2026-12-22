@@ -47,8 +47,8 @@ func get(ctx context.Context, c *http.Client, u string) ([]byte, error) {
 	return send(c, req)
 }
 
-// send sends req through c, as a browser would, and reads the answer: a
-// *StatusError for one other than 200.
+// send sends req through c, as a browser would unless req names its own
+// user agent, and reads the answer: a *StatusError for one other than 200.
 func send(c *http.Client, req *http.Request) ([]byte, error) {
 	if c == nil {
 		c = http.DefaultClient
@@ -57,7 +57,9 @@ func send(c *http.Client, req *http.Request) ([]byte, error) {
 		return nil, restingError(req.URL.Host, d)
 	}
 	// Yahoo answers 429 to curl's and Go's default user agents.
-	req.Header.Set("User-Agent", "Mozilla/5.0")
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", "Mozilla/5.0")
+	}
 	if u := req.URL.String(); strings.Contains(u, ".eastmoney.com/") || strings.Contains(u, "/api/qt/") {
 		// As Eastmoney's own quote pages ask: it shuts out who asks otherwise
 		// and too much.

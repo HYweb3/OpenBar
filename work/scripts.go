@@ -32,6 +32,7 @@ var shippedScripts = []struct{ file, category, alias string }{
 	{"ichimoku", "趋势", "一目 云图 Ichimoku Cloud"},
 	{"sar", "趋势", "抛物线 停损 Parabolic SAR"},
 	{"supertrend", "趋势", "超级趋势 SuperTrend"},
+	{"vstop", "趋势", "波动止损 跟踪止损 Volatility Stop VStop ATR Trailing"},
 	{"dmi", "趋势", "ADX 趋向 Directional Movement Index"},
 	{"aroon", "趋势", "阿隆 Aroon"},
 	{"pivots", "趋势", "枢轴 高低点 拐点 Pivots High Low HL"},

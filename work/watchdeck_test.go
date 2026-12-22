@@ -190,7 +190,7 @@ func TestWatchDecks(t *testing.T) {
 	a.watch("PEPEUSDT")
 	a.choose("PEPEUSDT")
 	tt.Frame()
-	want := []string{"PEPEUSDT", "US:NVDA", "BTCUSDT", "SOLUSDT", "CME:NQ", "ETHUSDT", "CME:MNQ", "US:AAPL"}
+	want := []string{"US:NVDA", "PEPEUSDT", "BTCUSDT", "SOLUSDT", "CME:NQ", "ETHUSDT", "CME:MNQ", "US:AAPL"}
 	if got := a.watchedSymbols(); a.symbol != "PEPEUSDT" || !slices.Equal(got, want) || slices.Contains(a.set.Watch, "PEPEUSDT") {
 		t.Fatalf("picked PEPE: showing %s, watched %v, by market %v", a.symbol, got, a.set.Watch)
 	}
@@ -270,7 +270,7 @@ func TestSymbolSearch(t *testing.T) {
 	tt.ClickAt(testPoint(toggle.X+toggle.W/2, toggle.Y+toggle.H/2))
 	tt.Frame()
 	tt.Frame()
-	if a.set.Watch[0] != "PEPEUSDT" || a.symbol != "BTCUSDT" || !a.symSearch {
+	if a.set.Watch[len(a.set.Watch)-1] != "PEPEUSDT" || a.symbol != "BTCUSDT" || !a.symSearch {
 		t.Fatalf("+ on PEPE: watch %v, showing %s, open %v", a.set.Watch, a.symbol, a.symSearch)
 	}
 	click(t, tt, "已在自选，点一下移出")

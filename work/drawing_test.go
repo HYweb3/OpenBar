@@ -11,6 +11,7 @@ import (
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"candle/lang"
 	"candle/market"
 )
 
@@ -331,6 +332,54 @@ func TestChannelTakesThreePoints(t *testing.T) {
 	// 300 is 100 below where the first line passes x=350; snapping to bars moves it a little.
 	if off := channelOffset(a.mapper(), &ds[0]); math.Abs(float64(off-100)) > 3 {
 		t.Fatalf("the second line runs %v DIPs below the first, want 100", off)
+	}
+}
+
+// Each shape under 矩形 is drawn by its clicks, takes the pointer on its
+// outline and not far off it, and dashes as its line style says.
+func TestShapeTools(t *testing.T) {
+	for _, c := range []struct {
+		label  string
+		kind   string
+		clicks [][2]float32
+		on     [2]float32
+	}{
+		{"旋转矩形", "rotrect", [][2]float32{{250, 300}, {450, 200}, {500, 300}}, [2]float32{350, 250}},
+		{"圆形", "circle", [][2]float32{{350, 250}, {450, 250}}, [2]float32{350, 150}},
+		{"椭圆", "ellipse", [][2]float32{{250, 150}, {450, 350}}, [2]float32{350, 150}},
+		{"三角形", "triangle", [][2]float32{{250, 350}, {450, 350}, {350, 150}}, [2]float32{350, 350}},
+		{"曲线", "curve", [][2]float32{{250, 350}, {450, 350}, {350, 150}}, [2]float32{250, 350}},
+		{"双曲线", "double_curve", [][2]float32{{200, 300}, {500, 300}, {300, 150}, {400, 400}}, [2]float32{200, 300}},
+	} {
+		a, tt := drawApp(t)
+		clickTool(t, tt, c.label)
+		for _, p := range c.clicks {
+			clickPlot(tt, a, p[0], p[1])
+		}
+		ds := drawings(a)
+		if len(ds) != 1 || ds[0].Kind != c.kind || len(ds[0].Pts) != len(c.clicks) || a.set.ShapeTool != c.kind {
+			t.Fatalf("%s: drew %+v; 矩形's button shows %q", c.label, ds, a.set.ShapeTool)
+		}
+		m := a.mapper()
+		if hit, _ := a.hitDrawing(m, c.on[0], c.on[1]+3); hit == nil {
+			t.Errorf("%s: no hit 3 DIPs off its outline", c.label)
+		}
+		if hit, _ := a.hitDrawing(m, 100, 450); hit != nil {
+			t.Errorf("%s: a hit far off it", c.label)
+		}
+		col := drawColor(&ds[0], paletteFor(true))
+		ink := func() int {
+			tt.MoveTo(testPoint(1319, 819))
+			tt.Frame()
+			x, y := win(a, 0, 0)
+			return inkIn(tt, ui.Rect{X: x, Y: y, W: 800, H: 600}, col)
+		}
+		solid := ink()
+		click(t, tt, lang.T("画线线型"))
+		click(t, tt, lang.T("虚线"))
+		if dashed := ink(); drawings(a)[0].Style != lineDashed || dashed >= solid*9/10 {
+			t.Errorf("%s: %d pixels solid, %d dashed", c.label, solid, dashed)
+		}
 	}
 }
 

@@ -291,7 +291,7 @@ func (a *application) buildPaperBar(t *ui.Theme, k palette, compact bool) {
 				})
 			})
 			if f.err != "" {
-				ui.Text(f.err).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.downInk), mygostyle.Padding(0, 8, 6, 8), mygostyle.SingleLine(true))
+				ui.Text(f.err).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.down), mygostyle.Padding(0, 8, 6, 8), mygostyle.SingleLine(true))
 			}
 		})
 	})
@@ -463,13 +463,13 @@ func (a *application) paperOrderControls(t *ui.Theme, k palette, compact bool) {
 	}
 	for _, o := range []struct {
 		key, label string
-		tint, ink  mygostyle.Color
+		col        mygostyle.Color
 		side       int
-	}{{"paper-buy", "买入", k.up, k.upInk, 1}, {"paper-sell", "卖出", k.down, k.downInk, -1}} {
-		b := ui.ButtonBase().Key(o.key).Style(mygostyle.Height(28), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(o.tint.Alpha(0.45))).Label(lang.T(o.label))
-		b.Style(mygostyle.Background(o.tint.Alpha(0.16)), mygostyle.Hover(mygostyle.Background(o.tint.Alpha(0.28))))
+	}{{"paper-buy", "买入", k.up, 1}, {"paper-sell", "卖出", k.down, -1}} {
+		b := ui.ButtonBase().Key(o.key).Style(mygostyle.Height(28), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(o.col.Alpha(0.45))).Label(lang.T(o.label))
+		b.Style(mygostyle.Background(o.col.Alpha(0.16)), mygostyle.Hover(mygostyle.Background(o.col.Alpha(0.28))))
 		b.Children(func() {
-			fixedText(ui.Span{Text: lang.T(o.label), Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(o.ink))})
+			fixedText(ui.Span{Text: lang.T(o.label), Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(o.col))})
 		}).OnClick(func() {
 			a.paperOrder(o.side)
 		})

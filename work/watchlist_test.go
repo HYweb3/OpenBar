@@ -95,6 +95,23 @@ func TestWatchKeysRevealLastRow(t *testing.T) {
 	}
 }
 
+// A market added goes to the bottom of a long list, which scrolls to it.
+func TestWatchAddsAtBottomInView(t *testing.T) {
+	a := testApp()
+	a.set.Watch = nil
+	for i := range 80 {
+		a.set.Watch = append(a.set.Watch, fmt.Sprintf("WATCH%02dUSDT", i))
+	}
+	tt := newTester(a, true)
+	press(tt, ui.Alt, ui.KeyW)
+	tt.Frame()
+	row, ok := tt.Find("BTC/USDT")
+	detail := findBounds(t, tt, "拖动调整商品详情的高度")
+	if w := a.set.Watch; w[len(w)-1] != "BTCUSDT" || !ok || row.Y < 0 || row.Y+row.H > detail.Y+1 {
+		t.Fatalf("BTC added at %d of %d, its row %v above detail %v", slices.Index(w, "BTCUSDT"), len(w), row, detail)
+	}
+}
+
 func TestCurrentSymbolWatchToggle(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, true)
@@ -199,11 +216,11 @@ func TestMoveWatch(t *testing.T) {
 func TestMoveSection(t *testing.T) {
 	a := mixedApp()
 	a.moveSection("us", "crypto")
-	if !slices.Equal(a.set.Sections, []string{"us", "crypto", "perp", "futures", "fx", "cn", "hk", "kr", "jp", "in", "br", "uk", "eu", "pk", "ru"}) {
+	if !slices.Equal(a.set.Sections, []string{"us", "crypto", "perp", "futures", "fx", "cn", "hk", "kr", "jp", "in", "br", "uk", "eu", "pk", "ru", "sa"}) {
 		t.Fatalf("us dropped on crypto: %v", a.set.Sections)
 	}
 	a.moveSection("us", "futures")
-	if !slices.Equal(a.set.Sections, []string{"crypto", "perp", "futures", "us", "fx", "cn", "hk", "kr", "jp", "in", "br", "uk", "eu", "pk", "ru"}) {
+	if !slices.Equal(a.set.Sections, []string{"crypto", "perp", "futures", "us", "fx", "cn", "hk", "kr", "jp", "in", "br", "uk", "eu", "pk", "ru", "sa"}) {
 		t.Fatalf("us dropped on futures: %v", a.set.Sections)
 	}
 }
@@ -262,7 +279,7 @@ func TestWatchlistOnScreen(t *testing.T) {
 	shot(t, tt, "watch-moved")
 	a.fold("futures")
 	a.watch("CME:ES")
-	if len(a.set.Folded) != 0 || a.set.Watch[0] != "CME:ES" {
+	if len(a.set.Folded) != 0 || a.set.Watch[len(a.set.Watch)-1] != "CME:ES" {
 		t.Fatalf("watched ES: folded %v, watch %v", a.set.Folded, a.set.Watch)
 	}
 }
@@ -578,7 +595,7 @@ func TestWatchlistLook(t *testing.T) {
 			t.Errorf("dark %v: the columns' menu at %+v, the bar's list at %+v", dark, cols, bar)
 		}
 		// No search box over the list: a 🔍 beside the columns' menu.
-		if s, ok := tt.Find("打开品种搜索"); !ok || s.Y != cols.Y || s.X+s.W > cols.X || tt.HasText(cmdKey+"K") {
+		if s, ok := tt.Find("打开品种搜索"); !ok || s.Y != cols.Y || s.X+s.W > cols.X || tt.HasText(a.keyOf(cmdSearch).String()) {
 			t.Errorf("dark %v: the 🔍 at %+v, the columns' menu at %+v", dark, s, cols)
 		}
 		shot(t, tt, "watchlist-look-"+map[bool]string{false: "light", true: "dark"}[dark])

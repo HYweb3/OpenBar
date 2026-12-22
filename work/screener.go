@@ -550,13 +550,13 @@ func (a *application) toggleScreenerSort(col string) {
 func screenerRatingBadge(r screenerRating, t *ui.Theme, k palette) (text string, bg, border, ink mygostyle.Color, weight int) {
 	switch r {
 	case ratingStrongBuy:
-		return lang.T("强烈买入"), k.up.Alpha(0.24), k.up.Alpha(0.55), k.upInk, 700
+		return lang.T("强烈买入"), k.up.Alpha(0.24), k.up.Alpha(0.55), k.up, 700
 	case ratingBuy:
-		return lang.T("买入"), k.up.Alpha(0.13), mygostyle.Color{}, k.upInk, 600
+		return lang.T("买入"), k.up.Alpha(0.13), mygostyle.Color{}, k.up, 600
 	case ratingSell:
-		return lang.T("卖出"), k.down.Alpha(0.13), mygostyle.Color{}, k.downInk, 600
+		return lang.T("卖出"), k.down.Alpha(0.13), mygostyle.Color{}, k.down, 600
 	case ratingStrongSell:
-		return lang.T("强烈卖出"), k.down.Alpha(0.24), k.down.Alpha(0.55), k.downInk, 700
+		return lang.T("强烈卖出"), k.down.Alpha(0.24), k.down.Alpha(0.55), k.down, 700
 	default:
 		return lang.T("中性"), k.field, mygostyle.Color{}, t.TextMuted, 500
 	}
@@ -565,13 +565,13 @@ func screenerRatingBadge(r screenerRating, t *ui.Theme, k palette) (text string,
 func screenerMACDBadge(r screenerRow, t *ui.Theme, k palette) (text string, bg, ink mygostyle.Color, weight int) {
 	switch {
 	case r.MACDCross > 0:
-		return lang.T("金叉"), k.up.Alpha(0.2), k.upInk, 600
+		return lang.T("金叉"), k.up.Alpha(0.2), k.up, 600
 	case r.MACDCross < 0:
-		return lang.T("死叉"), k.down.Alpha(0.2), k.downInk, 600
+		return lang.T("死叉"), k.down.Alpha(0.2), k.down, 600
 	case !math.IsNaN(r.MACDHist) && r.MACDHist > 0:
-		return lang.T("多头"), k.up.Alpha(0.1), k.upInk, 500
+		return lang.T("多头"), k.up.Alpha(0.1), k.up, 500
 	case !math.IsNaN(r.MACDHist) && r.MACDHist < 0:
-		return lang.T("空头"), k.down.Alpha(0.1), k.downInk, 500
+		return lang.T("空头"), k.down.Alpha(0.1), k.down, 500
 	default:
 		return "—", mygostyle.Color{}, t.TextMuted, 400
 	}
@@ -580,9 +580,9 @@ func screenerMACDBadge(r screenerRow, t *ui.Theme, k palette) (text string, bg, 
 func screenerEMABadge(trend int, t *ui.Theme, k palette) (text string, bg, ink mygostyle.Color, weight int) {
 	switch {
 	case trend >= 2:
-		return lang.T("多头排列"), k.up.Alpha(0.16), k.upInk, 600
+		return lang.T("多头排列"), k.up.Alpha(0.16), k.up, 600
 	case trend <= -2:
-		return lang.T("空头排列"), k.down.Alpha(0.16), k.downInk, 600
+		return lang.T("空头排列"), k.down.Alpha(0.16), k.down, 600
 	default:
 		return lang.T("震荡|趋势"), k.field, t.TextMuted, 500
 	}
@@ -820,7 +820,7 @@ func (a *application) screenerResultRow(t *ui.Theme, k palette, r screenerRow) {
 			return
 		}
 		if r.Err != "" {
-			ui.Text(lang.T("扫描失败")).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.downInk), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
+			ui.Text(lang.T("扫描失败")).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.down), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 			return
 		}
 
@@ -845,9 +845,9 @@ func (a *application) screenerResultRow(t *ui.Theme, k palette, r screenerRow) {
 			rsiCol = t.Text
 			switch {
 			case r.RSI < 30:
-				rsiCol, rsiW = k.upInk, 600
+				rsiCol, rsiW = k.up, 600
 			case r.RSI > 70:
-				rsiCol, rsiW = k.downInk, 600
+				rsiCol, rsiW = k.down, 600
 			}
 		}
 		ui.Text(rsiTxt).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(mygostyle.Weight(rsiW)), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(rsiCol), mygostyle.Width(66), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))

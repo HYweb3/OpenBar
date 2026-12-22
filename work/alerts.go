@@ -583,7 +583,7 @@ func (a *application) alertsButton(t *ui.Theme, k palette) {
 		pad = 7
 	}
 	b := ui.Row().Key("alerts").Style(mygostyle.Height(28), mygostyle.Padding(0, pad), mygostyle.Gap(6), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).
-		Label(lang.T("警报")).Tooltip(lang.T("价格警报（Alt+A）"))
+		Label(lang.T("警报")).Tooltip(a.tip(lang.T("价格警报"), cmdAlerts))
 	switch {
 	case a.alertsOpen:
 		b.Style(mygostyle.Background(k.chosen))

@@ -145,6 +145,12 @@ type (
 		name   string
 		fields []typeField
 	}
+	enumS struct { // enum name and its fields, each perhaps = "its title"
+		t      token
+		name   string
+		fields []token
+		titles []expr // nil for none
+	}
 )
 
 type paramX struct {
@@ -306,7 +312,6 @@ func describe(t token) string {
 var unsupportedWords = map[string]string{
 	"import": "OpenBar 不支持 import 别的库",
 	"export": "OpenBar 不支持 export（库）",
-	"enum":   "OpenBar 不支持 enum",
 }
 
 // stmt parses a statement, from the parser's place in its line.
@@ -352,6 +357,10 @@ func (p *parser) stmt(level int) (stmt, error) {
 			if p.peekAt(1).kind == tkIdent && len(p.toks) == 2 {
 				return p.typeDef(level)
 			}
+		case "enum":
+			if p.peekAt(1).kind == tkIdent && len(p.toks) == 2 {
+				return p.enumDef(level)
+			}
 		case "method":
 			if p.peekAt(1).kind == tkIdent {
 				p.next()
@@ -377,10 +386,10 @@ func (p *parser) stmt(level int) (stmt, error) {
 	for p.isTypeWord() {
 		typ = p.next().text
 	}
-	if elem, ok, err := p.arrayType(); err != nil {
+	if ct, err := p.containerType(); err != nil {
 		return nil, err
-	} else if ok {
-		typ = "array<" + elem + ">"
+	} else if ct != "" {
+		typ = ct
 	}
 	if p.peek().kind == tkIdent && p.peekAt(1).kind == tkOp && p.peekAt(1).text == "=" {
 		name := p.next()
@@ -649,17 +658,14 @@ func (p *parser) typeDef(level int) (stmt, error) {
 			p.next()
 		}
 		f := typeField{}
-		elem, ok, err := p.arrayType()
+		ct, err := p.containerType()
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			f.typ = "array<" + elem + ">"
+		if ct != "" {
+			f.typ = ct
 		} else {
 			t := p.next()
-			if t.kind == tkIdent && p.isOp("<") {
-				return nil, errAt(t, "OpenBar 不支持 %s（矩阵、map）", t.text)
-			}
 			f.typ = t.text
 			if t.kind != tkIdent {
 				return nil, errAt(t, "字段要写成 类型 名字，如 float price")
@@ -680,6 +686,40 @@ func (p *parser) typeDef(level int) (stmt, error) {
 		ts.fields = append(ts.fields, f)
 	}
 	return ts, nil
+}
+
+// enumDef parses enum name and the fields below it, one a line: a name,
+// and = its title.
+func (p *parser) enumDef(level int) (stmt, error) {
+	p.next()
+	name := p.next()
+	es := &enumS{t: name, name: name.text}
+	if p.li >= len(p.lines) || p.lines[p.li].level <= level {
+		return nil, errAt(name, "enum 下面要列出字段")
+	}
+	for p.li < len(p.lines) && p.lines[p.li].level > level {
+		if l := p.lines[p.li]; l.level != level+1 {
+			return nil, errAt(l.toks[0], "缩进不对")
+		}
+		p.startLine()
+		f := p.next()
+		if f.kind != tkIdent {
+			return nil, errAt(f, "enum 的字段要写成 名字 或 名字 = \"标题\"")
+		}
+		var title expr
+		if p.isOp("=") {
+			p.next()
+			var err error
+			if title, err = p.expr(); err != nil {
+				return nil, err
+			}
+		}
+		if err := p.lineDone(); err != nil {
+			return nil, err
+		}
+		es.fields, es.titles = append(es.fields, f), append(es.titles, title)
+	}
+	return es, nil
 }
 
 // isFuncDef reports whether the line, at a name and (, defines a function:
@@ -713,10 +753,10 @@ func (p *parser) funcDef(level int, method bool) (stmt, error) {
 		for p.isTypeWord() {
 			typ = p.next().text
 		}
-		if elem, ok, err := p.arrayType(); err != nil {
+		if ct, err := p.containerType(); err != nil {
 			return nil, err
-		} else if ok {
-			typ = "array<" + elem + ">"
+		} else if ct != "" {
+			typ = ct
 		}
 		pt := p.next()
 		if pt.kind != tkIdent {
@@ -759,29 +799,53 @@ func (p *parser) funcDef(level int, method bool) (stmt, error) {
 	return f, nil
 }
 
-// arrayType reads an array's type before a name, array<int> or int[], and
-// gives its elements' type.
-func (p *parser) arrayType() (string, bool, error) {
+// containerType reads a container's type before a name, array<int>, int[],
+// matrix<float> or map<string, float>, as array<int>; "" for none.
+func (p *parser) containerType() (string, error) {
 	t := p.peek()
 	if t.kind != tkIdent {
-		return "", false, nil
+		return "", nil
 	}
-	if t.text == "array" && p.peekAt(1).kind == tkOp && p.peekAt(1).text == "<" {
+	if containers[t.text] && p.peekAt(1).kind == tkOp && p.peekAt(1).text == "<" {
 		p.next()
-		p.next()
-		elem := p.next()
-		if _, err := p.expect(">"); err != nil {
-			return "", false, err
+		args, err := p.typeArgs()
+		if err != nil {
+			return "", err
 		}
-		return elem.text, true, nil
+		return t.text + args, nil
 	}
 	if p.peekAt(1).kind == tkOp && p.peekAt(1).text == "[" && p.peekAt(2).kind == tkOp && p.peekAt(2).text == "]" && p.peekAt(3).kind == tkIdent {
 		p.next()
 		p.next()
 		p.next()
-		return t.text, true, nil
+		return "array<" + t.text + ">", nil
 	}
-	return "", false, nil
+	return "", nil
+}
+
+// containers are the types written with the types they hold: array<float>,
+// matrix<int>, map<string, float>.
+var containers = map[string]bool{"array": true, "matrix": true, "map": true}
+
+// typeArgs parses <float> or <string, float>, as written without spaces.
+func (p *parser) typeArgs() (string, error) {
+	p.next() // <
+	var args []string
+	for {
+		t := p.next()
+		if t.kind != tkIdent {
+			return "", errAt(t, "< > 里应该是类型")
+		}
+		args = append(args, t.text)
+		if !p.isOp(",") {
+			break
+		}
+		p.next()
+	}
+	if _, err := p.expect(">"); err != nil {
+		return "", err
+	}
+	return "<" + strings.Join(args, ",") + ">", nil
 }
 
 // isTupleDecl reports whether the line is [a, b] = …
@@ -984,8 +1048,12 @@ func (p *parser) primary() (expr, error) {
 		if keywords[t.text] {
 			return nil, errAt(t, "这里不该出现 %s", t.text)
 		}
-		if strings.HasPrefix(t.text, "matrix.") || strings.HasPrefix(t.text, "map.") {
-			return nil, errAt(t, "OpenBar 不支持 %s（矩阵、map）", t.text)
+		if (t.text == "matrix.new" || t.text == "map.new") && p.isOp("<") { // map.new<string,float>(…)
+			args, err := p.typeArgs()
+			if err != nil {
+				return nil, err
+			}
+			t.text += args
 		}
 		if t.text == "array.new" && p.isOp("<") { // array.new<int>(…) is array.new_int(…)
 			p.next()

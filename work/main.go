@@ -109,6 +109,13 @@ func main() {
 		}
 		return os.ReadFile(paths[0])
 	}
+	a.openTickers = func() ([]byte, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("从文件导入品种"), Filters: []mygo.FileFilter{{Name: lang.T("文本文件"), Extensions: []string{"txt", "csv"}}}})
+		if err != nil || len(paths) == 0 {
+			return nil, err
+		}
+		return os.ReadFile(paths[0])
+	}
 	a.syncer.pickDir = func() (string, error) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("选择同步文件夹"), Directory: true, CreateDirectories: true})
 		if err != nil || len(paths) == 0 {

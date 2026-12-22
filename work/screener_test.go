@@ -508,7 +508,7 @@ func TestScreenerUI(t *testing.T) {
 
 	// 1. Open Screener via top-bar "工具" popover -> "技术扫描器".
 	click(t, tt, "工具")
-	for _, want := range []string{"技术扫描器", "策略回测", "Alt+S", "Alt+B"} {
+	for _, want := range []string{"技术扫描器", "策略回测", a.keyOf(cmdScreener).String(), a.keyOf(cmdStrategy).String()} {
 		if !tt.HasText(want) {
 			t.Errorf("Tools popover missing %q in %v", want, tt.Texts())
 		}

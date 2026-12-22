@@ -306,12 +306,8 @@ func (a *application) intradayDialog(t *ui.Theme, k palette) {
 
 			panel.Style(mygostyle.Width(func() float32 { return min(880, size.Get().Width-60) })).Style(mygostyle.Height(func() float32 { return min(580, size.Get().Height-40) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(title)
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
-				for _, s := range []struct {
-					key ui.Key
-					by  int
-				}{{ui.KeyPageUp, -1}, {ui.KeyLeft, -1}, {ui.KeyPageDown, 1}, {ui.KeyRight, 1}} {
-					ui.Shortcut(0, s.key, func() { a.shiftIntraday(s.by) })
-				}
+				keyDayBefore.on(func() { a.shiftIntraday(-1) })
+				keyDayAfter.on(func() { a.shiftIntraday(1) })
 				dialogHeader(t, k, title, "关闭分时", a.closeIntraday)
 				ui.Spans(d.summary(k)).Style(mygostyle.SingleLine(true), mygostyle.Padding(0, 24, 10, 24))
 				box := ui.Box().Key("intraday-chart").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Margin(0, 16, 0, 16)).Label(lang.T("分时图"))

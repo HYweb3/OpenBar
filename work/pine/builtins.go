@@ -817,6 +817,9 @@ func init() {
 			if v.k == kStr {
 				return v, nil
 			}
+			if e := c.enums[v.obj]; e != nil { // its field's title
+				return cx{k: kStr, s: func(m *Machine) string { return e.title(v.f(m)) }}, nil
+			}
 			if !given(a[1]) || a[1].k != kStr {
 				return cx{k: kStr, s: func(m *Machine) string { return numText(v.f(m)) }}, nil
 			}
@@ -831,6 +834,22 @@ func init() {
 		}},
 		"str.format_time": {params: []string{"time", "format", "timezone"}, compile: compileFormatTime},
 
+		"str.split": {params: []string{"string", "separator"}, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			if !given(a[0]) || !given(a[1]) || a[0].k != kStr || a[1].k != kStr {
+				return cx{}, errAt(x.t, "str.split 要两段文字")
+			}
+			c.s.arrays = true
+			out := numX(func(m *Machine) float64 {
+				parts := strings.Split(a[0].s(m), a[1].s(m))
+				ids := make([]float64, len(parts))
+				for i, p := range parts {
+					ids[i] = m.intern(p)
+				}
+				return m.newArray(ids, false)
+			})
+			out.ref = ref{arr: true, elem: "string"}
+			return out, nil
+		}},
 		"str.length": {params: []string{"string"}, pure: true, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
 			if !given(a[0]) || a[0].k != kStr {
 				return cx{}, errAt(x.t, "str.length 要一段文字")
@@ -977,7 +996,7 @@ func init() {
 		}}
 	}
 	for name, kind := range map[string]string{"input.int": "int", "input.float": "float", "input.bool": "bool",
-		"input.source": "source", "input.string": "string", "input.color": "color", "input": "", "input.price": "float",
+		"input.source": "source", "input.string": "string", "input.enum": "enum", "input.color": "color", "input": "", "input.price": "float",
 		"input.timeframe": "timeframe", "input.session": "fixed", "input.symbol": "fixed", "input.text_area": "fixed", "input.time": "fixedNum"} {
 		builtinFuncs[name] = inputFn(kind)
 	}
@@ -1393,6 +1412,52 @@ func (m *Machine) periodOf(tf string, t int64) int64 {
 	return t
 }
 
+// dateLayouts are the dates timestamp(dateString) reads, its zone cut off:
+// ISO 8601's, with a T or a space, and RFC 2822's, with or without the time.
+var dateLayouts = []string{
+	"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02",
+	"2 Jan 2006 15:04:05", "2 Jan 2006 15:04", "2 Jan 2006",
+	"Mon, 2 Jan 2006 15:04:05", "Mon, 2 Jan 2006 15:04", "Mon, 2 Jan 2006",
+	"Jan 2 2006 15:04:05", "Jan 2 2006 15:04", "Jan 2 2006",
+}
+
+// parseDate reads timestamp's dateString. Its zone is Z, an offset on the
+// time (15:30:00+02:00) or a word of its own (+0200, GMT+5, UTC); with none
+// it is UTC, as TradingView has it.
+func parseDate(s string) (time.Time, bool) {
+	s, loc := strings.TrimSpace(s), time.UTC
+	switch sp := strings.LastIndexByte(s, ' '); {
+	case strings.HasSuffix(s, "Z"):
+		s = s[:len(s)-1]
+	case sp > 0 && dateZone(s[sp+1:]) != nil:
+		s, loc = s[:sp], dateZone(s[sp+1:])
+	default:
+		if i := strings.LastIndexAny(s, "+-"); i > 0 && strings.Contains(s[:i], ":") {
+			if z, ok := offsetZone(s[i:]); ok {
+				s, loc = s[:i], z
+			}
+		}
+	}
+	for _, l := range dateLayouts {
+		if t, err := time.ParseInLocation(l, s, loc); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// dateZone is the zone a date string's last word names, nil for none.
+func dateZone(w string) *time.Location {
+	var loc *time.Location
+	switch {
+	case strings.HasPrefix(w, "+"), strings.HasPrefix(w, "-"):
+		loc, _ = offsetZone(w)
+	case strings.HasPrefix(w, "GMT"), strings.HasPrefix(w, "UTC"):
+		loc, _ = formatTimeLocation(w)
+	}
+	return loc
+}
+
 func timePart(t time.Time, part string) float64 {
 	switch part {
 	case "year":
@@ -1456,82 +1521,29 @@ func pineLocation(spec string, fallback *time.Location) *time.Location {
 	return fallback
 }
 
-// parsePineDate reads the single-string overload of timestamp(), such as
-// "01 Jan 2024 00:00 +0000" or "2024-01-01T00:00:00+08:00". Strings with an
-// explicit offset keep it; strings without one are read in loc (the chart's
-// zone), as TradingView does.
-func parsePineDate(s string, loc *time.Location) (time.Time, bool) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return time.Time{}, false
-	}
-	withZone := []string{
-		"02 Jan 2006 15:04:05 -0700", "02 Jan 2006 15:04 -0700", "02 Jan 2006 15:04 -07:00",
-		time.RFC3339, "2006-01-02 15:04:05 -0700", "2006-01-02 15:04:05 -07:00",
-	}
-	for _, layout := range withZone {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t, true
-		}
-	}
-	noZone := []string{
-		"02 Jan 2006 15:04:05", "02 Jan 2006 15:04", "2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02",
-	}
-	for _, layout := range noZone {
-		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
-}
-
+// compileTimestamp reads timestamp's dateString overload (a fixed date string,
+// UTC unless it carries an offset or zone) and the numeric date overload in
+// the chart's zone, as TradingView does.
 func compileTimestamp(c *compiler, a []cx, x *callX) (cx, error) {
-	// Three overloads:
-	//   timestamp("01 Jan 2024 00:00 +0000")              a single date string
-	//   timestamp(year, month, day, hour, minute, second) chart's zone
-	//   timestamp(timezone, year, month, day, hour, minute, second)
-	if given(a[0]) && a[0].k == kStr && !given(a[1]) {
-		dateFn := a[0].s
-		return numX(func(m *Machine) float64 {
-			t, ok := parsePineDate(dateFn(m), m.env.Loc)
-			if !ok {
-				return nan
-			}
-			return float64(t.UnixMilli())
-		}), nil
-	}
-	// Arguments bind into seven slots (timezone first), so re-base the date
-	// fields when a zone or named arguments shift them by one.
-	off := 0
-	var tzFn func(*Machine) string
 	if given(a[0]) && a[0].k == kStr {
-		tzFn = a[0].s
-		off = 1
-	} else {
-		for _, arg := range x.args {
-			if arg.name != "" {
-				off = 1
-				break
-			}
+		if given(a[1]) { // timestamp(timezone, year, month, …)
+			return cx{}, errAt(x.t, "OpenBar 的 timestamp 不支持时区参数")
 		}
+		if !a[0].konst {
+			return cx{}, errAt(x.t, "timestamp 的日期要是固定的文字")
+		}
+		t, ok := parseDate(a[0].ks)
+		if !ok {
+			return cx{}, errAt(x.t, "timestamp 读不懂日期 %q", a[0].ks)
+		}
+		return konstX(float64(t.UnixMilli())), nil
 	}
-	for i, name := range []string{"year", "month", "day"} {
-		v := a[off+i]
-		if !given(v) {
-			return cx{}, errAt(x.t, "%s 少了参数 %s", x.fn, name)
-		}
-		if v.k != kFloat {
-			return cx{}, errAt(v.tok, "%s 的参数 %s 要是数值", x.fn, name)
-		}
+	if err := need(x, a, []string{"year", "month", "day"}, "year", "month", "day"); err != nil {
+		return cx{}, err
 	}
-	y, mo, d := a[off], a[off+1], a[off+2]
-	h, mi, s := or(a[off+3], 0), or(a[off+4], 0), or(a[off+5], 0)
+	h, mi, s := or(a[3], 0), or(a[4], 0), or(a[5], 0)
 	return numX(func(m *Machine) float64 {
-		loc := m.env.Loc
-		if tzFn != nil {
-			loc = pineLocation(tzFn(m), loc)
-		}
-		t := time.Date(int(y.f(m)), time.Month(int(mo.f(m))), int(d.f(m)), int(h.f(m)), int(mi.f(m)), int(s.f(m)), 0, loc)
+		t := time.Date(int(a[0].f(m)), time.Month(int(a[1].f(m))), int(a[2].f(m)), int(h.f(m)), int(mi.f(m)), int(s.f(m)), 0, m.env.Loc)
 		return float64(t.UnixMilli())
 	}), nil
 }

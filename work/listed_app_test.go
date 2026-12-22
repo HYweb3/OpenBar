@@ -452,3 +452,80 @@ func TestPakistanAndRussiaOnTheChart(t *testing.T) {
 		}
 	}
 }
+
+// The Saudi Exchange (#172): from CNBC, in its own section, its exchange,
+// riyals and delay in the legend; the search finds the stocks of its list
+// by code and name, and TASI, and the exchange filter keeps the exchange's.
+func TestSaudiArabia(t *testing.T) {
+	dir := t.TempDir()
+	a := testApp()
+	a.spawn = func(f func()) { f() }
+	a.icons.dir = dir
+	a.us.failed, a.nse.failed, a.psx.failed, a.moex.failed = time.Now(), time.Now(), time.Now(), time.Now()
+	a.saudi.fetch = func(context.Context) ([]byte, error) { return os.ReadFile("market/testdata/tadawul_list.json") }
+	a.loadStocks()
+	if _, err := os.Stat(filepath.Join(dir, "tadawul-symbols.json")); err != nil {
+		t.Fatalf("list not kept: %v", err)
+	}
+	for _, sym := range []string{"TADAWUL:2222", "TADAWUL:TASI"} {
+		if got := fmt.Sprintf("%T", a.feedOf(sym)); got != "market.Tadawul" {
+			t.Errorf("%s from %s", sym, got)
+		}
+	}
+	for _, c := range []struct{ sym, venue, unit, after string }{
+		{"TADAWUL:2222", "沙特交易所 · SAR · 晚 15 分钟", "股", " Saudi Arabian Oil Company"},
+		{"TADAWUL:TASI", "沙特交易所 · SAR · 晚 15 分钟", "", " 沙特 TASI 指数"},
+	} {
+		if s, v, u, af := sectionOf(c.sym), a.venue(c.sym), a.volumeUnit(c.sym), a.after(c.sym); s != "sa" || v != c.venue || u != c.unit || af != c.after {
+			t.Errorf("%s: section %q, venue %q, unit %q, after %q", c.sym, s, v, u, af)
+		}
+	}
+	for q, want := range map[string]string{"2222": "TADAWUL:2222", "saudi arabian oil": "TADAWUL:2222", "al rajhi": "TADAWUL:1120", "9618": "TADAWUL:9618", "tasi": "TADAWUL:TASI"} {
+		if hits := a.findings(q, 5); len(hits) == 0 || hits[0].Symbol != want {
+			t.Errorf("%s: %v", q, hits)
+		}
+	}
+	// 分时 lays the day out from 10:00 to the trade at last's end at 15:20.
+	at := time.Date(2026, 12, 21, 12, 0, 0, 0, time.FixedZone("AST", 3*3600)).UnixMilli()
+	if _, open, _, minutes := dayWindow("TADAWUL:2222", at); open != at-2*3_600_000 || minutes != 320 || intradaySlots("TADAWUL:TASI", at) != 320 {
+		t.Errorf("分时 opens %s, %d minutes", time.UnixMilli(open).UTC(), minutes)
+	}
+	groups := a.searchGroups(searchFilter{"r", "sa", "TADAWUL"})
+	if len(groups) != 1 || !slices.ContainsFunc(groups[0].hits, func(h market.Ticker) bool { return h.Symbol == "TADAWUL:4330" }) ||
+		slices.ContainsFunc(groups[0].hits, func(h market.Ticker) bool { return symbolExchange(h.Symbol) != "TADAWUL" }) {
+		t.Errorf("r under TADAWUL: %+v", groups)
+	}
+}
+
+// On the chart, in Chinese and in English: a Saudi share 15 minutes late,
+// and the watchlist's Saudi section with TASI.
+func TestSaudiArabiaOnTheChart(t *testing.T) {
+	t.Cleanup(func() { lang.Set("") })
+	for _, c := range []struct {
+		lang string
+		want []string
+	}{
+		{"", []string{"  ·  1小时  ·  沙特交易所 · SAR · 晚 15 分钟", "延迟 15 分钟", "沙特股", " 沙特 TASI 指数"}},
+		{"en", []string{"  ·  1h  ·  Tadawul · SAR · 15 min late", "Delayed 15m", "Saudi Arabia", " Tadawul All Share Index"}},
+	} {
+		lang.Set(c.lang)
+		a := yahooApp("TADAWUL:2222", "1h", 3_600_000)
+		a.set.Watch = []string{"TADAWUL:2222", "TADAWUL:TASI"}
+		for i, s := range a.set.Watch {
+			a.quotes[s] = market.Ticker{Symbol: s, Open: 100, Last: 101 + float64(i)}
+		}
+		tt := newTester(a, true)
+		for _, want := range c.want {
+			if !tt.HasText(want) {
+				t.Errorf("%q: no %q", c.lang, want)
+			}
+		}
+		if c.lang == "en" {
+			for _, s := range tt.Texts() {
+				if han(s) {
+					t.Errorf("Chinese in English: %q", s)
+				}
+			}
+		}
+	}
+}

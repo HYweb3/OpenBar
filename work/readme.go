@@ -45,11 +45,15 @@ const readme = `# OpenBar 自定义指标
 - runtime.error(消息) 让脚本停下，图例里用红字写出原因；log.info / warning / error(消息或 "{0}" 格式, 参数…) 记下日志（最新 500 条，pinecheck 会打出来）。
 - alertcondition(条件, 标题, 消息) 和 alert(消息, 频率)：可在指标设置或警报弹窗里直接为自定义指标创建条件警报或画线穿过警报。
 - size.*、line.style_*、shape.*、extend.* 这些常量和 TradingView 一样是文字，能放进 input.string 的选项、string 字段和自己的常量（TINY = size.tiny）。
+- 文字的数组：array<string>、string[]、array.new<string>()、array.from("a", "b")、str.split(s, ",")、a.join("-")、a.sort()。
+- map：map.new<string, float>()，put、get、contains、remove、size、keys、values、clear、copy、put_all，for [k, v] in m；键是数值、文字或 enum，按放进去的先后排。
+- matrix：matrix.new<float>(行, 列, 初值)，get、set、rows、columns、row、col、add_row、add_col、remove_row、remove_col、fill、copy、submatrix、reshape、reverse、transpose、swap_rows、swap_columns、concat、sum、diff、mult、avg、min、max、median、det、inv、trace、is_square、sort。
+- enum：enum Side 下面每行一个字段，可写 = "标题"；Side.long 这样用，能比较、switch、当 map 的键，str.tostring 得到标题；input.enum(Side.long, "方向") 在指标设置里是下拉框。
 
 ## 不支持什么
 
 - request.security 要别的品种或更小周期的 K 线时，pinecheck 这类没有行情源的地方会报错，不拿别的数据顶替。
-- library、import、enum、matrix / map、文字的数组（array<string>，所以 str.split 也不行）：会报错。
+- library、import：会报错。
 
 ## 一个例子
 
