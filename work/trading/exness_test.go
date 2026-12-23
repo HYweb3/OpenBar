@@ -211,3 +211,23 @@ func TestExnessCredentialsInVault(t *testing.T) {
 		t.Fatalf("loaded %+v, %v", got, err)
 	}
 }
+
+// Exness's history endpoint rejects "+00:00" with REQUEST_INVALID_TIME_RANGE
+// (3004) and accepts only a UTC RFC 3339 "Z" timestamp.
+func TestExnessHistoryUsesUTCZ(t *testing.T) {
+	srv, c := exnessClient(t)
+	srv.Routes["GET /v1/history/accounts/123456/orders"] = exnesstest.JSON(200, map[string]any{"items": []any{}})
+	orders, err := c.Orders(context.Background(), "XAUUSD", true)
+	if err != nil || len(orders) != 0 {
+		t.Fatalf("history orders %+v, %v", orders, err)
+	}
+	var query string
+	for _, r := range srv.Requests() {
+		if r.Method == "GET" && strings.HasPrefix(r.Path, "/v1/history/accounts/123456/orders") {
+			query = r.Query
+		}
+	}
+	if !strings.Contains(query, "from=") || !strings.Contains(query, "Z&") || strings.Contains(query, "%2B00%3A00") {
+		t.Fatalf("history query %q must use a UTC Z timestamp", query)
+	}
+}

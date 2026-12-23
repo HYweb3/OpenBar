@@ -137,6 +137,14 @@ func computeRealStats(ex trading.Exchange, orders []trading.Order, balance, unre
 				qty *= face
 			}
 		}
+		// Exness reports volume in standard lots (XAUUSD 1 lot = 100 troy
+		// ounces, EURUSD 1 lot = 100000 EUR). Without the contract size the
+		// derived PnL is off by that factor.
+		if ex == trading.Exness {
+			if size, ok := trading.ExnessContractSize(o.Symbol); ok {
+				qty *= size
+			}
+		}
 		if qty <= 0 || price <= 0 {
 			continue
 		}

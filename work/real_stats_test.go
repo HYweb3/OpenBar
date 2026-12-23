@@ -74,6 +74,52 @@ func TestComputeRealStatsOKXContractFaceValue(t *testing.T) {
 	}
 }
 
+func TestComputeRealStatsExnessLotContractSize(t *testing.T) {
+	orders := []trading.Order{
+		// XAUUSD 0.1 lot = 10 troy ounces; +10 USD/oz => +100 USD.
+		{ID: "1", Symbol: "XAUUSD", Side: "buy", PositionSide: "long", Filled: "0.1", AvgPrice: "2000", Status: "filled", Time: "1700000000000"},
+		{ID: "2", Symbol: "XAUUSD", Side: "sell", PositionSide: "long", Filled: "0.1", AvgPrice: "2010", Status: "filled", Time: "1700000001000", ReduceOnly: true},
+		// EURUSD 1 lot = 100000 EUR; +0.005 USD/EUR => +500 USD.
+		{ID: "3", Symbol: "EURUSDm", Side: "buy", PositionSide: "long", Filled: "1", AvgPrice: "1.1", Status: "filled", Time: "1700000002000"},
+		{ID: "4", Symbol: "EURUSDm", Side: "sell", PositionSide: "long", Filled: "1", AvgPrice: "1.105", Status: "filled", Time: "1700000003000", ReduceOnly: true},
+	}
+	st := computeRealStats(trading.Exness, orders, 1100, 0)
+	if math.Abs(st.RealizedPnL-600) > 1e-6 {
+		t.Fatalf("Exness realized PnL = %v, want 600", st.RealizedPnL)
+	}
+	if math.Abs(st.PnLByOrder["2"]-100) > 1e-6 || math.Abs(st.PnLByOrder["4"]-500) > 1e-6 {
+		t.Fatalf("Exness per-order PnL = %v", st.PnLByOrder)
+	}
+	if len(st.Closed) != 2 || math.Abs(st.Closed[0].Qty-10) > 1e-9 || math.Abs(st.Closed[1].Qty-100000) > 1e-6 {
+		t.Fatalf("Exness closed qty = %+v", st.Closed)
+	}
+}
+
+func TestExnessContractSize(t *testing.T) {
+	cases := []struct {
+		symbol string
+		want   float64
+		ok     bool
+	}{
+		{"XAUUSD", 100, true},
+		{"XAUUSDm", 100, true},
+		{"XAGUSD", 5000, true},
+		{"XPTUSD", 100, true},
+		{"USOIL", 1000, true},
+		{"EURUSD", 100000, true},
+		{"USDJPYc", 100000, true},
+		{"DXY", 1000, true},
+		{"BTCUSD", 0, false},
+		{"USTEC", 0, false},
+	}
+	for _, c := range cases {
+		got, ok := trading.ExnessContractSize(c.symbol)
+		if ok != c.ok || math.Abs(got-c.want) > 1e-9 {
+			t.Fatalf("ExnessContractSize(%q) = %v, %v; want %v, %v", c.symbol, got, ok, c.want, c.ok)
+		}
+	}
+}
+
 func TestComputeRealStatsIgnoresOpenOrdersAndUsesAvgFillPrice(t *testing.T) {
 	orders := []trading.Order{
 		{ID: "open", Symbol: "BTCUSDT", Side: "buy", Amount: "1", Price: "100", Status: "new"},

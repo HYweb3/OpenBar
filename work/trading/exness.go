@@ -213,7 +213,9 @@ func firstNonEmpty(xs ...string) string {
 
 func (c *Client) exnessHistory(ctx context.Context, symbol string) ([]Order, error) {
 	api := c.exness()
-	q := url.Values{"from": {c.now().Add(-7 * 24 * time.Hour).UTC().Format("2006-01-02T15:04:05+00:00")}, "limit": {"200"}}
+	// Exness's history endpoint requires a UTC RFC 3339 "Z" suffix; "+00:00"
+	// is rejected with REQUEST_INVALID_TIME_RANGE (3004).
+	q := url.Values{"from": {c.now().Add(-7 * 24 * time.Hour).UTC().Format("2006-01-02T15:04:05Z")}, "limit": {"200"}}
 	if symbol != "" {
 		q.Set("instrument", symbol)
 	}

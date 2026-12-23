@@ -170,6 +170,68 @@ func FaceValue(symbol string) (float64, bool) {
 	return sp.Face, true
 }
 
+// ExnessContractSize returns the base units (or index units) represented by
+// one Exness standard lot. Exness reports order and deal volume in lots, so
+// reconstructing PnL from a price difference requires multiplying by this
+// size. Values follow Exness's published contract specifications:
+// forex 100000 base units, XAU 100 troy ounces, XAG 5000 troy ounces,
+// XPT/XPD 100 troy ounces, XCU 1 tonne, USOIL/UKOIL 1000 barrels,
+// XNGUSD 10000 MMBtu, DXY 1000. Crypto (1 coin) and indices (1 contract)
+// need no scaling and are intentionally omitted.
+func ExnessContractSize(symbol string) (float64, bool) {
+	s := strings.ToUpper(strings.TrimSpace(symbol))
+	if i := strings.IndexByte(s, '#'); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.TrimSuffix(s, ".PRO")
+	lookup := func(stem string) (float64, bool) {
+		switch {
+		case strings.HasPrefix(stem, "XAU"):
+			return 100, true
+		case strings.HasPrefix(stem, "XAG"):
+			return 5000, true
+		case strings.HasPrefix(stem, "XPT"), strings.HasPrefix(stem, "XPD"):
+			return 100, true
+		case strings.HasPrefix(stem, "XCU"):
+			return 1, true
+		case stem == "USOIL" || stem == "UKOIL":
+			return 1000, true
+		case stem == "XNGUSD":
+			return 10000, true
+		case stem == "DXY":
+			return 1000, true
+		case isExnessForex(stem):
+			return 100000, true
+		}
+		return 0, false
+	}
+	if size, ok := lookup(s); ok {
+		return size, true
+	}
+	// Account-type suffixes: XAUUSDm, XAUUSDc, EURUSDn, ...
+	for _, suffix := range []string{"M", "C", "N"} {
+		if strings.HasSuffix(s, suffix) {
+			if size, ok := lookup(strings.TrimSuffix(s, suffix)); ok {
+				return size, true
+			}
+		}
+	}
+	return 0, false
+}
+
+var exnessCurrencies = map[string]bool{
+	"USD": true, "EUR": true, "GBP": true, "JPY": true, "AUD": true,
+	"NZD": true, "CAD": true, "CHF": true, "CNH": true, "CNY": true,
+	"HKD": true, "SGD": true, "MXN": true, "ZAR": true, "PLN": true,
+	"TRY": true, "SEK": true, "NOK": true, "DKK": true, "CZK": true,
+	"HUF": true, "ILS": true, "THB": true, "IDR": true, "PHP": true,
+	"MYR": true, "KRW": true, "INR": true, "RUB": true, "BRL": true,
+}
+
+func isExnessForex(s string) bool {
+	return len(s) == 6 && exnessCurrencies[s[:3]] && exnessCurrencies[s[3:]]
+}
+
 // baseLotStep returns the smallest step expressed in base coins. Contract
 // markets multiply the contract step by the face value; every other market
 // already quotes its step in base coins.
