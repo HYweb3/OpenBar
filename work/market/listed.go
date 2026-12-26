@@ -30,13 +30,18 @@ import (
 
 // The exchanges' clocks.
 var (
-	shanghai = zone("Asia/Shanghai", 8)
-	hongKong = zone("Asia/Hong_Kong", 8)
-	seoul    = zone("Asia/Seoul", 9)
-	tokyo    = zone("Asia/Tokyo", 9)
-	kolkata  = zone("Asia/Kolkata", 5.5)
-	london   = zone("Europe/London", 0)
-	saoPaulo = zone("America/Sao_Paulo", -3)
+	shanghai  = zone("Asia/Shanghai", 8)
+	hongKong  = zone("Asia/Hong_Kong", 8)
+	seoul     = zone("Asia/Seoul", 9)
+	tokyo     = zone("Asia/Tokyo", 9)
+	kolkata   = zone("Asia/Kolkata", 5.5)
+	london    = zone("Europe/London", 0)
+	bucharest = zone("Europe/Bucharest", 2)
+	dublin    = zone("Europe/Dublin", 0)
+	oslo      = zone("Europe/Oslo", 1)
+	athens    = zone("Europe/Athens", 2)
+	saoPaulo  = zone("America/Sao_Paulo", -3)
+	chicago   = zone("America/Chicago", -6)
 )
 
 func zone(name string, hours float64) *time.Location {
@@ -86,10 +91,18 @@ var Indices = []Instrument{
 	moexIndex("IMOEX", "俄罗斯 MOEX 指数", "MOEX Russia Index"),
 	moexIndex("RTSI", "俄罗斯 RTS 指数", "RTS Index"),
 	tadawulIndex("TASI", ".TASI", "沙特 TASI 指数", "Tadawul All Share Index"),
+	{ID: "BVB:BET", Code: "BET", Name: "布加勒斯特 BET 指数", Alias: "Bucharest BET Index", Pinyin: "bu jia le si te", Ticker: "^BET.RO", Tick: 0.01, Index: true,
+		HoursOnly: true, Loc: bucharest, Opens: hm(10, 0), Closes: hm(18, 0), Delay: 15 * time.Minute, Venue: "布加勒斯特证券交易所", Currency: "RON"},
+	{ID: "XDUB:ISEQ", Code: "ISEQ", Name: "爱尔兰 ISEQ 全股指数", Alias: "ISEQ All Share", Pinyin: "ai er lan", Ticker: "^ISEQ", Tick: 0.01, Index: true,
+		Loc: dublin, Opens: hm(8, 0), Closes: hm(16, 30), Delay: 15 * time.Minute, Venue: "泛欧交易所都柏林", Currency: "EUR"},
+	{ID: "XOSL:OSEBX", Code: "OSEBX", Name: "挪威 OSEBX 指数", Alias: "Oslo Bors Benchmark", Pinyin: "nuo wei", Ticker: "OSEBX.OL", Tick: 0.01, Index: true,
+		Loc: oslo, Opens: hm(9, 0), Closes: hm(16, 20), Delay: 15 * time.Minute, Venue: "泛欧交易所奥斯陆", Currency: "NOK"},
+	{ID: "ATHEX:GD", Code: "GD", Name: "希腊雅典综合指数", Alias: "ATHEX Composite Athens General", Pinyin: "xi la ya dian", Ticker: "GD.AT", Tick: 0.01, Index: true,
+		Loc: athens, Opens: hm(10, 30), Closes: hm(17, 20), Delay: 15 * time.Minute, Venue: "雅典证券交易所", Currency: "EUR"},
 }
 
 // Forex are the currency pairs OpenBar offers, from Yahoo (EURUSD=X): the
-// majors, the common crosses and the yuan and Hong Kong dollar. Yahoo's days
+// majors, the common crosses, the yuan, Hong Kong dollar and the leu. Yahoo's days
 // begin at midnight in London, its weeks on Monday then, and its pairs carry
 // no volume.
 var Forex = []Instrument{
@@ -111,20 +124,28 @@ var Forex = []Instrument{
 	fx("USD", "CNH", "美元/离岸人民币", "mei yuan li an ren min bi"),
 	fx("USD", "CNY", "美元/人民币", "mei yuan ren min bi"),
 	fx("USD", "HKD", "美元/港元", "mei yuan gang yuan"),
+	fx("USD", "RON", "美元/罗马尼亚列伊", "mei yuan luo ma ni ya lie yi"),
+	fx("EUR", "RON", "欧元/罗马尼亚列伊", "ou yuan luo ma ni ya lie yi"),
+	fx("GBP", "RON", "英镑/罗马尼亚列伊", "ying bang luo ma ni ya lie yi"),
+	fx("CHF", "RON", "瑞郎/罗马尼亚列伊", "rui lang luo ma ni ya lie yi"),
+	fx("CAD", "RON", "加元/罗马尼亚列伊", "jia yuan luo ma ni ya lie yi"),
+	fx("JPY", "RON", "日元/罗马尼亚列伊", "ri yuan luo ma ni ya lie yi"),
 }
 
 // fx is a currency pair, read as EUR/USD and found by its name with or
 // without the slash (欧元美元). Its prices step by a tenth of a pip: five
-// decimals, a yen pair's three, the onshore yuan's four as it is quoted.
+// decimals, a yen pair's three, the onshore yuan's and the leu's four.
 func fx(base, quote, name, pinyin string) Instrument {
 	tick := 0.00001
 	switch quote {
 	case "JPY":
 		tick = 0.001
-	case "CNY":
+	case "CNY", "RON":
 		tick = 0.0001
 	}
-	return Instrument{ID: "FX:" + base + quote, Code: base + "/" + quote, Name: name, Alias: strings.ReplaceAll(name, "/", ""), Pinyin: pinyin,
+	// Yahoo has the leu's days against these three from its hours alone.
+	hoursOnly := quote == "RON" && (base == "CHF" || base == "CAD" || base == "JPY")
+	return Instrument{HoursOnly: hoursOnly, ID: "FX:" + base + quote, Code: base + "/" + quote, Name: name, Alias: strings.ReplaceAll(name, "/", ""), Pinyin: pinyin,
 		Ticker: base + quote + "=X", Tick: tick, FX: true, Loc: london, Venue: "外汇"}
 }
 
@@ -144,6 +165,7 @@ func hkIndex(code, secid, name, pinyin string) Instrument {
 // Eastmoney's 1.600795 or 0.000001.
 func cnStock(ex, code string) Instrument {
 	in := Instrument{ID: ex + ":" + code, Code: code, Ticker: "1." + code, Tick: 0.01, Loc: shanghai, Opens: hm(9, 30), Venue: "上交所"}
+	in.Index = ex == "SSE" && strings.HasPrefix(code, "000") || ex == "SZSE" && strings.HasPrefix(code, "399")
 	if ex == "SZSE" {
 		in.Ticker, in.Venue = "0."+code, "深交所"
 	}

@@ -132,8 +132,9 @@ func (a *application) shownCells() int {
 func (a *application) charts(t *ui.Theme, k palette, area ui.Element) {
 	root, n := layoutOf(a.set.Layout)
 	n = min(n, len(a.cells))
+	w := a.chartWindow
 	ui.Watch(area.Size().Get, func(_, _ ui.Size) {
-		a.area = area.Bounds()
+		w.area = area.Bounds()
 		a.publishUI()
 	})
 	leaf := func(i int, box ui.Element) { a.cellBox(t, k, i, box) }
@@ -466,6 +467,9 @@ func (a *application) openSynced(sym, iv string) {
 	newSym, newIv := sym != act.symbol, iv != act.interval
 	a.on(act, func() { a.open(sym, iv) })
 	a.syncCharts(newSym, newIv)
+	if newSym {
+		a.linkWindows()
+	}
 }
 
 // syncCharts has the other charts take the active one's market (sym), its
@@ -489,11 +493,13 @@ func (a *application) syncCharts(sym, iv bool) {
 // reopen loads the charts of the markets of again, for the settings as they
 // are now: the trading hours, or the prices adjusted or not.
 func (a *application) reopen(of func(sym string) bool) {
-	for _, c := range a.cells[:a.shownCells()] {
-		if of(c.symbol) {
-			a.on(c, func() { a.open(c.symbol, c.interval) })
+	a.inEachWindow(func() {
+		for _, c := range a.cells[:a.shownCells()] {
+			if of(c.symbol) {
+				a.on(c, func() { a.open(c.symbol, c.interval) })
+			}
 		}
-	}
+	})
 }
 
 // hasSessions is whether sym has ETH and RTH to choose: a CME future or a

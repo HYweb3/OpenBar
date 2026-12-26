@@ -190,6 +190,9 @@ func (a *application) syncLocalAPI() {
 		a.apiErr = ""
 		return
 	}
+	if a.ensureLocalAPIKey() {
+		a.save()
+	}
 	want := "127.0.0.1:" + strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
 	if a.api != nil && a.apiAddr == want {
 		return

@@ -412,17 +412,21 @@ func TestAutoReversalWaitsForOldProtectionCleanup(t *testing.T) {
 
 func TestAutoCloseEstimateUsesContractFaceValue(t *testing.T) {
 	for _, tc := range []struct {
+		exchange      trading.Exchange
 		chart, native string
 		known         bool
+		pnl           float64
 	}{
-		{"BTCUSDT.P", "BTC-USDT-SWAP", true},
-		{"UNKNOWNCOINUSDT.P", "UNKNOWNCOIN-USDT-SWAP", false},
+		{trading.OKX, "BTCUSDT.P", "BTC-USDT-SWAP", true, 20},
+		{trading.OKX, "UNKNOWNCOINUSDT.P", "UNKNOWNCOIN-USDT-SWAP", false, 0},
+		{trading.Gate, "GATE:BTC_USDT.P", "BTCUSDT", true, 0.2},
+		{trading.Gate, "GATE:PEPE_USDT.P", "PEPEUSDT", false, 0},
 	} {
-		t.Run(tc.chart, func(t *testing.T) {
+		t.Run(string(tc.exchange)+" "+tc.chart, func(t *testing.T) {
 			a, _, f := liveAuto(t)
 			at := a.autoState()
 			cfg := at.Cfg.Account
-			cfg.Exchange, cfg.Passphrase = trading.OKX, "test-passphrase"
+			cfg.Exchange, cfg.Passphrase = tc.exchange, "test-passphrase"
 			a.trading.Profiles[0], at.Cfg.Account = cfg, cfg
 			at.Symbol = tc.chart
 			f.positions = []trading.Position{{Symbol: tc.native, Side: "long", Amount: "2", EntryPrice: "80000", MarkPrice: "81000", MarginMode: "cross"}}
@@ -433,7 +437,7 @@ func TestAutoCloseEstimateUsesContractFaceValue(t *testing.T) {
 				t.Fatalf("close record missing: %s", at.Error)
 			}
 			log := a.autoOrders[0]
-			if log.HasPnL != tc.known || tc.known && math.Abs(log.PnL-20) > 1e-9 {
+			if log.HasPnL != tc.known || tc.known && math.Abs(log.PnL-tc.pnl) > 1e-9 {
 				t.Fatalf("contract estimate incorrect: %+v", log)
 			}
 		})

@@ -653,3 +653,31 @@ if bar_index == 1
 		t.Fatalf("second trade = %+v, want EntryID=L2 ExitID=X2 Exit=110", tr)
 	}
 }
+
+// Before Env.TradeFrom a strategy takes no order, while its indicators and
+// variables run: at TradeFrom a 5-bar average is there already.
+func TestStrategyTradeFrom(t *testing.T) {
+	s, err := Compile(`//@version=6
+strategy("From", overlay = true)
+if strategy.position_size == 0 and not na(ta.sma(close, 5))
+    strategy.entry("L", strategy.long)
+if strategy.position_size > 0
+    strategy.close("L")
+plot(close)
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bars := make([]market.Bar, 40)
+	for i := range bars {
+		bars[i] = bar(i, 100, 101, 99, 100)
+	}
+	m := s.Run(nil, bars, nil, 0, Env{TradeFrom: 20})
+	if m.Err != nil {
+		t.Fatal(m.Err)
+	}
+	res := m.Strategy
+	if len(res.Trades) == 0 || res.Trades[0].EntryBar != 21 || res.FirstBar != 20 || len(res.EquityCurve) != 20 {
+		t.Fatalf("first trade %+v, curve of %d from bar %d; want an entry on bar 21, 20 from bar 20", res.Trades, len(res.EquityCurve), res.FirstBar)
+	}
+}

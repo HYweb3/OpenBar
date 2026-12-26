@@ -18,6 +18,7 @@ type storedConfig struct {
 	Exchange                   Exchange
 	Market                     Market
 	AccountMode                string
+	Site                       string `json:",omitempty"`
 	APIKey, Secret, Passphrase string `json:",omitempty"`
 	Vault                      string `json:",omitempty"`
 	Demo                       bool
@@ -67,7 +68,7 @@ func LoadConfigs(path string, vault secret.Store) ([]Config, error) {
 	var out []Config
 	inline := false
 	for _, r := range records {
-		cfg := Config{ID: r.ID, Name: r.Name, Default: r.Default, Exchange: r.Exchange, Market: r.Market, AccountMode: r.AccountMode, APIKey: r.APIKey, Secret: r.Secret, Passphrase: r.Passphrase, Demo: r.Demo, Gateway: r.Gateway, AccountID: r.AccountID}
+		cfg := Config{ID: r.ID, Name: r.Name, Default: r.Default, Exchange: r.Exchange, Market: r.Market, AccountMode: r.AccountMode, Site: r.Site, APIKey: r.APIKey, Secret: r.Secret, Passphrase: r.Passphrase, Demo: r.Demo, Gateway: r.Gateway, AccountID: r.AccountID}
 		if r.Vault != "" {
 			if vault == nil {
 				return nil, errors.New("Exchange credentials are in a system credential store this machine cannot open")
@@ -139,7 +140,7 @@ func SaveConfigs(path string, configs []Config, vault secret.Store) error {
 		if c.ID == "" {
 			c.ID = ProfileID(c)
 		}
-		r := storedConfig{ID: c.ID, Name: c.Name, Default: c.Default, Exchange: c.Exchange, Market: c.Market, AccountMode: c.AccountMode, APIKey: c.APIKey, Secret: c.Secret, Passphrase: c.Passphrase, Demo: c.Demo, Gateway: c.Gateway, AccountID: c.AccountID}
+		r := storedConfig{ID: c.ID, Name: c.Name, Default: c.Default, Exchange: c.Exchange, Market: c.Market, AccountMode: c.AccountMode, Site: c.Site, APIKey: c.APIKey, Secret: c.Secret, Passphrase: c.Passphrase, Demo: c.Demo, Gateway: c.Gateway, AccountID: c.AccountID}
 		if vault != nil && (c.APIKey != "" || c.Secret != "" || c.Passphrase != "") {
 			raw, _ := json.Marshal(credentials{c.APIKey, c.Secret, c.Passphrase})
 			if vault.Set(vaultKey(c), string(raw)) == nil {
@@ -157,7 +158,7 @@ func SaveConfigs(path string, configs []Config, vault secret.Store) error {
 		return e
 	}
 	for _, r := range previous {
-		key := vaultKey(Config{ID: r.ID, Exchange: r.Exchange, Market: r.Market, AccountMode: r.AccountMode, Demo: r.Demo})
+		key := vaultKey(Config{ID: r.ID, Exchange: r.Exchange, Market: r.Market, AccountMode: r.AccountMode, Site: r.Site, Demo: r.Demo})
 		if r.Vault != "" && vault != nil && !vaulted[key] {
 			vault.Delete(key)
 		}

@@ -16,7 +16,7 @@ func (a *application) exportRealTradingExcel() {
 	s := &a.realTrade
 	orders := sortRealOrdersForExport(s.History)
 	balance, _, pnl := a.realBalance()
-	st := computeRealStats(s.Config.Exchange, s.History, balance, pnl)
+	st := computeRealStats(s.Config, s.History, balance, pnl)
 	quote := a.realQuote()
 	name := fmt.Sprintf("real-trades-%s-%s.xlsx", tradingProfileLabel(s.Config), time.Now().Format("20060102-150405"))
 	data, err := buildXLSX(realTradeSheets(orders, st, s.Positions, quote))
@@ -195,7 +195,7 @@ func (a *application) exportExchangeAPIOrdersExcel() {
 		return
 	}
 	label := tradingProfileLabel(s.Config)
-	st := computeRealStats(s.Config.Exchange, s.Orders, 0, 0)
+	st := computeRealStats(s.Config, s.Orders, 0, 0)
 	name := fmt.Sprintf("exchange-orders-%s-%s.xlsx", label, time.Now().Format("20060102-150405"))
 	data, err := buildXLSX(exchangeAPIOrderSheets(s.Orders, st.PnLByOrder, label))
 	if err != nil {

@@ -14,7 +14,7 @@ import (
 )
 
 // intraday is the minutes of a chart of days (分时图), as Chinese apps show
-// them when a day's candle is double-clicked: the price minute by minute,
+// them from a daily chart's context menu: the price minute by minute,
 // its average, the close the day before and the volume, of one day or of a
 // few in a row. PageUp and PageDown go a day back and on, the wheel shows
 // more days or fewer.
@@ -54,23 +54,30 @@ type shownDay struct {
 
 const maxIntraDays = 10
 
-// openIntraday opens the minutes of the day whose candle's column x is in,
-// on a chart of days, reporting whether one is: a double click right of the
-// newest goes back to it, as it does in TradingView. keep is till when a
-// click beside the dialog does not close it, for a dialog a single click
-// opens.
-func (a *application) openIntraday(x, y float32, keep time.Time) bool {
-	defer a.publishUI()
+func (a *application) intradayDayAt(x, y float32) (int, bool) {
 	n := len(a.bars)
-	if a.interval != "1d" || y >= a.plotH || x >= a.plotW || !a.mapReady() {
-		return false
+	if a.interval != "1d" || y < 0 || y >= a.plotH || x < 0 || x >= a.plotW || !a.mapReady() {
+		return 0, false
 	}
 	v := a.view
 	a.clampView(&v, a.plotW, n)
 	i := int(math.Round(float64(v.index(x, a.plotW, n))))
-	if i < 0 || i >= n {
+	return i, i >= 0 && i < n
+}
+
+// openIntraday opens the minutes of the day under the pointer. keep stops
+// the second click of the legacy single-click gesture closing the dialog.
+func (a *application) openIntraday(x, y float32, keep time.Time) bool {
+	i, ok := a.intradayDayAt(x, y)
+	if !ok {
 		return false
 	}
+	a.openIntradayDay(i, keep)
+	return true
+}
+
+func (a *application) openIntradayDay(i int, keep time.Time) {
+	defer a.publishUI()
 	a.closeIntraday()
 	base, _ := a.names(a.symbol)
 	ctx, stop := context.WithCancel(context.Background())
@@ -81,7 +88,6 @@ func (a *application) openIntraday(x, y float32, keep time.Time) bool {
 	}
 	a.drag = dragNone
 	a.loadIntraday()
-	return true
 }
 
 func (d *intraday) refresh() {

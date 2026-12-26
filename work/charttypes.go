@@ -83,7 +83,12 @@ func renkoATR(bars []market.Bar, period int) float64 {
 // bricks, assigns strictly increasing timestamps to same-bar multi-bricks,
 // returns at least 1 brick when len(bars) > 0, and caps total bricks at
 // maxRenkoBricks.
-func renkoBars(bars []market.Bar, boxSize float64) (bricks []market.Bar, brickSize float64) {
+//
+// With wicks, a brick's low, when it rose, or high, when it fell, is the
+// furthest the price went the other way since the brick before. Of the
+// bricks one bar makes, the first has it: the bar turned before it ran
+// through them all to its close.
+func renkoBars(bars []market.Bar, boxSize float64, wicks bool) (bricks []market.Bar, brickSize float64) {
 	if len(bars) == 0 {
 		return nil, 0
 	}
@@ -94,8 +99,10 @@ func renkoBars(bars []market.Bar, boxSize float64) (bricks []market.Bar, brickSi
 	eps := brickSize * 1e-9
 	top, bot := bars[0].C, bars[0].C
 	accVol := bars[0].V
+	hi, lo := math.Inf(-1), math.Inf(1) // since the last brick
 	for _, b := range bars[1:] {
 		accVol += b.V
+		hi, lo = max(hi, b.H), min(lo, b.L)
 		start := len(bricks)
 		if len(bricks) < maxRenkoBricks {
 			for b.C >= top+brickSize-eps && len(bricks) < maxRenkoBricks {
@@ -131,6 +138,12 @@ func renkoBars(bars []market.Bar, boxSize float64) (bricks []market.Bar, brickSi
 				bricks[idx].V = vol
 			}
 			accVol = 0
+			if first := &bricks[start]; wicks && first.C > first.O {
+				first.L = min(first.L, lo)
+			} else if wicks {
+				first.H = max(first.H, hi)
+			}
+			hi, lo = math.Inf(-1), math.Inf(1)
 		}
 	}
 	if len(bricks) == 0 {
@@ -389,10 +402,11 @@ func drawGradientQuads(p *ui.Painter, points [][2]float32, base float32, g ui.Li
 }
 
 // displayBarCache caches the transformed bar slice for Heikin Ashi / Renko on
-// a cell, invalidated whenever chart type, Renko box size, or raw bars change.
+// a cell, invalidated whenever chart type, Renko settings, or raw bars change.
 type displayBarCache struct {
 	typ         string
 	renkoBox    float64
+	renkoWicks  bool
 	gen, n      int
 	rev         uint64 // raw-bar revision; catches middle-bar corrections
 	dirtyFrom   int    // earliest raw index changed in that revision
@@ -417,10 +431,10 @@ func (a *application) displayBarsOf(bars []market.Bar) ([]market.Bar, float64) {
 	if typ != "heikin" && typ != "renko" {
 		return bars, 0
 	}
-	box := a.set.Chart.RenkoBox
+	box, wicks := a.set.Chart.RenkoBox, a.set.Chart.RenkoWicks
 	first, last := bars[0], bars[n-1]
 	c := &a.dispCache
-	if c.typ == typ && c.renkoBox == box && c.gen == a.gen && c.rev == a.barRev &&
+	if c.typ == typ && c.renkoBox == box && c.renkoWicks == wicks && c.gen == a.gen && c.rev == a.barRev &&
 		c.n == n && c.first == first && c.last == last && len(c.bars) > 0 {
 		return c.bars, c.brickSize
 	}
@@ -429,9 +443,9 @@ func (a *application) displayBarsOf(bars []market.Bar) ([]market.Bar, float64) {
 	if typ == "heikin" {
 		out = heikinAshiBars(bars)
 	} else {
-		out, brick = renkoBars(bars, box)
+		out, brick = renkoBars(bars, box, wicks)
 	}
-	*c = displayBarCache{typ: typ, renkoBox: box, gen: a.gen, rev: a.barRev, dirtyFrom: a.barDirtyFrom,
+	*c = displayBarCache{typ: typ, renkoBox: box, renkoWicks: wicks, gen: a.gen, rev: a.barRev, dirtyFrom: a.barDirtyFrom,
 		n: n, first: first, last: last, bars: out, brickSize: brick}
 	return out, brick
 }
@@ -443,7 +457,7 @@ func (a *application) barsTag(brickSize float64) string {
 	case "heikin":
 		return "heikin"
 	case "renko":
-		return fmt.Sprintf("renko:%.12g", brickSize)
+		return fmt.Sprintf("renko:%.12g:%t", brickSize, a.set.Chart.RenkoWicks)
 	default:
 		return ""
 	}

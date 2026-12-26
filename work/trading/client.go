@@ -140,9 +140,13 @@ func NewClient(cfg Config, h *http.Client) (*Client, error) {
 	case Bitget:
 		host = "https://api.bitget.com"
 	case Bybit:
-		host = "https://api.bybit.com"
+		domain := "bybit.com"
+		if cfg.Site == SiteEU {
+			domain = "bybit.eu"
+		}
+		host = "https://api." + domain
 		if cfg.Demo {
-			host = "https://api-testnet.bybit.com"
+			host = "https://api-testnet." + domain
 		}
 	case Gate:
 		host = "https://api.gateio.ws"

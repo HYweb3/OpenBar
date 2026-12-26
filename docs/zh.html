@@ -45,9 +45,9 @@
         "@id": "https://margbug01.github.io/OpenBar/#app",
         "name": "OpenBar",
         "alternateName": "Candle",
-        "softwareVersion": "0.20.4",
+        "softwareVersion": "0.20.8",
         "applicationCategory": "FinanceApplication",
-        "operatingSystem": "Windows 10, Windows 11, macOS 13+ (Apple Silicon), Linux (x64)",
+        "operatingSystem": "Windows 10, Windows 11, macOS 13+ (Apple Silicon, Intel), Linux (x64)",
         "isAccessibleForFree": true,
         "offers": {
           "@type": "Offer",
@@ -116,7 +116,7 @@
             "name": "OpenBar 支持价格警报和 K 线回放吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "支持。在价格轴悬浮点 ⊕、右键图表价位、点击盘口深度挂单价或按 Alt+A 即可创建价格警报，软件在后台持续监控已设警报的品种并在触发时发送系统桌面通知。点击顶栏「回放」可在图上选点切入历史，支持步进（Shift+→）、回退、0.5x–10x 自动播放以及买入/卖出/平仓模拟下单和绩效报告，回放与实时行情和警报严格隔离。"
+              "text": "支持。在价格轴悬浮点 ⊕、右键图表价位、点击盘口深度挂单价或按 Alt+A 即可创建价格警报，软件在后台持续监控已设警报的品种并在触发时发送系统桌面通知。点击顶栏「回放」可在图上选点切入历史，支持步进（Shift+→）、回退（Shift+←）、0.5x–10x 自动播放以及买入/卖出/平仓模拟下单和绩效报告，回放与实时行情和警报严格隔离。"
             }
           },
           {
@@ -175,12 +175,12 @@
   <main>
     <section class="hero">
       <div class="wrap">
-        <div class="hero-eyebrow">OpenBar v0.20.4 · Go + MyGo · Windows 10/11、macOS 13+ 与 Linux · MIT</div>
+        <div class="hero-eyebrow">OpenBar v0.20.8 · Go + MyGo · Windows 10/11、macOS 13+ 与 Linux · MIT</div>
         <h1 id="main-content" tabindex="-1">OpenBar <span class="h1-sub">替代 TradingView 最好的开源原生桌面看图软件</span></h1>
         <p class="lead"><strong>OpenBar</strong> 是一款用 Go 与 MyGo 编写的免费开源原生桌面看图软件，在 Windows、macOS 与 Linux 上替代 TradingView。无 Electron 网页壳、免注册账号、免订阅付费、免交易所 API Key，直接提供 8 种图表类型（含平均 K 线、砖形图与基线）、36 个内置指标与策略（含 VPVR）、Pine Script v5/v6 指标与 <code>strategy()</code> 回测、17 种画线与锚定 VWAP、多品种对比、41 种多图布局、技术扫描器、实时 L2 盘口深度、桌面价格警报、带模拟下单的 K 线回放，以及按需开启的本机 AI/Agent HTTP 接口。</p>
 
         <div class="actions">
-          <a class="btn btn-primary" href="https://github.com/margbug01/OpenBar/releases/latest">下载最新版（v0.20.4）</a>
+          <a class="btn btn-primary" href="https://github.com/margbug01/OpenBar/releases/latest">下载最新版（v0.20.8）</a>
           <a class="btn btn-secondary" href="https://github.com/margbug01/OpenBar/blob/main/README.zh-CN.md">查看中文文档与源码</a>
         </div>
 
@@ -234,7 +234,7 @@
 
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="markets-caption">
           <table style="--col-2:'示例写法：';--col-3:'行情来源：';--col-4:'延迟与特性：';">
-            <caption id="markets-caption">OpenBar v0.20.4 支持的市场分类、代码格式、公开数据源与延迟说明</caption>
+            <caption id="markets-caption">OpenBar v0.20.8 支持的市场分类、代码格式、公开数据源与延迟说明</caption>
             <thead>
               <tr>
                 <th scope="col">市场分类</th>
@@ -342,7 +342,7 @@
           </li>
           <li class="feature-card">
             <h3>K 线回放与模拟下单绩效报告</h3>
-            <p><strong>点击顶栏「回放」在图表上选定历史切点</strong>（未来 K 线半透明淡化），通过浮动控制条实现重选切点、退一步、步进（<kbd>Shift+→</kbd>）与 0.5x–10x 自动播放，并可模拟买入、卖出与平仓，在图上显示持仓线与成交标记并查看权益曲线与成交明细，且与实时行情和警报严格隔离。</p>
+            <p><strong>点击顶栏「回放」在图表上选定历史切点</strong>（未来 K 线半透明淡化），通过浮动控制条实现重选切点、退一步（<kbd>Shift+←</kbd>）、步进（<kbd>Shift+→</kbd>）与 0.5x–10x 自动播放，并可模拟买入、卖出与平仓，在图上显示持仓线与成交标记并查看权益曲线与成交明细，且与实时行情和警报严格隔离。</p>
           </li>
           <li class="feature-card">
             <h3>自选技术扫描器与实时 L2 盘口深度</h3>
@@ -386,11 +386,11 @@
 
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="compare-caption">
           <table style="--col-2:'OpenBar（开源原生）：';--col-3:'TradingView 桌面版（免费档）：';">
-            <caption id="compare-caption">OpenBar v0.20.4 与 TradingView 免费桌面版的核心能力与边界对比</caption>
+            <caption id="compare-caption">OpenBar v0.20.8 与 TradingView 免费桌面版的核心能力与边界对比</caption>
             <thead>
               <tr>
                 <th scope="col">对比维度</th>
-                <th scope="col">OpenBar（v0.20.4）</th>
+                <th scope="col">OpenBar（v0.20.8）</th>
                 <th scope="col">TradingView 免费版</th>
               </tr>
             </thead>
@@ -454,15 +454,15 @@
     <section class="section" id="download">
       <div class="wrap">
         <h2>下载安装与已知边界</h2>
-        <p class="section-lead">OpenBar 为 Windows 10/11、macOS 13+（Apple 芯片）与 Linux（x64）提供预编译发布包，内置 Ed25519 签名校验与增量更新机制。</p>
+        <p class="section-lead">OpenBar 为 Windows 10/11、macOS 13+（Apple 芯片和 Intel）与 Linux（x64）提供预编译发布包，内置 Ed25519 签名校验与增量更新机制。</p>
 
         <div class="two-col">
           <div class="panel">
             <h3>快速获取与源码编译</h3>
             <ul>
-              <li><strong>macOS 13+（Apple Silicon）</strong>：下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.20.4-macos-arm64.dmg</a>，将 OpenBar 拖入「应用程序」再打开。</li>
-              <li><strong>Windows 10 / 11（x64）</strong>：下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.20.4-windows-x64.zip</a>，解压到拥有写入权限的文件夹后运行 <code>OpenBar.exe</code>。</li>
-              <li><strong>Linux（x64，GTK 4.14+）</strong>：安装 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.20.4-linux-amd64.deb</a> 或 <a href="https://github.com/margbug01/OpenBar/releases/latest">.rpm</a>，Arch Linux 用发布页的 <code>PKGBUILD</code> 运行 <code>makepkg -si</code>，或运行 <code>curl -fsSL https://github.com/margbug01/OpenBar/releases/latest/download/install.sh | sh</code> 装到当前用户目录，支持应用内更新。</li>
+              <li><strong>macOS 13+</strong>：Apple 芯片下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.20.8-macos-arm64.dmg</a>，Intel 下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.20.8-macos-amd64.dmg</a>，将 OpenBar 拖入「应用程序」再打开。</li>
+              <li><strong>Windows 10 / 11（x64）</strong>：下载 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.20.8-windows-x64.zip</a>，解压到拥有写入权限的文件夹后运行 <code>OpenBar.exe</code>。</li>
+              <li><strong>Linux（x64，GTK 4.14+）</strong>：安装 <a href="https://github.com/margbug01/OpenBar/releases/latest">OpenBar-v0.20.8-linux-amd64.deb</a> 或 <a href="https://github.com/margbug01/OpenBar/releases/latest">.rpm</a>，Arch Linux 用发布页的 <code>PKGBUILD</code> 运行 <code>makepkg -si</code>，或运行 <code>curl -fsSL https://github.com/margbug01/OpenBar/releases/latest/download/install.sh | sh</code> 装到当前用户目录，支持应用内更新。</li>
               <li><strong>应用内更新</strong>：启动后在「设置 › 关于」即可检查更新并自动下载增量补丁（仅约 1.3–1.6 MB）。</li>
             </ul>
             <pre role="region" aria-label="从源码编译 OpenBar 命令" tabindex="0"><code>git clone https://github.com/margbug01/OpenBar
@@ -470,8 +470,8 @@ cd OpenBar/work
 go test ./...
 # Windows
 go build -trimpath -ldflags="-H windowsgui -s -w" -o ../outputs/OpenBar.exe .
-# macOS (Apple Silicon)
-go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -skip-dmg
+# macOS (Apple 芯片；Intel 加上 -platform darwin/amd64)
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 build -skip-dmg
 # Linux (x64)
 go build -trimpath -ldflags="-s -w" -o ../outputs/openbar .</code></pre>
           </div>
@@ -482,7 +482,7 @@ go build -trimpath -ldflags="-s -w" -o ../outputs/openbar .</code></pre>
               <li><strong>非实盘交易终端</strong>：仅用于看盘与技术分析，不能实盘下单，不构成投资建议（K 线回放模拟下单与 Pine <code>strategy()</code> 回测均为本地离线模拟）。</li>
               <li><strong>行情延迟说明</strong>：CME 期货晚 10 分钟、韩股与日股晚 20 分钟、VIX 晚 15 分钟、日经 225 晚 30 分钟；国内期货需要免费快期账号；A 股/港股分钟线历史长度受公开源上限约束（东财约 1.5 个月，腾讯兜底时约 320–800 根）。</li>
               <li><strong>Pine Script 范围</strong>：暂不支持跨品种或比图表更小周期的 <code>request.security</code>、<code>map</code>/<code>matrix</code>、字符串数组、<code>enum</code> 以及 <code>table</code>/<code>polyline</code>。</li>
-              <li><strong>平台支持</strong>：macOS 当前仅发布 Apple 芯片（arm64）版本，暂不提供 Intel x64 构建；Linux 仅发布 x64 版本，需要 GTK 4.14 及以上；中国大陆访问币安永续、Bybit、MEXC 与 Yahoo 需开启系统代理。</li>
+              <li><strong>平台支持</strong>：macOS 有 Apple 芯片（arm64）和 Intel（amd64）两种版本，都需要 macOS 13 及以上；Linux 仅发布 x64 版本，需要 GTK 4.14 及以上；中国大陆访问币安永续、Bybit、MEXC 与 Yahoo 需开启系统代理。</li>
             </ul>
           </div>
         </div>
@@ -522,7 +522,7 @@ go build -trimpath -ldflags="-s -w" -o ../outputs/openbar .</code></pre>
           <details>
             <summary>OpenBar 支持价格警报和 K 线回放吗？</summary>
             <div class="faq-body">
-              <p>支持。在价格轴悬浮点 ⊕、右键图表价位、点击盘口深度挂单价或按 <kbd>Alt+A</kbd> 即可创建价格警报，软件在后台持续监控已设警报的品种并在触发时发送系统桌面通知。点击顶栏「回放」可在图上选点切入历史，支持步进（<kbd>Shift+→</kbd>）、回退、0.5x–10x 自动播放以及买入/卖出/平仓模拟下单和绩效报告，回放与实时行情和警报严格隔离。</p>
+              <p>支持。在价格轴悬浮点 ⊕、右键图表价位、点击盘口深度挂单价或按 <kbd>Alt+A</kbd> 即可创建价格警报，软件在后台持续监控已设警报的品种并在触发时发送系统桌面通知。点击顶栏「回放」可在图上选点切入历史，支持步进（<kbd>Shift+→</kbd>）、回退（<kbd>Shift+←</kbd>）、0.5x–10x 自动播放以及买入/卖出/平仓模拟下单和绩效报告，回放与实时行情和警报严格隔离。</p>
             </div>
           </details>
           <details>

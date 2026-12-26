@@ -15,7 +15,7 @@ func TestComputeRealStatsHedgeLongAndShort(t *testing.T) {
 		{ID: "4", Symbol: "BTCUSDT", Side: "buy", PositionSide: "short", Filled: "0.1", AvgPrice: "190", Status: "filled", Time: "1700000003000", ReduceOnly: true},
 	}
 	// Long: +0.5; short: +1.0; total +1.5.
-	st := computeRealStats(trading.Binance, orders, 101.5, 0)
+	st := computeRealStats(trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}, orders, 101.5, 0)
 	if math.Abs(st.RealizedPnL-1.5) > 1e-9 {
 		t.Fatalf("realized PnL = %v, want 1.5", st.RealizedPnL)
 	}
@@ -43,7 +43,7 @@ func TestComputeRealStatsNetFIFOAndDrawdown(t *testing.T) {
 		{ID: "3", Symbol: "BTCUSDT", Side: "buy", Filled: "1", Price: "110", Status: "filled", Time: "1700000002000"},
 		{ID: "4", Symbol: "BTCUSDT", Side: "sell", Filled: "1", Price: "90", Status: "filled", Time: "1700000003000"},
 	}
-	st := computeRealStats(trading.Binance, orders, 100, 0)
+	st := computeRealStats(trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}, orders, 100, 0)
 	if math.Abs(st.RealizedPnL) > 1e-9 { // +20 -20
 		t.Fatalf("realized PnL = %v, want 0", st.RealizedPnL)
 	}
@@ -65,7 +65,7 @@ func TestComputeRealStatsOKXContractFaceValue(t *testing.T) {
 		{ID: "2", Symbol: "BTC-USDT-SWAP", Side: "sell", PositionSide: "long", Filled: "10", AvgPrice: "51000", Status: "filled", Time: "1700000001000", ReduceOnly: true},
 	}
 	// 10 contracts x 0.01 BTC = 0.1 BTC, so +1000 price move yields +100 USDT.
-	st := computeRealStats(trading.OKX, orders, 110, 0)
+	st := computeRealStats(trading.Config{Exchange: trading.OKX, Market: trading.Perpetual}, orders, 110, 0)
 	if math.Abs(st.RealizedPnL-100) > 1e-9 {
 		t.Fatalf("OKX realized PnL = %v, want 100", st.RealizedPnL)
 	}
@@ -83,7 +83,7 @@ func TestComputeRealStatsExnessLotContractSize(t *testing.T) {
 		{ID: "3", Symbol: "EURUSDm", Side: "buy", PositionSide: "long", Filled: "1", AvgPrice: "1.1", Status: "filled", Time: "1700000002000"},
 		{ID: "4", Symbol: "EURUSDm", Side: "sell", PositionSide: "long", Filled: "1", AvgPrice: "1.105", Status: "filled", Time: "1700000003000", ReduceOnly: true},
 	}
-	st := computeRealStats(trading.Exness, orders, 1100, 0)
+	st := computeRealStats(trading.Config{Exchange: trading.Exness, Market: trading.Perpetual}, orders, 1100, 0)
 	if math.Abs(st.RealizedPnL-600) > 1e-6 {
 		t.Fatalf("Exness realized PnL = %v, want 600", st.RealizedPnL)
 	}
@@ -126,7 +126,7 @@ func TestComputeRealStatsIgnoresOpenOrdersAndUsesAvgFillPrice(t *testing.T) {
 		{ID: "entry", Symbol: "BTCUSDT", Side: "buy", Filled: "1", Price: "0", AvgPrice: "100.5", Status: "filled", Time: "1700000000000"},
 		{ID: "exit", Symbol: "BTCUSDT", Side: "sell", Filled: "1", Price: "0", AvgPrice: "102.5", Status: "filled", Time: "1700000001000"},
 	}
-	st := computeRealStats(trading.Binance, orders, 102, 0)
+	st := computeRealStats(trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}, orders, 102, 0)
 	if st.TotalTrades != 1 || math.Abs(st.RealizedPnL-2) > 1e-9 {
 		t.Fatalf("trades=%d realized=%v", st.TotalTrades, st.RealizedPnL)
 	}
@@ -159,7 +159,7 @@ func TestComputeRealStatsPairsPerSymbol(t *testing.T) {
 		{ID: "btc-out", Symbol: "BTCUSDT", Side: "sell", Filled: "1", Price: "120", Status: "filled", Time: "1700000002000"},
 		{ID: "eth-out", Symbol: "ETHUSDT", Side: "sell", Filled: "10", Price: "40", Status: "filled", Time: "1700000003000"},
 	}
-	st := computeRealStats(trading.Binance, orders, 100, 0)
+	st := computeRealStats(trading.Config{Exchange: trading.Binance, Market: trading.Perpetual}, orders, 100, 0)
 	if math.Abs(st.PnLByOrder["btc-out"]-20) > 1e-9 {
 		t.Fatalf("BTC per-order PnL = %v, want +20", st.PnLByOrder["btc-out"])
 	}

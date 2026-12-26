@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"image/color"
+	"math"
 	"os"
 	"reflect"
 	"strings"
@@ -164,6 +166,56 @@ func TestExtendedLineHits(t *testing.T) {
 	}
 	if a.hits(m, &d, m.x(a.bars[n-80].T), m.y(p)) {
 		t.Fatal("extended to the right, it is there before its start")
+	}
+}
+
+// A one-pixel horizontal or vertical line is the same whole number of device
+// pixels thick wherever it falls, also on a fractional display scale (Windows
+// at 125% or 150%), where rounding used to make some one pixel and some two.
+func TestAxisLineThickness(t *testing.T) {
+	c := s.Hex("#2962ff")
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		t.Run(fmt.Sprintf("%gx", scale), func(t *testing.T) {
+			ys := []float32{10.1, 20.3, 30.5, 40.7, 50.9, 61.2}
+			xs := []float32{15.2, 45.4, 75.6, 105.8, 135.1, 165.3}
+			tt := ui.NewTester(func() {
+				ui.Box().Style(s.Width(200), s.Height(80)).Draw(func(p *ui.Painter, r ui.Rect) {
+					for _, y := range ys {
+						strokeLine(p, r.X+10, r.Y+y, r.X+190, r.Y+y, 1, c, lineSolid)
+					}
+					for _, x := range xs {
+						strokeLine(p, r.X+x, r.Y+5, r.X+x, r.Y+75, 1, c, lineSolid)
+					}
+				})
+			}, 200, 80)
+			t.Cleanup(tt.Close)
+			tt.SetScale(scale)
+			tt.Frame()
+			img := tt.Image()
+			want := max(int(math.Floor(float64(scale))), 1)
+			for _, y := range ys {
+				n := 0
+				for row := int(y*scale) - 3; row <= int(y*scale)+3; row++ {
+					if row >= 0 && row < img.Bounds().Dy() && near8(img.RGBAAt(int(100*scale), row), c, 30) {
+						n++
+					}
+				}
+				if n != want {
+					t.Errorf("horizontal line at y=%g: %d device pixels thick, want %d", y, n, want)
+				}
+			}
+			for _, x := range xs {
+				n := 0
+				for col := int(x*scale) - 3; col <= int(x*scale)+3; col++ {
+					if col >= 0 && col < img.Bounds().Dx() && near8(img.RGBAAt(col, int(15*scale)), c, 30) {
+						n++
+					}
+				}
+				if n != want {
+					t.Errorf("vertical line at x=%g: %d device pixels thick, want %d", x, n, want)
+				}
+			}
+		})
 	}
 }
 

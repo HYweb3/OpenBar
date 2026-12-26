@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ type mcpClient struct {
 	t       *testing.T
 	url     string
 	version string
+	key     string
 	id      int
 }
 
@@ -34,6 +36,9 @@ func (c *mcpClient) post(body any) (int, []byte) {
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if c.version != "" {
 		req.Header.Set("MCP-Protocol-Version", c.version)
+	}
+	if c.key != "" {
+		req.Header.Set("Authorization", "Bearer "+c.key)
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -286,12 +291,15 @@ func TestMCPSettingsPage(t *testing.T) {
 	tt := newTester(a, true)
 	click(t, tt, "工具")
 	click(t, tt, "本地 AI / API")
-	if !tt.HasText("claude mcp add --transport http openbar http://127.0.0.1:19836/mcp") || !tt.HasText("工具："+mcpToolNames()) {
+	if !tt.HasText("claude mcp add --transport http openbar http://127.0.0.1:19836/mcp --header \"Authorization: Bearer ••••••\"") || !tt.HasText("工具："+mcpToolNames()) {
 		t.Fatalf("no MCP command: %v", tt.Texts())
 	}
 	shot(t, tt, "mcp-settings")
 	click(t, tt, "复制")
 	if !noticeHas(a, "已复制") {
 		t.Fatalf("notices %v", a.notices)
+	}
+	if a.set.LocalAPIKey == "" || !strings.Contains(tt.Clipboard(), "Bearer "+a.set.LocalAPIKey) {
+		t.Fatal("the command copied has no key")
 	}
 }

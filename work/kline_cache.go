@@ -95,8 +95,21 @@ func (a *application) klineProfile(sym string) (source, kind, profile string) {
 		}
 	case market.IsEastmoney(sym):
 		source, kind, profile = "Eastmoney", strings.ToLower(strings.SplitN(sym, ":", 2)[0]), "adjusted"
-		if a.set.Unadjusted {
+		if market.IsAShare(sym) {
+			switch a.east.AShareSource {
+			case market.AShareEastmoney:
+				source = "EastmoneyDirect"
+			case market.AShareTencent:
+				source = "Tencent"
+			case market.AShareTDX:
+				source = "TDX"
+			}
+		}
+		switch a.priceAdjustment(sym, "1d") {
+		case market.AdjustmentNone:
 			profile = "unadjusted"
+		case market.AdjustmentBackward:
+			profile = "backward-adjusted"
 		}
 	case market.IsCnFuture(sym):
 		source, kind, profile = "Shinnytech", "futures", "default"
@@ -109,6 +122,8 @@ func (a *application) klineProfile(sym string) (source, kind, profile string) {
 		source, kind, profile = "Biquote", "forex", "default"
 	case market.IsExness(sym):
 		source, kind, profile = "Exness", "cfd", "default"
+	case market.IsMT5(sym):
+		source, kind, profile = "MT5", "cfd", "default"
 	case market.IsPSX(sym):
 		source, kind, profile = "PSX", "psx", "default"
 	case market.IsMOEX(sym):
@@ -212,7 +227,7 @@ func readKlineSnapshot(file string, key klineCacheKey) (klineSnapshot, bool) {
 		return klineSnapshot{}, false
 	}
 	var snapshot klineSnapshot
-	if json.Unmarshal(data, &snapshot) != nil || snapshot.Version != klineCacheVersion || snapshot.Key != key || !validCacheBars(snapshot.Bars) {
+	if json.Unmarshal(data, &snapshot) != nil || snapshot.Version != klineCacheVersion || snapshot.Key != key || !validCacheBars(snapshot.Bars) || repeatedKlines(key, snapshot.Bars) {
 		return klineSnapshot{}, false
 	}
 	for _, span := range snapshot.Coverage {
@@ -493,7 +508,7 @@ func (f *cachedBarFeed) save(file string, key klineCacheKey, got []market.Bar, e
 	}
 	c.disk.Unlock()
 	snapshot, ok := c.readLocked(file, key, false)
-	if !ok || revisedKlines(snapshot.Bars, got) {
+	if !ok || revisedKlines(snapshot.Bars, got) || repeatedKlines(key, mergeKlines(snapshot.Bars, got)) {
 		snapshot = klineSnapshot{Version: klineCacheVersion, Key: key}
 	}
 	snapshot.Bars = mergeKlines(snapshot.Bars, got)
@@ -600,6 +615,13 @@ func revisedKlines(old, got []market.Bar) bool {
 		}
 	}
 	return false
+}
+
+// repeatedKlines is whether bars have a period of key's twice: Yahoo's own
+// and its backup's, which opened at other times up to v0.20.4.
+func repeatedKlines(key klineCacheKey, bars []market.Bar) bool {
+	y := market.Yahoo{RTH: key.Profile == "regular-hours", ETH: key.Profile == "extended-hours"}
+	return key.Source == "Yahoo" && y.Repeats(key.Symbol, key.Interval, bars)
 }
 
 func mergeKlines(old, got []market.Bar) []market.Bar {

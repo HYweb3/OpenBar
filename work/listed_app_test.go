@@ -151,10 +151,13 @@ func TestSearchFindsListed(t *testing.T) {
 		{"eurusd", nil, []string{"FX:EURUSD"}},
 		{"eur/usd", nil, []string{"FX:EURUSD"}},
 		{"欧元/美元", nil, []string{"FX:EURUSD"}},
-		{"欧元", nil, []string{"FX:EURUSD", "FX:EURJPY", "FX:EURGBP", "FX:EURCHF", "FX:EURAUD"}},
+		{"欧元", nil, []string{"FX:EURUSD", "FX:EURJPY", "FX:EURGBP", "FX:EURCHF", "FX:EURAUD", "FX:EURRON"}},
 		{"oymy", nil, []string{"FX:EURUSD"}},
 		{"rmb", nil, []string{"FX:USDCNH", "FX:USDCNY"}},
-		{"spx", nil, []string{"TVC:SPX", "LSE:CSPX"}},                          // and the UCITS fund holding it in its code
+		{"usdron", nil, []string{"FX:USDRON"}},
+		{"usd/ron", nil, []string{"FX:USDRON"}},
+		{"eurron", nil, []string{"FX:EURRON"}},
+		{"spx", nil, []string{"TVC:SPX", "BVB:SPX", "LSE:CSPX"}},               // the index, Bucharest's SPX, and the UCITS fund holding it in its code
 		{"s&p", nil, []string{"TVC:SPX", "XETR:SXR8", "LSE:CSPX", "LSE:VUAA"}}, // the index, then the S&P 500 UCITS ETFs
 		{"sp500", nil, []string{"TVC:SPX"}},
 		{"nasdaq", nil, []string{"TVC:IXIC"}},
@@ -231,6 +234,9 @@ func TestForexOnTheChart(t *testing.T) {
 	if a.priceText("FX:EURUSD", 1.0938525199890137) != "1.09385" || a.priceText("FX:USDJPY", 159.51499938964844) != "159.515" {
 		t.Fatalf("prices %s, %s", a.priceText("FX:EURUSD", 1.0938525199890137), a.priceText("FX:USDJPY", 159.51499938964844))
 	}
+	if a.priceText("FX:USDRON", 5.0) != "5.0000" || a.priceText("FX:JPYRON", 0.0304899998) != "0.0305" {
+		t.Fatalf("leu prices %s, %s", a.priceText("FX:USDRON", 5.0), a.priceText("FX:JPYRON", 0.0304899998))
+	}
 	london, _ := time.LoadLocation("Europe/London")
 	for _, d := range []time.Time{time.Date(2026, 11, 27, 21, 0, 0, 0, london), time.Date(2026, 7, 3, 0, 30, 0, 0, london)} {
 		midnight := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, london).UnixMilli()
@@ -298,39 +304,56 @@ func TestSearchAsksEastmoneyForCodes(t *testing.T) {
 	}
 }
 
-// An A share's days are 前复权 until 不复权 is picked on the top bar, which
-// loads them again as traded; on its hours both are greyed, and an index
-// has neither.
 func TestAdjustButtons(t *testing.T) {
 	a := testApp()
 	a.open("SSE:600795", "1d")
 	a.loading, a.bars = false, fakeBars(300, 86_400_000)
 	tt := newTester(a, true)
-	if _, ok := tt.Find("前复权"); !ok {
-		t.Fatal("no 前复权 on an A share's days")
-	}
-	if e := a.barFeed("SSE:600795").(market.Eastmoney); e.Raw || strings.HasSuffix(a.share.key, " raw") {
-		t.Fatalf("raw before 不复权 was picked: %v, feed %q", e.Raw, a.share.key)
+	defer tt.Close()
+	toolbarCombo(t, tt, "复权方式", "前复权", false)
+	if e := a.barFeed("SSE:600795").(market.Eastmoney); e.Adjustment != market.AdjustmentForward || strings.HasSuffix(a.share.key, " raw") {
+		t.Fatalf("raw before 不复权 was picked: %v, feed %q", e.Adjustment, a.share.key)
 	}
 	gen := a.gen
-	click(t, tt, "不复权")
-	if e := a.barFeed("SSE:600795").(market.Eastmoney); !a.set.Unadjusted || a.gen == gen || !e.Raw || a.share.key != "SSE:600795 1d raw" {
-		t.Fatalf("不复权: set %v, reloaded %v, raw %v, feed %q", a.set.Unadjusted, a.gen != gen, e.Raw, a.share.key)
+	selectComboOption(t, tt, "复权方式", "不复权")
+	if e := a.barFeed("SSE:600795").(market.Eastmoney); a.set.Adjustment != market.AdjustmentNone || a.gen == gen || e.Adjustment != market.AdjustmentNone || a.share.key != "SSE:600795 1d raw" {
+		t.Fatalf("不复权: set %s, reloaded %v, raw %v, feed %q", a.set.Adjustment, a.gen != gen, e.Adjustment, a.share.key)
 	}
-
+	selectComboOption(t, tt, "复权方式", "前复权")
+	if a.set.Adjustment != market.AdjustmentForward || a.barFeed("SSE:600795").(market.Eastmoney).Adjustment != market.AdjustmentForward || a.share.key != "SSE:600795 1d" {
+		t.Fatalf("前复权 did not restore daily prices: preference=%q feed=%q", a.set.Adjustment, a.share.key)
+	}
 	a.open("SSE:600795", "1h")
 	tt.Frame()
 	tt.Frame()
-	click(t, tt, "前复权")
-	if !a.set.Unadjusted {
-		t.Fatal("前复权 switched on an A share's hours")
+	info := toolbarCombo(t, tt, "复权方式", "不复权", true)
+	gen = a.gen
+	tt.ClickAt(info.Bounds.Center())
+	tt.Frame()
+	tt.Frame()
+	if a.set.Adjustment != market.AdjustmentForward || a.gen != gen || a.share.key != "SSE:600795 1h raw" {
+		t.Fatal("disabled hourly combo changed preference or reloaded adjusted prices")
 	}
-
 	a.open("SSE:000001", "1d")
 	tt.Frame()
 	tt.Frame()
-	if _, ok := tt.Find("前复权"); ok {
-		t.Fatal("前复权 on an index")
+	toolbarCombo(t, tt, "复权方式", "不复权", true)
+	if a.set.Adjustment != market.AdjustmentForward || a.share.key != "SSE:000001 1d raw" {
+		t.Fatal("index did not keep raw prices and preserve the adjustment preference")
+	}
+	selectSourceInSettings(t, tt, market.AShareTencent)
+	if a.set.AShareSource != market.AShareTencent || a.share.key != "SSE:000001 1d raw tencent" {
+		t.Fatalf("index source did not change immediately: %q", a.share.key)
+	}
+	a.open("SSE:600795", "1d")
+	tt.Frame()
+	tt.Frame()
+	toolbarCombo(t, tt, "复权方式", "前复权", false)
+	if a.priceAdjustment(a.symbol, a.interval) != market.AdjustmentForward {
+		t.Fatal("returning from the index lost forward adjustment")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, lang.T("前复权")); ok {
+		t.Fatal("legacy adjustment button remains beside the combo")
 	}
 }
 

@@ -79,7 +79,7 @@ func TestKlineCacheSettingsConfirm(t *testing.T) {
 			a := cacheSettingsApp(t)
 			tt := newTester(a, true)
 			openSettings(t, tt, "缓存管理")
-			if a.klineCacheInput != "24" || !tt.HasText("本地K线缓存") || !tt.HasText("MiB") {
+			if a.klineCacheInput != "24" || !tt.HasText("本地 K 线缓存") || !tt.HasText("MiB") {
 				t.Fatalf("cache settings not initialized: input %q, texts %v", a.klineCacheInput, tt.Texts())
 			}
 			typeCacheLimit(t, tt, "单文件上限", tc.input)
@@ -176,7 +176,7 @@ func TestKlineCacheSettingsEnglish(t *testing.T) {
 		tt := newTester(a, dark)
 		click(t, tt, "Chart settings")
 		click(t, tt, "Cache manager")
-		for _, text := range []string{"Local bar cache", "Per-file limit", "MiB", "1–1024 MiB; blank uses 10 MiB"} {
+		for _, text := range []string{"Local bar cache", "Per-file limit", "MiB", "1–1024; blank uses 10"} {
 			if !tt.HasText(text) {
 				t.Errorf("missing English cache setting %q", text)
 			}
@@ -210,7 +210,7 @@ func TestKlineCacheSettingsPageMove(t *testing.T) {
 			tt := newTester(a, true)
 			click(t, tt, lang.T("图表设置"))
 			click(t, tt, lang.T("数据源"))
-			if _, ok := tt.AccessByRole(ui.RoleTextField, lang.T("单文件上限")); ok || tt.HasText(lang.T("本地K线缓存")) {
+			if _, ok := tt.AccessByRole(ui.RoleTextField, lang.T("单文件上限")); ok || tt.HasText(lang.T("本地 K 线缓存")) {
 				t.Fatal("cache settings remain on the data source page")
 			}
 			click(t, tt, lang.T("缓存管理"))

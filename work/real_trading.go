@@ -109,9 +109,18 @@ func (a *application) rememberRealStops() {
 
 // loadRealStops parks the outgoing symbol's values, then puts the incoming
 // symbol's own values on the toolbar. A symbol never configured starts blank.
+// presetOf is the preset kept under key. A Gate spot pair's (BTC_USDT) was
+// kept without the underscore up to v0.20.4.
+func presetOf[T any](presets map[string]T, key string) T {
+	if p, ok := presets[key]; ok {
+		return p
+	}
+	return presets[strings.ReplaceAll(key, "_", "")]
+}
+
 func (a *application) loadRealStops(id realIdentity) {
 	a.rememberRealStops()
-	preset := a.set.RealStopPresets[realStopScope(id)]
+	preset := presetOf(a.set.RealStopPresets, realStopScope(id))
 	a.realTrade.SL, a.realTrade.TP = preset.SL, preset.TP
 }
 
@@ -139,7 +148,7 @@ func (a *application) rememberRealSize() {
 // default (percent 50) with an empty fixed amount.
 func (a *application) loadRealSize(id realIdentity) {
 	a.rememberRealSize()
-	preset := a.set.RealSizePresets[realStopScope(id)]
+	preset := presetOf(a.set.RealSizePresets, realStopScope(id))
 	s := &a.realTrade
 	if preset.SizeMode == "" {
 		s.SizeMode, s.Amount, s.SizePct = defaultRealSizeMode, "", defaultRealSizePct
@@ -230,14 +239,23 @@ func realChartSymbol(cfg trading.Config, chart string) (string, error) {
 			return "", errors.New(lang.T("无法将当前图表转换为交易所交易对"))
 		}
 	}
-	quote := ""
-	for _, q := range []string{"USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "EUR", "TRY"} {
-		if strings.HasSuffix(native, q) && len(native) > len(q) {
-			quote = q
-			break
+	// Gate charts name pairs with an underscore (BTC_USDT, ETH_BTC); the
+	// perpetual adapter spells contracts without it. Keep the local dex and
+	// lowercase Hyperliquid handling above while adopting the author's quote
+	// split and bybit.eu USDT guard.
+	code := strings.ReplaceAll(native, "_", "")
+	base, quote := "", ""
+	if b, q, ok := strings.Cut(native, "_"); ok && ex.Name == "Gate" && b != "" && q != "" && !strings.Contains(q, "_") {
+		base, quote = b, q
+	} else {
+		for _, q := range []string{"USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "EUR", "PLN", "TRY"} {
+			if strings.HasSuffix(code, q) && len(code) > len(q) {
+				quote = q
+				break
+			}
 		}
+		base = strings.TrimSuffix(code, quote)
 	}
-	base := strings.TrimSuffix(native, quote)
 	if quote == "" || strings.ContainsAny(native, ":/- ") {
 		return "", errors.New(lang.T("无法将当前图表转换为交易所交易对"))
 	}
@@ -255,14 +273,28 @@ func realChartSymbol(cfg trading.Config, chart string) (string, error) {
 		}
 		return dex + native, nil
 	}
+	if cfg.Site == trading.SiteEU && quote == "USDT" {
+		return "", errors.New(lang.F("Bybit 欧洲站没有 USDT 交易对，请改看 USDC 或 EUR 计价的图表，如 %s", "BYBIT:"+base+"USDC"))
+	}
 	if strings.ToUpper(native) != native || perp && quote != "USDT" {
 		return "", errors.New(lang.T("无法将当前图表转换为交易所交易对"))
 	}
-	if cfg.Exchange == trading.OKX {
+	switch cfg.Exchange {
+	case trading.OKX:
 		native = base + "-" + quote
 		if perp {
 			native += "-SWAP"
 		}
+	case trading.Gate:
+		// Gate's spot orders keep the native pair (BTC_USDT, ETH_BTC);
+		// its perpetual adapter names contracts without the underscore.
+		if perp {
+			native = code
+		} else {
+			native = base + "_" + quote
+		}
+	default:
+		native = code
 	}
 	return native, nil
 }

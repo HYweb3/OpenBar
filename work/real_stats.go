@@ -65,7 +65,7 @@ func realFillPrice(o trading.Order) float64 {
 // history and returns the same performance fields the paper report displays.
 // balance is the account's quote-currency total; unrealized is the mark-to-
 // market PnL of the open position, if any.
-func computeRealStats(ex trading.Exchange, orders []trading.Order, balance, unrealized float64) realStats {
+func computeRealStats(cfg trading.Config, orders []trading.Order, balance, unrealized float64) realStats {
 	st := realStats{PnLByOrder: map[string]float64{}}
 	rows := append([]trading.Order(nil), orders...)
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -130,17 +130,15 @@ func computeRealStats(ex trading.Exchange, orders []trading.Order, balance, unre
 			continue
 		}
 		qty, price := realFillQty(o), realFillPrice(o)
-		// OKX reports contract counts in sz/accFillSz; convert to base coins
-		// with the same face value used when sizing live orders.
-		if ex == trading.OKX {
-			if face, ok := trading.FaceValue(o.Symbol); ok {
-				qty *= face
-			}
+		// OKX and Gate report a perpetual's fills in contracts; convert to base
+		// coins with the same face value used when sizing live orders.
+		if face, ok := trading.ContractFace(cfg.Exchange, cfg.Market, o.Symbol); ok {
+			qty *= face
 		}
 		// Exness reports volume in standard lots (XAUUSD 1 lot = 100 troy
 		// ounces, EURUSD 1 lot = 100000 EUR). Without the contract size the
 		// derived PnL is off by that factor.
-		if ex == trading.Exness {
+		if cfg.Exchange == trading.Exness {
 			if size, ok := trading.ExnessContractSize(o.Symbol); ok {
 				qty *= size
 			}

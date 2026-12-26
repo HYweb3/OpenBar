@@ -119,7 +119,7 @@ func TestEconomicCalendarFilters(t *testing.T) {
 	if !a.cal.Open || !a.modalOpen() {
 		t.Fatal("财经日历 did not open its dialog")
 	}
-	all := []string{"Non-Farm Employment Change", "German ZEW Economic Sentiment", "Crude Oil Inventories", "BOJ Policy Rate"}
+	all := []string{"非农就业人数变化", "德国ZEW经济景气指数", "EIA原油库存", "日本央行政策利率"}
 	shows := func(want ...string) {
 		t.Helper()
 		for _, title := range all {
@@ -139,11 +139,11 @@ func TestEconomicCalendarFilters(t *testing.T) {
 	}
 
 	click(t, tt, "高重要性")
-	shows("Non-Farm Employment Change", "BOJ Policy Rate")
+	shows("非农就业人数变化", "日本央行政策利率")
 	click(t, tt, "USD")
-	shows("Non-Farm Employment Change")
+	shows("非农就业人数变化")
 	click(t, tt, "全部")
-	shows("Non-Farm Employment Change", "Crude Oil Inventories")
+	shows("非农就业人数变化", "EIA原油库存")
 	click(t, tt, "全部货币")
 	shows(all...)
 
@@ -156,5 +156,36 @@ func TestEconomicCalendarFilters(t *testing.T) {
 	tb.Frame()
 	if !tb.HasText("财经日历加载失败") {
 		t.Fatalf("a failing feed: %v", tb.Texts())
+	}
+}
+
+// An event's title is in the language shown (#214): put together from its
+// parts in Chinese, as the feed has it in English or when a part is unknown.
+func TestCalendarTitles(t *testing.T) {
+	defer lang.Set("")
+	for title, want := range map[string]string{
+		"Core PCE Price Index m/m":             "核心PCE物价指数月率",
+		"German Prelim CPI m/m":                "德国CPI月率初值",
+		"Core CPI Flash Estimate y/y":          "核心CPI年率初值",
+		"Final GDP q/q":                        "GDP季率终值",
+		"French 10-y Bond Auction":             "法国10年期国债拍卖",
+		"5-y Loan Prime Rate":                  "5年期贷款市场报价利率（LPR）",
+		"Foreign Direct Investment ytd/y":      "外商直接投资年初至今年率",
+		"Italian Bank Holiday":                 "意大利银行假日",
+		"BOJ Gov Ueda Speaks":                  "日本央行行长植田和男讲话",
+		"FOMC Member Newcomer Speaks":          "美联储委员 Newcomer 讲话",
+		"Fed Chair Powell Testifies":           "美联储主席鲍威尔作证词陈述",
+		"German Constitutional Court Ruling":   "German Constitutional Court Ruling",
+		"Ambassador Somebody Speaks":           "Ambassador Somebody Speaks",
+		"Flash Something Nobody Has Heard m/m": "Flash Something Nobody Has Heard m/m",
+	} {
+		lang.Set("zh-Hans")
+		if got := calendarTitle(title); got != want {
+			t.Errorf("%s: %s, want %s", title, got, want)
+		}
+		lang.Set("en")
+		if got := calendarTitle(title); got != title {
+			t.Errorf("%s in English: %s", title, got)
+		}
 	}
 }

@@ -68,7 +68,7 @@ func TestExnessAccountChartsAndSearch(t *testing.T) {
 		tt.Frame()
 	}
 	tt.Wheel(testPoint(660, 500), 0, 600, false, 0) // the dialog's foot, under the Exness fields
-	tt.Frame()
+	tt.Advance(time.Second)
 	click(t, tt, "保存账户配置")
 	cfg, ok := a.exnessProfile()
 	if !ok || cfg.Gateway != creds.Gateway || cfg.AccountID != "123456" || cfg.Secret != creds.Secret {

@@ -21,18 +21,21 @@ import (
 // The token is the site's own, the same for everyone. It answers from China
 // without a proxy, in a tenth of a second.
 type Eastmoney struct {
-	HTTP  *http.Client
-	Base  string        // the search's; "" Eastmoney's
-	His   string        // the bars'; "" Eastmoney's
-	Push  string        // the prices'; "" Eastmoney's
-	Every time.Duration // how often Stream and Watch ask again; 0, every 5 seconds
+	AShareSource AShareSource
+	Adjustment   PriceAdjustment
+	HTTP         *http.Client
+	Base         string        // the search's; "" Eastmoney's
+	His          string        // the bars'; "" Eastmoney's
+	Push         string        // the prices'; "" Eastmoney's
+	Every        time.Duration // how often Stream and Watch ask again; 0, every 5 seconds
 	// Tencent's bars and prices, both at one URL (a test's server), asked
 	// when Eastmoney does not answer; "" Tencent's own while His and Push are
 	// Eastmoney's, and none when they are not.
 	Tencent string
-	// Raw asks for days, weeks and months as traded (不复权), not adjusted
-	// for dividends and splits from the newest back (前复权).
-	Raw bool
+	// MinuteHistory enables the public TDX servers for older A-share minutes.
+	// TDX overrides their address, including for local TCP tests.
+	MinuteHistory bool
+	TDX           string
 }
 
 const (

@@ -150,6 +150,26 @@ records what it says. ` + "`go test ./pine`" + ` fails while this file and the c
   ` + "`NASDAQ:AAPL`" + ` is ` + "`US:AAPL`" + `, ` + "`OANDA:XAUUSD`" + ` is ` + "`Oanda:XAUUSD`" + `;
   ` + "`TVC:DXY`" + ` and ` + "`US:SPY`" + ` are used as written.
 - A Bar Replay gives ` + "`request.security`" + ` only the bars closed by the replay's bar.
+- ` + "`request.security_lower_tf`" + ` evaluates a scalar number, bool, color or string,
+  or a numeric tuple, on real requested bars. It returns one array per expression
+  component, ordered by opening time, containing only intrabars wholly within
+  that chart bar. Numeric tuples returned by user functions are supported;
+  collections and object IDs cannot cross machines. Strings are interned in the
+  parent machine. Dynamic timeframes are supported; an empty or equal timeframe
+  on the chart's own symbol uses the chart's bars.
+- A larger timeframe stops ` + "`request.security_lower_tf`" + ` with an error unless
+  ` + "`ignore_invalid_timeframe=true`" + `, which returns ` + "`na`" + ` array IDs, including
+  each component of a tuple. Missing intrabars, an empty feed or a pending feed
+  produce empty arrays. A missing data source is an error; source failures are
+  errors unless ` + "`ignore_invalid_symbol=true`" + `, which produces empty arrays.
+- Lower-timeframe realtime results follow OpenBar's closed-only alignment:
+  the newest external bar is excluded while it has no following bar and closes
+  after the developing chart bar's open. An equal timeframe excludes the current
+  developing chart bar. This differs from TradingView's realtime behavior.
+  External data revisions invalidate cached history before incremental execution.
+- ` + "`currency`" + ` and ` + "`calc_bars_count`" + ` are accepted but ignored by
+  ` + "`request.security_lower_tf`" + `: it does not convert currencies or limit the
+  requested history. Intrabar availability depends on OpenBar's data source.
 
 ## Every name the compiler registers
 
@@ -159,8 +179,11 @@ records what it says. ` + "`go test ./pine`" + ` fails while this file and the c
 `)
 	names := Names()
 	slices.Sort(names)
-	for _, n := range names {
-		fmt.Fprintf(&b, "`%s` ", n)
+	for i, n := range names {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		fmt.Fprintf(&b, "`%s`", n)
 	}
 	b.WriteString("\n\n</details>\n")
 	return b.String()

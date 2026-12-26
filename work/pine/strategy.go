@@ -95,6 +95,7 @@ type StrategyResult struct {
 	Trades      []StrategyTrade
 	Signals     []StrategySignal
 	EquityCurve []float64
+	FirstBar    int // the bar EquityCurve begins at: Env.TradeFrom
 }
 
 const (
@@ -872,6 +873,13 @@ func (st *strategyState) beforeBar(i int, bar market.Bar, tick float64) {
 	}
 }
 
+// idleBar ends a bar before Env.TradeFrom: what the script ordered on it is
+// dropped.
+func (st *strategyState) idleBar(i int) {
+	st.cancelAll()
+	st.equityCurve[i], st.posSizeHist[i] = st.cash, 0
+}
+
 func (st *strategyState) afterBar(i int, bar market.Bar, tick float64) {
 	if st.cfg.ProcessOnClose && len(st.pending) > 0 {
 		remaining := st.pending[:0]
@@ -955,7 +963,9 @@ func (st *strategyState) finalize(bars []market.Bar, env Env, prev *StrategyResu
 	// A retained result must keep its published equity history. Share the
 	// immutable prefix on append; fork it only if a published value changed.
 	var curve []float64
-	if prev != nil && from > 0 && len(prev.EquityCurve) > from && math.Float64bits(prev.EquityCurve[from]) == math.Float64bits(st.equityCurve[from]) {
+	if env.TradeFrom > 0 {
+		curve = slices.Clone(st.equityCurve[min(env.TradeFrom, len(bars)):])
+	} else if prev != nil && from > 0 && len(prev.EquityCurve) > from && math.Float64bits(prev.EquityCurve[from]) == math.Float64bits(st.equityCurve[from]) {
 		curve = append(prev.EquityCurve, st.equityCurve[len(prev.EquityCurve):]...)
 	} else {
 		curve = slices.Clone(st.equityCurve)
@@ -988,6 +998,7 @@ func (st *strategyState) finalize(bars []market.Bar, env Env, prev *StrategyResu
 		Trades:         st.trades,
 		Signals:        st.signals,
 		EquityCurve:    curve,
+		FirstBar:       env.TradeFrom,
 	}
 }
 

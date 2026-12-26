@@ -309,13 +309,16 @@ func TestTencentKeepsTheOlderMinutes(t *testing.T) {
 	}
 }
 
-// Raw asks for an A share's days as traded (不复权), from Eastmoney and,
+// Unadjusted prices ask for an A share's days as traded (不复权), from Eastmoney and,
 // while it hangs up, from Tencent; adjusted (前复权) otherwise.
 func TestRawDays(t *testing.T) {
 	ctx := context.Background()
 	f, e := newFakeEast(t)
 	for _, raw := range []bool{false, true} {
-		e.Raw = raw
+		e.Adjustment = AdjustmentForward
+		if raw {
+			e.Adjustment = AdjustmentNone
+		}
 		if _, err := e.Klines(ctx, "SSE:600795", "1d", 0, 3); err != nil {
 			t.Fatal(err)
 		}
@@ -328,7 +331,7 @@ func TestRawDays(t *testing.T) {
 	srv := httptest.NewServer(tc)
 	defer srv.Close()
 	east := hangUp(t)
-	te := Eastmoney{HTTP: srv.Client(), His: east.URL, Push: east.URL, Tencent: srv.URL, Raw: true}
+	te := Eastmoney{HTTP: srv.Client(), His: east.URL, Push: east.URL, Tencent: srv.URL, Adjustment: AdjustmentNone}
 	days, err := te.Klines(ctx, "SSE:600795", "1d", 0, 3)
 	if err != nil || len(days) != 3 || days[2].C != 5.1 {
 		t.Fatalf("raw days from Tencent: %+v %v", days, err)

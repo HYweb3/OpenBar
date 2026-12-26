@@ -233,7 +233,7 @@ func floorText(v float64) string {
 
 func (a *application) realVisibleHere() bool {
 	s := &a.realTrade
-	if !s.On || a.cell != a.activeCell() || a.replay.active || a.replay.picking || s.MappingErr != "" || s.ChartMismatch != "" {
+	if !s.On || !a.trades() || a.replay.active || a.replay.picking || s.MappingErr != "" || s.ChartMismatch != "" {
 		return false
 	}
 	id, err := a.realIdentity()
@@ -349,9 +349,9 @@ func (a *application) realBalance() (float64, float64, float64) {
 func (a *application) realTradingBar(t *ui.Theme, k palette) {
 	tradeCellRegion(a, func() realBarState {
 		s := &a.realTrade
-		return realBarState{s.On && a.cell == a.activeCell(), s.Config, s.Symbol, s.Kind, s.SizeMode, s.SizePct, s.MarginMode, s.Writing, s.PositionMode, a.realHere(), a.realHasPosition(), len(a.realOpenOrders()), a.set.RealTagsHidden}
+		return realBarState{s.On && a.trades(), s.Config, s.Symbol, s.Kind, s.SizeMode, s.SizePct, s.MarginMode, s.Writing, s.PositionMode, a.realHere(), a.realHasPosition(), len(a.realOpenOrders()), a.set.RealTagsHidden}
 	}, func() {
-		if a.realTrade.On && a.cell == a.activeCell() {
+		if a.realTrade.On && a.trades() {
 			owner := a.cell
 			ui.DynamicOn(owner.chartEl.Size().Get, func(size ui.Size) {
 				a.on(owner, func() { a.buildRealTradingBar(t, k, size) })
@@ -681,10 +681,7 @@ func (a *application) realOrderControls(t *ui.Theme, k palette, compact bool) {
 			Placeholder(lang.T("数量")).Key("real-amount").Style(mygostyle.Width(86), mygostyle.Height(28), mygostyle.FontSize(12.5), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.bg)).
 			Label(lang.T("真实委托数量")).ReadOnly(s.Writing)
 	}
-	unit := lang.T("基础币")
-	if s.Config.Exchange == trading.OKX && s.Config.Market == trading.Perpetual {
-		unit = lang.T("张")
-	}
+	unit := realUnit(s.Config)
 	if s.Config.Exchange == trading.Bitget && s.Config.Market == trading.Spot {
 		unit = lang.T("金额")
 	}
@@ -879,7 +876,7 @@ func sortedRealHistoryDesc(orders []trading.Order) []trading.Order {
 func (a *application) drawRealTrading(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
 	s := &a.realTrade
 	if !a.realVisibleHere() {
-		if a.cell == a.activeCell() {
+		if a.trades() {
 			s.Levels = nil
 		}
 		return
@@ -1256,7 +1253,7 @@ func (a *application) buildRealTradingDialog(t *ui.Theme, k palette) {
 						}
 						ui.Text(a.realStatus()).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted))
 						balance, _, pnl := a.realBalance()
-						st := computeRealStats(s.Config.Exchange, s.History, balance, pnl)
+						st := computeRealStats(s.Config, s.History, balance, pnl)
 						// Balance / available / unrealized tiles are hidden here;
 						// those figures stay available in the trading bar and the
 						// asset balances list below.
@@ -1412,6 +1409,15 @@ func (a *application) buildRealTradingDialog(t *ui.Theme, k palette) {
 	})
 }
 
+// realUnit is what an account's order and position quantities count:
+// contracts on a perpetual sized in them, else base coins.
+func realUnit(cfg trading.Config) string {
+	if cfg.Market == trading.Perpetual && trading.PerpetualUsesContracts(cfg.Exchange) {
+		return lang.T("张")
+	}
+	return lang.T("基础币")
+}
+
 func (a *application) realConfirmation(t *ui.Theme, k palette) {
 	c := ui.Current()
 	s := &a.realTrade
@@ -1425,17 +1431,21 @@ func (a *application) realConfirmation(t *ui.Theme, k palette) {
 			dialogHeader(t, k, "确认真实交易", "取消真实交易", func() { s.Pending = nil; a.publishUI() })
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(12, 24), mygostyle.Gap(12)).Children(func() {
 				ui.Text(realProfileLabel(action.Identity.Config)).Style(mygostyle.FontSize(14), mygostyle.FontWeight(600))
+				unit := realUnit(action.Identity.Config)
 				switch action.Kind {
 				case "entry":
-					ui.Textf("%s · %s %s · %s", action.Request.Symbol, action.Request.Side, action.Request.Type, action.Request.Amount).Style(mygostyle.FontSize(15))
+					if action.Request.QuantityUnit == "quote" { // a spot market buy sized in money
+						unit = lang.T("计价币")
+					}
+					ui.Textf("%s · %s %s · %s %s", action.Request.Symbol, action.Request.Side, action.Request.Type, action.Request.Amount, unit).Style(mygostyle.FontSize(15))
 					if action.SizeNote != "" {
 						ui.Text(action.SizeNote).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.amber), mygostyle.MaxWidth(550))
 					}
 					ui.Text(lang.F("价格 %s · 止损 %s · 止盈 %s", action.Request.Price, action.SL, action.TP)).Style(mygostyle.FontSize(13))
 				case "close":
-					ui.Text(lang.F("市价平仓 %s · %s · 数量 %s", action.Position.Symbol, action.Position.Side, action.Position.Amount)).Style(mygostyle.FontSize(14))
+					ui.Text(lang.F("市价平仓 %s · %s · 数量 %s", action.Position.Symbol, action.Position.Side, action.Position.Amount+" "+unit)).Style(mygostyle.FontSize(14))
 				case "protect":
-					ui.Text(lang.F("保护持仓 %s · %s · 数量 %s", action.Position.Symbol, action.Position.Side, action.Position.Amount)).Style(mygostyle.FontSize(14))
+					ui.Text(lang.F("保护持仓 %s · %s · 数量 %s", action.Position.Symbol, action.Position.Side, action.Position.Amount+" "+unit)).Style(mygostyle.FontSize(14))
 					ui.Text(lang.F("止损 %s · 止盈 %s", action.SL, action.TP)).Style(mygostyle.FontSize(13))
 				case "cancel-protection":
 					ui.Text(lang.F("移除 %s · %s 的全部已选保护单", action.Position.Symbol, action.Position.Side)).Style(mygostyle.FontSize(14))
@@ -1474,7 +1484,7 @@ func (a *application) realStopDialog(t *ui.Theme, k palette) {
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "修改真实止盈止损", "关闭止盈止损", func() { s.Editing = nil; a.publishUI() })
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(8, 22), mygostyle.Gap(10)).Children(func() {
-				ui.Text(position.Symbol + " · " + position.Side + " · " + position.Amount).Style(mygostyle.FontSize(13))
+				ui.Text(position.Symbol + " · " + position.Side + " · " + position.Amount + " " + realUnit(s.identity.Config)).Style(mygostyle.FontSize(13))
 				a.tradeInput(k, "real-edit-sl", "止损触发价", &s.SL, false, s.Writing)
 				a.tradeInput(k, "real-edit-tp", "止盈触发价", &s.TP, false, s.Writing)
 				ui.Text(lang.T("先建立新的保护单，再撤销旧的保护单。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
@@ -1501,7 +1511,9 @@ func (a *application) realQuote() string {
 		return "USD"
 	}
 	s := a.realTrade.Symbol
-	for _, quote := range []string{"USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "EUR", "TRY"} {
+	// Longer quotes are matched first so USD1, GUSD and RLUSD do not fall
+	// into USD; Gate quotes pairs in all of these.
+	for _, quote := range []string{"USDT", "USDC", "FDUSD", "USD1", "GUSD", "RLUSD", "USD", "BTC", "ETH", "BNB", "EUR", "PLN", "TRY", "DAI"} {
 		if strings.HasSuffix(strings.TrimSuffix(s, "-SWAP"), quote) {
 			return quote
 		}

@@ -32,13 +32,17 @@ type OrderBook struct {
 }
 
 // SupportsDepth reports whether OpenBar has a live L2 order book feed for sym:
-// Binance Spot, Binance USD-M Perpetuals, Bybit Spot, and Bybit Linear Perpetuals.
+// Binance Spot, Binance USD-M Perpetuals, Bybit Spot, Bybit Linear Perpetuals,
+// Gate Spot, and Gate USDT Perpetuals.
 func SupportsDepth(sym string) bool {
 	if sym == "" {
 		return false
 	}
 	if strings.HasPrefix(sym, bybitPrefix) {
 		return strings.TrimSuffix(strings.TrimPrefix(sym, bybitPrefix), ".P") != ""
+	}
+	if strings.HasPrefix(sym, gatePrefix) {
+		return strings.TrimSuffix(strings.TrimPrefix(sym, gatePrefix), ".P") != ""
 	}
 	if !strings.Contains(sym, ":") {
 		return strings.TrimSuffix(sym, ".P") != ""
@@ -133,7 +137,8 @@ func binancePerpDepthLimit(limit int) int {
 }
 
 // FetchDepth fetches a live L2 order book snapshot for sym from Binance Spot,
-// Binance USD-M Perpetuals, or Bybit Spot/Linear Perpetuals.
+// Binance USD-M Perpetuals, Bybit Spot/Linear Perpetuals, or Gate Spot/USDT
+// Perpetuals.
 func FetchDepth(ctx context.Context, httpClient *http.Client, sym string, limit int) (OrderBook, error) {
 	if !SupportsDepth(sym) {
 		return OrderBook{}, fmt.Errorf("depth unsupported for %s", sym)
@@ -160,6 +165,13 @@ func FetchDepth(ctx context.Context, httpClient *http.Client, sym string, limit 
 		book, err := parseBybitDepth(sym, body)
 		noteThrottle(httpClient, bybitHost, err)
 		return book, err
+
+	case strings.HasPrefix(sym, gatePrefix):
+		book, err := gateDepth(ctx, httpClient, sym, limit)
+		if err != nil {
+			return OrderBook{}, err
+		}
+		return book, nil
 
 	case IsPerp(sym):
 		lim := binancePerpDepthLimit(limit)

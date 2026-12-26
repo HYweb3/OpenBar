@@ -37,6 +37,8 @@ func (e Eastmoney) tencent() (bars, prices string) {
 	switch {
 	case e.Tencent != "":
 		return e.Tencent, e.Tencent
+	case e.AShareSource.Normalized() == AShareTencent:
+		return cmp.Or(e.His, tencentWeb), cmp.Or(e.Push, tencentPrices)
 	case e.His == "" && e.Push == "":
 		return tencentWeb, tencentPrices
 	}
@@ -166,7 +168,7 @@ func (e Eastmoney) tencentGet(ctx context.Context, path, code string) (map[strin
 	// ifzq.gtimg.cn trips Tencent's 501 WAF on fqkline/get, while
 	// web.ifzq.gtimg.cn 301-redirects mkline to an unreachable host; each
 	// path goes to the host Tencent serves it from.
-	if e.Tencent == "" && strings.HasPrefix(path, "/appstock/app/kline/mkline") {
+	if e.Tencent == "" && !(e.AShareSource.Normalized() == AShareTencent && e.His != "") && strings.HasPrefix(path, "/appstock/app/kline/mkline") {
 		base = tencentBars
 	}
 	body, err := get(ctx, e.HTTP, base+path)
@@ -205,7 +207,10 @@ func (e Eastmoney) tencentDays(ctx context.Context, in Instrument, unit string, 
 		day = time.UnixMilli(end).In(in.Loc).Format("2006-01-02")
 	}
 	fq := "qfq"
-	if e.Raw {
+	switch e.EffectiveAdjustment(in.ID, Interval{N: 1, Unit: map[string]byte{"day": 'd', "week": 'w', "month": 'M'}[unit]}) {
+	case AdjustmentBackward:
+		fq = "hfq"
+	case AdjustmentNone:
 		fq = ""
 	}
 	var out []Bar
@@ -215,9 +220,9 @@ func (e Eastmoney) tencentDays(ctx context.Context, in Instrument, unit string, 
 		if err != nil {
 			return nil, err
 		}
-		raw := f[fq+unit] // a stock's adjusted; an index's never are
-		if raw == nil {
-			raw = f[unit]
+		raw := f[fq+unit]
+		if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+			return nil, fmt.Errorf("tencent %s: no %s bars", code, fq+unit)
 		}
 		rows, err := tencentRows(raw)
 		if err != nil {
@@ -259,7 +264,7 @@ func (e Eastmoney) tencentMinutes(ctx context.Context, in Instrument, unit strin
 	for n := 0; more && len(rs) < rows && n < tencentPages; n++ {
 		f, err := e.tencentGet(ctx, fmt.Sprintf("/appstock/app/kline/mkline?param=%s,%s,%s,%d", code, unit, before, page), code)
 		if err != nil {
-			if len(rs) > 0 { // the older pages another time
+			if len(rs) > 0 && e.AShareSource.Normalized() != AShareTencent { // the older pages another time
 				break
 			}
 			return nil, false, err

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"candle/market"
 )
@@ -362,5 +363,75 @@ func TestStartupPreviewDropsRevisedHistory(t *testing.T) {
 	a.refreshPreview(a.share, live, a.symbol, a.interval)
 	if !reflect.DeepEqual(a.bars, live) {
 		t.Fatalf("chart has %d bars, from %d, after a %d bar adjusted page", len(a.bars), a.bars[0].T, len(live))
+	}
+}
+
+// daysFeed serves the same days whatever is asked.
+type daysFeed struct {
+	market.Feed
+	bars []market.Bar
+}
+
+func (f daysFeed) Klines(_ context.Context, _, _ string, end int64, limit int) ([]market.Bar, error) {
+	bars := slices.DeleteFunc(slices.Clone(f.bars), func(b market.Bar) bool { return end > 0 && b.T > end })
+	return bars[max(len(bars)-limit, 0):], nil
+}
+
+// Days the backup source once stamped at midnight sit in the caches next to
+// Yahoo's of 9:30. Such a file is fetched anew, whether both are in it already
+// or its days are all the backup's; every other file is kept.
+func TestKlineCacheDropsDaysHeldTwice(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var midnight, open []market.Bar
+	for d := time.Date(2026, 10, 1, 0, 0, 0, 0, ny); len(open) < 40; d = d.AddDate(0, 0, 1) {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
+		}
+		b := market.Bar{T: d.UnixMilli(), O: 10, H: 12, L: 9, C: 11, V: 5}
+		midnight = append(midnight, b)
+		b.T = time.Date(d.Year(), d.Month(), d.Day(), 9, 30, 0, 0, ny).UnixMilli()
+		open = append(open, b)
+	}
+	for _, c := range []struct {
+		name   string
+		cached []market.Bar
+		kept   bool
+	}{
+		{"both", mergeKlines(midnight, open), false},
+		{"the backup's alone", midnight, false},
+		{"Yahoo's", open, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			key := klineCacheKey{Source: "Yahoo", Market: "us", Symbol: "US:MU", Interval: "1d", Profile: "default"}
+			file := key.path(root)
+			data, err := json.Marshal(klineSnapshot{Version: klineCacheVersion, Key: key, Bars: c.cached, Coverage: []klineCoverage{{From: c.cached[0].T, To: c.cached[len(c.cached)-1].T}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := atomicKlineWrite(file, data); err != nil {
+				t.Fatal(err)
+			}
+			cache := &klineCache{}
+			cache.configure(root, map[string]bool{key.Symbol: true})
+			// The network has the newest 30 days alone: the older 10 are the cache's.
+			f := &cachedBarFeed{Feed: daysFeed{bars: open[10:]}, cache: cache, root: root, identity: key, ticket: cache.ticket(key.group())}
+			for range 2 { // the second is of what the first saved
+				got, err := f.Klines(context.Background(), key.Symbol, key.Interval, 0, 20)
+				if err != nil || !slices.Equal(got, open[20:]) {
+					t.Fatalf("%d bars, %v, want the 20 newest days once each", len(got), err)
+				}
+			}
+			snapshot, ok := readKlineSnapshot(file, key)
+			if !ok {
+				t.Fatal("no cache after the fetch")
+			}
+			if kept := snapshot.Bars[0].T == open[0].T; kept != c.kept {
+				t.Errorf("the cache begins at %s, kept %v, want %v", time.UnixMilli(snapshot.Bars[0].T).In(ny), kept, c.kept)
+			}
+		})
 	}
 }

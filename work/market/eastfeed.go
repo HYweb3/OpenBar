@@ -30,17 +30,24 @@ var _ Feed = Eastmoney{}
 func (e Eastmoney) his() string  { return cmp.Or(e.His, eastHisBase) }
 func (e Eastmoney) push() string { return cmp.Or(e.Push, eastPushBase) }
 
+// every honors Every; otherwise manual TDX polls every 15 seconds because
+// its TCP connections are not reused. HTTP providers and Auto use 5 seconds.
 func (e Eastmoney) every() time.Duration {
 	if e.Every > 0 {
 		return e.Every
 	}
+	if e.AShareSource.Normalized() == AShareTDX {
+		return 15 * time.Second
+	}
 	return 5 * time.Second
 }
 
-// pace is how often Stream and Watch ask again: every few seconds while a
-// market among ins trades, every minute otherwise (nights, weekends, the
-// lunch break), when the bars and prices stand still.
+// pace uses every while any market in ins trades, or 12 times that interval
+// when all are closed. Without A shares, the TDX setting keeps HTTP defaults.
 func (e Eastmoney) pace(ins []Instrument, now time.Time) time.Duration {
+	if e.AShareSource.Normalized() == AShareTDX && !slices.ContainsFunc(ins, func(in Instrument) bool { return IsAShare(in.ID) }) {
+		e.AShareSource = AShareAuto
+	}
 	for _, in := range ins {
 		if in.trading(now) {
 			return e.every()
@@ -204,6 +211,18 @@ func (e Eastmoney) Klines(ctx context.Context, symbol, interval string, end int6
 	if err != nil {
 		return nil, err
 	}
+	if !IsAShare(symbol) {
+		e.AShareSource = AShareAuto
+	}
+	if limit < 0 {
+		return nil, fmt.Errorf("invalid limit %d", limit)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit == 0 {
+		return nil, nil
+	}
 	if g, ok := calendarGrouping(interval, in.Loc); ok {
 		return g.klines(ctx, e, symbol, end, limit, 5000)
 	}
@@ -216,6 +235,22 @@ func (e Eastmoney) Klines(ctx context.Context, symbol, interval string, end int6
 			bars = slices.DeleteFunc(bars, func(b Bar) bool { return b.T > end })
 		}
 		return bars
+	}
+	var selected []Bar
+	switch e.AShareSource.Normalized() {
+	case AShareEastmoney:
+		selected, err = e.eastKlines(ctx, in, p, end, limit)
+	case AShareTencent:
+		selected, err = e.tencentKlines(ctx, in, interval, end, limit)
+	case AShareTDX:
+		selected, err = e.tdxPeriodKlines(ctx, in, interval, end, limit)
+	}
+	if e.AShareSource.Normalized() != AShareAuto {
+		if err != nil {
+			return nil, err
+		}
+		selected = upTo(selected, end)
+		return selected[max(len(selected)-limit, 0):], nil
 	}
 	bars, err := e.eastKlines(ctx, in, p, end, limit)
 	bars = upTo(bars, end)
@@ -234,6 +269,28 @@ func (e Eastmoney) Klines(ctx context.Context, symbol, interval string, end int6
 		case err != nil:
 			err = fmt.Errorf("%w; tencent: %v", err, terr)
 		}
+	}
+	_, tdxInterval := tdxPlanOf(interval)
+	if tdxInterval && p.klt < 101 && in.Loc == shanghai && e.hasTDX() && (err != nil || len(bars) < limit) {
+		before := end
+		if len(bars) > 0 {
+			before = bars[0].T - 1
+		}
+		historyCtx, cancel := context.WithTimeout(ctx, tdxTimeout)
+		older, terr := e.tdxPeriodKlines(historyCtx, in, interval, before, limit-len(bars))
+		cancel()
+		if terr == nil {
+			bars, err = append(older, bars...), nil
+		} else if len(bars) == 0 {
+			if err != nil {
+				err = fmt.Errorf("%w; intraday history: %w", err, terr)
+			} else {
+				err = fmt.Errorf("intraday history: %w", terr)
+			}
+		}
+	}
+	if err := ctxErr(ctx); err != nil {
+		return nil, err
 	}
 	if err != nil {
 		return nil, err
@@ -269,12 +326,17 @@ func (e Eastmoney) eastKlines(ctx context.Context, in Instrument, p eastPlan, en
 	return bars, nil
 }
 
-// klines asks for lmt of in's bars of klt dated up to day (YYYYMMDD),
-// adjusted for dividends and splits from the newest back (前复权), as Chinese
-// apps show them, unless Raw.
+// klines asks for lmt of in's bars of klt dated up to day (YYYYMMDD).
 func (e Eastmoney) klines(ctx context.Context, in Instrument, klt int, day string, lmt int) ([]Bar, error) {
+	unit := byte('m')
+	if klt >= 101 {
+		unit = 'd'
+	}
 	fqt := "1"
-	if e.Raw {
+	switch e.EffectiveAdjustment(in.ID, Interval{N: 1, Unit: unit}) {
+	case AdjustmentBackward:
+		fqt = "2"
+	case AdjustmentNone:
 		fqt = "0"
 	}
 	q := url.Values{
@@ -402,12 +464,15 @@ func (in Instrument) bucket(t int64, starts []time.Duration) int64 {
 	return day.Add(s).UnixMilli()
 }
 
-// Stream calls fn with the newest two bars every few seconds, until ctx ends
-// or a request fails, Eastmoney's and Tencent's both.
+// Stream polls the newest two bars using the selected A-share provider,
+// or Eastmoney with Tencent fallback in auto mode and for Hong Kong.
 func (e Eastmoney) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
 	in, err := e.market(symbol)
 	if err != nil {
 		return err
+	}
+	if !IsAShare(symbol) {
+		e.AShareSource = AShareAuto
 	}
 	if g, ok := calendarGrouping(interval, in.Loc); ok {
 		return g.stream(ctx, e, symbol, fn)
@@ -423,15 +488,21 @@ func (e Eastmoney) Stream(ctx context.Context, symbol, interval string, fn func(
 	var delay pollDelay
 	for {
 		now := time.Now()
-		bars, err := orTencent(e, func() ([]Bar, error) {
-			bars, err := e.klines(ctx, in, p.klt, "20500101", lmt)
-			if err == nil && p.grouped() {
-				bars = in.group(bars, in.starts(p.step, p.n))
-			}
-			return bars, err
-		}, func() ([]Bar, error) { return e.tencentKlines(ctx, in, interval, 0, 2) })
+		var bars []Bar
+		var err error
+		if e.AShareSource.Normalized() != AShareAuto {
+			bars, err = e.Klines(ctx, symbol, interval, 0, 2)
+		} else {
+			bars, err = orTencent(e, func() ([]Bar, error) {
+				bars, err := e.klines(ctx, in, p.klt, "20500101", lmt)
+				if err == nil && p.grouped() {
+					bars = in.group(bars, in.starts(p.step, p.n))
+				}
+				return bars, err
+			}, func() ([]Bar, error) { return e.tencentKlines(ctx, in, interval, 0, 2) })
+		}
 		if err != nil {
-			return fmt.Errorf("eastmoney stream: %w", err)
+			return fmt.Errorf("market stream: %w", err)
 		}
 		for _, b := range bars[max(len(bars)-2, 0):] {
 			fn(b, false, now.UnixMilli())
@@ -444,6 +515,38 @@ func (e Eastmoney) Stream(ctx context.Context, symbol, interval string, fn func(
 
 // Quotes is each market's price and its last session's close.
 func (e Eastmoney) Quotes(ctx context.Context, ids []string) ([]Ticker, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if e.AShareSource.Normalized() != AShareAuto {
+		var ashare, other []string
+		for _, id := range ids {
+			if IsAShare(id) {
+				ashare = append(ashare, id)
+			} else {
+				other = append(other, id)
+			}
+		}
+		var out []Ticker
+		var err error
+		switch e.AShareSource.Normalized() {
+		case AShareEastmoney:
+			out, err = e.eastQuotes(ctx, ashare)
+		case AShareTencent:
+			out, err = e.tencentQuotes(ctx, ashare)
+		case AShareTDX:
+			out, err = e.tdxQuotes(ctx, ashare)
+		}
+		if err != nil {
+			return nil, err
+		}
+		e.AShareSource = AShareAuto
+		got, err := e.Quotes(ctx, other)
+		if err != nil {
+			return nil, err
+		}
+		return append(out, got...), nil
+	}
 	return orTencent(e,
 		func() ([]Ticker, error) { return e.eastQuotes(ctx, ids) },
 		func() ([]Ticker, error) { return e.tencentQuotes(ctx, ids) })
@@ -540,9 +643,23 @@ func (e Eastmoney) Symbols(ctx context.Context, names ...string) ([]Symbol, erro
 		if err != nil {
 			return nil, err
 		}
-		s, err := orTencent(e,
-			func() (Symbol, error) { return e.eastSymbol(ctx, in) },
-			func() (Symbol, error) { return e.tencentSymbol(ctx, in) })
+		provider := e
+		if !IsAShare(n) {
+			provider.AShareSource = AShareAuto
+		}
+		var s Symbol
+		switch provider.AShareSource.Normalized() {
+		case AShareTDX:
+			s = Symbol{Name: in.ID, Base: in.Code, Tick: in.Tick, Desc: cmp.Or(in.Name, in.Alias, in.Code)}
+		case AShareEastmoney:
+			s, err = provider.eastSymbol(ctx, in)
+		case AShareTencent:
+			s, err = provider.tencentSymbol(ctx, in)
+		default:
+			s, err = orTencent(provider,
+				func() (Symbol, error) { return e.eastSymbol(ctx, in) },
+				func() (Symbol, error) { return provider.tencentSymbol(ctx, in) })
+		}
 		if err != nil {
 			return nil, err
 		}

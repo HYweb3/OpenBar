@@ -438,7 +438,7 @@ func lastLabelHeight(tt *ui.Tester, a *application) int {
 
 // 回放 picks a bar, the bars after it washed out under the pointer; a click
 // cuts the chart there and the indicators work from the bars shown. 步进,
-// 退一步, Shift+→, 播放 at a speed and 切到此处 step and cut again; the live
+// 退一步, Shift+→, Shift+←, 播放 at a speed and 切到此处 step and cut again; the live
 // bars go on behind the cut, firing no alert, and 退出回放 shows them all.
 func TestBarReplay(t *testing.T) {
 	a := savedApp(t)
@@ -492,6 +492,8 @@ func TestBarReplay(t *testing.T) {
 	click(t, tt, "步进")
 	click(t, tt, "退一步")
 	press(tt, ui.Shift, ui.KeyRight)
+	press(tt, ui.Shift, ui.KeyRight)
+	press(tt, ui.Shift, ui.KeyLeft)
 	if r.cut != at+2 || len(a.bars) != at+3 || math.Abs(maNow()-smaOf(a, period)) > 1e-6 {
 		t.Fatalf("stepped to %d, %d bars", r.cut, len(a.bars))
 	}

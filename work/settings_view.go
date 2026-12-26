@@ -21,14 +21,16 @@ import (
 // 取消, Escape or a click beside the dialog puts it back as it was.
 
 var (
-	gearIcon  = svg("<path d='M13.5 5H8M8 11H2.5'/><circle cx='5' cy='5' r='2.2'/><circle cx='11' cy='11' r='2.2'/>")
-	lookIcon  = svg("<circle cx='8' cy='8' r='5.5'/><path d='M8 2.5a5.5 5.5 0 0 1 0 11z' fill='currentColor'/>")
-	scaleIcon = svg("<path d='M2.5 2v11.5H14'/><path d='m5 10 3-3 2 2 3.5-4.5'/>")
-	chartIcon = svg("<rect x='2.5' y='2.5' width='11' height='11' rx='1.5'/><path d='M2.5 8h11M8 2.5v11'/>")
-	dataIcon  = svg("<path d='M3 4.5c0-1.2 2.5-2 5-2s5 .8 5 2-2.5 2-5 2-5-.8-5-2z'/><path d='M3 4.5v3c0 1.2 2.5 2 5 2s5-.8 5-2v-3'/><path d='M3 7.5v3c0 1.2 2.5 2 5 2s5-.8 5-2v-3'/>")
-	syncIcon  = svg("<path d='M13 6.5A5 5 0 0 0 3.6 5M3 9.5A5 5 0 0 0 12.4 11'/><path d='M3.5 2.5V5H6M12.5 13.5V11H10'/>")
-	aboutIcon = svg("<circle cx='8' cy='8' r='6'/><path d='M8 7.3v3.9'/><circle cx='8' cy='5.1' r='.5' fill='currentColor'/>")
-	tradeIcon = svg("<path d='M2.5 12.5 6 8.5l2.8 2.2L13.5 4.5'/><path d='M10.5 4.5h3v3'/><path d='M2.5 14.5h11'/>")
+	gearIcon    = svg("<path d='M4.5 1.938h7L15 8l-3.5 6.062h-7L1 8z'/><circle cx='8' cy='8' r='2.5'/>")
+	lookIcon    = svg("<circle cx='8' cy='8' r='5.5'/><path d='M8 2.5a5.5 5.5 0 0 1 0 11z' fill='currentColor'/>")
+	scaleIcon   = svg("<path d='M2.5 2v11.5H14'/><path d='m5 10 3-3 2 2 3.5-4.5'/>")
+	chartIcon   = svg("<rect x='2.5' y='2.5' width='11' height='11' rx='1.5'/><path d='M2.5 8h11M8 2.5v11'/>")
+	dataIcon    = svg("<path d='M3 4.5c0-1.2 2.5-2 5-2s5 .8 5 2-2.5 2-5 2-5-.8-5-2z'/><path d='M3 4.5v3c0 1.2 2.5 2 5 2s5-.8 5-2v-3'/><path d='M3 7.5v3c0 1.2 2.5 2 5 2s5-.8 5-2v-3'/>")
+	cacheIcon   = svg("<rect x='2' y='3' width='12' height='3.5' rx='1'/><path d='M3 6.5V12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6.5M6.5 9.5h3'/>")
+	syncIcon    = svg("<path d='M13 6.5A5 5 0 0 0 3.6 5M3 9.5A5 5 0 0 0 12.4 11'/><path d='M3.5 2.5V5H6M12.5 13.5V11H10'/>")
+	aboutIcon   = svg("<circle cx='8' cy='8' r='6'/><path d='M8 7.3v3.9'/><circle cx='8' cy='5.1' r='.5' fill='currentColor'/>")
+	networkIcon = svg("<circle cx='8' cy='8' r='6'/><path d='M2 8h12M8 2c2 1.8 2.8 3.8 2.8 6S10 12.2 8 14c-2-1.8-2.8-3.8-2.8-6S6 3.8 8 2z'/>")
+	tradeIcon   = svg("<path d='M2.5 12.5 6 8.5l2.8 2.2L13.5 4.5'/><path d='M10.5 4.5h3v3'/><path d='M2.5 14.5h11'/>")
 )
 
 // settingsPages are the settings' pages; reset is what the page's 恢复默认
@@ -44,7 +46,8 @@ var settingsPages = []struct {
 	{"图表", chartIcon, (*application).chartPage, (*application).resetStyle},
 	{"坐标", scaleIcon, (*application).scalesPage, (*application).resetStyle},
 	{"数据源", dataIcon, (*application).dataPage, nil},
-	{"缓存管理", dataIcon, (*application).klineCachePage, nil},
+	{"网络", networkIcon, (*application).networkPage, nil},
+	{"缓存管理", cacheIcon, (*application).klineCachePage, nil},
 	{"本地接口", apiIcon, (*application).apiPage, nil},
 	{"同步", syncIcon, (*application).syncPage, nil},
 	{"交易", tradeIcon, (*application).tradePage, nil},
@@ -67,9 +70,11 @@ func (a *application) openSettings() {
 	defer a.publishUI()
 	a.before, a.editing, a.dialog = a.set.Chart, true, true
 	a.oandaBefore = a.set.Oanda
+	a.proxyBefore, a.proxyTest = a.set.Proxy, proxyTest{gen: a.proxyTest.gen + 1}
 	a.beforeTq = [2]string{a.set.TqUser, a.set.TqPass}
 	a.twelveBefore, a.twelveCheck = a.set.TwelveData, twelveCheck{}
-	a.beforeAPI, a.beforeAPIPort = a.set.LocalAPI, a.set.LocalAPIPort
+	a.ashareBefore = a.set.AShareSource
+	a.beforeAPI, a.beforeAPIPort, a.aiScriptsBefore = a.set.LocalAPI, a.set.LocalAPIPort, a.set.AIScripts
 	a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
 	a.klineCacheInput = strconv.Itoa(normalizedKlineCacheMB(a.set.KlineCacheMB))
 	c := a.set.OrderConfirm
@@ -121,6 +126,16 @@ func (a *application) closeSettings(keep bool) {
 			SkipAll: !a.confirmAll, SkipBuy: !a.confirmBuy, SkipSell: !a.confirmSell,
 			SkipClose: !a.confirmClose, SkipStop: !a.confirmStop, SkipCancel: !a.confirmCancel,
 		}
+		a.applyAShareSource(a.set.AShareSource)
+		if a.set.Proxy != a.proxyBefore {
+			if _, err := a.set.Proxy.url(); err != nil {
+				a.notify(lang.F("代理设置无效，已保留原设置：%s", err.Error()), "")
+				a.set.Proxy = a.proxyBefore
+			} else {
+				a.applyProxy()
+				a.reconnect()
+			}
+		}
 		a.save()
 		if a.set.Oanda != a.oandaBefore {
 			a.applyOanda()
@@ -143,9 +158,11 @@ func (a *application) closeSettings(keep bool) {
 		}
 		a.set.Chart = a.before
 		a.set.Oanda = a.oandaBefore
+		a.set.Proxy = a.proxyBefore
 		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
 		a.set.TwelveData = a.twelveBefore
-		a.set.LocalAPI, a.set.LocalAPIPort = a.beforeAPI, a.beforeAPIPort
+		a.set.AShareSource = a.ashareBefore
+		a.set.LocalAPI, a.set.LocalAPIPort, a.set.AIScripts = a.beforeAPI, a.beforeAPIPort, a.aiScriptsBefore
 		a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
 		a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook, a.set.AutoTrade.SignalMessage = a.signalHookBefore, a.signalWebhookBefore, a.signalMessageBefore
 		if a.lang.chosen() != a.langBefore {
@@ -269,12 +286,9 @@ func section(t *ui.Theme, title string) {
 	ui.Text(lang.T(title)).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(t.Text), s.Padding(22, 0, 6, 0))
 }
 
-// noteW is how wide a page's notes run, the width of its rows.
-const noteW = 480
-
 // sectionNote says what a section is for, under its title.
 func sectionNote(t *ui.Theme, title string) {
-	ui.Text(lang.T(title)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.MaxWidth(noteW), s.Padding(0, 0, 8, 0))
+	ui.Text(lang.T(title)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(0, 0, 8, 0))
 }
 
 // checkW is how far a dependent check box sits under the one that controls it.
@@ -286,6 +300,11 @@ func row(name string, controls func()) {
 		ui.Text(lang.T(name)).Style(s.FontSize(13), s.Width(150), s.NoShrink(true))
 		ui.Row().Style(s.Grow(1), s.Gap(8), s.Align(s.Center)).Children(controls)
 	})
+}
+
+// rowHint is what is said of the row above it, under its controls.
+func rowHint(build func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 8, 162), s.Gap(6)).Children(build)
 }
 
 // checkRow is a setting switched by a check box, with what else it takes
@@ -381,8 +400,11 @@ func (a *application) candlesPage(t *ui.Theme, k palette) {
 		}
 		row("砖块大小", func() {
 			renkoBoxValue := ui.NewSignal(st.RenkoBox)
-			ui.NumberInput(renkoBoxValue, 0, 1e12, step).OnChange(func() { st.RenkoBox = renkoBoxValue.Peek() }).Key("renko-box").Style(s.Width(170), s.NoShrink(true)).Label(lang.T("砖块大小"))
+			ui.NumberInput(renkoBoxValue, 0, 1e12, step).OnChange(func() { st.RenkoBox = renkoBoxValue.Peek() }).Key("renko-box").Style(s.NoShrink(true)).Label(lang.T("砖块大小"))
 			ui.Text(lang.T("0 为自动 (ATR)")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Grow(1), s.MinWidth(0))
+		})
+		a.checkRow(&st.RenkoWicks, "显示影线", func() {
+			ui.Text(lang.T("最高价和最低价会含影线，指标、策略回测和正在跑的自动交易都跟着变")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Grow(1), s.MinWidth(0))
 		})
 	})
 	section(t, "颜色")
@@ -407,7 +429,7 @@ func (a *application) candlesPage(t *ui.Theme, k palette) {
 			a.cell.repaintData()
 		})
 	})
-	def := paletteFor(t.Dark)
+	def := st.palette(t.Dark)
 	bodyColors := func() (s.Color, s.Color) { return def.up, def.down }
 	barColors := func() (s.Color, s.Color) { return st.Up.or(def.up), st.Down.or(def.down) }
 	a.checkRow(&st.Body, "实体", func() { a.upDown("实体", &st.Up, &st.Down, bodyColors) })
@@ -441,10 +463,13 @@ func (a *application) candlesPage(t *ui.Theme, k palette) {
 	row("价格精度", func() {
 		a.dropdown("价格精度", precisions, strconv.Itoa(st.Precision), func(v string) { st.Precision, _ = strconv.Atoi(v) })
 	})
+	row("双击图表", func() {
+		a.dropdown("双击图表", dblClicks, st.DoubleClick, func(v string) { st.DoubleClick = v })
+	})
 	ui.Row().Style(s.Width(s.Fill), s.MinHeight(40), s.Align(s.Center)).Children(func() {
 		clickIntradayValue := ui.NewSignal(st.ClickIntraday)
 		ui.Checkbox(clickIntradayValue, lang.T("单击 K 线打开分时")).OnChange(func() { st.ClickIntraday = clickIntradayValue.Peek() }).Key("check-单击 K 线打开分时").
-			Tooltip(lang.T("日线上双击一根 K 线总能打开那天的分时；勾上后单击也行"))
+			Tooltip(lang.T("日线图可右键打开当天分时图；勾上后单击 K 线也能打开"))
 	})
 }
 
@@ -481,15 +506,15 @@ func (a *application) chartPage(t *ui.Theme, k palette) {
 	})
 
 	section(t, "图例")
-	a.checkRow(&st.Title, "商品名称和周期", nil)
+	a.checkRow(&st.Title, "品种名称和周期", nil)
 	if st.Title {
 		ui.Row().Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(0, 0, 0, checkW), s.Align(s.Center)).Children(func() {
 			logoValue := ui.NewSignal(st.Logo)
-			ui.Checkbox(logoValue, lang.T("商品图标")).OnChange(func() { st.Logo = logoValue.Peek() }).Key("check-商品图标")
+			ui.Checkbox(logoValue, lang.T("品种图标")).OnChange(func() { st.Logo = logoValue.Peek() }).Key("check-品种图标")
 		})
 	}
 	a.checkRow(&st.Values, "开高低收", nil)
-	a.checkRow(&st.Change, "K线涨跌", nil)
+	a.checkRow(&st.Change, "K 线涨跌", nil)
 	a.checkRow(&st.VolumeValue, "成交量", nil)
 	a.checkRow(&st.IndTitles, "指标名称", nil)
 	if st.IndTitles {
@@ -504,14 +529,14 @@ func (a *application) chartPage(t *ui.Theme, k palette) {
 	margin := func(name string, v *float64, hi float64, unit string) {
 		row(name, func() {
 			vValue := ui.NewSignal(*v)
-			ui.NumberInput(vValue, 0, hi, 1).OnChange(func() { *v = vValue.Peek() }).Key("margin-"+name).Style(s.Width(170), s.NoShrink(true)).Label(lang.T(name))
+			ui.NumberInput(vValue, 0, hi, 1).OnChange(func() { *v = vValue.Peek() }).Key("margin-" + name).Style(s.NoShrink(true)).Label(lang.T(name))
 			ui.Text(lang.T(unit)).Style(s.FontSize(13), s.TextColor(t.TextMuted))
 		})
 	}
 	margin("顶部", &st.TopMargin, 40, "%")
 	margin("底部", &st.BottomMargin, 60, "%")
-	margin("右侧", &st.RightBars, 200, "根K线")
-	a.checkRow(&st.LockEdges, "拖动和缩放不越过首尾K线", nil)
+	margin("右侧", &st.RightBars, 200, "根 K 线")
+	a.checkRow(&st.LockEdges, "拖动和缩放不越过首尾 K 线", nil)
 }
 
 // scalesPage is the price and time axes: how they scale, what they label,
@@ -526,7 +551,7 @@ func (a *application) scalesPage(t *ui.Theme, k palette) {
 			Tooltip(lang.T("不勾时，新开的图表和换品种、换周期后，价格坐标固定在第一次显示的范围，不跟着 K 线缩放；右键菜单的「自动缩放价格」随时可以打开"))
 
 		priceOnlyValue := ui.NewSignal(st.PriceOnly)
-		ui.Checkbox(priceOnlyValue, lang.T("仅缩放 K 线")).OnChange(func() { st.PriceOnly = priceOnlyValue.Peek(); a.publishUI(); a.cell.repaintData() }).Key("check-仅缩放 K 线")
+		ui.Checkbox(priceOnlyValue, lang.T("仅缩放 K 线")).OnChange(func() { st.PriceOnly = priceOnlyValue.Peek(); a.publishUI(); a.cell.repaintData() }).Key("check-仅缩放 K 线").Style(s.Margin(0, 0, 0, 12))
 	})
 	row("自动和对数按钮", func() {
 		a.dropdown("自动和对数按钮", buttonModes, st.Buttons, func(v string) { st.Buttons = v })
@@ -545,16 +570,16 @@ func (a *application) scalesPage(t *ui.Theme, k palette) {
 			Tooltip(lang.T("在最高那根 K 线的上影线顶端、最低那根的下影线底端标出价格，跟着 K 线走"))
 
 		highLowValue := ui.NewSignal(st.HighLow)
-		ui.Checkbox(highLowValue, lang.T("价格轴上")).OnChange(func() { st.HighLow = highLowValue.Peek() }).Key("check-高低点价格轴上")
+		ui.Checkbox(highLowValue, lang.T("价格轴上")).OnChange(func() { st.HighLow = highLowValue.Peek() }).Key("check-高低点价格轴上").Style(s.Margin(0, 0, 0, 12))
 	})
-	a.checkRow(&st.Countdown, "当前K线结束倒计时", nil)
+	a.checkRow(&st.Countdown, "当前 K 线结束倒计时", nil)
 	a.checkRow(&st.IndValues, "指标最新值", nil)
 
 	section(t, "时间")
 	row("时区", func() { a.dropdown("时区", timeZones, st.Zone, func(v string) { st.Zone = v }) })
 	row("一天的起点", func() {
-		a.dropdown("一天的起点", dayStarts(st), st.BreakZone, func(v string) { st.BreakZone = v }).Style(s.Width(300)).
-			Tooltip(lang.T("自选和顶栏里币安交易对的涨跌幅从这个时刻的价格算起（搜索结果是 24 小时）；交易日分隔线也画在这个时刻，只在 1 天以下的周期画。美股、期货、A 股、港股跟昨收比，分隔线按各自的交易时段画，不看这里；OANDA 和 biquote 的贵金属、指数 CFD、美油和天然气（以及 OANDA 的铜）按纽约 18:00 的交易时段画，布伦特原油（UKOIL、BCOUSD）和 biquote 的 LME 工业金属（铜、铝、锌、铅、镍）按伦敦 01:00 开盘画，货币对按各自日线的开盘时刻画（OANDA 是伦敦 0:00，biquote 是 UTC 0:00）"))
+		a.dropdown("一天的起点", dayStarts(st), st.BreakZone, func(v string) { st.BreakZone = v }).
+			Tooltip(lang.T("UTC 0 点是币安日线开盘的时刻。") + lang.T("自选和顶栏里币安交易对的涨跌幅从这个时刻的价格算起（搜索结果是 24 小时）；交易日分隔线也画在这个时刻，只在 1 天以下的周期画。美股、期货、A 股、港股跟昨收比，分隔线按各自的交易时段画，不看这里；OANDA 和 biquote 的贵金属、指数 CFD、美油和天然气（以及 OANDA 的铜）按纽约 18:00 的交易时段画，布伦特原油（UKOIL、BCOUSD）和 biquote 的 LME 工业金属（铜、铝、锌、铅、镍）按伦敦 01:00 开盘画，货币对按各自日线的开盘时刻画（OANDA 是伦敦 0:00，biquote 是 UTC 0:00）"))
 	})
 	row("日期格式", func() {
 		a.dropdown("日期格式", dateFormats, st.DateFormat, func(v string) { st.DateFormat = v })
@@ -570,10 +595,10 @@ func (a *application) scalesPage(t *ui.Theme, k palette) {
 // dayStarts are when a day may begin for the day lines. UTC's midnight
 // reads in the chart's time too, unless the chart tells time in UTC.
 func dayStarts(st *style) []option {
-	utc := lang.T("UTC 0 点（币安日线开盘）")
+	utc := lang.T("UTC 0 点")
 	now := time.Now().UTC()
 	if at := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).In(st.loc()); at.Hour() != 0 || at.Minute() != 0 {
-		utc = lang.F("UTC 0 点（图表时间 %s，币安日线开盘）", at.Format("15:04"))
+		utc = lang.F("UTC 0 点（图表时间 %s）", at.Format("15:04"))
 	}
 	return []option{{"", "图表时区 0 点"}, {"utc", utc}}
 }
@@ -591,6 +616,12 @@ func validateKlineCacheInput(input string) (int, bool) {
 // Shinnytech's market data (天勤), the user's Twelve Data key and OANDA's
 // account.
 func (a *application) dataPage(t *ui.Theme, k palette) {
+	section(t, "股票")
+	row("A 股数据源", func() {
+		a.dropdown("A 股数据源", ashareSourceOptions, string(a.set.AShareSource), func(v string) {
+			a.set.AShareSource = market.AShareSource(v).Normalized()
+		}).Tooltip(lang.T("切换所有 A 股图表的 K 线和报价数据源"))
+	})
 	section(t, "国内期货")
 	sectionNote(t, "上期所、大商所、郑商所、中金所、广期所和上期能源的期货，行情来自信易科技（天勤），要一个免费的快期账号。搜 au、黄金、hj 都能找到主力连续，具体合约写 SHFE:au2606。")
 	row("快期账号", func() {
@@ -602,7 +633,7 @@ func (a *application) dataPage(t *ui.Theme, k palette) {
 		tqPassValue := ui.NewSignal(a.set.TqPass)
 		ui.TextInput(tqPassValue).OnChange(func() { a.set.TqPass = tqPassValue.Peek() }).Password(true).Key("tq-pass").Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(13), s.Background(k.field)).Label(lang.T("快期密码"))
 	})
-	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 162), s.Gap(6)).Children(func() {
+	rowHint(func() {
 		ui.Text(lang.T("账号和密码原样存在这台电脑的 OpenBar 设置文件里，只用来登录天勤行情。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		ui.Link(lang.T("没有账号？到信易科技免费注册"), "https://www.shinnytech.com/register-intro/")
 	})
@@ -621,8 +652,8 @@ func (a *application) oandaSettings(t *ui.Theme, k palette) {
 	if o.Live {
 		env = "live"
 	}
-	section(t, "Oanda")
-	sectionNote(t, "Oanda 账户的外汇、金属和 CFD，K 线和价格都来自 OANDA 中间价；填好 Token 和账号后确认，搜索里会出现这个账户的全部品种。")
+	section(t, "OANDA")
+	sectionNote(t, "OANDA 账户的外汇、金属和 CFD，K 线和价格都来自 OANDA 中间价；填好 Token 和账号后确认，搜索里会出现这个账户的全部品种。")
 	row("环境", func() { a.dropdown("环境", oandaEnvs, env, func(v string) { o.Live = v == "live" }) })
 	row("账号", func() {
 		account := ui.NewSignal(o.Account)
@@ -634,7 +665,7 @@ func (a *application) oandaSettings(t *ui.Theme, k palette) {
 		ui.TextInput(token).OnChange(func() { o.Token = token.Peek() }).Password(true).Key("oanda-token").
 			Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(13), s.Background(k.field)).Label(lang.T("API Token"))
 	})
-	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 162), s.Gap(6)).Children(func() {
+	rowHint(func() {
 		ui.Text(lang.T("Token 在 OANDA 后台「管理 API 访问」里生成，只存在这台电脑的设置文件里。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		if o.Account != "" && !oandaAccountOK(o.Account) {
 			ui.Text(lang.T("账号是数字和短横线，如 101-001-1234567-001；格式不对时不会读取这个账户的品种。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
@@ -674,7 +705,7 @@ func (a *application) apiPage(t *ui.Theme, k palette) {
 		ui.Text(statusText).Style(s.FontSize(12.5), s.FontFeatures("tnum"), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0))
 	})
 	section(t, "可用接口")
-	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(noteW), s.Padding(10, 12), s.Gap(8), s.Radius(6), s.Background(k.field)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(8), s.Radius(6), s.Background(k.field)).Children(func() {
 		for _, g := range []struct{ method, paths string }{
 			{"GET", "/api/state  /api/bars  /api/export.csv  /api/snapshot.png  /api/notes"},
 			{"POST", "/api/chart  /api/alert  /api/drawing  /api/notes"},
@@ -687,16 +718,21 @@ func (a *application) apiPage(t *ui.Theme, k palette) {
 		}
 	})
 	section(t, "MCP")
-	sectionNote(t, "Claude Code 等 MCP 客户端可把 OpenBar 当工具用：读图表状态、K 线、足迹、GEX、永续的持仓量与资金费率、爆仓和爆仓价位估算。先启用上面的本地 API，再在终端运行：")
-	cmd := "claude mcp add --transport http openbar http://127.0.0.1:" + strconv.Itoa(localAPIPort(a.set.LocalAPIPort)) + "/mcp"
-	ui.Row().Style(s.Width(s.Fill), s.MaxWidth(noteW), s.Padding(8, 12), s.Gap(10), s.Align(s.Center), s.Radius(6), s.Background(k.field)).Children(func() {
-		ui.Text(cmd).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0))
+	sectionNote(t, "Claude Code 等 MCP 客户端可把 OpenBar 当工具用：读图表状态、K 线、足迹、GEX、永续的持仓量与资金费率、爆仓和爆仓价位估算，也能读你的 Pine 脚本、检查能不能编译。先启用上面的本地 API，再点「复制」，到终端粘贴运行：")
+	cmd := func(key string) string {
+		return "claude mcp add --transport http openbar http://127.0.0.1:" + strconv.Itoa(localAPIPort(a.set.LocalAPIPort)) + "/mcp --header \"Authorization: Bearer " + key + "\""
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(10), s.Align(s.Center), s.Radius(6), s.Background(k.field)).Children(func() {
+		ui.Text(cmd("••••••")).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0))
 		ui.Button(lang.T("复制")).Key("mcp-copy").OnClick(func() {
-			c.WriteClipboard(cmd)
+			a.ensureLocalAPIKey()
+			c.WriteClipboard(cmd(a.set.LocalAPIKey))
 			a.notify(lang.T("已复制"), "")
 		})
 	})
-	ui.Text(lang.F("工具：%s", mcpToolNames())).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.MaxWidth(noteW), s.Padding(6, 0, 0, 0))
+	ui.Text(lang.F("工具：%s", mcpToolNames())).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(6, 0, 0, 0))
+	a.checkRow(&a.set.AIScripts, "允许 AI 修改脚本", nil)
+	ui.Text(lang.T("允许后，AI 可以新建和改写你的 Pine 脚本。改写前的版本留在脚本文件夹的 backup 里；编译不过的不会保存；正在自动交易或往 Webhook 发信号的脚本不能改。以前添加过 OpenBar 的，要先删掉再用上面的命令重新添加。")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(0, 0, 8, checkW))
 }
 
 // syncPage carries the setup to other machines: in a file exported and
@@ -751,7 +787,7 @@ func (a *application) syncFolderControls(t *ui.Theme, k palette) {
 		}
 	})
 	if o := a.syncer.offer; o != nil {
-		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(noteW), s.Margin(6, 0, 0, 0), s.Padding(10, 12), s.Gap(8), s.Radius(6), s.Background(k.field), s.BorderWidth(1), s.BorderColor(k.line)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Margin(6, 0, 0, 0), s.Padding(10, 12), s.Gap(8), s.Radius(6), s.Background(k.field), s.BorderWidth(1), s.BorderColor(k.line)).Children(func() {
 			ui.Text(lang.F("这个文件夹里已经有一份 %s 存的配置。用哪一份？", o.b.Saved.Local().Format("2006-01-02 15:04"))).Style(s.FontSize(12.5))
 			ui.Row().Style(s.Gap(8)).Children(func() {
 				ui.PrimaryButton(lang.T("用文件夹里的")).OnClick(func() {
@@ -773,7 +809,7 @@ func (a *application) syncFolderControls(t *ui.Theme, k palette) {
 		})
 	}
 	if a.syncer.err != "" {
-		ui.Text(a.syncer.err).Style(s.FontSize(12), s.TextColor(k.down), s.MaxWidth(noteW), s.Padding(0, 0, 8, 0))
+		ui.Text(a.syncer.err).Style(s.FontSize(12), s.TextColor(k.down), s.Padding(0, 0, 8, 0))
 	}
 }
 
@@ -809,17 +845,17 @@ func (a *application) tradePage(t *ui.Theme, k palette) {
 			Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(13), s.Background(k.field)).
 			Label(lang.T("信号 Webhook"))
 	})
-	ui.Text(lang.T("格式：ticker、action、price、time、strategy 等字段；发送失败不影响下单。")).
-		Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(2, 0, 0, 162))
+	rowHint(func() {
+		ui.Text(lang.T("发送失败不影响下单。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+	})
 	row("信号内容", func() {
 		messageValue := ui.NewSignal(a.set.AutoTrade.SignalMessage)
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-			ui.TextArea(messageValue).OnChange(func() { a.set.AutoTrade.SignalMessage = messageValue.Peek() }).
-				Placeholder(defaultSignalMessage).Key("signal-message").
-				Style(s.Grow(1), s.MinWidth(0), s.Height(78), s.FontSize(12), s.Background(k.field)).
-				Label(lang.T("信号内容"))
-			ui.Text(lang.F("可用参数：%s", signalPlaceholders)).
-				Style(s.FontSize(10.5), s.TextColor(t.TextMuted), s.MinWidth(0))
-		})
+		ui.TextArea(messageValue).OnChange(func() { a.set.AutoTrade.SignalMessage = messageValue.Peek() }).
+			Placeholder(defaultSignalMessage).Key("signal-message").
+			Style(s.Grow(1), s.MinWidth(0), s.Height(78), s.FontSize(12), s.Background(k.field)).
+			Label(lang.T("信号内容"))
+	})
+	rowHint(func() {
+		ui.Text(lang.F("可用参数：%s", signalPlaceholders)).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 	})
 }

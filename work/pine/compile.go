@@ -159,6 +159,7 @@ func CompileLazy(src string) (*Script, error) {
 	s.uniformPlots = nil
 	s.plotColors = nil
 	s.arrSlots = nil
+	s.arrHistSlots = nil
 	s.objSlots = nil
 	s.late = sync.OnceValue(func() *Script {
 		compiled, err := Compile(src)
@@ -235,7 +236,12 @@ func (c *compiler) finish() {
 	for _, v := range c.held {
 		switch {
 		case v.arr:
-			c.s.arrSlots = append(c.s.arrSlots, v.slot)
+			if c.s.slots[v.slot].lookback != 0 {
+				c.s.arrHistSlots = append(c.s.arrHistSlots, v.slot)
+			}
+			if c.s.slots[v.slot].carry {
+				c.s.arrSlots = append(c.s.arrSlots, v.slot)
+			}
 		case v.obj == objPoint || c.types[v.obj] != nil:
 			c.s.objSlots = append(c.s.objSlots, v.slot)
 		}
@@ -324,6 +330,7 @@ func (c *compiler) blockValue(body []stmt, sc *scope) ([]func(*Machine), cx, err
 func (c *compiler) value(x expr, sc *scope) (cx, error) {
 	if tu, ok := x.(*tupleX); ok {
 		parts := make([]cx, len(tu.xs))
+		past := true
 		for i, e := range tu.xs {
 			v, err := c.expr(e, sc)
 			if err != nil {
@@ -333,12 +340,13 @@ func (c *compiler) value(x expr, sc *scope) (cx, error) {
 				return cx{}, errAt(e.at(), "[ ] 里只能放数值")
 			}
 			parts[i] = v
+			past = past && v.past
 		}
 		refs := make([]ref, len(parts))
 		for i, p := range parts {
 			refs[i] = p.ref
 		}
-		return cx{k: kTuple, n: len(parts), refs: refs, tok: tu.t, tu: func(m *Machine) []float64 {
+		return cx{k: kTuple, n: len(parts), refs: refs, past: past, tok: tu.t, tu: func(m *Machine) []float64 {
 			out := make([]float64, len(parts))
 			for i, p := range parts {
 				out[i] = p.f(m)
@@ -419,6 +427,9 @@ func (c *compiler) stmt(st stmt, sc *scope) (func(*Machine), error) {
 			sc.vars[n.text] = &variable{k: kFloat, slot: slots[i], tok: n}
 			if i < len(v.refs) {
 				sc.vars[n.text].ref = v.refs[i]
+			}
+			if sc.vars[n.text].arr {
+				c.held = append(c.held, sc.vars[n.text])
 			}
 		}
 		return func(m *Machine) {
@@ -545,8 +556,10 @@ func (c *compiler) decl(st *declS, sc *scope) (func(*Machine), error) {
 	vr := &variable{k: kFloat, slot: slot, simple: v.simple && st.mode == "", ref: v.ref, tok: st.t, konst: konst,
 		hasInputSrc: v.hasInputSrc && st.mode == "", inputSrc: v.inputSrc, init: initExpr}
 	sc.vars[st.name] = vr
-	if st.mode != "" {
+	if st.mode != "" || vr.arr {
 		c.held = append(c.held, vr)
+	}
+	if st.mode != "" {
 		init := c.newLocal(true)
 		return func(m *Machine) {
 			if m.regs[init] != 1 {
@@ -995,12 +1008,19 @@ func branches(t token, conds []cx, blocks [][]func(*Machine), vals []cx, els []f
 		return cx{k: kStr, s: func(m *Machine) string { return at(pick(m)).s(m) }}, nil
 	case kTuple:
 		n := 0
+		var refs []ref
 		for _, v := range all {
 			if v.k == kTuple {
 				n = v.n
+				if len(refs) < len(v.refs) {
+					refs = append(refs, make([]ref, len(v.refs)-len(refs))...)
+				}
+				for j, r := range v.refs {
+					refs[j] = refs[j].or(r)
+				}
 			}
 		}
-		return cx{k: kTuple, n: n, tu: func(m *Machine) []float64 {
+		return cx{k: kTuple, n: n, refs: refs, tu: func(m *Machine) []float64 {
 			v := at(pick(m))
 			if v.k != kTuple {
 				out := make([]float64, n)
@@ -1103,6 +1123,9 @@ func (c *compiler) index(x *indexX, sc *scope) (cx, error) {
 	}
 	if hist == nil { // kept as it is worked out
 		buf := c.newLocal(false)
+		if base.arr {
+			c.s.arrHistSlots = append(c.s.arrHistSlots, buf)
+		}
 		c.requireHistory(buf, off)
 		eval := base.f
 		hist = func(m *Machine, k int) float64 {
@@ -1159,8 +1182,6 @@ func (c *compiler) name(t token, sc *scope) (cx, error) {
 		switch t.text {
 		case "last_bar_index", "last_bar_time":
 			c.s.globalTail = true
-		case "timenow":
-			c.s.wallClock = true
 		case "barstate.islastconfirmedhistory":
 			c.s.lastHistory = true
 		}
@@ -1290,7 +1311,7 @@ func (c *compiler) call(x *callX, sc *scope) (cx, error) {
 	if f, ok := c.funcs[x.fn]; ok {
 		return c.inline(f, x, sc, nil)
 	}
-	if x.fn == "request.security" || x.fn == "security" && c.version < 5 {
+	if x.fn == "request.security" || x.fn == "request.security_lower_tf" || x.fn == "security" && c.version < 5 {
 		return c.security(x, sc)
 	}
 	ns, name, dotted := strings.Cut(x.fn, ".")

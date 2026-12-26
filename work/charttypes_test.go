@@ -3,11 +3,13 @@ package main
 import (
 	"image"
 	"math"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -71,7 +73,7 @@ func TestDisplayBarsInvalidatedByMiddleBarRevision(t *testing.T) {
 }
 
 func TestRenkoBars(t *testing.T) {
-	if bricks, sz := renkoBars(nil, 0); bricks != nil || sz != 0 {
+	if bricks, sz := renkoBars(nil, 0, false); bricks != nil || sz != 0 {
 		t.Fatalf("empty input: got %v, %v", bricks, sz)
 	}
 
@@ -85,7 +87,7 @@ func TestRenkoBars(t *testing.T) {
 		{T: 6, O: 100, H: 115, L: 100, C: 115, V: 15}, // only 1.5 boxes up from 100 (top=110): no reversal
 		{T: 7, O: 115, H: 131, L: 115, C: 131, V: 16}, // >= 120, >= 130: 2 up bricks [110,120], [120,130]
 	}
-	bricks, sz := renkoBars(bars, 10)
+	bricks, sz := renkoBars(bars, 10, false)
 	if sz != 10 {
 		t.Fatalf("brickSize = %v, want 10", sz)
 	}
@@ -111,7 +113,7 @@ func TestRenkoBars(t *testing.T) {
 		c := 100 + float64(i)*2
 		atrBars[i] = market.Bar{T: int64(i+1) * 1000, O: c - 2, H: c + 2, L: c - 2, C: c, V: 10}
 	}
-	autoBricks, autoSize := renkoBars(atrBars, 0)
+	autoBricks, autoSize := renkoBars(atrBars, 0, false)
 	if math.Abs(autoSize-4) > 1e-9 {
 		t.Fatalf("auto ATR(14) brick size = %v, want 4", autoSize)
 	}
@@ -124,7 +126,7 @@ func TestRenkoBars(t *testing.T) {
 		{T: 1, O: 100, H: 106, L: 100, C: 105, V: 1},
 		{T: 2, O: 105, H: 115, L: 105, C: 115, V: 1},
 	}
-	_, shortSize := renkoBars(shortBars, 0)
+	_, shortSize := renkoBars(shortBars, 0, false)
 	if math.Abs(shortSize-8) > 1e-9 {
 		t.Fatalf("short H-L fallback = %v, want 8", shortSize)
 	}
@@ -134,7 +136,7 @@ func TestRenkoBars(t *testing.T) {
 		{T: 1, O: 200, H: 200, L: 200, C: 200, V: 5},
 		{T: 2, O: 200, H: 200, L: 200, C: 200.2, V: 7},
 	}
-	flatBricks, flatSize := renkoBars(flatBars, 0)
+	flatBricks, flatSize := renkoBars(flatBars, 0, false)
 	if math.Abs(flatSize-1.0) > 1e-9 {
 		t.Fatalf("flat fallback brick size = %v, want 1.0", flatSize)
 	}
@@ -147,7 +149,7 @@ func TestRenkoBars(t *testing.T) {
 		{T: 1, O: 100, H: 100, L: 100, C: 100},
 		{T: 2, O: 100, H: 1e9, L: 100, C: 1e9},
 	}
-	capped, _ := renkoBars(huge, 1)
+	capped, _ := renkoBars(huge, 1, false)
 	if len(capped) != maxRenkoBricks {
 		t.Fatalf("capped bricks = %d, want %d", len(capped), maxRenkoBricks)
 	}
@@ -246,7 +248,7 @@ func TestNewChartTypesUI(t *testing.T) {
 		t.Fatalf("renko rendered too few brick pixels: up=%d down=%d", upPx, downPx)
 	}
 	// Legend title shows brick size.
-	_, brickSize := renkoBars(a.bars, 0)
+	_, brickSize := renkoBars(a.bars, 0, false)
 	renkoTitle, _ := a.legendSpans(k, 0)
 	var rt strings.Builder
 	for _, sp := range renkoTitle {
@@ -409,7 +411,7 @@ func TestRenkoVolumeAndTimestamps(t *testing.T) {
 		{T: base + 6*iv, O: 119, H: 125, L: 118, C: 123, V: 17.5}, // trailing 0-brick bar
 		{T: base + 7*iv, O: 123, H: 126, L: 120, C: 124, V: 22.5}, // trailing 0-brick bar -> +40 onto last brick
 	}
-	bricks, sz := renkoBars(raw, 10)
+	bricks, sz := renkoBars(raw, 10, false)
 	if sz != 10 || len(bricks) != 7 {
 		t.Fatalf("got %d bricks (sz=%v), want 7 (sz=10): %+v", len(bricks), sz, bricks)
 	}
@@ -447,7 +449,7 @@ func TestRenkoVolumeAndTimestamps(t *testing.T) {
 		{T: 101, C: 155, V: 20}, // 5 bricks: 101,102,103,104,105
 		{T: 102, C: 170, V: 30}, // 2 bricks: must advance past 105 -> 106,107
 	}
-	tightBricks, _ := renkoBars(tight, 10)
+	tightBricks, _ := renkoBars(tight, 10, false)
 	if len(tightBricks) != 7 {
 		t.Fatalf("tight bricks = %d, want 7", len(tightBricks))
 	}
@@ -752,4 +754,122 @@ func TestRenkoNavigationAndSyncParity(t *testing.T) {
 		t.Fatalf("Candle syncTime after Renko switch: c1=%+v c0=%+v", c1.view, c0.view)
 	}
 	_ = tt
+}
+
+// A brick's wick is the furthest the price went against it while it formed;
+// the bricks one bar makes give it to the first. The rest of a brick is as
+// without wicks.
+func TestRenkoWicks(t *testing.T) {
+	bars := []market.Bar{
+		{T: 1, O: 100, H: 180, L: 20, C: 100, V: 1},  // before the first brick starts to form
+		{T: 2, O: 100, H: 109, L: 93, C: 105, V: 1},  // no brick, but the lowest before the next two
+		{T: 3, O: 105, H: 124, L: 97, C: 121, V: 1},  // up 100-110, 110-120: the first from 93
+		{T: 4, O: 121, H: 127, L: 111, C: 115, V: 1}, // no brick, but the highest before the next two
+		{T: 5, O: 115, H: 118, L: 85, C: 90, V: 1},   // down 110-100, 100-90: the first from 127
+		{T: 6, O: 90, H: 91, L: 79, C: 80, V: 1},     // down 90-80: 91
+		{T: 7, O: 80, H: 101, L: 80, C: 100, V: 1},   // up 90-100: from 80, below the brick
+	}
+	want := []struct{ h, l float64 }{{110, 93}, {120, 110}, {127, 100}, {100, 90}, {91, 80}, {100, 80}}
+	got, _ := renkoBars(bars, 10, true)
+	if len(got) != len(want) {
+		t.Fatalf("bricks %+v", got)
+	}
+	for i, w := range want {
+		if got[i].H != w.h || got[i].L != w.l {
+			t.Errorf("brick %d: high %v, low %v, want %v, %v", i, got[i].H, got[i].L, w.h, w.l)
+		}
+	}
+	for _, box := range []float64{10, 0} { // fixed and automatic
+		raw := bars
+		if box == 0 {
+			raw = fakeBars(600, 3_600_000)
+		}
+		plain, size := renkoBars(raw, box, false)
+		wicked, wickedSize := renkoBars(raw, box, true)
+		if size != wickedSize || len(plain) != len(wicked) {
+			t.Fatalf("box %v: %d bricks of %v, with wicks %d of %v", box, len(plain), size, len(wicked), wickedSize)
+		}
+		longer := 0
+		for i, p := range plain {
+			w := wicked[i]
+			if w.T != p.T || w.O != p.O || w.C != p.C || w.V != p.V {
+				t.Fatalf("box %v, brick %d: %+v, with a wick %+v", box, i, p, w)
+			}
+			if p.C > p.O && w.H != p.H || p.C < p.O && w.L != p.L || w.H < p.H || w.L > p.L {
+				t.Fatalf("box %v, brick %d has a wick the way it went: %+v", box, i, w)
+			}
+			if w.H != p.H || w.L != p.L {
+				longer++
+			}
+		}
+		if longer == 0 {
+			t.Errorf("box %v: no wicks", box)
+		}
+	}
+}
+
+// 显示影线 draws the wicks, and the chart's indicators, its backtest and an
+// auto-trading run all read the highs and lows it draws.
+func TestRenkoWicksSwitch(t *testing.T) {
+	a, dir := customApp(t)
+	src := `//@version=6
+strategy("wick", overlay = true)
+plot(low, "low")
+if bar_index == 1
+    strategy.entry("L", strategy.long)
+strategy.exit("X", "L", stop = 113, limit = 145)
+`
+	write(t, filepath.Join(dir, "wick.pine"), src)
+	files, _ := readScripts(dir, nil)
+	a.takeScripts(files, true)
+	a.bars = nil
+	for i, b := range []market.Bar{
+		{O: 100, H: 100, L: 100, C: 100}, {O: 100, H: 111, L: 100, C: 110}, {O: 110, H: 121, L: 110, C: 120}, {O: 120, H: 131, L: 120, C: 130},
+		{O: 130, H: 141, L: 112, C: 140}, // through the stop, then a brick up
+		{O: 140, H: 151, L: 140, C: 150}, {O: 150, H: 161, L: 150, C: 160},
+	} {
+		b.T, b.V = int64(i+1)*3_600_000, 1
+		a.bars = append(a.bars, b)
+	}
+	a.set.Chart.Type, a.set.Chart.RenkoBox = "renko", 10
+	a.addIndicator(customs["pine:wick"])
+	tt := newTester(a, true)
+	exit := func() (price, low float64) {
+		s := a.seriesFor(findInd(a, "pine:wick"))
+		if s.vm.Err != nil || len(s.vm.Strategy.Trades) != 1 {
+			t.Fatalf("backtest: %v, %+v", s.vm.Err, s.vm.Strategy)
+		}
+		return s.vm.Strategy.Trades[0].Exit, s.at(0, 3)
+	}
+	if price, low := exit(); price != 145 || low != 130 {
+		t.Fatalf("without wicks: out at %v, low %v", price, low)
+	}
+	a.set.Chart.WickUp = hexColor(mygostyle.Hex("#ff00ff"))
+	wicks := func() (n int) {
+		tt.Frame()
+		img := tt.Image()
+		for i := 0; i < len(img.Pix); i += 4 {
+			if img.Pix[i] > 200 && img.Pix[i+1] < 60 && img.Pix[i+2] > 200 {
+				n++
+			}
+		}
+		return n
+	}
+	if n := wicks(); n != 0 {
+		t.Fatalf("%d pixels of wicks before", n)
+	}
+	click(t, tt, "图表设置")
+	click(t, tt, "K线")
+	click(t, tt, "显示影线")
+	click(t, tt, "确认")
+	if price, low := exit(); price != 113 || low != 112 {
+		t.Fatalf("with wicks: out at %v, low %v", price, low)
+	}
+	shown, _ := a.displayBars()
+	if run := a.autoRunBars(a.cell); !slices.Equal(run, shown) {
+		t.Fatalf("a run reads %+v, the chart shows %+v", run, shown)
+	}
+	if wicks() == 0 {
+		t.Fatal("the chart drew no wick")
+	}
 }

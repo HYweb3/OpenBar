@@ -29,12 +29,15 @@ import (
 )
 
 // The coins' icons go beside their names: in the watchlist, the search, the
-// top bar and the legend. Binance's website lists them (market.Binance.Icons),
-// and the list and the icons are kept in the cache folder, so each is
-// fetched once: ~/Library/Caches/OpenBar on macOS, %LOCALAPPDATA%\OpenBar on
-// Windows. Until a coin's icon is in, or when it has none, or binance.com is
-// out of reach (it takes a proxy from mainland China), its first letter on a
-// disc stands in.
+// top bar and the legend. Binance's website lists them, CoinMarketCap's the
+// coins Binance does not (market.CoinIcons); the list and the icons are kept
+// in the cache folder, so each is fetched once: ~/Library/Caches/OpenBar on
+// macOS, %LOCALAPPDATA%\OpenBar on Windows. Gate's tokenized stocks and
+// leveraged tokens wear the logo of the stock or the picture of the coin they
+// track, and its perpetuals on a stock the stock's logo (market.Gate.Info),
+// in the search too, where a perpetual's symbol info is not in yet. Until a
+// coin's icon is in, or when it has none, or neither site is reachable, its
+// first letter on a disc stands in.
 
 const (
 	iconListAge  = 7 * 24 * time.Hour // the list is asked for again after a week
@@ -52,13 +55,21 @@ const (
 // to the main thread: the list and the icons come in with spawn and post.
 type icons struct {
 	dir   string // the cache folder, "" to keep nothing
-	list  func(context.Context) (map[string]string, error)
+	list  func(ctx context.Context, kept map[string]string) (map[string]string, error)
 	fetch func(ctx context.Context, url string) ([]byte, error)
+	// gate lists what Gate's codes stand for: its tokenized stocks and
+	// leveraged tokens by code ("AAPLG" is Apple's share, "ETH5S" is 5×
+	// short on ETH), and its perpetuals' kinds by base coin ("NVDA" trades
+	// a stock's); nil when there is none to ask.
+	gate func(context.Context) (market.GateInfo, error)
 
 	urls     map[string]string // the icons' addresses by coin, once the list is in
 	listing  bool              // the list is on its way
 	asked    bool              // Binance gave the list this run
 	listFail time.Time         // when it last did not come
+	gateInfo *market.GateInfo  // Gate's codes and perpetual kinds, once read
+	gating   bool              // Gate's lists are on their way
+	gateFail time.Time         // when they last did not come
 	bitmaps  map[string]*ui.Bitmap
 	used     map[string]uint64
 	clock    uint64
@@ -67,7 +78,7 @@ type icons struct {
 	slots    chan struct{}        // bounds the downloads
 }
 
-func newIcons(dir string, list func(context.Context) (map[string]string, error), fetch func(context.Context, string) ([]byte, error)) icons {
+func newIcons(dir string, list func(context.Context, map[string]string) (map[string]string, error), fetch func(context.Context, string) ([]byte, error)) icons {
 	return icons{
 		dir: dir, list: list, fetch: fetch,
 		bitmaps: map[string]*ui.Bitmap{}, used: map[string]uint64{}, busy: map[string]bool{}, failed: map[string]time.Time{},
@@ -94,16 +105,17 @@ func (a *application) loadIcons(remote bool) {
 		return
 	}
 	ic.listing = true
-	dir, list := ic.dir, ic.list
+	dir, list, kept := ic.dir, ic.list, ic.urls
 	a.spawn(func() {
 		var urls map[string]string
 		fresh, asked := false, false
 		if !remote {
 			urls, fresh = readIconList(dir)
+			kept = urls
 		}
 		if !fresh {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			got, err := list(ctx)
+			got, err := list(ctx, kept)
 			cancel()
 			if err == nil {
 				urls, asked = got, true
@@ -118,6 +130,38 @@ func (a *application) loadIcons(remote bool) {
 				return
 			}
 			ic.urls = urls
+		})
+	})
+}
+
+// loadGate reads what Gate's codes stand for from the cache folder or, a
+// week old or missing, from Gate, keeping the old one if Gate does not
+// answer.
+func (a *application) loadGate() {
+	ic := &a.icons
+	if ic.gate == nil || ic.gating || ic.gateInfo != nil || time.Since(ic.gateFail) < iconRetry {
+		return
+	}
+	ic.gating = true
+	dir, list := ic.dir, ic.gate
+	a.spawn(func() {
+		got, fresh := readGate(dir)
+		if !fresh {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			info, err := list(ctx)
+			cancel()
+			if err == nil {
+				got = &info
+				writeGate(dir, info)
+			}
+		}
+		a.post(func() {
+			ic.gating = false
+			if got == nil {
+				ic.gateFail = time.Now()
+				return
+			}
+			ic.gateInfo = got
 		})
 	})
 }
@@ -381,22 +425,152 @@ func clipToDisc(img *image.RGBA, out color.RGBA) {
 	}
 }
 
+// iconKind is how a market's icon is drawn.
+type iconKind int
+
+const (
+	iconLetter    iconKind = iota // its code's first letter
+	iconBadge                     // a future's or an index's mark
+	iconLogo                      // a coin's picture or a stock's logo
+	iconLeveraged                 // what a leveraged token tracks, with its leverage
+)
+
+// iconSpec is how sym's icon is drawn now: read again as the lists and the
+// symbol's info come in.
+type iconSpec struct {
+	kind     iconKind
+	key      string // the icon's key: a coin's code, or "US:AAPL" for a stock
+	fallback string // the letter until the picture is in
+	ring     bool   // a logo's ring
+	text     string // a badge's text
+	color    string // a badge's color
+	tag      string // a leveraged token's leverage: "3L", "5S"
+}
+
 // symIcon is sym's icon, size across: a coin's picture, a stock's logo, the
-// same for a perpetual on either, or for a future, and until a picture is
-// in, the first letter of its code.
+// same for a perpetual on either, or for a future, a leveraged token's
+// tracked coin or stock with its leverage; and until a picture is in, the
+// first letter of its code.
 func (a *application) symIcon(sym string, size float32) ui.Element {
+	spec := modelValue(a, func() iconSpec { return a.iconSpec(sym) })
+	return ui.Box().Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.NoShrink(true)).Children(func() {
+		ui.DynamicOn(spec.Get, func(s iconSpec) {
+			switch s.kind {
+			case iconLetter:
+				letterDisc(s.key, size)
+			case iconBadge:
+				badgeDisc(lang.T(s.text), mygostyle.Hex(s.color), size)
+			case iconLeveraged:
+				a.leveragedIcon(s.key, s.fallback, s.tag, size)
+			default:
+				a.marketIcon(s.key, s.fallback, size, s.ring)
+			}
+		})
+	})
+}
+
+// iconSpec reads how sym's icon is drawn: the logo of the stock a stock
+// perpetual or a Gate tokenized stock is, a future's badge, a Gate leveraged
+// token's tracked coin or stock with its leverage, or the coin's own icon.
+func (a *application) iconSpec(sym string) iconSpec {
 	base, _ := a.names(sym)
 	if logo := a.logoOf(sym); logo != "" {
-		return a.marketIcon(logo, base, size, true)
+		return iconSpec{kind: iconLogo, key: logo, fallback: base, ring: true}
 	}
 	if b, ok := a.badgeOf(sym); ok {
-		return badgeDisc(lang.T(b.text), mygostyle.Hex(b.color), size)
+		return iconSpec{kind: iconBadge, text: b.text, color: b.color}
 	}
 	if market.IsListed(sym) {
-		return letterDisc(base, size)
+		return iconSpec{kind: iconLetter, key: base}
 	}
 	coin := iconCoin(base)
-	return a.marketIcon(coin, coin, size, false)
+	if ex, ok := market.ExchangeOf(sym); ok && ex.Name == "Gate" {
+		if a.icons.gateInfo == nil {
+			a.loadGate()
+		} else if market.IsPerp(sym) {
+			// A search row has no symbol info yet: Gate's perpetual kinds
+			// say which are on a stock, as its stock tokens do on spot.
+			if a.icons.gateInfo.Perps[coin] == "stocks" {
+				return iconSpec{kind: iconLogo, key: stockKey(coin), fallback: base, ring: true}
+			}
+		} else if g, ok := a.icons.gateInfo.Coins[coin]; ok {
+			if g.Leveraged != "" {
+				if key := a.trackedKey(g.Underlying); key != "" {
+					return iconSpec{kind: iconLeveraged, key: key, fallback: initial(g.Underlying), tag: g.Leveraged}
+				}
+				return iconSpec{kind: iconLetter, key: initial(g.Underlying)}
+			}
+			return iconSpec{kind: iconLogo, key: stockKey(g.Underlying), fallback: base, ring: true}
+		}
+	}
+	return iconSpec{kind: iconLogo, key: coin, fallback: coin}
+}
+
+// stockKey is the icon's key of a US stock: its logo from FMP, or the US
+// stock another market's code goes by, as SKHYNIX's SKHY.
+func stockKey(ticker string) string {
+	if k, ok := perpStocks[ticker]; ok {
+		return k
+	}
+	return "US:" + ticker
+}
+
+// trackedKey is the icon's key of the coin or stock a leveraged token
+// tracks: a coin's code ("ETH"), or a stock's logo ("US:AAPL"). "" while
+// the list it needs is not in yet.
+func (a *application) trackedKey(under string) string {
+	if g, ok := a.icons.gateInfo.Coins[under]; ok && g.Leveraged == "" {
+		return stockKey(g.Underlying)
+	}
+	if k, ok := perpStocks[under]; ok {
+		return k
+	}
+	if a.icons.urls == nil {
+		a.loadIcons(false)
+		return ""
+	}
+	if a.icons.urls[under] != "" {
+		return under
+	}
+	return "US:" + under
+}
+
+// leveragedIcon is a leveraged token's icon: the coin or stock it tracks,
+// with its leverage ("3L", "5S") on a tag in the corner, in the color of
+// rising for a long one and of falling for a short one.
+func (a *application) leveragedIcon(key, fallback, tag string, size float32) ui.Element {
+	box := ui.Box().Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.NoShrink(true))
+	shown := a.icon(key)
+	bitmap := modelValue(a, func() *ui.Bitmap {
+		if b := a.icons.bitmaps[key]; b != nil {
+			shown = b
+		}
+		return shown
+	})
+	urls := modelValue(a, func() bool { return a.icons.urls[key] != "" })
+	ui.Watch(urls.Get, func(available, _ bool) {
+		if available && a.icons.bitmaps[key] == nil {
+			a.icon(key)
+		}
+	})
+	tagColor := a.pal.up
+	if strings.HasSuffix(tag, "S") {
+		tagColor = a.pal.down
+	}
+	tagW := max(size*0.52, 11)
+	box.Children(func() {
+		ui.DynamicOn(bitmap.Get, func(b *ui.Bitmap) {
+			if b == nil {
+				letterDisc(fallback, size)
+				return
+			}
+			ui.Image(b).Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.Radius(size/2))
+		})
+		ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(-1), mygostyle.Bottom(-1), mygostyle.Height(tagW), mygostyle.MinWidth(tagW), mygostyle.Padding(0, 2, 0, 2), mygostyle.Radius(tagW/2), mygostyle.Background(tagColor), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
+			ui.Text(tag).Style(mygostyle.FontSize(max(float32(int(size*0.3)), 8)), mygostyle.FontWeight(700), mygostyle.TextColor(onColor(tagColor)), mygostyle.SingleLine(true)).PassThrough(true)
+		})
+	})
+	return box
 }
 
 // logoOf is the stock whose logo sym wears, "US:NVDA": its own, or a
@@ -405,10 +579,18 @@ func (a *application) logoOf(sym string) string {
 	if strings.HasPrefix(sym, "US:") {
 		return sym
 	}
-	if !market.IsPerp(sym) || a.infos[sym].Desc != "股票永续" {
+	if !market.IsPerp(sym) {
 		return ""
 	}
 	base, _ := a.names(sym)
+	if a.infos[sym].Desc != "股票永续" {
+		// A perpetual of another exchange's, as Gate's SKHYNIX: only the
+		// ones listed here are known to be stocks.
+		if code, ok := perpStocks[base]; ok {
+			return code
+		}
+		return ""
+	}
 	if code, ok := perpStocks[base]; ok {
 		return code
 	}
@@ -420,13 +602,13 @@ func (a *application) logoOf(sym string) string {
 // dash. One on no US stock (TENCENT) finds no logo and keeps its letter.
 var perpStocks = map[string]string{"SKHYNIX": "US:SKHY", "BRKB": "US:BRK-B"}
 
-// badgeOf is sym's badge: a future's or an index's, or the metal a
-// perpetual trades, as the future on it.
+// badgeOf is sym's badge: a future's or an index's, or the metal, oil or
+// index a perpetual trades, as the future on it.
 func (a *application) badgeOf(sym string) (badge, bool) {
 	if b, ok := badges[sym]; ok {
 		return b, true
 	}
-	if !market.IsPerp(sym) || a.infos[sym].Desc != "商品永续" {
+	if !market.IsPerp(sym) {
 		return badge{}, false
 	}
 	base, _ := a.names(sym)
@@ -450,12 +632,16 @@ var badges = map[string]badge{
 	"SSE:000001": {"上证", "#1d4ed8"}, "HKEX:HSI": {"恒指", "#d92d20"}, "CBOE:VIX": {"VIX", "#d97706"},
 }
 
-// perpBadges are Binance's commodity perpetuals' by what they trade: the
-// metals and the oils as their futures. COPPER has its letter.
+// perpBadges are the commodity and index perpetuals' by what they trade:
+// Binance's metals and oils as their futures, and Gate's indices as the
+// futures on them. COPPER has its letter.
 var perpBadges = map[string]badge{
 	"XAU": badges["CME:GC"], "XAG": badges["CME:SI"],
 	"XPT": {"Pt", "#475569"}, "XPD": {"Pd", "#78716c"},
-	"CL": badges["CME:CL"], "BZ": badges["CME:CL"], "NATGAS": {"GAS", "#0e7490"},
+	"CL": badges["CME:CL"], "BZ": badges["CME:CL"], "NATGAS": {"GAS", "#0e7490"}, "NG": {"GAS", "#0e7490"},
+	"NAS100": badges["CME:NQ"], "SPX500": badges["CME:ES"], "US30": badges["CME:YM"], "US2000": badges["CME:RTY"],
+	"HK50": badges["HKEX:HSI"], "GER40": {"DAX", "#d97706"}, "UK100": {"FTSE", "#1e3a8a"},
+	"JPN225": {"225", "#dc2626"}, "KR200": {"K200", "#0284c7"}, "AUS200": {"ASX", "#059669"}, "TW88": {"TW", "#7c3aed"},
 }
 
 // badgeDisc is text on a disc of bg, smaller the longer it is.
@@ -574,15 +760,27 @@ func iconFile(dir, coin, u string) string {
 	return filepath.Join(dir, "icons", name+"-"+hex.EncodeToString(sum[:4]))
 }
 
-func iconListFile(dir string) string { return filepath.Join(dir, "icons.json") }
+// iconListFile is where the icons' addresses are kept. Its name carries the
+// list's sources: the one of Binance's alone was oldIconListFile.
+func iconListFile(dir string) string { return filepath.Join(dir, "icons-v3.json") }
+
+// oldIconListFile is where Binance's list was kept up to v0.20.4.
+func oldIconListFile(dir string) string { return filepath.Join(dir, "icons.json") }
 
 // readIconList is the list kept in dir, if any, and whether it is under a
-// week old.
+// week old. The old one stands in, never fresh, until the new one is in.
 func readIconList(dir string) (map[string]string, bool) {
 	if dir == "" {
 		return nil, false
 	}
-	f := iconListFile(dir)
+	if urls, fresh := readIconListFile(iconListFile(dir)); urls != nil {
+		return urls, fresh
+	}
+	urls, _ := readIconListFile(oldIconListFile(dir))
+	return urls, false
+}
+
+func readIconListFile(f string) (map[string]string, bool) {
 	data, err := os.ReadFile(f)
 	if err != nil {
 		return nil, false
@@ -601,6 +799,37 @@ func writeIconList(dir string, urls map[string]string) {
 	}
 	if data, err := json.Marshal(urls); err == nil {
 		writeFile(iconListFile(dir), data)
+	}
+}
+
+// gateFile is where Gate's codes and perpetual kinds are kept.
+func gateFile(dir string) string { return filepath.Join(dir, "gate.json") }
+
+// readGate is Gate's codes and perpetual kinds kept in dir, if any, and
+// whether they are under a week old.
+func readGate(dir string) (*market.GateInfo, bool) {
+	if dir == "" {
+		return nil, false
+	}
+	f := gateFile(dir)
+	data, err := os.ReadFile(f)
+	if err != nil {
+		return nil, false
+	}
+	var info market.GateInfo
+	if json.Unmarshal(data, &info) != nil || len(info.Coins) == 0 || len(info.Perps) == 0 {
+		return nil, false
+	}
+	fi, err := os.Stat(f)
+	return &info, err == nil && time.Since(fi.ModTime()) < iconListAge
+}
+
+func writeGate(dir string, info market.GateInfo) {
+	if dir == "" {
+		return
+	}
+	if data, err := json.Marshal(info); err == nil {
+		writeFile(gateFile(dir), data)
 	}
 }
 

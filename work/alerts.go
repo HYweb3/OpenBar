@@ -31,12 +31,14 @@ import (
 // on the chart and the desktop unless NoToast or NoDesktop, and POSTs the
 // message to Webhook when set. It stops watching at ExpiresAt, Unix ms,
 // when set.
+//
+// With And it fires only when those conditions hold too: allHold has when.
 type priceAlert struct {
 	ID          int64   `json:"id"`
 	Symbol      string  `json:"symbol"`
 	Interval    string  `json:"interval,omitempty"`
 	Price       float64 `json:"price"`
-	Cond        string  `json:"cond"` // "cross", "up", "down", "cond", "call"
+	Cond        string  `json:"cond"` // "cross", "up", "down", "liq", "cond", "call"; with And "above", "below" too
 	IndKind     string  `json:"indKind,omitempty"`
 	IndParams   string  `json:"indParams,omitempty"`
 	IndSource   string  `json:"indSource,omitempty"`
@@ -52,6 +54,9 @@ type priceAlert struct {
 	Active      bool    `json:"active"`
 	TriggeredAt int64   `json:"triggeredAt,omitempty"` // Unix ms, the last time it fired
 	LastBarT    int64   `json:"lastBarT,omitempty"`
+
+	And alertAnds `json:"and,omitzero"`
+	Met bool      `json:"met,omitempty"` // its conditions, lasting ones, held when last checked
 }
 
 func (al priceAlert) expired(now time.Time) bool {
@@ -94,6 +99,15 @@ func (al priceAlert) valid() bool {
 	if al.Symbol == "" {
 		return false
 	}
+	if al.multi() {
+		first := al.parts()[0]
+		if first.Cond == "liq" || slices.ContainsFunc(al.And.list(), func(p alertPart) bool { return !p.valid() }) {
+			return false
+		}
+		if first.valid() {
+			return true
+		}
+	}
 	if al.IndKind != "" {
 		if al.Cond == "cond" || al.Cond == "call" {
 			return true
@@ -128,21 +142,28 @@ func maxAlertID(as []priceAlert) (id int64) {
 
 // checkAlerts hears sym's newest price, from its quotes or its live bar,
 // and fires the alerts it crossed since the one before. The first price
-// heard of a market only sets where it is.
+// heard of a market only sets where it is, for a crossing.
 func (a *application) checkAlerts(sym string, price float64) {
 	if price <= 0 {
 		return
 	}
 	prev, seen := a.alertPrev[sym]
 	a.alertPrev[sym] = price
-	if !seen || prev == price {
-		return
-	}
+	moved := seen && prev != price
 	now := time.Now()
 	fired := a.expireAlerts(now)
 	for i := range a.set.Alerts {
 		al := &a.set.Alerts[i]
-		if !al.Active || al.IndKind != "" || al.Cond == "liq" || al.Symbol != sym || !al.crossed(prev, price) {
+		if !al.Active || al.onIndicators() || al.Cond == "liq" || al.Symbol != sym {
+			continue
+		}
+		crossed := moved && al.crossed(prev, price)
+		if al.multi() {
+			met, parts := al.Met, al.parts()
+			crossed = al.allHold(crossed, func(i int) bool { return parts[i].holds(price) }, now)
+			fired = fired || al.Met != met
+		}
+		if !crossed {
 			continue
 		}
 		if !al.Once && al.TriggeredAt > 0 && now.Sub(time.UnixMilli(al.TriggeredAt)) < alertCooldown {
@@ -242,6 +263,9 @@ func (a *application) alertMessage(al priceAlert, msg string, close float64, bar
 
 // exchangeName is where sym trades: Binance, Bybit, Cboe.
 func exchangeName(sym string) string {
+	if tag := exchangeTag(sym); tag != "" {
+		return tag
+	}
 	if ex, ok := market.ExchangeOf(sym); ok {
 		return ex.Name
 	}
@@ -290,26 +314,11 @@ func (a *application) webhookSent(id int64, err error) {
 
 // alertText is what an alert watches for: BTCUSDT 上穿 85,000.00.
 func (a *application) alertText(al priceAlert) string {
+	sep := " "
 	if al.IndKind != "" {
-		if al.Cond == "cond" || al.Cond == "call" {
-			return fmt.Sprintf("%s · %s", a.alertName(al.Symbol), al.IndLabel)
-		}
-		valText := strconv.FormatFloat(al.Price, 'f', -1, 64)
-		if k, ok := kindOf(al.IndKind); ok {
-			valText = a.valueText(k, al.Price)
-		}
-		return fmt.Sprintf("%s · %s %s %s", a.alertName(al.Symbol), al.IndLabel, lang.T(labelOf(alertConds, al.Cond)), valText)
+		sep = " · "
 	}
-	return fmt.Sprintf("%s %s %s", a.alertName(al.Symbol), lang.T(labelOf(alertConds, al.Cond)), a.alertLevel(al))
-}
-
-// alertLevel is the level a price alert watches: a price, or a large
-// liquidation's notional.
-func (a *application) alertLevel(al priceAlert) string {
-	if al.Cond == "liq" {
-		return "$" + formatVolume(al.Price)
-	}
-	return a.commaPrice(al.Symbol, al.Price)
+	return a.alertName(al.Symbol) + sep + a.alertCondsText(al)
 }
 
 // tickerName is a market as TradingView's {{ticker}} names it: BTCUSDT,
@@ -378,7 +387,7 @@ func (a *application) syncIndicatorAlerts() {
 	}
 	active := make(map[int64]priceAlert, len(current))
 	for _, al := range current {
-		if al.Active && al.IndKind != "" {
+		if al.Active && al.onIndicators() {
 			active[al.ID] = al
 		}
 	}
@@ -399,7 +408,7 @@ func (a *application) dropIndicatorAlert(id int64) {
 func (a *application) addAlert(al priceAlert) {
 	a.alertID++
 	al.ID, al.Active, al.TriggeredAt = a.alertID, true, 0
-	if al.IndKind != "" && al.Symbol == a.symbol && (al.Interval == "" || al.Interval == a.interval) && len(a.bars) > 0 {
+	if al.onIndicators() && al.Symbol == a.symbol && (al.Interval == "" || al.Interval == a.interval) && len(a.bars) > 0 {
 		a.seedOneIndicatorAlert(&al, a.bars)
 	}
 	a.changeAlerts(func(as []priceAlert) []priceAlert { return append(as, al) })
@@ -416,17 +425,22 @@ func (a *application) canAlertIndicator(kind *indKind) bool {
 	return slices.ContainsFunc(kind.plots, func(pl plotDef) bool { return !pl.hidden })
 }
 
-func (a *application) evalIndAlertSeries(al *priceAlert, kind *indKind, bars []market.Bar, closed bool) *series {
+// evalIndAlertSeries works out the indicator of al's condition i over bars.
+func (a *application) evalIndAlertSeries(al *priceAlert, i int, kind *indKind, bars []market.Bar, closed bool) *series {
 	a.syncIndicatorAlerts()
 	if a.indAlertSeries == nil {
-		a.indAlertSeries = map[int64]*series{}
+		a.indAlertSeries = map[int64][]*series{}
 	}
-	s := a.indAlertSeries[al.ID]
+	if a.indAlertSeries[al.ID] == nil {
+		a.indAlertSeries[al.ID] = make([]*series, 1+maxAlertAnds)
+	}
+	p := al.parts()[i]
+	s := a.indAlertSeries[al.ID][i]
 	var params []float64
 	if s == nil {
-		params = decodeIndParams(al.IndParams)
+		params = decodeIndParams(p.IndParams)
 		s = &series{}
-		a.indAlertSeries[al.ID] = s
+		a.indAlertSeries[al.ID][i] = s
 	} else {
 		params = s.params
 	}
@@ -436,16 +450,12 @@ func (a *application) evalIndAlertSeries(al *priceAlert, kind *indKind, bars []m
 		iv, _ := intervalOf(cmp.Or(al.Interval, a.interval))
 		env, envKey = a.indEnvFor(al.Symbol, iv.ms, closed)
 	}
-	s.update(kind, params, al.IndSource, bars, 1, env, envKey, nil)
+	s.update(kind, params, p.IndSource, bars, 1, env, envKey, nil)
 	return s
 }
 
 func (a *application) seedOneIndicatorAlert(al *priceAlert, bars []market.Bar) {
 	if len(bars) == 0 {
-		return
-	}
-	kind, ok := kindOf(al.IndKind)
-	if !ok || kind.broken != "" {
 		return
 	}
 	if a.indAlertPrev == nil {
@@ -454,7 +464,15 @@ func (a *application) seedOneIndicatorAlert(al *priceAlert, bars []market.Bar) {
 	if a.indAlertSeen == nil {
 		a.indAlertSeen = map[int64]bool{}
 	}
-	s := a.evalIndAlertSeries(al, kind, bars, false)
+	if al.multi() {
+		a.indAlertPrev[al.ID] = a.alertValue(al, 0, bars, false)
+		return
+	}
+	kind, ok := kindOf(al.IndKind)
+	if !ok || kind.broken != "" {
+		return
+	}
+	s := a.evalIndAlertSeries(al, 0, kind, bars, false)
 	last := len(bars) - 1
 	a.indAlertSeen[al.ID] = true
 	if al.Cond != "cond" && al.Cond != "call" {
@@ -465,7 +483,7 @@ func (a *application) seedOneIndicatorAlert(al *priceAlert, bars []market.Bar) {
 func (a *application) seedIndicatorAlerts(sym, iv string, bars []market.Bar) {
 	for i := range a.set.Alerts {
 		al := &a.set.Alerts[i]
-		if al.Active && al.IndKind != "" && al.Symbol == sym && (al.Interval == "" || al.Interval == iv) {
+		if al.Active && al.onIndicators() && al.Symbol == sym && (al.Interval == "" || al.Interval == iv) {
 			a.seedOneIndicatorAlert(al, bars)
 		}
 	}
@@ -487,48 +505,16 @@ func (a *application) checkIndicatorAlerts(sym, iv string, bars []market.Bar, cl
 	saved := a.expireAlerts(now)
 	for i := range a.set.Alerts {
 		al := &a.set.Alerts[i]
-		if !al.Active || al.IndKind == "" || al.Symbol != sym || (al.Interval != "" && al.Interval != iv) {
-			continue
-		}
-		kind, ok := kindOf(al.IndKind)
-		if !ok || kind.broken != "" {
-			continue
-		}
-		s := a.evalIndAlertSeries(al, kind, bars, closed)
-		if !a.indAlertSeen[al.ID] {
-			a.indAlertSeen[al.ID] = true
-			if al.Cond != "cond" && al.Cond != "call" {
-				a.indAlertPrev[al.ID] = s.at(al.IndItem, last)
-			}
+		if !al.Active || !al.onIndicators() || al.Symbol != sym || (al.Interval != "" && al.Interval != iv) {
 			continue
 		}
 		triggered, extraMsg := false, ""
-		switch al.Cond {
-		case "cond":
-			if s.vm != nil && al.IndItem >= 0 && al.IndItem < len(s.vm.AlertVals) && last < len(s.vm.AlertVals[al.IndItem]) {
-				if pine.Truth(s.vm.AlertVals[al.IndItem][last]) && al.LastBarT != barT {
-					triggered = true
-					if kind.script != nil && al.IndItem < len(kind.script.Alerts) {
-						extraMsg = kind.script.Alerts[al.IndItem].Message
-					}
-				}
-			}
-		case "call":
-			if s.vm != nil && len(s.vm.AlertCalls) > 0 {
-				ac := s.vm.AlertCalls[len(s.vm.AlertCalls)-1]
-				if ac.Bar == last && (!ac.CloseOnly || closed) && al.LastBarT != barT {
-					triggered, extraMsg = true, ac.Message
-				}
-			}
-		default:
-			cur := s.at(al.IndItem, last)
-			prev, hasPrev := a.indAlertPrev[al.ID]
-			a.indAlertPrev[al.ID] = cur
-			if hasPrev && !math.IsNaN(prev) && !math.IsNaN(cur) && prev != cur && al.crossed(prev, cur) {
-				if al.Once || al.TriggeredAt == 0 || now.Sub(time.UnixMilli(al.TriggeredAt)) >= alertCooldown {
-					triggered = true
-				}
-			}
+		if al.multi() {
+			met := al.Met
+			triggered, extraMsg = a.indicatorsHold(al, bars, closed, now)
+			saved = saved || al.Met != met
+		} else {
+			triggered, extraMsg = a.indicatorFires(al, bars, closed, now)
 		}
 		if !triggered {
 			continue
@@ -544,6 +530,33 @@ func (a *application) checkIndicatorAlerts(sym, iv string, bars []market.Bar, cl
 	if saved {
 		a.save()
 	}
+}
+
+// indicatorFires is whether al, of one condition on an indicator, fires at
+// the newest of bars, and its script's message.
+func (a *application) indicatorFires(al *priceAlert, bars []market.Bar, closed bool, now time.Time) (bool, string) {
+	kind, ok := kindOf(al.IndKind)
+	if !ok || kind.broken != "" {
+		return false, ""
+	}
+	last, p := len(bars)-1, al.parts()[0]
+	s := a.evalIndAlertSeries(al, 0, kind, bars, closed)
+	if !a.indAlertSeen[al.ID] {
+		a.indAlertSeen[al.ID] = true
+		if !p.scripted() {
+			a.indAlertPrev[al.ID] = s.at(al.IndItem, last)
+		}
+		return false, ""
+	}
+	if p.scripted() {
+		on, msg := s.scriptAlert(kind, p, last, closed)
+		return on && al.LastBarT != bars[last].T, msg
+	}
+	cur := s.at(al.IndItem, last)
+	prev, hasPrev := a.indAlertPrev[al.ID]
+	a.indAlertPrev[al.ID] = cur
+	return hasPrev && al.crossed(prev, cur) &&
+		(al.Once || al.TriggeredAt == 0 || now.Sub(time.UnixMilli(al.TriggeredAt)) >= alertCooldown), ""
 }
 
 // quotedSymbols are the markets whose prices are followed: the watchlist's,
@@ -615,6 +628,7 @@ type alertForm struct {
 	editID                            int64
 	err                               string
 	focus                             bool
+	ands                              []alertAndForm // the conditions that must hold too
 }
 
 var alertExpiries = []option{{"", "永不过期"}, {"1d", "24 小时后"}, {"7d", "7 天后"}, {"30d", "30 天后"}}
@@ -660,7 +674,7 @@ func (a *application) openAlerts(price float64) {
 	}
 	a.alertsOpen = true
 	f := a.af
-	a.af = alertForm{symbol: a.symbol, target: "price", cond: cmp.Or(f.cond, "cross"), repeat: f.repeat, price: text, focus: true,
+	a.af = alertForm{symbol: a.symbol, target: "price", cond: cmp.Or(crossingOf(f.cond), "cross"), repeat: f.repeat, price: text, focus: true,
 		noToast: f.noToast, noDesktop: f.noDesktop, hook: f.hook, webhook: f.webhook}
 }
 
@@ -670,7 +684,7 @@ func (a *application) editAlert(al priceAlert) {
 	f := a.af
 	a.af = alertForm{symbol: al.Symbol, target: "price", cond: cmp.Or(al.Cond, "cross"), repeat: !al.Once, note: al.Note,
 		noToast: al.NoToast, noDesktop: al.NoDesktop, hook: al.Webhook != "", webhook: cmp.Or(al.Webhook, f.webhook),
-		editID: al.ID, focus: true}
+		editID: al.ID, focus: true, ands: a.andForms(al)}
 	if al.ExpiresAt > 0 {
 		a.af.expiry = "keep"
 	}
@@ -680,10 +694,7 @@ func (a *application) editAlert(al priceAlert) {
 	case al.IndKind == "":
 		a.af.price = a.priceText(al.Symbol, al.Price)
 	case al.Cond != "cond" && al.Cond != "call":
-		a.af.price = strconv.FormatFloat(al.Price, 'f', -1, 64)
-		if k, ok := kindOf(al.IndKind); ok {
-			a.af.price = a.valueText(k, al.Price)
-		}
+		a.af.price = plainNumber(al.Price)
 	}
 	a.alertsOpen = true
 }
@@ -748,50 +759,18 @@ func (a *application) pickAlertTarget(target string) {
 	f.target, f.err = target, ""
 	if target == "liq" {
 		f.price = strconv.Itoa(deriv.LargeLiquidation)
+		f.ands, f.cond = nil, crossingOf(f.cond) // a liquidation is a moment of its own
 		return
 	}
-	if target == "price" || target == "" {
-		f.target = "price"
-		if len(a.bars) > 0 {
-			p := a.bars[len(a.bars)-1].C
-			f.price = a.priceText(f.symbol, a.roundPrice(f.symbol, p))
-		}
-		return
-	}
-	kindTag, rest, _ := strings.Cut(target, ":")
-	idStr, itemStr, _ := strings.Cut(rest, ":")
-	indID, _ := strconv.ParseInt(idIDOrZero(idStr), 10, 64)
-	itemIdx, _ := strconv.Atoi(itemStr)
-	ind := a.indicatorByID(indID)
-	if ind == nil {
-		f.target = "price"
-		return
-	}
-	kind, ok := kindOf(ind.Kind)
-	if !ok {
-		f.target = "price"
-		return
-	}
-	switch kindTag {
-	case "cond":
-		if kind.script != nil && itemIdx >= 0 && itemIdx < len(kind.script.Alerts) && f.note == "" {
-			f.note = kind.script.Alerts[itemIdx].Message
-		}
-	case "plot":
-		s := a.seriesFor(ind)
-		if bars, _ := a.displayBars(); len(bars) > 0 {
-			if v := s.at(itemIdx, len(bars)-1); !math.IsNaN(v) && !math.IsInf(v, 0) {
-				f.price = a.valueText(kind, v)
+	tag, indID, item := splitAlertTarget(target)
+	if tag == "cond" {
+		if ind := a.indicatorByID(indID); ind != nil && f.note == "" {
+			if kind, ok := kindOf(ind.Kind); ok && kind.script != nil && item >= 0 && item < len(kind.script.Alerts) {
+				f.note = kind.script.Alerts[item].Message
 			}
 		}
 	}
-}
-
-func idIDOrZero(s string) string {
-	if s == "" {
-		return "0"
-	}
-	return s
+	f.price = cmp.Or(a.targetLevel(f.symbol, target), f.price)
 }
 
 // alertsDialog is the alerts: the form for a new one over the list of them.
@@ -809,10 +788,17 @@ func (a *application) alertsDialog(t *ui.Theme, k palette) {
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "价格警报", "关闭警报", func() { a.alertsOpen = false; a.publishUI() })
 			type formMode struct {
-				id             int64
-				symbol, target string
+				id                         int64
+				symbol, target, cond, ands string
+				repeat                     bool
 			}
-			mode := modelValue(a, func() formMode { return formMode{f.editID, f.symbol, f.target} })
+			mode := modelValue(a, func() formMode {
+				ands := ""
+				for _, r := range f.ands {
+					ands += r.target + " " + r.cond + " "
+				}
+				return formMode{f.editID, f.symbol, f.target, f.cond, ands, f.repeat}
+			})
 			ui.DynamicOn(mode.Get, func(formMode) { a.alertFormView(t, k, f) })
 			ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.NoShrink(true), mygostyle.Background(k.line))
 			type listState struct {
@@ -900,10 +886,15 @@ func (a *application) alertFormView(t *ui.Theme, k palette, f *alertForm) {
 			case liq:
 				ui.Text(lang.T("单笔爆仓金额不小于阈值（币安每秒只推一笔）")).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.Shrink(1), mygostyle.MinWidth(0))
 				ui.Box().Style(mygostyle.Grow(1))
+			case len(f.ands) > 0: // five to choose from, too wide for segments in English
+				a.dropdown("alert-cond", slices.Concat(alertConds[:3], alertStates), f.cond, func(v string) { f.cond = v }).
+					Style(mygostyle.Width(210), mygostyle.MinWidth(0), mygostyle.Shrink(1)).Label(lang.T("条件"))
+				ui.Box().Style(mygostyle.Grow(1))
 			default:
 				conds := []tradeOption{{"cross", lang.T("穿过")}, {"up", lang.T("上穿")}, {"down", lang.T("下穿")}}
 				tradeSegments(t, k, "alert-cond", conds, f.cond, false, func(picked string) {
 					f.cond = picked
+					a.publishUI()
 				})
 				ui.Box().Style(mygostyle.Width(8))
 			}
@@ -914,6 +905,7 @@ func (a *application) alertFormView(t *ui.Theme, k palette, f *alertForm) {
 			}
 			tradeSegments(t, k, "alert-mode", []tradeOption{{"once", lang.T("仅一次")}, {"every", lang.T("每次")}}, curMode, false, func(picked string) {
 				f.repeat = picked == "every"
+				a.publishUI()
 			})
 		})
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
@@ -944,6 +936,9 @@ func (a *application) alertFormView(t *ui.Theme, k palette, f *alertForm) {
 			}
 			a.dropdown("alert-expiry", expiries, f.expiry, func(v string) { f.expiry = v }).Style(mygostyle.Width(180)).Label(lang.T("过期时间"))
 		})
+		if !liq {
+			a.alertAndRows(t, k, f)
+		}
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(10), mygostyle.Align(mygostyle.Start)).Children(func() {
 			ui.Box().Style(mygostyle.Padding(7, 0, 0, 0), mygostyle.NoShrink(true)).Children(func() { formLabel(t, "消息") })
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
@@ -1022,34 +1017,25 @@ func (a *application) submitAlert() {
 		return
 	}
 	if f.target != "" && f.target != "price" {
-		targets := a.alertTargets(f.symbol)
-		lbl := labelOf(targets, f.target)
-		kindTag, rest, _ := strings.Cut(f.target, ":")
-		idStr, itemStr, _ := strings.Cut(rest, ":")
-		indID, _ := strconv.ParseInt(idIDOrZero(idStr), 10, 64)
-		itemIdx, _ := strconv.Atoi(itemStr)
-		ind := a.indicatorByID(indID)
-		if ind == nil {
+		p, ok := a.targetPart(f.symbol, f.target)
+		if !ok {
 			f.err = lang.T("指标已不在图表上")
 			return
 		}
 		al := priceAlert{
-			Symbol: f.symbol, Interval: a.interval,
-			IndKind: ind.Kind, IndParams: encodeIndParams(ind.Params), IndSource: ind.Source,
-			IndItem: itemIdx, IndLabel: lbl,
+			Symbol: f.symbol, Interval: a.interval, Cond: p.Cond,
+			IndKind: p.IndKind, IndParams: p.IndParams, IndSource: p.IndSource,
+			IndItem: p.IndItem, IndLabel: p.IndLabel,
 		}
-		switch kindTag {
-		case "cond", "call":
-			al.Cond = kindTag
-		default:
-			p, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(f.price), ",", ""), 64)
-			if err != nil || math.IsNaN(p) || math.IsInf(p, 0) {
+		if !p.scripted() {
+			v, ok := alertNumber(f.price)
+			if !ok {
 				f.err = lang.T("请输入有效的数值")
 				return
 			}
-			al.Cond, al.Price = f.cond, p
+			al.Cond, al.Price = f.cond, v
 		}
-		if !f.fill(&al, time.Now()) {
+		if !a.fillAnds(&al) || !f.fill(&al, time.Now()) {
 			return
 		}
 		f.err = ""
@@ -1063,7 +1049,7 @@ func (a *application) submitAlert() {
 		return
 	}
 	al := priceAlert{Symbol: f.symbol, Price: p, Cond: f.cond}
-	if !f.fill(&al, time.Now()) {
+	if !a.fillAnds(&al) || !f.fill(&al, time.Now()) {
 		return
 	}
 	f.err = ""
@@ -1096,7 +1082,7 @@ func (a *application) saveEditedAlert() {
 		}
 	}
 	now := time.Now()
-	if !f.fill(&al, now) {
+	if al.Cond != "liq" && !a.fillAnds(&al) || !f.fill(&al, now) {
 		return
 	}
 	if al.expired(now) {
@@ -1152,7 +1138,7 @@ func (a *application) alertList(t *ui.Theme, k palette, f *alertForm) {
 // pausing or resuming it and deleting it.
 func (a *application) alertRow(t *ui.Theme, k palette, al priceAlert) {
 	id := strconv.FormatInt(al.ID, 10)
-	ui.Row().Key("alert-"+id).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(48), mygostyle.NoShrink(true), mygostyle.Padding(0, 12, 0, 20), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line.Alpha(0.6)), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Key("alert-"+id).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(float32(48+19*len(al.And.list()))), mygostyle.NoShrink(true), mygostyle.Padding(0, 12, 0, 20), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line.Alpha(0.6)), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
 		name := ui.Row().Key("alert-sym-"+id).Style(mygostyle.Width(150), mygostyle.NoShrink(true), mygostyle.Height(32), mygostyle.Padding(0, 4, 0, 4), mygostyle.Gap(8), mygostyle.Radius(4), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("在图表上显示%s", a.alertName(al.Symbol)))
 		name.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		name.Children(func() {
@@ -1167,23 +1153,24 @@ func (a *application) alertRow(t *ui.Theme, k palette, al priceAlert) {
 			}
 		})
 		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(2)).Children(func() {
-			switch {
-			case al.IndKind != "" && (al.Cond == "cond" || al.Cond == "call"):
-				ui.RichText(func() { ui.Text(al.IndLabel).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600)) }).Style(mygostyle.SingleLine(true))
-			case al.IndKind != "":
-				valText := strconv.FormatFloat(al.Price, 'f', -1, 64)
-				if kind, ok := kindOf(al.IndKind); ok {
-					valText = a.valueText(kind, al.Price)
+			for i, p := range al.parts() {
+				if i > 0 && p.IndKind == "" {
+					p.IndLabel = lang.T("最新价")
 				}
 				ui.RichText(func() {
-					ui.Text(al.IndLabel+" ").Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
-					ui.Text(lang.T(labelOf(alertConds, al.Cond))+" ").Style(mygostyle.FontSize(13), mygostyle.TextColor(t.TextMuted))
-					ui.Text(valText).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"))
-				}).Style(mygostyle.SingleLine(true))
-			default:
-				ui.RichText(func() {
-					ui.Text(lang.T(labelOf(alertConds, al.Cond))+" ").Style(mygostyle.FontSize(13), mygostyle.TextColor(t.TextMuted))
-					ui.Text(a.alertLevel(al)).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"))
+					if i > 0 {
+						ui.Text(lang.T("并且")+" ").Style(mygostyle.FontSize(13), mygostyle.TextColor(t.TextMuted))
+					}
+					if p.scripted() {
+						ui.Text(p.IndLabel).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+						return
+					}
+					what, level := a.alertPartWords(al.Symbol, p)
+					if p.IndLabel != "" {
+						ui.Text(p.IndLabel+" ").Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+					}
+					ui.Text(what+" ").Style(mygostyle.FontSize(13), mygostyle.TextColor(t.TextMuted))
+					ui.Text(level).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"))
 				}).Style(mygostyle.SingleLine(true))
 			}
 			sub := lang.T(map[bool]string{true: "仅一次", false: "每次"}[al.Once])
@@ -1357,8 +1344,13 @@ func (a *application) addHLine(price float64) {
 // dashed amber lines across it, labeled on the price axis.
 func (a *application) alertLevels(plot ui.Rect, y func(float64) float32) (out []float64) {
 	for _, al := range a.set.Alerts {
-		if yy := y(al.Price); al.Active && al.IndKind == "" && al.Cond != "liq" && al.Symbol == a.symbol && yy >= plot.Y && yy <= plot.Y+plot.H {
-			out = append(out, al.Price)
+		if !al.Active || al.Symbol != a.symbol {
+			continue
+		}
+		for _, p := range al.parts() {
+			if yy := y(p.Price); p.IndKind == "" && p.Cond != "liq" && yy >= plot.Y && yy <= plot.Y+plot.H {
+				out = append(out, p.Price)
+			}
 		}
 	}
 	return out

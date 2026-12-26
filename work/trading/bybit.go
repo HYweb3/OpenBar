@@ -89,7 +89,7 @@ func bybitFreeBalance(row map[string]any) string {
 
 func (c *Client) bybitBalances(ctx context.Context) ([]Balance, error) {
 	account := "UNIFIED"
-	if c.cfg.Market == Spot {
+	if c.cfg.Market == Spot && c.cfg.Site != SiteEU { // whose accounts are all unified
 		account = "SPOT"
 	}
 	v, e := c.request(ctx, "GET", "/v5/account/wallet-balance", values("accountType", account), nil, "")

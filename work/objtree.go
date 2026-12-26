@@ -250,7 +250,8 @@ func (a *application) treeAlerts(t *ui.Theme, k palette, changed func()) {
 		for _, al := range shown {
 			id := al.ID
 			key := func(s string) string { return fmt.Sprintf("tree-alert-%s-%d", s, id) }
-			cond := lang.T(labelOf(alertConds, al.Cond)) + " " + a.alertLevel(al)
+			cond := a.alertCondsText(al)
+			name := shorten(a.alertPartText(al.Symbol, al.parts()[0]), 28)
 			state := lang.T("监控中")
 			switch {
 			case !al.Active && al.TriggeredAt > 0:
@@ -258,10 +259,13 @@ func (a *application) treeAlerts(t *ui.Theme, k palette, changed func()) {
 			case !al.Active:
 				state = lang.T("已暂停")
 			}
+			if n := len(al.And.list()); n > 0 {
+				state = lang.F("并且还有 %d 个条件", n) + " · " + state
+			}
 			if al.Note != "" {
 				state += " · " + al.Note
 			}
-			treeRow(t, k, key("row"), cond, alarmIcon, cond, state, !al.Active, func() {
+			treeRow(t, k, key("row"), cond, alarmIcon, name, state, !al.Active, func() {
 				label, icon := "暂停这个警报", pauseIcon
 				if !al.Active {
 					label, icon = "恢复这个警报", playIcon

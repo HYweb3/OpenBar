@@ -41,12 +41,12 @@ func TestKlineCacheManagerUI(t *testing.T) {
 			flush()
 			tt.Frame()
 			tt.Frame()
-			if !tt.HasText("BTCUSDT") || !tt.HasText("Binance / spot") || !tt.HasText(lang.T("自选中")) {
+			if !tt.HasText("BTCUSDT") || !tt.HasText(map[string]string{"zh-Hans": "Binance / spot · 2.9 KiB · 1小时, 1分", "en": "Binance / spot · 2.9 KiB · 1h, 1m"}[language]) {
 				t.Fatalf("inventory: %v", tt.Texts())
 			}
 			shot(t, tt, "kline-cache-manager-"+language)
 			click(t, tt, lang.F("清理 %s 缓存", key.Symbol))
-			if !tt.HasText(lang.T("清理此标的所有周期和数据配置的缓存？")) {
+			if !tt.HasText(lang.T("清理这个品种所有周期的缓存？")) {
 				t.Fatal("missing confirmation")
 			}
 			click(t, tt, lang.T("取消清理"))
@@ -58,7 +58,7 @@ func TestKlineCacheManagerUI(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 			expectCacheExists(t, key.group().dir(root), false)
-			if !tt.HasText(lang.T("暂无K线缓存")) {
+			if !tt.HasText(lang.T("暂无 K 线缓存")) {
 				t.Fatalf("empty state: %v", tt.Texts())
 			}
 			a.closeSettings(false)
@@ -158,7 +158,7 @@ func TestKlineCacheManagerSeconds(t *testing.T) {
 	if len(a.klineView.rows) != 1 {
 		t.Fatalf("seconds inventory: %+v", a.klineView.rows)
 	}
-	want := lang.F("%s · %d 个周期：%s", klineBytes(a.klineView.rows[0].Bytes), 3, "15s, 30s, 5s")
+	want := "Binance / spot · " + klineBytes(a.klineView.rows[0].Bytes) + " · 15s, 30s, 5s"
 	if !tt.HasText(want) {
 		t.Fatalf("seconds labels: want %q, got %v", want, tt.Texts())
 	}

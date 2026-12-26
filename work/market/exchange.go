@@ -30,11 +30,13 @@ var (
 	_ Crypto = Bitget{}
 	_ Crypto = Hyperliquid{}
 	_ Crypto = Bitstamp{}
+	_ Crypto = Gate{}
 	_ Funder = Perp{}
 	_ Funder = Bybit{}
 	_ Funder = MexcPerp{}
 	_ Funder = Bitget{}
 	_ Funder = Hyperliquid{}
+	_ Funder = Gate{}
 )
 
 // An Exchange is a crypto exchange whose spot pairs and USDT perpetuals
@@ -61,6 +63,7 @@ var Exchanges = []Exchange{
 	// spot adapter: the author's registry only lists its perpetual feed.
 	{hyperliquidPrefix, "Hyperliquid", func(c *http.Client) Crypto { return Hyperliquid{HTTP: c, Spot: true} }, func(c *http.Client) Crypto { return Hyperliquid{HTTP: c} }},
 	{bitstampPrefix, "Bitstamp", func(c *http.Client) Crypto { return Bitstamp{HTTP: c} }, func(c *http.Client) Crypto { return Bitstamp{HTTP: c, Perp: true} }},
+	{gatePrefix, "Gate", func(c *http.Client) Crypto { return Gate{HTTP: c} }, func(c *http.Client) Crypto { return Gate{HTTP: c, Perp: true} }},
 }
 
 // ExchangeOf is the exchange a crypto market is on; false for a future's,
@@ -94,6 +97,8 @@ func FromTradingView(sym string) string {
 		return "US:" + code
 	case "OANDA":
 		return OandaName(code)
+	case "GATEIO", "GATE":
+		return gateTradingViewName(code)
 	default:
 		for _, ex := range Exchanges[1:] {
 			if ex.Prefix == up+":" {

@@ -407,8 +407,8 @@ func TestIndicatorParamTipShowsOnHoverOnly(t *testing.T) {
 
 // The search finds kinds by their Chinese names too.
 func TestSearchKinds(t *testing.T) {
-	all := "MA EMA BOLL MACD RSI KDJ VOL AMO VPVR OI LIQ LIQMAP CVD VolZ SVWAP BigTrades OBI Absorb SpotPerp Heatmap WMA HMA VWMA VWAP KC DC Ichimoku SAR SuperTrend VStop DMI Aroon Pivots HL StochRSI CCI WR ROC TRIX BIAS ATR OBV MFI CMF EMA Cross ST Strategy Trend Follow SMC Patterns Chan LinReg RSI Div"
-	for q, want := range map[string]string{"": all, "布林": "BOLL", "枢轴": "Pivots HL", "均线": "MA EMA MACD WMA HMA VWMA EMA Cross", "rsi": "RSI StochRSI RSI Div",
+	all := "MA EMA BOLL MACD RSI KDJ VOL AMO VPVR OI LIQ LIQMAP CVD VolZ SVWAP BigTrades OBI Absorb SpotPerp Heatmap WMA HMA VWMA VWAP KC DC Ichimoku SAR SuperTrend VStop DMI Aroon Pivots HL Trendlines StochRSI CCI WR ROC TRIX BIAS ATR OBV MFI CMF EMA Cross ST Strategy Trend Follow SMC Patterns Chan LinReg RSI Div"
+	for q, want := range map[string]string{"": all, "布林": "BOLL", "枢轴": "Pivots HL", "趋势线": "Trendlines", "均线": "MA EMA MACD WMA HMA VWMA EMA Cross", "rsi": "RSI StochRSI RSI Div",
 		"抛物线": "SAR", "超级": "SuperTrend ST Strategy", "策略": "EMA Cross ST Strategy Trend Follow", "ichimoku": "Ichimoku", "成交量": "VOL AMO VPVR CVD VolZ SVWAP VWMA VWAP OBV MFI CMF",
 		"形态": "SMC Patterns Chan", "聪明钱": "SMC", "缠论": "Chan", "成交额": "AMO", "中枢": "Chan", "吞没": "Patterns", "线性回归": "LinReg", "背离": "CVD RSI Div", "zz": ""} {
 		var got []string
@@ -749,8 +749,8 @@ func TestPaneInput(t *testing.T) {
 	tt.ClickAt(testPoint(x, py))
 	tt.ClickCount(testPoint(x, py), 2)
 	tt.Frame()
-	if a.view.offset != a.home() || a.view.spacing != defaultView().spacing {
-		t.Fatalf("a double click in the pane left %+v", a.view)
+	if a.plotH != 0 || a.view.spacing != spacing {
+		t.Fatalf("a double click did not maximize the pane with the same spacing: %+v, main height %v", a.view, a.plotH)
 	}
 
 	tt.MoveTo(testPoint(x, py))

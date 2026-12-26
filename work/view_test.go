@@ -81,7 +81,7 @@ func testAppFrom(set settings) *application {
 	}
 	a.allState = 2
 	a.icons = newIcons("",
-		func(context.Context) (map[string]string, error) { return map[string]string{}, nil },
+		func(context.Context, map[string]string) (map[string]string, error) { return map[string]string{}, nil },
 		func(context.Context, string) ([]byte, error) { return nil, errors.New("offline") },
 	)
 	return a

@@ -22,6 +22,8 @@ type cell struct {
 	chartEl                      ui.Element
 	hoveredBar                   *ui.Signal[int]
 	dataRevision, legendRevision *ui.Signal[uint64]
+	legendRow                    string   // the legend row under the pointer, by its key
+	legendPointer                ui.Point // where in the window it was last there
 	// The chart. gen counts the symbol and interval switches: an answer for
 	// an earlier one arrives with an older gen and is dropped.
 	symbol, interval string
@@ -43,6 +45,7 @@ type cell struct {
 	older            bool        // a page further back is on its way
 	atStart          bool        // the market's first bar is loaded
 	olderFailed      time.Time
+	olderFails       int // how many pages in a row did not come
 	err              string
 	stream           int
 	drag             int // dragNone, dragChart…
@@ -103,6 +106,7 @@ type cell struct {
 	indicators   []indicator
 	series       map[int64]*series
 	paneViews    map[int64]*paneView // the indicators' panes' prices
+	paneFocus    *paneTarget         // nil for the normal layout; temporary, never saved
 	indCollapsed bool                // the rows of those over the candles folded away
 	legendBox    ui.Rect             // the legend over the candles in the chart, as the last frame had it
 
@@ -177,8 +181,12 @@ func (c *cell) saved() chartSettings {
 
 // on runs fn with c as the cell, as for building, drawing or handling it.
 // After it the cell is the one before, or the active one if that was: fn
-// may have made another active.
+// may have made another active. A chart of another window has that window too.
 func (a *application) on(c *cell, fn func()) {
+	if w := a.windowOf(c); w != nil && w != a.chartWindow {
+		a.in(w, func() { a.on(c, fn) })
+		return
+	}
 	was, active := a.cell, a.activeCell()
 	a.cell = c
 	defer func() {
@@ -201,8 +209,10 @@ func (a *application) setActive(i int) {
 		a.cell = a.cells[i]
 	}
 	a.active = i
-	a.syncOrderBook()
-	a.syncGEX()
+	if a.chartWindow == a.mainWindow() { // the panels beside its charts
+		a.syncOrderBook()
+		a.syncGEX()
+	}
 	a.save()
 }
 
@@ -243,9 +253,9 @@ func (a *application) postStream(sym string, owner *cell, record func()) {
 		dispatch = a.post
 	}
 	dispatch(func() {
-		record()
+		a.in(a.mainWindow(), record)
 		visible := false
-		for _, cl := range a.cells {
+		for _, cl := range a.windowCells() {
 			if (owner == cl || owner == nil && cl.symbol == sym) && cl.chartEl.Valid() {
 				cl.repaintData()
 				visible = true
@@ -303,8 +313,16 @@ func (a *application) feedKey(sym, iv string) string {
 	if market.IsUSStock(sym) && a.set.StocksETH {
 		key += " eth"
 	}
-	if market.IsEastmoney(sym) && a.set.Unadjusted {
-		key += " raw"
+	if market.IsEastmoney(sym) {
+		switch a.priceAdjustment(sym, iv) {
+		case market.AdjustmentNone:
+			key += " raw"
+		case market.AdjustmentBackward:
+			key += " hfq"
+		}
+	}
+	if market.IsAShare(sym) && a.east.AShareSource != market.AShareAuto {
+		key += " " + string(a.east.AShareSource)
 	}
 	if a.twelveServes(sym) {
 		key += " twelve"

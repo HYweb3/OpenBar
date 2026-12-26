@@ -165,11 +165,16 @@ func (a *application) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, err.Error())
+		status := http.StatusBadRequest
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeAPIError(w, status, err.Error())
 		return
 	}
+	ctx := context.WithValue(r.Context(), mcpAuth{}, r.Header.Get("Authorization"))
 	body = bytes.TrimSpace(body)
 	if len(body) > 0 && body[0] == '[' {
 		var batch []json.RawMessage
@@ -179,7 +184,7 @@ func (a *application) handleMCP(w http.ResponseWriter, r *http.Request) {
 		}
 		var replies []rpcReply
 		for _, m := range batch {
-			if rep := a.mcpMessage(r.Context(), m); rep != nil {
+			if rep := a.mcpMessage(ctx, m); rep != nil {
 				replies = append(replies, *rep)
 			}
 		}
@@ -190,7 +195,7 @@ func (a *application) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeAPIJSON(w, http.StatusOK, replies)
 		return
 	}
-	rep := a.mcpMessage(r.Context(), body)
+	rep := a.mcpMessage(ctx, body)
 	if rep == nil { // a notification or a response: nothing to answer
 		w.WriteHeader(http.StatusAccepted)
 		return
@@ -229,7 +234,8 @@ func (a *application) mcpMessage(ctx context.Context, raw json.RawMessage) *rpcR
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "openbar", "title": "OpenBar", "version": appVersion()},
 			"instructions": "OpenBar is a desktop charting app. Its tools read the active chart (state, bars, footprint) " +
-				"and a Binance perpetual's derivatives (open interest, funding, basis, liquidations, estimated liquidation levels) and Deribit options' gamma exposure.",
+				"and a Binance perpetual's derivatives (open interest, funding, basis, liquidations, estimated liquidation levels) and Deribit options' gamma exposure. " +
+				"pine_read and pine_write read, check and save the user's Pine scripts; read a script before changing it.",
 		}
 	case "ping":
 		rep.Result = map[string]any{}

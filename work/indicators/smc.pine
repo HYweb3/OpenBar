@@ -1,75 +1,313 @@
 //@version=6
-indicator("聪明钱结构", "SMC", overlay = true, max_lines_count = 200, max_boxes_count = 200, max_labels_count = 200)
+indicator("聪明钱结构", "SMC", overlay = true, max_lines_count = 300, max_boxes_count = 200, max_labels_count = 300)
 
-swingLen = input.int(5, "摆动周期", minval = 2, maxval = 50)
+// 前六个输入的次序和含义不能改：保存过的设置按位置对应。新的输入接在后面。
+swingLen = input.int(5, "摆动周期", minval = 2, maxval = 50, tooltip = "内部结构的高低点要比左右各这么多根 K 线都高或都低，所以在它之后这么多根收盘才确认。")
 showStructure = input.bool(true, "显示 BOS / CHoCH")
 showFVG = input.bool(true, "显示公允价值缺口 (FVG)")
 showOB = input.bool(true, "显示订单块 (OB)")
 bullColor = input.color(#089981, "看涨颜色")
 bearColor = input.color(#F23645, "看跌颜色")
 
-ph = ta.pivothigh(swingLen, swingLen)
-pl = ta.pivotlow(swingLen, swingLen)
+showInternal = input.bool(true, "内部结构（虚线）", group = "市场结构")
+showSwing = input.bool(true, "大级别结构（实线）", group = "市场结构")
+bigLen = input.int(50, "大级别周期", minval = 10, maxval = 200, group = "市场结构", tooltip = "大级别的高低点要是左边这么多根 K 线里的最高或最低。")
+bigConfirm = input.int(10, "大级别确认根数", minval = 2, maxval = 50, group = "市场结构", tooltip = "大级别高低点之后要再收这么多根 K 线才确认；数字越小确认越早，也越容易被后面的走势推翻。")
+showPoints = input.bool(false, "标出 HH / HL / LH / LL", group = "市场结构")
+obKeep = input.int(3, "每个方向保留几个订单块", minval = 1, maxval = 10, group = "订单块", tooltip = "价格碰过的订单块变淡，收盘穿过的删掉。")
+fvgKeep = input.int(3, "每个方向保留几个缺口", minval = 1, maxval = 10, group = "公允价值缺口", tooltip = "缺口随价格回补变窄，补完删掉。")
+fvgMin = input.float(0.25, "缺口最小高度（ATR 倍数）", minval = 0, step = 0.05, group = "公允价值缺口")
+showEqual = input.bool(true, "等高 / 等低点 (EQH / EQL)", group = "流动性")
+equalTol = input.float(0.1, "等高等低误差（ATR 倍数）", minval = 0, step = 0.05, group = "流动性")
+showSweep = input.bool(true, "流动性扫单", group = "流动性", tooltip = "影线越过大级别高低点或等高等低点，收盘又回到里面。")
+showDay = input.bool(true, "前一日高低 (PDH / PDL)", group = "关键价位", tooltip = "日线以下周期显示；前一日的 K 线要从头加载齐了才画。")
+showWeek = input.bool(false, "前一周高低 (PWH / PWL)", group = "关键价位", tooltip = "周线以下周期显示；前一周的 K 线要从头加载齐了才画。")
+showRange = input.bool(false, "溢价 / 折价区", group = "关键价位", tooltip = "最近的大级别高点和低点之间，中线以上是溢价，以下是折价。")
+
+type Level
+    float price = na
+    int bar = na
+    bool broken = true
+    bool swept = false
+
+type Zone
+    box area
+    float top
+    float bottom
+    int side
+    bool touched = false
+
+// 只在收盘后记结构、订单块、缺口和扫单：画上去的不会因为当根 K 线变化而消失。
+bool closed = barstate.isconfirmed
 atr = ta.atr(14)
+smallHigh = ta.pivothigh(swingLen, swingLen)
+smallLow = ta.pivotlow(swingLen, swingLen)
+bigHigh = ta.pivothigh(bigLen, bigConfirm)
+bigLow = ta.pivotlow(bigLen, bigConfirm)
 
-var float lastSH = na
-var int lastSHIdx = na
-var bool shBroken = false
+var Level intHigh = Level.new()
+var Level intLow = Level.new()
+var Level bigTop = Level.new()
+var Level bigBottom = Level.new()
+var Level equalTop = Level.new()
+var Level equalBottom = Level.new()
+var int intTrend = 0
+var int bigTrend = 0
+var float rangeTop = na
+var float rangeBottom = na
+var int rangeTopBar = na
+var int rangeBottomBar = na
+var array<Zone> blocks = array.new<Zone>()
+var array<Zone> gaps = array.new<Zone>()
 
-var float lastSL = na
-var int lastSLIdx = na
-var bool slBroken = false
+tone(int side) => side > 0 ? bullColor : bearColor
 
-var int trend = 0
+mark(int bar, float price, string txt, int side, bool above, string sz) =>
+    label.new(bar, price, txt, color = color.new(tone(side), 100), style = above ? label.style_label_down : label.style_label_up, textcolor = tone(side), size = sz)
 
-if not na(ph)
-    lastSH := ph
-    lastSHIdx := bar_index - swingLen
-    shBroken := false
+// 价格收盘越过 lv：顺着原来的方向是 BOS，反过来是 CHoCH。
+drawBreak(Level lv, int side, int trend, bool big) =>
+    line.new(lv.bar, lv.price, bar_index, lv.price, color = big ? tone(side) : color.new(tone(side), 35), style = big ? line.style_solid : line.style_dashed, width = 1)
+    mark(int((lv.bar + bar_index) / 2), lv.price, trend == -side ? "CHoCH" : "BOS", side, side > 0, big ? size.normal : size.tiny)
 
-if not na(pl)
-    lastSL := pl
-    lastSLIdx := bar_index - swingLen
-    slBroken := false
+// 同方向的区域超过 keep 个时，去掉最早的。
+trim(array<Zone> zones, int side, int keep) =>
+    int n = 0
+    for z in zones
+        if z.side == side
+            n += 1
+    if n > keep
+        for i = 0 to zones.size() - 1
+            Zone z = zones.get(i)
+            if z.side == side
+                z.area.delete()
+                zones.remove(i)
+                break
 
-// Bullish Break of Structure (BOS) or Change of Character (CHoCH)
-if not na(lastSH) and not shBroken and close > lastSH
-    bool isCHoCH = trend == -1
-    if showStructure
-        line.new(lastSHIdx, lastSH, bar_index, lastSH, color = bullColor, style = line.style_dashed, width = 1)
-        label.new(int((lastSHIdx + bar_index) / 2), lastSH, isCHoCH ? "CHoCH" : "BOS", color = color.new(bullColor, 100), style = label.style_label_down, textcolor = bullColor, size = size.small)
-    if showOB
-        int maxScan = int(math.min(bar_index - lastSHIdx, 25))
-        maxScan := int(math.min(maxScan, bar_index))
-        if maxScan >= 1
-            for k = 1 to maxScan
-                if close[k] < open[k]
-                    box.new(bar_index - k, high[k], bar_index + 10, low[k], border_color = color.new(bullColor, 40), border_width = 1, bgcolor = color.new(bullColor, 85), text = "OB", text_color = bullColor, text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
-                    break
-    trend := 1
-    shBroken := true
+// 突破前那一段走势的起点附近，最后一根反向 K 线就是订单块。
+addBlock(Level lv, int side, bool big) =>
+    int span = math.min(bar_index - lv.bar, 300)
+    int origin = 0
+    for k = 0 to span
+        if side > 0 ? low[k] < low[origin] : high[k] > high[origin]
+            origin := k
+    int at = origin
+    for k = origin to math.min(origin + 5, bar_index)
+        if side > 0 ? close[k] < open[k] : close[k] > open[k]
+            at := k
+            break
+    float top = high[at]
+    float bottom = low[at]
+    bool known = false
+    for z in blocks
+        if z.side == side and z.top == top and z.bottom == bottom
+            known := true
+    if not known and (side > 0 ? close > top : close < bottom)
+        // 跟新订单块重叠的旧块去掉，免得叠成一片。
+        if blocks.size() > 0
+            for i = blocks.size() - 1 to 0
+                Zone z = blocks.get(i)
+                if z.side == side and z.bottom < top and z.top > bottom
+                    z.area.delete()
+                    blocks.remove(i)
+        box area = box.new(bar_index - at, top, bar_index, bottom, border_color = color.new(tone(side), 40), border_width = big ? 2 : 1, bgcolor = color.new(tone(side), 85), text = "OB", text_color = tone(side), text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
+        blocks.push(Zone.new(area, top, bottom, side))
+        trim(blocks, side, obKeep)
 
-// Bearish Break of Structure (BOS) or Change of Character (CHoCH)
-if not na(lastSL) and not slBroken and close < lastSL
-    bool isCHoCH = trend == 1
-    if showStructure
-        line.new(lastSLIdx, lastSL, bar_index, lastSL, color = bearColor, style = line.style_dashed, width = 1)
-        label.new(int((lastSLIdx + bar_index) / 2), lastSL, isCHoCH ? "CHoCH" : "BOS", color = color.new(bearColor, 100), style = label.style_label_up, textcolor = bearColor, size = size.small)
-    if showOB
-        int maxScan = int(math.min(bar_index - lastSLIdx, 25))
-        maxScan := int(math.min(maxScan, bar_index))
-        if maxScan >= 1
-            for k = 1 to maxScan
-                if close[k] > open[k]
-                    box.new(bar_index - k, high[k], bar_index + 10, low[k], border_color = color.new(bearColor, 40), border_width = 1, bgcolor = color.new(bearColor, 85), text = "OB", text_color = bearColor, text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
-                    break
-    trend := -1
-    slBroken := true
+addGap(int side, float top, float bottom) =>
+    box area = box.new(bar_index - 2, top, bar_index, bottom, border_color = color.new(tone(side), 75), border_width = 1, bgcolor = color.new(tone(side), 90), text = "FVG", text_color = color.new(tone(side), 30), text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_center)
+    gaps.push(Zone.new(area, top, bottom, side))
+    trim(gaps, side, fvgKeep)
 
-// Fair Value Gaps (3-candle imbalance)
-if showFVG and bar_index >= 2 and not na(atr)
-    float minGap = atr * 0.25
-    if low > high[2] and (low - high[2]) > minGap
-        box.new(bar_index - 2, low, bar_index + 8, high[2], border_color = color.new(bullColor, 65), border_width = 1, bgcolor = color.new(bullColor, 88), text = "FVG", text_color = color.new(bullColor, 20), text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
-    if high < low[2] and (low[2] - high) > minGap
-        box.new(bar_index - 2, low[2], bar_index + 8, high, border_color = color.new(bearColor, 65), border_width = 1, bgcolor = color.new(bearColor, 88), text = "FVG", text_color = color.new(bearColor, 20), text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
+// 影线越过 lv、收盘回到里面，一个价位只记一次。
+sweep(Level lv, int side) =>
+    bool hit = not lv.broken and not lv.swept and (side > 0 ? low < lv.price and close > lv.price : high > lv.price and close < lv.price)
+    if hit
+        lv.swept := true
+        line.new(lv.bar, lv.price, bar_index, lv.price, color = color.new(tone(side), 20), style = line.style_dotted, width = 1)
+        mark(bar_index, side > 0 ? low : high, "Sweep", side, side < 0, size.tiny)
+    hit
+
+if closed
+    // 高低点：ta.pivothigh / ta.pivotlow 要等右边的 K 线收完，标记画回高低点所在的那根。
+    if not na(smallHigh)
+        int at = bar_index - swingLen
+        if showEqual and not intHigh.broken and math.abs(smallHigh - intHigh.price) <= atr * equalTol
+            line.new(intHigh.bar, intHigh.price, at, smallHigh, color = color.new(bearColor, 20), style = line.style_dotted, width = 1)
+            mark(int((intHigh.bar + at) / 2), math.max(smallHigh, intHigh.price), "EQH", -1, true, size.tiny)
+            equalTop := Level.new(math.max(smallHigh, intHigh.price), at, false)
+        intHigh := Level.new(smallHigh, at, false)
+    if not na(smallLow)
+        int at = bar_index - swingLen
+        if showEqual and not intLow.broken and math.abs(smallLow - intLow.price) <= atr * equalTol
+            line.new(intLow.bar, intLow.price, at, smallLow, color = color.new(bullColor, 20), style = line.style_dotted, width = 1)
+            mark(int((intLow.bar + at) / 2), math.min(smallLow, intLow.price), "EQL", 1, false, size.tiny)
+            equalBottom := Level.new(math.min(smallLow, intLow.price), at, false)
+        intLow := Level.new(smallLow, at, false)
+    if not na(bigHigh)
+        int at = bar_index - bigConfirm
+        if showPoints and not na(bigTop.price)
+            mark(at, bigHigh, bigHigh > bigTop.price ? "HH" : "LH", -1, true, size.small)
+        bigTop := Level.new(bigHigh, at, false)
+        rangeTop := bigHigh
+        rangeTopBar := at
+    if not na(bigLow)
+        int at = bar_index - bigConfirm
+        if showPoints and not na(bigBottom.price)
+            mark(at, bigLow, bigLow < bigBottom.price ? "LL" : "HL", 1, false, size.small)
+        bigBottom := Level.new(bigLow, at, false)
+        rangeBottom := bigLow
+        rangeBottomBar := at
+    if high > rangeTop
+        rangeTop := high
+        rangeTopBar := bar_index
+    if low < rangeBottom
+        rangeBottom := low
+        rangeBottomBar := bar_index
+
+    // 扫单要在突破之前看：收盘越过去的是突破。
+    if showSweep
+        if not sweep(bigTop, -1)
+            sweep(equalTop, -1)
+        if not sweep(bigBottom, 1)
+            sweep(equalBottom, 1)
+    if close > equalTop.price
+        equalTop.broken := true
+    if close < equalBottom.price
+        equalBottom.broken := true
+
+    // 已有的订单块和缺口先跟这根 K 线对一遍，再加这根新出的。
+    if blocks.size() > 0
+        for i = blocks.size() - 1 to 0
+            Zone z = blocks.get(i)
+            if z.side > 0 ? close < z.bottom : close > z.top
+                z.area.delete()
+                blocks.remove(i)
+            else if not z.touched and (z.side > 0 ? low <= z.top : high >= z.bottom)
+                z.touched := true
+                z.area.set_bgcolor(color.new(tone(z.side), 94))
+                z.area.set_border_color(color.new(tone(z.side), 70))
+    if gaps.size() > 0
+        for i = gaps.size() - 1 to 0
+            Zone z = gaps.get(i)
+            if z.side > 0 ? low <= z.bottom : high >= z.top
+                z.area.delete()
+                gaps.remove(i)
+            else if z.side > 0 and low < z.top
+                z.top := low
+                z.area.set_top(low)
+            else if z.side < 0 and high > z.bottom
+                z.bottom := high
+                z.area.set_bottom(high)
+
+    // 突破：大级别和内部在同一个价位同时突破时，只画大级别的。
+    bool bigUp = not bigTop.broken and close > bigTop.price
+    bool bigDown = not bigBottom.broken and close < bigBottom.price
+    if bigUp
+        if showStructure and showSwing
+            drawBreak(bigTop, 1, bigTrend, true)
+        if showOB and showSwing
+            addBlock(bigTop, 1, true)
+        bigTrend := 1
+        bigTop.broken := true
+    if bigDown
+        if showStructure and showSwing
+            drawBreak(bigBottom, -1, bigTrend, true)
+        if showOB and showSwing
+            addBlock(bigBottom, -1, true)
+        bigTrend := -1
+        bigBottom.broken := true
+    if not intHigh.broken and close > intHigh.price
+        if showStructure and showInternal and not (bigUp and showSwing and intHigh.price == bigTop.price)
+            drawBreak(intHigh, 1, intTrend, false)
+        if showOB and showInternal
+            addBlock(intHigh, 1, false)
+        intTrend := 1
+        intHigh.broken := true
+    if not intLow.broken and close < intLow.price
+        if showStructure and showInternal and not (bigDown and showSwing and intLow.price == bigBottom.price)
+            drawBreak(intLow, -1, intTrend, false)
+        if showOB and showInternal
+            addBlock(intLow, -1, false)
+        intTrend := -1
+        intLow.broken := true
+
+    // 三根 K 线的缺口：中间那根收盘要越过缺口的边。
+    if showFVG and bar_index >= 2 and not na(atr)
+        if low - high[2] > atr * fvgMin and close[1] > high[2]
+            addGap(1, low, high[2])
+        if low[2] - high > atr * fvgMin and close[1] < low[2]
+            addGap(-1, low[2], high)
+
+// 前一日、前一周的高低：从那一段的第一根 K 线起都在图上才算数。
+type Period
+    float top = na
+    float bottom = na
+    float lastTop = na
+    float lastBottom = na
+    int start = na
+    bool whole = false
+
+advance(Period p, bool changed) =>
+    if changed
+        p.lastTop := p.whole ? p.top : na
+        p.lastBottom := p.whole ? p.bottom : na
+        p.whole := true
+        p.top := high
+        p.bottom := low
+        p.start := bar_index
+    else
+        p.top := math.max(nz(p.top, high), high)
+        p.bottom := math.min(nz(p.bottom, low), low)
+
+var Period day = Period.new()
+var Period week = Period.new()
+advance(day, timeframe.change("D") and bar_index > 0)
+advance(week, timeframe.change("W") and bar_index > 0)
+
+var line dayTop = na
+var line dayBottom = na
+var line weekTop = na
+var line weekBottom = na
+var label dayTopName = na
+var label dayBottomName = na
+var label weekTopName = na
+var label weekBottomName = na
+var box premium = na
+var box discount = na
+var line middle = na
+
+const color KEY = #787B86
+
+keyLine(line old, int from, float price) =>
+    old.delete()
+    na(price) ? line(na) : line.new(from, price, bar_index + 6, price, color = KEY, style = line.style_dashed, width = 1)
+
+keyName(label old, int from, float price, string txt, bool above) =>
+    old.delete()
+    na(price) ? label(na) : label.new(from + 2, price, txt, color = color.new(KEY, 100), style = above ? label.style_label_down : label.style_label_up, textcolor = KEY, size = size.tiny)
+
+if barstate.islast
+    for z in blocks
+        z.area.set_right(bar_index + 6)
+    for z in gaps
+        z.area.set_right(bar_index + 6)
+    if showDay and timeframe.isintraday
+        dayTop := keyLine(dayTop, day.start, day.lastTop)
+        dayBottom := keyLine(dayBottom, day.start, day.lastBottom)
+        dayTopName := keyName(dayTopName, day.start, day.lastTop, "PDH", true)
+        dayBottomName := keyName(dayBottomName, day.start, day.lastBottom, "PDL", false)
+    if showWeek and (timeframe.isintraday or timeframe.isdaily)
+        weekTop := keyLine(weekTop, week.start, week.lastTop)
+        weekBottom := keyLine(weekBottom, week.start, week.lastBottom)
+        weekTopName := keyName(weekTopName, week.start, week.lastTop, "PWH", true)
+        weekBottomName := keyName(weekBottomName, week.start, week.lastBottom, "PWL", false)
+    if showRange and not na(rangeTop) and not na(rangeBottom)
+        premium.delete()
+        discount.delete()
+        middle.delete()
+        int from = math.min(rangeTopBar, rangeBottomBar)
+        float mid = (rangeTop + rangeBottom) / 2
+        premium := box.new(from, rangeTop, bar_index + 6, mid, border_color = color.new(bearColor, 100), bgcolor = color.new(bearColor, 94), text = "Premium", text_color = color.new(bearColor, 30), text_size = size.small, text_halign = text.align_left, text_valign = text.align_top)
+        discount := box.new(from, mid, bar_index + 6, rangeBottom, border_color = color.new(bullColor, 100), bgcolor = color.new(bullColor, 94), text = "Discount", text_color = color.new(bullColor, 30), text_size = size.small, text_halign = text.align_left, text_valign = text.align_bottom)
+        middle := line.new(from, mid, bar_index + 6, mid, color = KEY, style = line.style_dotted, width = 1)

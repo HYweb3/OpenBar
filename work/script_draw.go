@@ -348,13 +348,15 @@ func (a *application) drawScript(cv canvas, ind *indicator, k *indKind, s *serie
 		drawTables(cv, ind, s.drawingObjects().tables)
 	}
 	if vm.Strategy != nil && cv.main {
-		a.drawStrategyTrades(cv, s, vm.Strategy)
+		a.drawStrategyTrades(cv, ind, s, a.strategyShown(ind, vm.Strategy))
+		a.drawPickedTrade(cv, ind, s, vm.Strategy)
 	}
 }
 
 // drawStrategyTrades draws Pine strategy trade execution triangles, exit
-// markers, dotted trade connecting lines, and the active open position line.
-func (a *application) drawStrategyTrades(cv canvas, s *series, res *pine.StrategyResult) {
+// markers, the orders' names by them, dotted trade connecting lines, and the
+// active open position line.
+func (a *application) drawStrategyTrades(cv canvas, ind *indicator, s *series, res *pine.StrategyResult) {
 	if res == nil || (len(res.Trades) == 0 && res.PosSide == 0) {
 		return
 	}
@@ -382,22 +384,25 @@ func (a *application) drawStrategyTrades(cv canvas, s *series, res *pine.Strateg
 			xx, xy := cv.mid(cv.x(tr.ExitBar)), cv.mid(cv.y(tr.Exit))
 			strokeLine(p, ex, ey, xx, xy, max(cv.px, 1.25), connCol.Alpha(0.55), lineDotted)
 		}
-		if tr.EntryBar >= cv.from && tr.EntryBar <= cv.to {
-			ex := cv.mid(cv.x(tr.EntryBar))
-			if tr.Side > 0 {
-				tip := min(cv.y(barLow(s, tr.EntryBar))+4, r.Y+r.H-11)
-				replayTriangle(p, ex, tip, true, k.up, halo)
-			} else {
-				tip := max(cv.y(barHigh(s, tr.EntryBar))-4, r.Y+11)
-				replayTriangle(p, ex, tip, false, k.down, halo)
-			}
-		}
 		if tr.ExitBar >= cv.from && tr.ExitBar <= cv.to {
 			xx, xy := cv.mid(cv.x(tr.ExitBar)), cv.mid(cv.y(tr.Exit))
 			if xy >= r.Y-4 && xy <= r.Y+r.H+4 {
 				drawDiamond(xx, xy, connCol)
 			}
 		}
+	}
+	stacks := orderStacks(res.Signals, cv.from, cv.to)
+	for _, o := range stacks {
+		switch ex := cv.mid(cv.x(o.bar)); {
+		case !o.entry:
+		case o.below:
+			replayTriangle(p, ex, min(cv.y(barLow(s, o.bar))+4, r.Y+r.H-11), true, k.up, halo)
+		default:
+			replayTriangle(p, ex, max(cv.y(barHigh(s, o.bar))-4, r.Y+11), false, k.down, halo)
+		}
+	}
+	if !ind.itemHidden(orderLabelsKey) {
+		drawOrderLabels(cv, s, stacks, bg)
 	}
 
 	if res.PosSide == 0 {
@@ -409,26 +414,23 @@ func (a *application) drawStrategyTrades(cv canvas, s *series, res *pine.Strateg
 		posCol = k.down
 		sideLabel = lang.T("空")
 	}
-	if res.PosEntryBar >= cv.from && res.PosEntryBar <= cv.to {
-		ex := cv.mid(cv.x(res.PosEntryBar))
-		if res.PosSide > 0 {
-			tip := min(cv.y(barLow(s, res.PosEntryBar))+4, r.Y+r.H-11)
-			replayTriangle(p, ex, tip, true, k.up, halo)
-		} else {
-			tip := max(cv.y(barHigh(s, res.PosEntryBar))-4, r.Y+11)
-			replayTriangle(p, ex, tip, false, k.down, halo)
-		}
-	}
 	ey := cv.mid(cv.y(res.PosAvgPrice))
+	right := r.X + r.W
+	if last := res.FirstBar + len(res.EquityCurve) - 1; last < s.n-1 { // a range ending before the chart does
+		right = min(right, cv.x(last))
+	}
 	if ey >= r.Y && ey <= r.Y+r.H {
 		x0 := max(r.X, cv.x(res.PosEntryBar))
+		if x0 >= right {
+			return
+		}
 		if x0 < r.X+r.W {
-			dash(p, x0, ey, r.X+r.W, ey, max(cv.px, 1.25), posCol.Alpha(0.85), "")
+			dash(p, x0, ey, right, ey, max(cv.px, 1.25), posCol.Alpha(0.85), "")
 		}
 		sp := span(sideLabel+" "+a.commaPrice(a.symbol, res.PosAvgPrice), 11, onColor(posCol), 600)
 		tw, _ := paintTextSize(p, 0, sp)
 		pw, ph := tw+12, float32(19)
-		rx := max(r.X+8, r.X+r.W-pw-8)
+		rx := max(r.X+8, right-pw-8)
 		ry := min(max(ey-ph/2, r.Y+4), r.Y+r.H-ph-4)
 		p.Fill(ui.Rect{X: rx, Y: ry, W: pw, H: ph}, posCol, 3)
 		label(p, rx+6, ry+ph/2, sp, alignStart)
@@ -622,13 +624,8 @@ func drawLines(cv canvas, ind *indicator, s *series) {
 		if x1 < x0 {                         // left and right are on the screen
 			left, right = right, left
 		}
-		if right {
-			x1, y1 = far(x0, y0, x1, y1)
-		}
-		if left {
-			x0, y0 = far(x1, y1, x0, y0)
-		}
 		if left || right { // kept to the pane, so that it is drawn in a few pieces
+			x0, y0, x1, y1 = runOn(r, x0, y0, x1, y1, left, right)
 			if t0, t1 := clipSeg(x0, y0, x1, y1, r.X-4, r.Y-4, r.X+r.W+4, r.Y+r.H+4); t1 > t0 {
 				dx, dy := x1-x0, y1-y0
 				x0, y0, x1, y1 = x0+dx*t0, y0+dy*t0, x0+dx*t1, y0+dy*t1

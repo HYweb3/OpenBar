@@ -159,7 +159,7 @@ func TestFillPiecesShowNoSeam(t *testing.T) {
 
 // A pane's price axis scales its prices, and only them, as the candles'
 // axis does theirs: the wheel and a drag on it, then the pane dragging them
-// up and down too, until a double click on it, or on the pane.
+// up and down too, until a double click on the axis or a chart reset.
 func TestPaneAxisScalesItsPane(t *testing.T) {
 	a := withIndicators("macd", "rsi")
 	tt := newTester(a, true)
@@ -227,8 +227,13 @@ func TestPaneAxisScalesItsPane(t *testing.T) {
 	tt.ClickAt(testPoint(x, y))
 	tt.ClickCount(testPoint(x, y), 2)
 	tt.Frame()
-	if a.paneViews[macd].scale.manual {
-		t.Fatal("a double click in the pane left its prices by hand")
+	if !a.paneViews[macd].scale.manual || a.plotH != 0 {
+		t.Fatal("a pane double click did not preserve its manual scale while maximizing")
+	}
+	tt.Key(ui.Cmd, ui.KeyR)
+	tt.Frame()
+	if a.paneViews[macd].scale.manual || a.plotH != 0 {
+		t.Fatal("Ctrl+R did not reset the scale while keeping the pane maximized")
 	}
 }
 

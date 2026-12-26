@@ -173,7 +173,7 @@ func (a *application) favOn() bool {
 // favShown is whether the bar floats over the charts: on, not kept in the
 // top bar, over the active chart's bars.
 func (a *application) favShown() bool {
-	return a.favOn() && !a.set.FavTop && a.area.W > axisW && len(a.activeCell().bars) > 0
+	return a.chartWindow == a.mainWindow() && a.favOn() && !a.set.FavTop && a.area.W > axisW && len(a.activeCell().bars) > 0
 }
 
 // favRect is the bar in the window, as the last frame laid the charts out;

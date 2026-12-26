@@ -23,7 +23,7 @@ func TestFeedBadge(t *testing.T) {
 		sym, badge, english, tip string
 	}{
 		{"BTCUSDT", "实时", "Live", "实时行情，来自 Binance"},
-		{"SSE:600795", "实时", "Live", "实时行情，来自 东方财富"},
+		{"SSE:600795", "实时", "Live", "实时行情，来自 自动（东方财富 / 腾讯 / 通达信）"},
 		{"SHFE:au", "实时", "Live", "实时行情，来自 信易科技（天勤）"},
 		{"CME:NQ", "延迟 10 分钟", "Delayed 10m", "行情来自 Yahoo Finance，延迟 10 分钟：CME 期货的免费行情都晚到，价格是交易所的真实成交"},
 		{"XETR:SAP", "延迟 15 分钟", "Delayed 15m", "行情来自 Yahoo Finance，延迟 15 分钟：Xetra股票的免费行情都晚到，价格是交易所的真实成交。在「设置 › 数据源」填上 Twelve Data API Key 可以换成实时行情"},
@@ -85,6 +85,8 @@ func TestTwelveDataSettings(t *testing.T) {
 	yahooKey := klineCacheKeyOf(a, "XETR:SAP")
 
 	openSettings(t, tt, "数据源")
+	tt.Wheel(testPoint(850, 500), 0, 300, false, 0)
+	tt.Frame()
 	click(t, tt, "Twelve Data API Key")
 	tt.Type("wrong")
 	tt.Frame()
@@ -107,6 +109,8 @@ func TestTwelveDataSettings(t *testing.T) {
 	}
 
 	openSettings(t, tt, "数据源")
+	tt.Wheel(testPoint(850, 500), 0, 300, false, 0)
+	tt.Frame()
 	click(t, tt, "优先用于外汇与延迟市场")
 	click(t, tt, "确认")
 	if a.twelve.Key != "my-key" {

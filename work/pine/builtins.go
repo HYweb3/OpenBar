@@ -1,6 +1,7 @@
 package pine
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"sort"
@@ -856,14 +857,55 @@ func init() {
 			}
 			return numX(func(m *Machine) float64 { return float64(len([]rune(a[0].s(m)))) }), nil
 		}},
-		"str.contains": {params: []string{"source", "str"}, pure: true, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
-			if !given(a[0]) || !given(a[1]) || a[0].k != kStr || a[1].k != kStr {
-				return cx{}, errAt(x.t, "str.contains 要两段文字")
+		"str.contains":   textPairFn(func(s, sub string) float64 { return boolF(strings.Contains(s, sub)) }),
+		"str.startswith": textPairFn(func(s, sub string) float64 { return boolF(strings.HasPrefix(s, sub)) }),
+		"str.endswith":   textPairFn(func(s, sub string) float64 { return boolF(strings.HasSuffix(s, sub)) }),
+		"str.pos":        textPairFn(textPos),
+		"str.upper":      strFn(strings.ToUpper),
+		"str.lower":      strFn(strings.ToLower),
+		"str.trim":       strFn(func(s string) string { return strings.Trim(s, " \t\n\v\f\r") }),
+		"str.tonumber": {params: []string{"string"}, pure: true, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			if err := needText(x, a, []string{"string"}, "string"); err != nil {
+				return cx{}, err
 			}
-			return numX(func(m *Machine) float64 { return boolF(strings.Contains(a[0].s(m), a[1].s(m))) }), nil
+			return numX(func(m *Machine) float64 { return textNumber(a[0].s(m)) }), nil
 		}},
-		"str.upper": strFn(strings.ToUpper),
-		"str.lower": strFn(strings.ToLower),
+		"str.substring": {params: []string{"source", "begin_pos", "end_pos"}, pure: true, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			params := []string{"source", "begin_pos", "end_pos"}
+			a[2] = or(a[2], nan)
+			if err := cmp.Or(needText(x, a, params, "source"), need(x, a, params, "begin_pos", "end_pos")); err != nil {
+				return cx{}, err
+			}
+			return cx{k: kStr, s: func(m *Machine) string { return m.substring(a[0].s(m), a[1].f(m), a[2].f(m)) }}, nil
+		}},
+		"str.replace": {params: []string{"source", "target", "replacement", "occurrence"}, pure: true, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			params := []string{"source", "target", "replacement", "occurrence"}
+			a[3] = or(a[3], 0)
+			if err := cmp.Or(needText(x, a, params, params[:3]...), need(x, a, params, "occurrence")); err != nil {
+				return cx{}, err
+			}
+			return cx{k: kStr, s: func(m *Machine) string {
+				return replaceNth(a[0].s(m), a[1].s(m), a[2].s(m), length(a[3].f(m)))
+			}}, nil
+		}},
+		"str.replace_all": {params: []string{"source", "target", "replacement"}, pure: true, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			params := []string{"source", "target", "replacement"}
+			if err := needText(x, a, params, params...); err != nil {
+				return cx{}, err
+			}
+			return cx{k: kStr, s: func(m *Machine) string { return strings.ReplaceAll(a[0].s(m), a[1].s(m), a[2].s(m)) }}, nil
+		}},
+		"str.repeat": {params: []string{"source", "repeat", "separator"}, pure: true, compile: func(c *compiler, a []cx, x *callX) (cx, error) {
+			if !given(a[2]) {
+				a[2] = strX("")
+			}
+			params := []string{"source", "repeat", "separator"}
+			if err := cmp.Or(needText(x, a, params, "source", "separator"), need(x, a, params, "repeat")); err != nil {
+				return cx{}, err
+			}
+			return cx{k: kStr, s: func(m *Machine) string { return m.repeatText(a[0].s(m), length(a[1].f(m)), a[2].s(m)) }}, nil
+		}},
+		"str.match": {params: []string{"source", "regex"}, pure: true, compile: compileMatch},
 
 		"color.new": colorFn([]string{"color", "transp"}, 1, func(a []cx) func(m *Machine) float64 {
 			tr := or(a[1], 0)

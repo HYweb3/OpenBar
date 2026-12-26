@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"image/color"
 	"math"
 	"os"
 	"path/filepath"
@@ -103,6 +104,47 @@ func TestSettingsCancelAndConfirm(t *testing.T) {
 	click(t, tt, "确认")
 	if a.set.Chart.Scale != "log" || a.scale.manual || a.dialog {
 		t.Fatalf("after 确认: scale %q, prices by hand %v, open %v", a.set.Chart.Scale, a.scale.manual, a.dialog)
+	}
+}
+
+// 纯黑 (#208) is the dark theme with the chart and the window on black, its
+// text and lines still to be seen there; a background of the user's own
+// stays.
+func TestBlackTheme(t *testing.T) {
+	var themes []string
+	applyTheme = func(key string) { themes = append(themes, key) }
+	t.Cleanup(func() { applyTheme = func(string) {} })
+	a := savedApp(t)
+	tt := newTester(a, true)
+	openSettings(t, tt, "外观")
+	click(t, tt, "跟随系统")
+	click(t, tt, "纯黑")
+	click(t, tt, "确认")
+	tt.MoveTo(testPoint(1319, 819))
+	tt.Frame()
+	if !slices.Equal(themes, []string{"black"}) || loadSettings(a.file).Chart.Theme != "black" {
+		t.Fatalf("applied %v, kept %q", themes, loadSettings(a.file).Chart.Theme)
+	}
+	of := func(c mygostyle.Color) int { // exactly: the dark theme's background is near black too
+		return countPixels(tt.Image(), ui.Rect{X: chartLeft(a), Y: chartTop(a), W: a.plotW, H: a.plotH}, func(p color.RGBA) bool { return near8(p, c, 1) })
+	}
+	all := int(a.plotW * a.plotH)
+	if n := of(mygostyle.Hex("#000000")); n < all/2 {
+		t.Errorf("%d of the chart's %d pixels are black", n, all)
+	}
+	k := chartPalette(true, &a.set.Chart)
+	for name, c := range map[string]mygostyle.Color{"text": k.text, "muted": k.muted, "line": k.line} {
+		if want := map[string]float64{"text": 0.7, "muted": 0.4, "line": 0.15}[name]; luma(c) < want {
+			t.Errorf("%s is %v bright on black, want %v", name, luma(c), want)
+		}
+	}
+	a.set.Chart.Background = hx("#102030")
+	a.publishUI()
+	a.cell.repaintData()
+	tt.Frame()
+	tt.Frame()
+	if n := of(mygostyle.Hex("#102030")); n < all/2 {
+		t.Errorf("%d of the chart's %d pixels are the user's background", n, all)
 	}
 }
 
@@ -725,7 +767,7 @@ func TestSettingsPagesGroupTheirSettings(t *testing.T) {
 	for page, want := range map[string][]string{
 		"外观": {"主题", "语言", "界面缩放", "自选列表"},
 		"坐标": {"时区", "一天的起点", "日期格式", "时间格式", "坐标文字"},
-		"图表": {"背景", "十字光标", "商品名称和周期", "开高低收"},
+		"图表": {"背景", "十字光标", "品种名称和周期", "开高低收"},
 	} {
 		openSettings(t, tt, page)
 		for _, label := range want {

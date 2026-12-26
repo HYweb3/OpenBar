@@ -38,8 +38,16 @@ func TestKeysPageListsEveryShortcut(t *testing.T) {
 	}
 	for _, g := range fixedKeys {
 		for _, f := range g.keys {
-			if !tt.HasText(f.name) || !tt.HasText(f.String()) {
-				t.Errorf("no row for %s with %s", f.name, f)
+			if !tt.HasText(f.name) {
+				t.Errorf("no row for %s", f.name)
+			}
+			for i, k := range f.keys {
+				if f.span && i != 0 && i != len(f.keys)-1 {
+					continue
+				}
+				if !tt.HasText(k.String()) && !tt.HasText(keyWords[k]) {
+					t.Errorf("%s has no cap for %s", f.name, k)
+				}
 			}
 		}
 	}

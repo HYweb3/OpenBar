@@ -50,6 +50,12 @@ func (a *application) feedMeta(sym string) market.FeedMeta {
 	if a.twelveServes(sym) {
 		return market.TwelveMeta
 	}
+	if market.IsAShare(sym) {
+		if a.east.AShareSource == market.AShareAuto {
+			return market.FeedMeta{Source: "自动（东方财富 / 腾讯 / 通达信）"}
+		}
+		return market.FeedMeta{Source: a.east.AShareSource.Label()}
+	}
 	return market.FeedMetaOf(sym)
 }
 
@@ -147,7 +153,7 @@ func (a *application) twelveSection(t *ui.Theme, k palette) {
 			ui.Text(c.text).Style(s.FontSize(12), s.TextColor(col), s.Grow(1), s.MinWidth(0))
 		})
 	})
-	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 162), s.Gap(6)).Children(func() {
+	rowHint(func() {
 		ui.Text(lang.T("Key 只存在这台电脑的设置文件里，导出和同步都不带走它。免费套餐有外汇的实时行情，每天 800 次额度；欧股等交易所要 Twelve Data 的付费套餐。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		ui.Link(lang.T("没有 Key？到 Twelve Data 免费注册"), "https://twelvedata.com/register")
 	})

@@ -15,6 +15,7 @@ body:
       label: Operating System / 操作系统
       options:
         - macOS (Apple Silicon)
+        - macOS (Intel)
         - Windows 10 / 11 (x64)
         - Built from source (other)
     validations:

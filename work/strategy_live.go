@@ -1237,12 +1237,8 @@ func (a *application) autoExit(at *autoTradeRuntime, sig pine.StrategySignal) {
 		Notify: notifySettings{On: at.Cfg.NotifyOn, Webhook: at.Cfg.NotifyWebhook}, NotifyCustom: at.Cfg.NotifyCustom}
 	logAmt, logPrice := qtyOf(s.AutoPending.Position.Amount), priceOf(s.AutoPending.Position.MarkPrice)
 	entry, side := priceOf(pos.EntryPrice), pos.Side
-	pnlQty, pnlKnown := logAmt, true
-	if id.Config.Exchange == trading.OKX {
-		sp, ok := trading.OrderSpec(id.Config.Exchange, id.Symbol)
-		pnlKnown = ok && sp.Face > 0
-		pnlQty *= sp.Face
-	}
+	face, pnlKnown := trading.ContractFace(id.Config.Exchange, id.Config.Market, id.Symbol)
+	pnlQty := logAmt * face
 	pnl, hasPnL := autoOrderPnL(entry, logPrice, pnlQty, side)
 	hasPnL = hasPnL && pnlKnown
 	fee := 0.0

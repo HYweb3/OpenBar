@@ -1,6 +1,7 @@
 package market
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -32,6 +33,20 @@ func TestEuropeTickers(t *testing.T) {
 		{"MIL:RACE", "RACE.MI", "EUR"},
 		{"MIL:VWCE", "VWCE.MI", "EUR"},
 		{"BME:SAN", "SAN.MC", "EUR"},
+		{"BVB:TLV", "TLV.RO", "RON"},
+		{"BVB:H2O", "H2O.RO", "RON"},
+		{"BVB:TVBETETF", "TVBETETF.RO", "RON"},
+		{"BVB:BET", "^BET.RO", "RON"},
+		{"BVB:TRP", "TRP.RO", "RON"},
+		{"BVB:TEL", "TEL.RO", "RON"},
+		{"BVB:M", "M.RO", "RON"},
+		{"BVB:WINE", "WINE.RO", "RON"},
+		{"XDUB:RYA", "RYA.IR", "EUR"},
+		{"XDUB:ISEQ", "^ISEQ", "EUR"},
+		{"XOSL:EQNR", "EQNR.OL", "NOK"},
+		{"XOSL:OSEBX", "OSEBX.OL", "NOK"},
+		{"ATHEX:ETE", "ETE.AT", "EUR"},
+		{"ATHEX:GD", "GD.AT", "EUR"},
 	} {
 		in, ok := InstrumentOf(c.id)
 		if !ok || in.Ticker != c.ticker || in.Delay != 15*time.Minute || in.Currency != c.currency || !IsYahoo(c.id) || !IsListed(c.id) {
@@ -43,7 +58,7 @@ func TestEuropeTickers(t *testing.T) {
 			}
 		}
 	}
-	for _, q := range []string{"SAP.F", "SAP", "XETR:", "XETR:BT-", "FOO:SAP", "MC.PAR", "7203.T", ".DE"} {
+	for _, q := range []string{"SAP.F", "SAP", "XETR:", "XETR:BT-", "FOO:SAP", "MC.PAR", "7203.T", ".DE", "BET", "BVB:"} {
 		if in, ok := EuShare(q); ok {
 			t.Errorf("%q names %s", q, in.ID)
 		}
@@ -51,38 +66,52 @@ func TestEuropeTickers(t *testing.T) {
 	if in, _ := InstrumentOf("XETR:SAP"); in.Name != "思爱普" || in.Venue != "Xetra" {
 		t.Errorf("SAP from the catalog: %+v", in)
 	}
+	if in, ok := EuShare("BET.RO"); !ok || in.ID != "BVB:BET" || !in.Index || in.Name != "布加勒斯特 BET 指数" {
+		t.Errorf("BET.RO names %+v %v", in, ok)
+	}
 }
 
 // Each trades straight from its open to its close on its own clock: Paris,
 // Frankfurt, Zurich, Milan and Madrid 9:00 to 17:30, London 8:00 to 16:30,
-// Lisbon an hour behind Paris; the day lines fall on the open, summer and
-// winter alike.
+// Lisbon an hour behind Paris, Bucharest 10:00 to 18:00, Dublin 8:00 to
+// 16:30, Oslo 9:00 to 16:20 and Athens 10:30 to 17:20 (#211); the day lines
+// fall on the open, summer and winter alike.
 func TestEuropeSessions(t *testing.T) {
 	for _, c := range []struct {
-		id, zone string
-		opens    int
+		id, zone       string
+		opens, minutes int
+		four           int
+		half           int // minutes past the hour it opens at
 	}{
-		{"EURONEXT:MC", "Europe/Paris", 9},
-		{"XAMS:ASML", "Europe/Amsterdam", 9},
-		{"XETR:SAP", "Europe/Berlin", 9},
-		{"LSE:AZN", "Europe/London", 8},
-		{"XLIS:EDP", "Europe/Lisbon", 8},
-		{"SIX:NESN", "Europe/Zurich", 9},
-		{"MIL:ENI", "Europe/Rome", 9},
-		{"BME:ITX", "Europe/Madrid", 9},
+		{"EURONEXT:MC", "Europe/Paris", 9, 510, 3, 0},
+		{"XAMS:ASML", "Europe/Amsterdam", 9, 510, 3, 0},
+		{"XETR:SAP", "Europe/Berlin", 9, 510, 3, 0},
+		{"LSE:AZN", "Europe/London", 8, 510, 3, 0},
+		{"XLIS:EDP", "Europe/Lisbon", 8, 510, 3, 0},
+		{"SIX:NESN", "Europe/Zurich", 9, 510, 3, 0},
+		{"MIL:ENI", "Europe/Rome", 9, 510, 3, 0},
+		{"BME:ITX", "Europe/Madrid", 9, 510, 3, 0},
+		{"BVB:TLV", "Europe/Bucharest", 10, 480, 2, 0},
+		{"BVB:BET", "Europe/Bucharest", 10, 480, 2, 0},
+		{"XDUB:RYA", "Europe/Dublin", 8, 510, 3, 0},
+		{"XDUB:ISEQ", "Europe/Dublin", 8, 510, 3, 0},
+		{"XOSL:EQNR", "Europe/Oslo", 9, 440, 2, 0},
+		{"XOSL:OSEBX", "Europe/Oslo", 9, 440, 2, 0},
+		{"ATHEX:ETE", "Europe/Athens", 10, 410, 2, 30},
+		{"ATHEX:GD", "Europe/Athens", 10, 410, 2, 30},
 	} {
 		in, _ := InstrumentOf(c.id)
-		if in.Minutes() != 510 {
-			t.Errorf("%s trades %d minutes, want 510", c.id, in.Minutes())
+		if in.Minutes() != c.minutes {
+			t.Errorf("%s trades %d minutes, want %d", c.id, in.Minutes(), c.minutes)
 		}
 		loc, _ := time.LoadLocation(c.zone)
 		for _, day := range []time.Time{time.Date(2026, 1, 14, 15, 0, 0, 0, loc), time.Date(2026, 7, 14, 15, 0, 0, 0, loc)} {
-			want := time.Date(day.Year(), day.Month(), day.Day(), c.opens, 0, 0, 0, loc)
+			want := time.Date(day.Year(), day.Month(), day.Day(), c.opens, c.half, 0, 0, loc)
 			if got := in.SessionStart(day.UnixMilli()); got != want.UnixMilli() {
 				t.Errorf("%s on %s opens %s, want %s", c.id, day.Format("Jan 2"), time.UnixMilli(got).In(loc), want)
 			}
 		}
-		if starts := in.starts(4*time.Hour, 1); len(starts) != 3 || starts[0] != hm(c.opens, 0) {
+		if starts := in.starts(4*time.Hour, 1); len(starts) != c.four || starts[0] != hm(c.opens, c.half) {
 			t.Errorf("%s's 4-hour bars open at %v", c.id, starts)
 		}
 	}
@@ -99,6 +128,8 @@ func TestParseSearchEurope(t *testing.T) {
 		{"symbol":"0YP5.IL","exchange":"IOB","quoteType":"EQUITY","shortname":"ADYEN NV"},
 		{"symbol":"CSPX.L","exchange":"LSE","quoteType":"ETF","longname":"iShares Core S&P 500 UCITS ETF USD (Acc)"},
 		{"symbol":"SAP.DE","exchange":"GER","quoteType":"OPTION","shortname":"SAP"},
+		{"symbol":"TRP.RO","exchange":"BVB","quoteType":"EQUITY","longname":"TeraPlast S.A."},
+		{"symbol":"^BET.RO","exchange":"BVB","quoteType":"INDEX","shortname":"BET"},
 		{"symbol":"AAPL","exchange":"NMS","quoteType":"EQUITY","shortname":"Apple Inc."}]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -107,10 +138,10 @@ func TestParseSearchEurope(t *testing.T) {
 	for _, in := range got {
 		ids, names = append(ids, in.ID), append(names, in.Name)
 	}
-	if want := []string{"SIX:NESN", "XAMS:ADYEN", "XETR:1N8", "LSE:CSPX", "US:AAPL"}; !slices.Equal(ids, want) {
+	if want := []string{"SIX:NESN", "XAMS:ADYEN", "XETR:1N8", "LSE:CSPX", "BVB:TRP", "US:AAPL"}; !slices.Equal(ids, want) {
 		t.Fatalf("found %v, want %v", ids, want)
 	}
-	if want := []string{"雀巢", "Adyen", "Adyen N.V.", "iShares 核心标普500 UCITS ETF", "Apple Inc."}; !slices.Equal(names, want) {
+	if want := []string{"雀巢", "Adyen", "Adyen N.V.", "iShares 核心标普500 UCITS ETF", "TeraPlast S.A.", "Apple Inc."}; !slices.Equal(names, want) {
 		t.Fatalf("named %q, want %q", names, want)
 	}
 }
@@ -134,5 +165,90 @@ func TestYahooEuropeKlines(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Contains(asked, "/v8/finance/chart/SAP.DE") {
 		t.Fatalf("asked %v, want SAP.DE's chart", asked)
+	}
+}
+
+// The BVB catalog holds the 276 Bucharest shares Yahoo Finance lists, beside
+// the BET ETF: each is a Bucharest share Yahoo carries as a .RO ticker, in
+// RON, 15 minutes late, with no ID twice; a searched ticker takes the
+// catalog's name.
+func TestBucharestCatalog(t *testing.T) {
+	seen := map[string]bool{}
+	count := 0
+	for _, in := range Europe {
+		if !strings.HasPrefix(in.ID, "BVB:") {
+			continue
+		}
+		if seen[in.ID] {
+			t.Errorf("%s twice in the catalog", in.ID)
+		}
+		seen[in.ID] = true
+		count++
+		if in.Ticker != in.Code+".RO" || in.Currency != "RON" || in.Delay != 15*time.Minute || in.Tick != 0.01 {
+			t.Errorf("%s: %+v", in.ID, in)
+		}
+	}
+	if count != 277 { // the 276 shares Yahoo Finance lists, and the BET ETF
+		t.Errorf("%d BVB markets in the catalog, want 277", count)
+	}
+	for _, c := range []struct{ q, id, name string }{
+		{"TRP.RO", "BVB:TRP", "TeraPlast S.A."},
+		{"TEL.RO", "BVB:TEL", "CNTEE Transelectrica SA"},
+		{"M.RO", "BVB:M", "Med Life S.A."},
+		{"WINE.RO", "BVB:WINE", "Purcari Wineries Public Company Limited"},
+	} {
+		if in, ok := EuShare(c.q); !ok || in.ID != c.id || in.Name != c.name {
+			t.Errorf("%s: %+v %v, want %s %q", c.q, in, ok, c.id, c.name)
+		}
+	}
+}
+
+// Yahoo has no days of the BET index but the newest: they are made of its
+// hours, from the open, and its weeks and months of those.
+func TestBucharestIndexDaysFromHours(t *testing.T) {
+	now := time.Now().In(bucharest)
+	end := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, bucharest)
+	var times []int64
+	var closes []float64
+	type bar struct {
+		T int64
+		C float64
+	}
+	want := map[string][]bar{}
+	periods := map[string]string{}
+	for d := end.AddDate(0, 0, -100); d.Before(end); d = d.AddDate(0, 0, 1) {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
+		}
+		open := time.Date(d.Year(), d.Month(), d.Day(), 10, 0, 0, 0, bucharest)
+		for h := range 8 {
+			times = append(times, open.Add(time.Duration(h)*time.Hour).Unix())
+			closes = append(closes, float64(len(times)))
+		}
+		year, week := d.ISOWeek()
+		for interval, period := range map[string]string{"1d": d.Format("01-02"), "1w": fmt.Sprint(year, week), "1M": d.Format("2006-01")} {
+			if periods[interval] != period {
+				periods[interval] = period
+				want[interval] = append(want[interval], bar{T: open.UnixMilli()})
+			}
+			want[interval][len(want[interval])-1].C = float64(len(times))
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("interval"); got != "1h" {
+			t.Errorf("asked for %s bars", got)
+		}
+		w.Write(chartBody("1h", times, closes, make([]float64, len(times)), ""))
+	}))
+	defer srv.Close()
+	for interval, all := range want {
+		bars, err := Yahoo{HTTP: srv.Client(), Base: srv.URL}.Klines(t.Context(), "BVB:BET", interval, end.UnixMilli()-1, 2)
+		var got []bar
+		for _, b := range bars {
+			got = append(got, bar{b.T, b.C})
+		}
+		if want := all[len(all)-2:]; err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: %v %v, want %v", interval, got, err, want)
+		}
 	}
 }

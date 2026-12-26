@@ -178,7 +178,7 @@ func TestDayLineSettings(t *testing.T) {
 	tt.Wheel(testPoint(660, 500), 0, 600, false, 0)
 	tt.Frame()
 	click(t, tt, "图表时区 0 点")
-	click(t, tt, "UTC 0 点（图表时间 08:00，币安日线开盘）")
+	click(t, tt, "UTC 0 点（图表时间 08:00）")
 	click(t, tt, "确认")
 	if st := a.set.Chart; !st.Breaks || st.BreakWidth != 3 || st.BreakZone != "utc" {
 		t.Fatalf("after 确认: on %v, width %d, day from %q", st.Breaks, st.BreakWidth, st.BreakZone)

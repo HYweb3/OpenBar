@@ -39,6 +39,8 @@ type Backup struct {
 	// qfq caches Sina's 前复权 factors per US symbol. A pointer keeps copies
 	// of Backup (Yahoo hands one to every chart) sharing the same cache.
 	qfq *sinaQfqCache
+	// RTH and ETH are the asking Yahoo's: its bars' hours, and so their opens.
+	RTH, ETH bool
 }
 
 var (
@@ -120,9 +122,9 @@ func backupMarketOf(id string) (backupMarket, bool) {
 		return backupMarket{id: id, code: code + ".T", quote: code + ".T", kind: backupNaverStock, loc: tokyo, tick: in.Tick}, true
 	}
 	switch id {
-	case "CBOE:VIX":
+	case "CBOE:VIX": // on Chicago's clock, by which Yahoo has its weeks open
 		in, _ := InstrumentOf(id)
-		return backupMarket{id: id, code: ".VIX", quote: ".VIX", kind: backupNaverIndex, loc: newYork, tick: in.Tick}, true
+		return backupMarket{id: id, code: ".VIX", quote: ".VIX", kind: backupNaverIndex, loc: chicago, tick: in.Tick}, true
 	case "TVC:NI225":
 		in, _ := InstrumentOf(id)
 		return backupMarket{id: id, code: ".N225", quote: ".N225", kind: backupNaverIndex, loc: tokyo, tick: in.Tick}, true
@@ -500,21 +502,17 @@ func (b Backup) Watch(ctx context.Context, symbols []string, fn func(Ticker)) er
 	}
 }
 
-// Stream asks for the last few bars again and again, as Yahoo's does, and
-// sends over the ones that are new.
+// Stream asks for the newest bar and the one before again and again and
+// sends both each time, as Yahoo's does: the newest is still trading.
 func (b Backup) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
-	var last int64
 	var delay pollDelay
 	for {
-		got, err := b.Klines(ctx, symbol, interval, 0, 4)
+		got, err := b.Klines(ctx, symbol, interval, 0, 2)
 		if err != nil {
 			return err
 		}
 		for _, bar := range got {
-			if bar.T > last {
-				last = bar.T
-				fn(bar, false, time.Now().UnixMilli())
-			}
+			fn(bar, false, time.Now().UnixMilli())
 		}
 		if err := delay.wait(ctx, b.every()); err != nil {
 			return err
@@ -571,7 +569,8 @@ func (b Backup) Search(ctx context.Context, query string) ([]Instrument, error) 
 // Klines returns up to limit bars opening at or before end, oldest first.
 // Sina has minutes of US stocks, the main futures and FX, Naver has minutes
 // of Korean stocks and days of the others; weeks and months are built from
-// days the way Yahoo's calendar grouping builds them.
+// days. Each opens when Yahoo's own does: the cache keeps the two sources'
+// bars together by their opens, and one opening elsewhere is there twice.
 func (b Backup) Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error) {
 	m, ok := backupMarketOf(symbol)
 	if !ok {
@@ -581,110 +580,115 @@ func (b Backup) Klines(ctx context.Context, symbol, interval string, end int64, 
 	if !ok {
 		return nil, fmt.Errorf("backup: no %s bars", interval)
 	}
+	in, _ := InstrumentOf(symbol)
 	var bars []Bar
-	var base string
 	var err error
-	switch m.kind {
-	case backupUS:
-		if iv.Intraday() {
-			base, bars, err = b.sinaUSMinutes(ctx, m, iv)
-		} else {
-			base = "1d"
-			bars, err = b.sinaUSDays(ctx, m)
-		}
-	case backupFuture:
-		if iv.Intraday() {
-			base, bars, err = b.sinaFutureMinutes(ctx, m, iv)
-		} else {
-			base = "1d"
-			bars, err = b.sinaFutureDays(ctx, m)
-		}
-	case backupFX:
-		if iv.Intraday() {
-			base, bars, err = b.sinaFXMinutes(ctx, m, iv)
-		} else {
-			base = "1d"
-			bars, err = b.sinaFXDays(ctx, m)
-		}
-	case backupNaverStock, backupNaverIndex:
-		switch {
-		case iv.Intraday() && m.kind == backupNaverStock && strings.HasPrefix(m.id, "KRX:"):
-			base, bars, err = b.naverKorean(ctx, m, iv)
-		case m.id == "CBOE:VIX": // Naver's index chart first, Cboe's CSV if it is down
-			base = "1d"
-			bars, err = b.naverDays(ctx, m)
-			if err != nil || len(bars) == 0 {
-				bars, err = b.cboeDays(ctx, m)
+	if iv.Intraday() {
+		bars, err = b.intraday(ctx, m, in, interval)
+	} else if bars, err = b.days(ctx, m); err == nil {
+		if !in.Future { // whose days Yahoo dates from midnight, as Sina does
+			for i := range bars {
+				bars[i].T = in.SessionStart(bars[i].T)
 			}
-		default:
-			base = "1d"
-			bars, err = b.naverDays(ctx, m)
 		}
-	case backupCboe:
-		base = "1d"
-		bars, err = b.cboeDays(ctx, m)
+		bars = backupCalendar(bars, iv, m.loc)
 	}
-	if err != nil {
-		return nil, fmt.Errorf("backup %s: %w", m.id, err)
-	}
-	if len(bars) == 0 {
-		return nil, nil
-	}
-	grouped, err := backupGroup(bars, iv, base, m.loc)
 	if err != nil {
 		return nil, fmt.Errorf("backup %s: %w", m.id, err)
 	}
 	if end > 0 {
-		grouped = slices.DeleteFunc(grouped, func(b Bar) bool { return b.T > end })
+		bars = slices.DeleteFunc(bars, func(b Bar) bool { return b.T > end })
 	}
-	return grouped[max(len(grouped)-limit, 0):], nil
+	return bars[max(len(bars)-limit, 0):], nil
 }
 
-// backupGroup turns a source's own bars into iv's. Intraday bars are bucketed
-// by their clock; days into weeks and months by calendar, weekdays only, as
-// OpenBar does for every listed market.
-func backupGroup(bars []Bar, iv Interval, base string, loc *time.Location) ([]Bar, error) {
-	slices.SortFunc(bars, func(a, b Bar) int { return cmp.Compare(a.T, b.T) })
-	if !iv.Intraday() {
-		if iv.N == 1 {
-			return bars, nil
-		}
-		var out []Bar
-		for _, b := range bars {
-			k := iv.bucket(b.T+12*3_600_000, loc, true)
-			if n := len(out); n > 0 && out[n-1].T == k {
-				out[n-1] = joinBar(out[n-1], b)
-				continue
-			}
-			b.T = k
-			out = append(out, b)
-		}
-		return out, nil
+// intraday makes in's bars of interval by Yahoo's own plan for them.
+func (b Backup) intraday(ctx context.Context, m backupMarket, in Instrument, interval string) ([]Bar, error) {
+	p, ok := Yahoo{RTH: b.RTH, ETH: b.ETH}.plan(in, interval)
+	if !ok || p.size() == 0 {
+		return nil, fmt.Errorf("no %s bars", interval)
 	}
-	g, _, err := groupingOf(iv.Key(), []string{base}, loc)
+	var ms int64 // the source's bars
+	var bars []Bar
+	var err error
+	switch {
+	case m.kind == backupUS:
+		ms, bars, err = b.sinaUSMinutes(ctx, m, p.src.ms)
+	case m.kind == backupFuture:
+		ms, bars, err = b.sinaFutureMinutes(ctx, m, p.src.ms)
+	case m.kind == backupFX:
+		ms, bars, err = b.sinaFXMinutes(ctx, m, p.src.ms)
+	case strings.HasPrefix(m.id, "KRX:"):
+		ms, bars, err = b.naverKorean(ctx, m, p.src.ms)
+	default:
+		return nil, fmt.Errorf("no %s bars", interval)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("cannot make %s bars from %s: %w", iv.Key(), base, err)
+		return nil, err
 	}
-	return g.group(bars), nil
+	if p.keep != nil {
+		bars = slices.DeleteFunc(bars, func(b Bar) bool { return !p.keep(b.T) })
+	}
+	sortBars(bars)
+	return groupBars(bars, int(p.size()/ms), ms, p.start, 0), nil
 }
 
-// backupBase picks the longest of a source's native minutes that divides iv.
-// Without it a 45-minute chart would be made of 5-minute bars, and an 8-hour
-// one of the hour's.
-func backupBase(iv Interval, choices ...int64) (int64, bool) {
+func (b Backup) days(ctx context.Context, m backupMarket) ([]Bar, error) {
+	switch m.kind {
+	case backupUS:
+		return b.sinaUSDays(ctx, m)
+	case backupFuture:
+		return b.sinaFutureDays(ctx, m)
+	case backupFX:
+		return b.sinaFXDays(ctx, m)
+	case backupCboe:
+		return b.cboeDays(ctx, m)
+	}
+	bars, err := b.naverDays(ctx, m)
+	if m.id == "CBOE:VIX" && (err != nil || len(bars) == 0) { // Cboe's CSV if Naver is down
+		return b.cboeDays(ctx, m)
+	}
+	return bars, err
+}
+
+func sortBars(bars []Bar) {
+	slices.SortFunc(bars, func(a, b Bar) int { return cmp.Compare(a.T, b.T) })
+}
+
+// backupCalendar turns days into iv's bars by calendar, several days
+// counted on weekdays only, as calendarGrouping does: weeks and months open
+// at midnight on loc's clock, several days at their first one's open.
+func backupCalendar(days []Bar, iv Interval, loc *time.Location) []Bar {
+	sortBars(days)
+	if iv.Unit == 'd' && iv.N == 1 {
+		return days
+	}
+	var out []Bar
+	var open int64
+	for _, b := range days {
+		k := iv.bucket(b.T+12*3_600_000, loc, true)
+		if len(out) > 0 && k == open {
+			out[len(out)-1] = joinBar(out[len(out)-1], b)
+			continue
+		}
+		open = k
+		if iv.Unit != 'd' {
+			b.T = k
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+// backupBase picks the longest of a source's native minutes that divides
+// size, so that a 45-minute chart is not made of 1-minute bars.
+func backupBase(size int64, choices ...int64) (int64, error) {
 	for _, ms := range choices {
-		if iv.Ms()%ms == 0 {
-			return ms, true
+		if size%ms == 0 {
+			return ms, nil
 		}
 	}
-	return 0, false
-}
-
-func backupKey(ms int64) string {
-	if ms >= 3_600_000 {
-		return strconv.FormatInt(ms/3_600_000, 10) + "h"
-	}
-	return strconv.FormatInt(ms/60_000, 10) + "m"
+	return 0, fmt.Errorf("no bars that make %d minutes", size/60_000)
 }
 
 type sinaRow struct {
@@ -720,17 +724,17 @@ func (b Backup) sinaRows(ctx context.Context, u string) ([]sinaRow, error) {
 	return rows, nil
 }
 
-func (b Backup) sinaUSMinutes(ctx context.Context, m backupMarket, iv Interval) (string, []Bar, error) {
-	ms, ok := backupBase(iv, 3_600_000, 1_800_000, 900_000, 300_000, 60_000)
-	if !ok {
-		return "", nil, fmt.Errorf("no %s bars", iv.Key())
+func (b Backup) sinaUSMinutes(ctx context.Context, m backupMarket, size int64) (int64, []Bar, error) {
+	ms, err := backupBase(size, 3_600_000, 1_800_000, 900_000, 300_000, 60_000)
+	if err != nil {
+		return 0, nil, err
 	}
 	minutes := int(ms / 60_000)
 	u := "https://stock.finance.sina.com.cn/usstock/api/jsonp.php/var%20_x=/US_MinKService.getMinK?symbol=" +
 		url.QueryEscape(m.code) + "&type=" + strconv.Itoa(minutes)
 	rows, err := b.sinaRows(ctx, u)
 	if err != nil {
-		return "", nil, err
+		return 0, nil, err
 	}
 	// Recent minutes are put on the same 前复权 basis as the daily chart.
 	// If Sina's factor list is unavailable, keep its raw bars rather than
@@ -740,14 +744,18 @@ func (b Backup) sinaUSMinutes(ctx context.Context, m backupMarket, iv Interval) 
 	for _, r := range rows {
 		t, err := time.ParseInLocation("2006-01-02 15:04:05", r.D, newYork)
 		if err != nil {
-			continue // Sina stamps a minute bar at its end
+			continue
 		}
-		if bar, ok := r.bar(t.Add(-time.Duration(minutes) * time.Minute).UnixMilli()); ok {
+		// Sina stamps a bar at its end, and the day's last hour is half of
+		// one: it opened at the last step from 9:30 before that.
+		last := t.UnixMilli() - 1
+		open := rthStart(last)
+		if bar, ok := r.bar(open + (last-open)/ms*ms); ok {
 			bars = append(bars, bar)
 		}
 	}
 	applySinaQfq(bars, factors)
-	return backupKey(ms), bars, nil
+	return ms, bars, nil
 }
 
 func (b Backup) sinaUSDays(ctx context.Context, m backupMarket) ([]Bar, error) {
@@ -763,17 +771,17 @@ func (b Backup) sinaUSDays(ctx context.Context, m backupMarket) ([]Bar, error) {
 	return bars, nil
 }
 
-func (b Backup) sinaFutureMinutes(ctx context.Context, m backupMarket, iv Interval) (string, []Bar, error) {
-	ms, ok := backupBase(iv, 3_600_000, 900_000, 300_000)
-	if !ok {
-		return "", nil, fmt.Errorf("no %s bars", iv.Key())
+func (b Backup) sinaFutureMinutes(ctx context.Context, m backupMarket, size int64) (int64, []Bar, error) {
+	ms, err := backupBase(size, 3_600_000, 900_000, 300_000)
+	if err != nil {
+		return 0, nil, err
 	}
 	minutes := int(ms / 60_000)
 	u := "https://gu.sina.cn/ft/api/jsonp.php/var%20_x=/GlobalService.getMink?symbol=" +
 		url.QueryEscape(m.code) + "&type=" + strconv.Itoa(minutes)
 	rows, err := b.sinaRows(ctx, u)
 	if err != nil {
-		return "", nil, err
+		return 0, nil, err
 	}
 	var bars []Bar
 	for _, r := range rows {
@@ -786,7 +794,7 @@ func (b Backup) sinaFutureMinutes(ctx context.Context, m backupMarket, iv Interv
 			bars = append(bars, bar)
 		}
 	}
-	return backupKey(ms), bars, nil
+	return ms, bars, nil
 }
 
 func (b Backup) sinaFutureDays(ctx context.Context, m backupMarket) ([]Bar, error) {
@@ -819,17 +827,17 @@ func (b Backup) sinaFutureDays(ctx context.Context, m backupMarket) ([]Bar, erro
 	return bars, nil
 }
 
-func (b Backup) sinaFXMinutes(ctx context.Context, m backupMarket, iv Interval) (string, []Bar, error) {
-	ms, ok := backupBase(iv, 3_600_000, 900_000, 300_000)
-	if !ok {
-		return "", nil, fmt.Errorf("no %s bars", iv.Key())
+func (b Backup) sinaFXMinutes(ctx context.Context, m backupMarket, size int64) (int64, []Bar, error) {
+	ms, err := backupBase(size, 3_600_000, 900_000, 300_000)
+	if err != nil {
+		return 0, nil, err
 	}
 	minutes := int(ms / 60_000)
 	u := "https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%20_x=/NewForexService.getMinKline?symbol=" +
 		url.QueryEscape(m.code) + "&scale=" + strconv.Itoa(minutes) + "&datalen=1000"
 	rows, err := b.sinaRows(ctx, u)
 	if err != nil {
-		return "", nil, err
+		return 0, nil, err
 	}
 	var bars []Bar
 	for _, r := range rows {
@@ -845,7 +853,7 @@ func (b Backup) sinaFXMinutes(ctx context.Context, m backupMarket, iv Interval) 
 			bars = append(bars, bar)
 		}
 	}
-	return backupKey(ms), bars, nil
+	return ms, bars, nil
 }
 
 func (b Backup) sinaFXDays(ctx context.Context, m backupMarket) ([]Bar, error) {
@@ -971,10 +979,10 @@ func (b Backup) naverDays(ctx context.Context, m backupMarket) ([]Bar, error) {
 
 // naverKorean reads a Korean stock's bars; Naver keeps about six days of
 // minutes and years of days for its own market.
-func (b Backup) naverKorean(ctx context.Context, m backupMarket, iv Interval) (string, []Bar, error) {
-	ms, ok := backupBase(iv, 3_600_000, 900_000, 300_000, 60_000)
-	if !ok {
-		return "", nil, fmt.Errorf("no %s bars", iv.Key())
+func (b Backup) naverKorean(ctx context.Context, m backupMarket, size int64) (int64, []Bar, error) {
+	ms, err := backupBase(size, 3_600_000, 900_000, 300_000, 60_000)
+	if err != nil {
+		return 0, nil, err
 	}
 	tf := map[int64]string{3_600_000: "minute60", 900_000: "minute15", 300_000: "minute5", 60_000: "minute"}[ms]
 	now := time.Now().In(seoul)
@@ -983,11 +991,11 @@ func (b Backup) naverKorean(ctx context.Context, m backupMarket, iv Interval) (s
 		url.PathEscape(m.code), tf, from.Format("200601021504"), now.AddDate(0, 0, 1).Format("200601021504"))
 	body, err := b.get(ctx, u, naverRef)
 	if err != nil {
-		return "", nil, err
+		return 0, nil, err
 	}
 	var rows []naverBar
 	if err := json.Unmarshal(body, &rows); err != nil {
-		return "", nil, err
+		return 0, nil, err
 	}
 	var bars []Bar
 	for _, r := range rows {
@@ -995,7 +1003,7 @@ func (b Backup) naverKorean(ctx context.Context, m backupMarket, iv Interval) (s
 			bars = append(bars, bar)
 		}
 	}
-	return backupKey(ms), bars, nil
+	return ms, bars, nil
 }
 
 // cboeDays reads the VIX's public daily CSV, the backup SnowView uses when

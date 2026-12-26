@@ -77,6 +77,8 @@ func sectionLabel(key string) string {
 		return "Biquote"
 	case "exness":
 		return "Exness"
+	case "mt5":
+		return "MT5"
 	}
 	for _, list := range [][]watchSection{sections, oandaSections, bqSections} {
 		if i := slices.IndexFunc(list, func(s watchSection) bool { return s.key == key }); i >= 0 {
@@ -98,6 +100,7 @@ var searchVenues = slices.Concat([]searchVenue{
 	{option{"Bitget", "Bitget"}, "crypto perp"},
 	{option{"Hyperliquid", "Hyperliquid"}, "perp"},
 	{option{"Bitstamp", "Bitstamp"}, "crypto perp"},
+	{option{"Gate", "Gate"}, "crypto perp"},
 	{option{"CME", "CME"}, "futures"},
 	{option{"SHFE", "上期所"}, "futures"},
 	{option{"DCE", "大商所"}, "futures"},
@@ -121,6 +124,7 @@ var searchVenues = slices.Concat([]searchVenue{
 	{option{"Oanda", "Oanda"}, "oanda"},
 	{option{"Biquote", "Biquote"}, "bq"},
 	{option{"Exness", "Exness"}, "exness"},
+	{option{"MT5", "MT5"}, "mt5"},
 })
 
 // europeVenues are Europe's exchanges, as the filter offers them: London's
@@ -139,6 +143,9 @@ func symbolExchange(sym string) string {
 	}
 	if market.IsExness(sym) {
 		return "Exness"
+	}
+	if market.IsMT5(sym) {
+		return "MT5"
 	}
 	if market.IsBiquote(sym) {
 		return "Biquote"
@@ -319,6 +326,9 @@ func (a *application) exchangeMenu(t *ui.Theme, k palette, field ui.Element) {
 					if !on {
 						a.set.SearchExchange = key
 						a.save()
+						if key == "MT5" {
+							a.loadMT5()
+						}
 					}
 					open.Set(false)
 					field.Focus()
@@ -453,6 +463,9 @@ func (a *application) symbolSearch(t *ui.Theme, k palette) {
 	}
 	first := !a.symShown
 	a.symShown = true
+	if first {
+		a.loadMT5()
+	}
 	compare := a.symSearchCompare
 	size := c.Size()
 	dialogBase(&a.symSearch, func(backdrop, panel ui.Element) {
@@ -543,13 +556,15 @@ func (a *application) symbolSearch(t *ui.Theme, k palette) {
 			type sources struct {
 				gen, all, perps int
 				us, zh, watch   string
+				mt5Loading      bool
+				mt5Err          string
 			}
 			catalogs := modelValue(a, func() sources {
 				var watch string
 				if a.query == "" {
 					watch = strings.Join(a.watchedSymbols(), "\x00")
 				}
-				return sources{a.searchGen, a.allState, a.perpState, a.usAsking, a.zhAsking, watch}
+				return sources{a.searchGen, a.allState, a.perpState, a.usAsking, a.zhAsking, watch, a.mt5Loading, a.mt5Err}
 			})
 			type resultKey struct {
 				filter  searchFilter
@@ -582,15 +597,17 @@ func (a *application) navShortcuts() {
 		}
 
 		a.commandShortcuts()
-		// ⌘/Ctrl and a digit show a tab, as in a browser: 1 to 8 that one, 9 the last.
-		for i, k := range keyShowTab.keys {
-			ui.Shortcut(k.Mods, k.Key, func() {
-				if i == len(keyShowTab.keys)-1 {
-					a.showTab(len(a.tabs) - 1)
-				} else {
-					a.showTab(i)
-				}
-			})
+		if a.chartWindow == a.mainWindow() { // the tabs are its
+			// ⌘/Ctrl and a digit show a tab, as in a browser: 1 to 8 that one, 9 the last.
+			for i, k := range keyShowTab.keys {
+				ui.Shortcut(k.Mods, k.Key, func() {
+					if i == len(keyShowTab.keys)-1 {
+						a.showTab(len(a.tabs) - 1)
+					} else {
+						a.showTab(i)
+					}
+				})
+			}
 		}
 		if block[1] {
 			return

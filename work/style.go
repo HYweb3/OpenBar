@@ -19,6 +19,7 @@ type style struct {
 	// 商品
 	Type                                   string  // "" candles, "hollow", "heikin", "renko", "bars", "line", "area", "baseline", "footprint"
 	RenkoBox                               float64 `json:",omitempty"` // Renko brick size; 0 for automatic ATR(14)
+	RenkoWicks                             bool    `json:",omitempty"` // Renko bricks show how far the price went the other way
 	Up, Down                               hexColor
 	Body, Borders, Wick                    bool
 	BorderUp, BorderDown, WickUp, WickDown hexColor // unset, the body's
@@ -29,7 +30,11 @@ type style struct {
 	Volume                                 bool
 	Precision                              int    // decimals, -1 the market's
 	Zone                                   string // IANA, "" this machine's
-	ClickIntraday                          bool   // a click on a day's candle opens its minutes, as a double click does
+	ClickIntraday                          bool   // a click on a day's candle opens its minutes, as the right-click menu does
+	// DoubleClick is what a double click on the chart does: "" maximizes its
+	// pane, or restores it; "reset" is what it did before 0.20.7, opening a
+	// day's minutes on a chart of days and resetting the view elsewhere.
+	DoubleClick string `json:",omitempty"`
 
 	// 状态行
 	Title, Values, Change, VolumeValue    bool
@@ -56,7 +61,7 @@ type style struct {
 	Clock12      bool
 
 	// 版面
-	Theme                   string // "", "light", "dark"
+	Theme                   string // "", "light", "dark", "black"
 	Background              hexColor
 	VertGrid, HorzGrid      bool
 	VertColor, HorzColor    hexColor
@@ -79,7 +84,7 @@ type style struct {
 	LockEdges bool `json:",omitempty"`
 	// Watchlist is where the search and the watchlist go: "" in a column
 	// right of the charts, "bottom" in a band under them WatchH high,
-	// "hidden" nowhere.
+	// "window" in one of its own, "hidden" nowhere.
 	Watchlist string
 	WatchH    float64
 	// WatchW is the column's width on the right, dragged by its left edge;
@@ -150,7 +155,7 @@ func (st *style) fix() {
 		st.BreakWidth = d.BreakWidth
 	}
 	switch st.Watchlist {
-	case "", "bottom", "hidden":
+	case "", "bottom", "window", "hidden":
 	default:
 		st.Watchlist = ""
 	}
@@ -370,7 +375,7 @@ var applyTheme = func(key string) {
 	switch key {
 	case "light":
 		src = mygo.ThemeLight
-	case "dark":
+	case "dark", "black":
 		src = mygo.ThemeDark
 	}
 	mygo.Theme.SetSource(src)
@@ -386,8 +391,9 @@ var (
 	buttonModes = []option{{"", "鼠标移到价格坐标上时显示"}, {"always", "总是显示"}, {"never", "总是隐藏"}}
 	lastPrices  = []option{{"", "价格标签和价格线"}, {"value", "只显示价格标签"}, {"line", "只显示价格线"}, {"none", "隐藏"}}
 	clocks      = []option{{"", "24 小时"}, {"12", "12 小时"}}
-	themes      = []option{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}}
-	watchPlaces = []option{{"", "放在图表右边"}, {"bottom", "放在图表下方"}, {"hidden", "隐藏"}}
+	themes      = []option{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}, {"black", "纯黑"}}
+	watchPlaces = []option{{"", "放在图表右边"}, {"bottom", "放在图表下方"}, {"window", "独立窗口"}, {"hidden", "隐藏"}}
+	dblClicks   = []option{{"", "最大化或还原窗格"}, {"reset", "重置图表（日线打开分时）"}}
 	crossStyles = []option{{"", "虚线"}, {"dotted", "点线"}, {"solid", "实线"}}
 	lineWidths  = []option{{"1", "1 像素"}, {"2", "2 像素"}, {"3", "3 像素"}, {"4", "4 像素"}}
 	textSizes   = []option{{"10", "10"}, {"11", "11"}, {"12", "12"}, {"13", "13"}, {"14", "14"}, {"15", "15"}, {"16", "16"}}

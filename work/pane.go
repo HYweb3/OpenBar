@@ -30,6 +30,18 @@ type paneBox struct {
 	y, h float32
 }
 
+// paneTarget identifies the main pane (0) or an indicator pane by ID.
+type paneTarget int64
+
+func (a *application) togglePane(target paneTarget) {
+	if a.paneFocus != nil && *a.paneFocus == target {
+		a.paneFocus = nil
+	} else {
+		a.paneFocus = &target
+	}
+	a.refreshIndicator()
+}
+
 // paneView is an indicator's pane's prices: as set, automatic unless scaled
 // by hand, and as the last frame showed and laid them out.
 type paneView struct {
@@ -42,6 +54,9 @@ type paneView struct {
 // h; shares adding up to more than leaves the candles minMainH (or half of
 // a short window) shrink alike.
 func (a *application) layout(h float32) (mainH float32, panes []paneBox) {
+	if a.paneFocus != nil && *a.paneFocus == 0 {
+		return h, nil
+	}
 	var want float32
 	for i := range a.indicators {
 		if a.indicators[i].hiddenOnInterval(a.currentInterval()) {
@@ -51,6 +66,14 @@ func (a *application) layout(h float32) (mainH float32, panes []paneBox) {
 			want += float32(a.indicators[i].Height) * h
 			panes = append(panes, paneBox{idx: i})
 		}
+	}
+	if a.paneFocus != nil {
+		for _, pn := range panes {
+			if paneTarget(a.indicators[pn.idx].ID) == *a.paneFocus {
+				return 0, []paneBox{{idx: pn.idx, h: h}}
+			}
+		}
+		a.paneFocus = nil
 	}
 	if len(panes) == 0 {
 		return h, nil
@@ -93,6 +116,9 @@ func (a *application) paneView(id int64) *paneView {
 func (a *application) sepAt(y float32) int {
 	_, panes := a.layout(a.boxH - timeH)
 	for i, pn := range panes {
+		if pn.y <= 0 {
+			continue
+		}
 		if math.Abs(float64(y-pn.y)) <= sepGrip {
 			return i
 		}

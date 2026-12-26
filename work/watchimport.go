@@ -102,7 +102,7 @@ func (a *application) knownMarket(id string) bool {
 			return true
 		}
 	}
-	for _, list := range [][]market.Instrument{a.oandaList, a.bqList, a.exnessList} {
+	for _, list := range [][]market.Instrument{a.oandaList, a.bqList, a.exnessList, a.mt5List} {
 		if slices.ContainsFunc(list, func(in market.Instrument) bool { return in.ID == id }) {
 			return true
 		}

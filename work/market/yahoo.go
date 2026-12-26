@@ -81,6 +81,15 @@ func NewYahoo(h *http.Client) Yahoo {
 	return Yahoo{HTTP: h, Backup: NewBackup(h), rest: &yahooRest{}}
 }
 
+// backup is Backup with y's own hours, so that its bars open when y's do.
+func (y Yahoo) backup() yahooBackup {
+	if b, ok := y.Backup.(Backup); ok {
+		b.RTH, b.ETH = y.RTH, y.ETH
+		return b
+	}
+	return y.Backup
+}
+
 func (y Yahoo) onBackup() bool { return y.rest != nil && y.rest.resting() }
 
 // failedOver is whether err is Yahoo failing, so the backup should answer:
@@ -146,6 +155,9 @@ type Instrument struct {
 	Spot  time.Duration
 	Index bool // an index (上证指数, VIX), found by its names as a future is
 	FX    bool // a currency pair, which Yahoo has with no volume
+	// HoursOnly is a market Yahoo has no days, weeks or months of but the
+	// newest: they are made of its hours, 730 days back.
+	HoursOnly bool
 }
 
 // The CME contracts OpenBar offers. Yahoo has the micro contracts' own trades
@@ -309,6 +321,16 @@ func ExtSession(now time.Time) Session {
 // IsUSStock is whether id is a stock or an ETF listed in New York.
 func IsUSStock(id string) bool { return strings.HasPrefix(id, "US:") }
 
+// grouping is how in's bars of interval are made of its days, weeks or
+// months, false for those Yahoo has or plan makes.
+func (in Instrument) grouping(interval string) (grouping, bool) {
+	if days := map[string]int{"1w": 5, "1M": 23}[interval]; in.HoursOnly && days > 0 {
+		iv, _ := ParseInterval(interval)
+		return grouping{iv: iv, base: "1d", n: days, loc: in.clock(), shift: 12 * 3_600_000}, true
+	}
+	return calendarGrouping(interval, in.clock())
+}
+
 // plan is how y makes in's bars of interval: as Yahoo has them, or grouped
 // from the session's start (3 minutes of 1, 2, 4 and 12 hours of hours),
 // and for a future's regular hours bars
@@ -334,7 +356,7 @@ func (y Yahoo) plan(in Instrument, interval string) (barPlan, bool) {
 		p.src, p.group = yahooIntervals["1h"], 12
 	case "1d":
 		p.src = yahooIntervals["1d"]
-		if in.FX {
+		if in.FX || in.HoursOnly {
 			p.src, p.group = yahooIntervals["1h"], 24
 		}
 	case "1w":
@@ -438,12 +460,12 @@ func (in Instrument) SessionStart(t int64) int64 {
 // answer. The fallback is skipped entirely while Yahoo is cooling off.
 func (y Yahoo) Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error) {
 	if y.onBackup() && y.Backup != nil && y.Backup.Has(symbol) {
-		return y.Backup.Klines(ctx, symbol, interval, end, limit)
+		return y.backup().Klines(ctx, symbol, interval, end, limit)
 	}
 	got, err := y.klines(ctx, symbol, interval, end, limit)
 	if y.failedOver(ctx, err) && y.Backup.Has(symbol) {
 		y.failed()
-		return y.Backup.Klines(ctx, symbol, interval, end, limit)
+		return y.backup().Klines(ctx, symbol, interval, end, limit)
 	}
 	if err == nil {
 		y.passed()
@@ -460,7 +482,7 @@ func (y Yahoo) klines(ctx context.Context, symbol, interval string, end int64, l
 	if !ok || !IsYahoo(symbol) {
 		return nil, fmt.Errorf("yahoo: no market %q", symbol)
 	}
-	if g, ok := calendarGrouping(interval, in.clock()); ok {
+	if g, ok := in.grouping(interval); ok {
 		return g.klines(ctx, y, symbol, end, limit, 5000)
 	}
 	p, ok := y.plan(in, interval)
@@ -520,6 +542,38 @@ func (y Yahoo) klines(ctx context.Context, symbol, interval string, end int64, l
 		to, span = from, from.Sub(floor)
 	}
 	return out[max(len(out)-limit, 0):], nil
+}
+
+// Repeats is whether bars, oldest first, have a period of interval twice, as
+// a cache of Yahoo's bars and the backup's does where the two open at
+// different times. A bar opening at an odd time alone is not one: Yahoo has
+// a few such days.
+func (y Yahoo) Repeats(symbol, interval string, bars []Bar) bool {
+	_, ok := backupMarketOf(symbol)
+	iv, ok2 := ParseInterval(interval)
+	if !ok || !ok2 {
+		return false
+	}
+	in, _ := InstrumentOf(symbol)
+	open := func(t int64) int64 { return iv.bucket(t, in.clock(), false) }
+	if g, ok := in.grouping(interval); ok {
+		open = g.key
+	} else if iv.Intraday() {
+		p, ok := y.plan(in, interval)
+		if !ok || p.size() == 0 {
+			return false
+		}
+		open = func(t int64) int64 {
+			s := p.start(t)
+			return s + (t-s)/p.size()*p.size()
+		}
+	}
+	for i := 1; i < len(bars); i++ {
+		if open(bars[i-1].T) == open(bars[i].T) {
+			return true
+		}
+	}
+	return false
 }
 
 // groupBars merges bars of ms each into bars of n of them, starting from the
@@ -592,12 +646,12 @@ func (y Yahoo) chart(ctx context.Context, in Instrument, yi yahooInterval, from,
 // first time, so that a closed market has its last bar too.
 func (y Yahoo) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
 	if y.onBackup() && y.Backup != nil && y.Backup.Has(symbol) {
-		return y.Backup.Stream(ctx, symbol, interval, fn)
+		return y.backup().Stream(ctx, symbol, interval, fn)
 	}
 	err := y.stream(ctx, symbol, interval, fn)
 	if y.failedOver(ctx, err) && y.Backup.Has(symbol) {
 		y.failed()
-		return y.Backup.Stream(ctx, symbol, interval, fn)
+		return y.backup().Stream(ctx, symbol, interval, fn)
 	}
 	if err == nil || ctx.Err() != nil {
 		y.passed()
@@ -607,7 +661,7 @@ func (y Yahoo) Stream(ctx context.Context, symbol, interval string, fn func(bar 
 
 func (y Yahoo) stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
 	in, ok := InstrumentOf(symbol)
-	if g, cal := calendarGrouping(interval, in.clock()); ok && cal {
+	if g, cal := in.grouping(interval); ok && cal {
 		return g.stream(ctx, y, symbol, fn)
 	}
 	p, ok2 := y.plan(in, interval)

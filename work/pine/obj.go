@@ -397,6 +397,16 @@ func (m *Machine) sweep() {
 	for _, s := range m.s.arrSlots {
 		r.arr(m.regs[s])
 	}
+	for _, s := range m.s.arrHistSlots {
+		r.arr(m.regs[s])
+		back := m.s.slots[s].lookback
+		if back < 0 {
+			back = m.i
+		}
+		for k := 1; k <= min(back, m.i); k++ {
+			r.arr(m.history(s, k))
+		}
+	}
 	for _, s := range m.s.objSlots {
 		r.obj(m.regs[s])
 	}

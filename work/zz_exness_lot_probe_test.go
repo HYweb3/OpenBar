@@ -49,7 +49,7 @@ func TestExnessLotProbe(t *testing.T) {
 			cancel()
 			continue
 		}
-		st := computeRealStats(trading.Exness, orders, 0, 0)
+		st := computeRealStats(trading.Config{Exchange: trading.Exness, Market: trading.Perpetual}, orders, 0, 0)
 		t.Logf("history orders=%d closed=%d realizedPnL=%.4f", len(orders), len(st.Closed), st.RealizedPnL)
 		seen := map[string]bool{}
 		for _, o := range orders {

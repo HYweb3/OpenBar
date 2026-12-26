@@ -10,6 +10,8 @@ import (
 
 	"candle/lang"
 	"candle/market"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // exchangeAPIs answers as Bybit and MEXC do, each with a market or two, BTC
@@ -91,6 +93,8 @@ func TestOtherExchanges(t *testing.T) {
 		{"BTCUSDT", "Binance", "crypto", "/USDT", ""},
 		{"BTCUSDT.P", "币安永续", "perp", "/USDT 永续", ""},
 		{"HYPERLIQUID:BTCUSDC.P", "Hyperliquid 永续", "perp", "/USDC 永续", "Hyperliquid"},
+		{"GATE:BTC_USDT", "Gate", "crypto", "/USDT", "Gate"},
+		{"GATE:BTC_USDT.P", "Gate 永续", "perp", "/USDT 永续", "Gate"},
 	} {
 		if a.venue(c.sym) != c.venue || sectionOf(c.sym) != c.section || a.after(c.sym) != c.after || exchangeTag(c.sym) != c.tag {
 			t.Errorf("%s: %q %q %q %q, want %+v", c.sym, a.venue(c.sym), sectionOf(c.sym), a.after(c.sym), exchangeTag(c.sym), c)
@@ -138,6 +142,66 @@ func TestOtherExchanges(t *testing.T) {
 		}
 	}
 	shot(t, tt, "bybit-perp")
+}
+
+// gateAPIs answers Gate's spot and perpetual tickers as Gate does.
+var gateAPIs = []struct{ url, body string }{
+	{"api.gateio.ws/api/v4/spot/tickers", `[{"currency_pair":"BTC_USDT","last":"60663.5","change_percentage":"1.0","quote_volume":"1440696895.54"},{"currency_pair":"ETH_USDT","last":"1685.5","change_percentage":"1.5","quote_volume":"293008551.54"}]`},
+	{"api.gateio.ws/api/v4/futures/usdt/tickers", `[{"contract":"BTC_USDT","last":"60635.3","change_percentage":"0.5","volume_24h_quote":"7362646172.34"},{"contract":"ETH_USDT","last":"1685.2","change_percentage":"1.0","volume_24h_quote":"293008551.5"}]`},
+}
+
+type gateTransport struct{}
+
+func (gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	for _, a := range gateAPIs {
+		if strings.Contains(r.URL.String(), a.url) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(a.body)), Header: http.Header{}, Request: r}, nil
+		}
+	}
+	return nil, fmt.Errorf("no answer for %s", r.URL)
+}
+
+// Gate's spot pairs and perpetuals load into the search, and its filter is
+// among both the spot pairs' and the perpetuals'.
+func TestGateSearchFilter(t *testing.T) {
+	a := perpApp()
+	a.bin.HTTP = &http.Client{Transport: gateTransport{}}
+	var spawned []func()
+	a.spawn = func(f func()) { spawned = append(spawned, f) }
+	a.loadExchanges()
+	for _, f := range spawned {
+		f()
+	}
+	tt := newTester(a, true)
+	click(t, tt, "切换品种")
+	click(t, tt, "永续合约")
+	pickExchange(t, tt, "Gate")
+	if !symbolRowShown(t, a, tt, "GATE:BTC_USDT.P") || !symbolRowShown(t, a, tt, "GATE:ETH_USDT.P") || symbolRowShown(t, a, tt, "BTCUSDT.P") {
+		t.Fatal("the Gate filter did not show its perpetuals alone")
+	}
+	click(t, tt, "加密货币")
+	pickExchange(t, tt, "Gate")
+	if !symbolRowShown(t, a, tt, "GATE:BTC_USDT") || !symbolRowShown(t, a, tt, "GATE:ETH_USDT") || symbolRowShown(t, a, tt, "GATE:BTC_USDT.P") {
+		t.Fatal("the Gate filter did not show its spot pairs alone")
+	}
+	// Typed as users write it, without the underscore: Gate's pair is found
+	// beside Binance's, spot and perpetual.
+	click(t, tt, lang.T("选择交易所"))
+	click(t, tt, "全部交易所")
+	tt.Type("btcusdt")
+	tt.Frame()
+	if !symbolRowShown(t, a, tt, "BTCUSDT") || !symbolRowShown(t, a, tt, "GATE:BTC_USDT") || symbolRowShown(t, a, tt, "GATE:BTC_USDT.P") {
+		t.Fatal("the typed code did not show Gate's spot pair beside Binance's")
+	}
+	for range len("btcusdt") {
+		tt.Key(0, ui.KeyBackspace)
+	}
+	click(t, tt, "永续合约")
+	tt.Type("btcusdt")
+	tt.Frame()
+	if !symbolRowShown(t, a, tt, "BTCUSDT.P") || !symbolRowShown(t, a, tt, "GATE:BTC_USDT.P") || symbolRowShown(t, a, tt, "GATE:BTC_USDT") {
+		t.Fatal("the typed code did not show Gate's perpetual beside Binance's")
+	}
 }
 
 // Hyperliquid's perpetuals load for the search as USDC ones, and its

@@ -571,8 +571,7 @@ func (a *application) compareLegendRow(t *ui.Theme, k palette, cs *compareSeries
 	if cs.Err != "" {
 		row.Tooltip(cs.Err)
 	}
-	hovered := ui.NewSignal(false)
-	row.OnHover(hovered.Set)
+	hovered := owner.legendHover(row, "cmp-"+sym)
 	row.Style(s.Hover(s.Background(a.set.Chart.Background.or(k.bg)), s.BorderWidth(1), s.BorderColor(k.line)))
 	row.Children(func() {
 		col := cs.color()

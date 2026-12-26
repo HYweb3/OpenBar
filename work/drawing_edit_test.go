@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -540,6 +541,93 @@ func TestFibChannel(t *testing.T) {
 	}
 	if kept := loadSettings(a.file).Drawings["BTCUSDT"]; len(kept) != 1 || !kept[0].Reverse || !equalPts(kept[0].Pts, moved.Pts) {
 		t.Fatalf("kept %+v", kept)
+	}
+}
+
+// The trend-based Fibonacci extension, under 斐波那契回撤 (#212): three
+// clicks, A, B and C. Its levels are C and the move from A to B on from it,
+// up or down, run on to the right of B and C; before C is being placed there
+// is only its line. A click on a level takes it, each point drags alone,
+// 反转 puts 1 at C, and it is kept as it is.
+func TestFibExtension(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		ya, yb, yc float32
+	}{{"up", 360, 260, 320}, {"down", 160, 260, 200}} {
+		t.Run(c.name, func(t *testing.T) {
+			a := savedApp(t)
+			a.set.Magnet = false
+			tt := newTester(a, false)
+			click(t, tt, "更多斐波那契工具")
+			click(t, tt, "斐波那契趋势扩展")
+			blue := mygostyle.Hex("#2962ff")
+			// inkAt counts the pixels of level v's line, blue, right of C.
+			inkAt := func(d *drawing, v float64) int {
+				x, y := win(a, 640, a.mapper().y(fibPrice(d, v)))
+				return inkIn(tt, ui.Rect{X: x, Y: y - 1, W: 40, H: 3}, blue)
+			}
+			clickPlot(tt, a, 250, c.ya)
+			tt.MoveTo(testPoint(win(a, 400, c.yb)))
+			tt.Frame()
+			if n := inkAt(a.creating, 1.618); n != 0 {
+				t.Errorf("%d pixels of a level before B is placed", n)
+			}
+			clickPlot(tt, a, 400, c.yb)
+			tt.MoveTo(testPoint(win(a, 480, c.yc)))
+			tt.Frame()
+			if n := inkAt(a.creating, 1.618); n < 20 {
+				t.Errorf("%d pixels of level 1.618 while C is being placed", n)
+			}
+			clickPlot(tt, a, 480, c.yc)
+			ds := drawings(a)
+			if len(ds) != 1 || ds[0].Kind != "fib_ext" || len(ds[0].Pts) != 3 || a.set.FibTool != "fib_ext" || a.tool != "" {
+				t.Fatalf("drew %+v; 斐波那契回撤's button shows %q", ds, a.set.FibTool)
+			}
+			d := cloneDrawing(ds[0])
+			pa, pb, pc := d.Pts[0].P, d.Pts[1].P, d.Pts[2].P
+			for _, v := range []float64{0, 0.618, 1, 1.618} {
+				if got, want := fibPrice(&d, v), pc+(pb-pa)*v; math.Abs(got-want) > 1e-9*want {
+					t.Errorf("level %v at %v, want %v", v, got, want)
+				}
+			}
+			m := a.mapper()
+			tt.MoveTo(testPoint(1319, 819))
+			tt.Frame()
+			if n := inkAt(&d, 1.618); n < 20 {
+				t.Errorf("%d pixels of level 1.618", n)
+			}
+			takes := func(x, y float32) bool {
+				hit, _ := a.hitDrawing(m, x, y)
+				return hit != nil && hit.ID == d.ID
+			}
+			y := m.y(fibPrice(&d, 1.618))
+			if !takes(640, y+3) || !takes(325, (c.ya+c.yb)/2) || takes(300, y) || takes(640, y+20) {
+				t.Error("it is not there to click on its levels and its line alone")
+			}
+
+			tt.Advance(time.Second)
+			dragPlot(tt, a, 480, c.yc, 40, 20)
+			got := drawings(a)[0]
+			if got.Pts[0] != d.Pts[0] || got.Pts[1] != d.Pts[1] || got.Pts[2].T <= d.Pts[2].T || got.Pts[2].P >= pc {
+				t.Fatalf("C dragged: %+v, from %+v", got.Pts, d.Pts)
+			}
+
+			a.openDrawing(d.ID)
+			tt.Frame()
+			tt.Frame()
+			if !tt.HasText("添加档位") || !tt.HasText("趋势线（三点之间的虚线）") {
+				t.Fatal("its settings list no levels")
+			}
+			click(t, tt, "反转（0 和 1 对调）")
+			click(t, tt, "确认")
+			kept := loadSettings(a.file).Drawings["BTCUSDT"]
+			if len(kept) != 1 || kept[0].Kind != "fib_ext" || !kept[0].Reverse || !kept[0].ExtR || !equalPts(kept[0].Pts, got.Pts) {
+				t.Fatalf("kept %+v", kept)
+			}
+			if p := fibPrice(&kept[0], 1); math.Abs(p-got.Pts[2].P) > 1e-9*p {
+				t.Errorf("reversed, 1 is at %v, want C at %v", p, got.Pts[2].P)
+			}
+		})
 	}
 }
 

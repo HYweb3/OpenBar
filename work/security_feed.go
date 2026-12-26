@@ -98,7 +98,7 @@ func (a *application) startSecurityFeed(key, sym, iv string) *securityFeed {
 			}
 			apply()
 			a.secRev++
-			for _, cl := range a.cells {
+			for _, cl := range a.windowCells() {
 				if cl.chartEl.Valid() {
 					cl.repaintData()
 					cl.legendRevision.Update(func(v uint64) uint64 { return v + 1 })

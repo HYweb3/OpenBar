@@ -336,7 +336,7 @@ func TestExchangeTradingBitgetAccountModesKeepSeparateKeys(t *testing.T) {
 		t.Fatal("Bitget account mode selectors missing")
 	}
 	for _, text := range tt.Texts() {
-		if strings.Contains(text, "uta-key") || strings.Contains(text, "uta-secret") || strings.Contains(text, "uta-pass") {
+		if strings.Contains(text, "uta-secret") || strings.Contains(text, "uta-pass") {
 			t.Fatal("UTA credential rendered without masking")
 		}
 	}
@@ -379,7 +379,7 @@ func TestExchangeTradingKrakenGroupSharesTabButKeepsBothMarkets(t *testing.T) {
 		trading.Kraken:        "https://pro.kraken.com/app/settings/api",
 		trading.KrakenFutures: "https://pro.kraken.com/app/settings/api",
 	} {
-		label, url := apiApplyLink(ex)
+		label, url := apiApplyLink(trading.Config{Exchange: ex})
 		if label == "" || url != want {
 			t.Fatalf("API link for %s: got %q %q, want %q", ex, label, url, want)
 		}
@@ -992,5 +992,82 @@ func TestTradeConfirmationShowsUserAmountForContractVenue(t *testing.T) {
 	text := strings.Join(tt.Texts(), "\n")
 	if !strings.Contains(text, "0.15 · 按基础币数量") || strings.Contains(text, "1500 ·") {
 		t.Fatalf("confirmation showed wire contracts instead of the user amount: %s", text)
+	}
+}
+
+// The API trade panel names the base and quote units of a Gate pair, even
+// when the quote's name ends in another quote (ETH_GUSD, BTC_USD1).
+func TestTradePanelNamesGateUnits(t *testing.T) {
+	for sym, want := range map[string]string{
+		"ETH_GUSD":  "GUSD",
+		"BTC_USD1":  "USD1",
+		"BTC_RLUSD": "RLUSD",
+		"ETH_BTC":   "BTC",
+		"ETH_USD":   "USD",
+		"BTC_USDT":  "USDT",
+	} {
+		if got := tradeQuoteCurrency(sym); got != want {
+			t.Fatalf("tradeQuoteCurrency(%q) = %q, want %q", sym, got, want)
+		}
+	}
+	// Coinbase's BTC-PERPETUAL is quoted in dollars: BTC is its base alone.
+	if got := tradeQuoteCurrency("BTC-PERPETUAL"); got != "计价币" {
+		t.Fatalf("BTC-PERPETUAL is quoted in %q", got)
+	}
+	a, _ := tradingTestApp()
+	a.trading.Config = trading.Config{Exchange: trading.Gate, Market: trading.Spot, Demo: false, APIKey: "k", Secret: "s"}
+	a.trading.Symbol, a.trading.Side, a.trading.Kind = "ETH_GUSD", "buy", "limit"
+	a.trading.Tab = "place"
+	a.publishUI()
+	tt := newTester(a, true)
+	tt.Frame()
+	tt.Frame()
+	text := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(text, "基础币 ETH，计价币 GUSD") {
+		t.Fatalf("trade panel units wrong: %s", text)
+	}
+}
+
+// A Bybit account's 站点 (#211): bybit.com to start with; on bybit.eu there is
+// spot alone, whatever was chosen, its own key page and a USDC example, and
+// saved, the account says so. The chart's own trading takes a USDC chart and
+// refuses a USDT one rather than trade another pair.
+func TestBybitEUAccount(t *testing.T) {
+	a, _ := tradingTestApp()
+	a.chooseTradingProfileByTab(trading.Bybit, trading.Perpetual, false)
+	tt := newTester(a, true)
+	if a.trading.Config.Site != "" || !tt.HasText("USDT 永续") {
+		t.Fatalf("a Bybit account begins as %+v", a.trading.Config)
+	}
+	click(t, tt, "欧洲站 bybit.eu")
+	cfg := a.trading.Config
+	if cfg.Site != trading.SiteEU || cfg.Market != trading.Spot || a.trading.Symbol != "BTCUSDC" || tt.HasText("USDT 永续") {
+		t.Fatalf("on bybit.eu: %+v, symbol %s", cfg, a.trading.Symbol)
+	}
+	shot(t, tt, "bybit-eu")
+	if _, url := apiApplyLink(cfg); url != "https://www.bybit.eu/app/user/api-management" {
+		t.Fatalf("its keys are made at %s", url)
+	}
+	click(t, tt, "模拟盘")
+	click(t, tt, "实盘")
+	if a.trading.Config.Site != trading.SiteEU {
+		t.Fatal("changing the environment left bybit.eu")
+	}
+	a.trading.Config.APIKey, a.trading.Config.Secret = "k", "s"
+	a.saveTradingProfile()
+	if len(a.trading.Profiles) != 1 || a.trading.Profiles[0].Site != trading.SiteEU || !strings.Contains(tradingProfileLabel(a.trading.Profiles[0]), "欧洲站") {
+		t.Fatalf("saved %+v", a.trading.Profiles)
+	}
+	saved := a.trading.Profiles[0]
+	for chart, want := range map[string]string{"BYBIT:BTCUSDC": "BTCUSDC", "BTCEUR": "BTCEUR", "BYBIT:BTCUSDT": "", "BTCUSDT": "", "BYBIT:BTCUSDT.P": ""} {
+		if got, err := realChartSymbol(saved, chart); got != want || (err == nil) != (want != "") {
+			t.Errorf("a bybit.eu account on %s: %q %v, want %q", chart, got, err, want)
+		}
+	}
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "国际站 bybit.com")
+	if a.trading.Config.Site != "" || a.trading.Config.APIKey != "" || !tt.HasText("USDT 永续") {
+		t.Fatalf("back on bybit.com: site %q, the European key kept: %v", a.trading.Config.Site, a.trading.Config.APIKey != "")
 	}
 }

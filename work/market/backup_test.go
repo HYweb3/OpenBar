@@ -3,8 +3,10 @@ package market
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,7 +129,7 @@ func TestBackupUSMinuteBars(t *testing.T) {
 			t.Fatalf("unexpected Sina URL %s", r.URL)
 		}
 		body := `/*<script>location.href='//sina.com';</script>*/` + "\n" +
-			`var _x=([{"d":"2026-12-04 15:00:00","o":"344.595","h":"346.750","l":"344.490","c":"345.690","v":"3740597"},` +
+			`var _x=([{"d":"2026-12-04 15:30:00","o":"344.595","h":"346.750","l":"344.490","c":"345.690","v":"3740597"},` +
 			`{"d":"2026-12-04 16:00:00","o":"345.700","h":"346.000","l":"345.000","c":"345.870","v":"100"}]);`
 		return backupReply(200, []byte(body)), nil
 	})
@@ -139,13 +141,188 @@ func TestBackupUSMinuteBars(t *testing.T) {
 	if len(bars) != 2 {
 		t.Fatalf("got %d bars: %+v", len(bars), bars)
 	}
-	// Sina stamps a bar at its end, New York time: 16:00 is the 15:00 open.
-	want := time.Date(2026, 12, 4, 15, 0, 0, 0, newYork).UnixMilli()
+	// Sina stamps a bar at its end, New York time: the day's last, of half
+	// an hour, at 16:00.
+	want := time.Date(2026, 12, 4, 15, 30, 0, 0, newYork).UnixMilli()
 	if bars[1].T != want || bars[1].C != 345.87 {
 		t.Fatalf("last bar %+v, want T %d C 345.87", bars[1], want)
 	}
 	if bars[1].V != 100 {
 		t.Fatalf("volume %g, want 100", bars[1].V)
+	}
+}
+
+// openTimes are bars' opens on loc's clock.
+func openTimes(bars []Bar, loc *time.Location) []string {
+	var out []string
+	for _, b := range bars {
+		out = append(out, time.UnixMilli(b.T).In(loc).Format("01-02 15:04"))
+	}
+	return out
+}
+
+// The backup's bars open when Yahoo's do, or the cache keeps a period twice.
+// The times wanted are those Yahoo answered on 2026-12-23.
+func TestBackupOpensAsYahoo(t *testing.T) {
+	sina := func(rows ...string) string {
+		for i, d := range rows {
+			rows[i] = `{"d":"` + d + `","o":"10","h":"12","l":"9","c":"11","v":"5"}`
+		}
+		return "var _x=([" + strings.Join(rows, ",") + "]);"
+	}
+	naver := func(rows ...string) string {
+		for i, d := range rows {
+			rows[i] = `{"localDate":"` + d + `","openPrice":10,"highPrice":12,"lowPrice":9,"closePrice":11,"accumulatedTradingVolume":5}`
+		}
+		return "[" + strings.Join(rows, ",") + "]"
+	}
+	// Friday to Wednesday, over a weekend.
+	usDays := []string{"2026-12-18", "2026-12-21", "2026-12-22", "2026-12-23"}
+	naverDays := []string{"20261218", "20261221", "20261222", "20261223"}
+	// Sina stamps an hour at its end, the last, of half an hour, at 16:00.
+	usHours := []string{"2026-12-21 10:30:00", "2026-12-21 11:30:00", "2026-12-21 12:30:00", "2026-12-21 13:30:00",
+		"2026-12-21 14:30:00", "2026-12-21 15:30:00", "2026-12-21 16:00:00"}
+	usHalves := []string{"2026-12-21 10:00:00", "2026-12-21 10:30:00", "2026-12-21 11:00:00"}
+	// Beijing time, 13 hours on from New York.
+	nqHours := []string{"2026-12-22 05:00:00", "2026-12-22 08:00:00", "2026-12-22 09:00:00", "2026-12-22 12:00:00", "2026-12-22 13:00:00"}
+	nqQuarters := []string{"2026-12-21 22:30:00", "2026-12-21 22:45:00", "2026-12-21 23:30:00", "2026-12-21 23:45:00"}
+
+	for _, c := range []struct {
+		name, id, iv string
+		b            Backup
+		body         string
+		loc          *time.Location
+		want         []string
+	}{
+		{"US days", "US:MU", "1d", Backup{}, sina(slices.Clone(usDays)...), newYork, []string{"12-18 09:30", "12-21 09:30", "12-22 09:30", "12-23 09:30"}},
+		{"Tokyo", "TSE:7203", "1d", Backup{}, naver(slices.Clone(naverDays)...), tokyo, []string{"12-18 09:00", "12-21 09:00", "12-22 09:00", "12-23 09:00"}},
+		{"Seoul", "KRX:005930", "1d", Backup{}, naver(slices.Clone(naverDays)...), seoul, []string{"12-18 09:00", "12-21 09:00", "12-22 09:00", "12-23 09:00"}},
+		{"Nikkei", "TVC:NI225", "1d", Backup{}, naver(slices.Clone(naverDays)...), tokyo, []string{"12-18 09:00", "12-21 09:00", "12-22 09:00", "12-23 09:00"}},
+		{"VIX", "CBOE:VIX", "1d", Backup{}, naver(slices.Clone(naverDays)...), newYork, []string{"12-18 03:00", "12-21 03:00", "12-22 03:00", "12-23 03:00"}},
+		{"two days", "US:MU", "2d", Backup{}, sina(slices.Clone(usDays)...), newYork, []string{"12-18 09:30", "12-22 09:30"}},
+		{"US weeks", "US:MU", "1w", Backup{}, sina(slices.Clone(usDays)...), newYork, []string{"12-14 00:00", "12-21 00:00"}},
+		{"US months", "US:MU", "1M", Backup{}, sina("2026-10-30", "2026-11-02", "2026-11-30", "2026-12-01"), newYork, []string{"10-01 00:00", "11-01 00:00", "12-01 00:00"}},
+		{"VIX weeks", "CBOE:VIX", "1w", Backup{}, naver(slices.Clone(naverDays)...), newYork, []string{"12-14 01:00", "12-21 01:00"}},
+		{"US hours", "US:MU", "1h", Backup{}, sina(slices.Clone(usHours)...), newYork, []string{"12-21 09:30", "12-21 10:30", "12-21 11:30", "12-21 12:30", "12-21 13:30", "12-21 14:30", "12-21 15:30"}},
+		{"US 4 hours", "US:MU", "4h", Backup{}, sina(slices.Clone(usHours)...), newYork, []string{"12-21 09:30", "12-21 13:30"}},
+		{"US hours, extended", "US:MU", "1h", Backup{ETH: true}, sina(slices.Clone(usHalves)...), newYork, []string{"12-21 09:00", "12-21 10:00"}},
+		{"NQ 4 hours", "CME:NQ", "4h", Backup{}, sina(slices.Clone(nqHours)...), newYork, []string{"12-21 14:00", "12-21 18:00", "12-21 22:00"}},
+		{"NQ hours, regular", "CME:NQ", "1h", Backup{RTH: true}, sina(slices.Clone(nqQuarters)...), newYork, []string{"12-21 09:30", "12-21 10:30"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := c.b
+			b.HTTP = backupClient(t, func(r *http.Request) (*http.Response, error) {
+				if strings.Contains(r.URL.Path, "reinstatement/") {
+					return backupReply(200, []byte(`var MU_qfq= {"data":[{"d":"2020-01-02","f":"1","c":"0"}]};`)), nil
+				}
+				return backupReply(200, []byte(c.body)), nil
+			})
+			bars, err := b.Klines(context.Background(), c.id, c.iv, 0, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := openTimes(bars, c.loc); !slices.Equal(got, c.want) {
+				t.Errorf("opens %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// The VIX's days from Cboe's CSV, when Naver is down, open when Yahoo's do too.
+func TestBackupCboeDaysOpenAsYahoo(t *testing.T) {
+	b := Backup{HTTP: backupClient(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "cdn.cboe.com" {
+			return backupReply(503, nil), nil
+		}
+		return backupReply(200, []byte("DATE,OPEN,HIGH,LOW,CLOSE\n07/06/2026,17,18,16,17.5\n12/21/2026,17.74,17.94,16.85,17\n")), nil
+	})}
+	bars, err := b.Klines(context.Background(), "CBOE:VIX", "1d", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := openTimes(bars, newYork), []string{"07-06 03:00", "12-21 03:00"}; !slices.Equal(got, want) {
+		t.Errorf("opens %v, want %v", got, want)
+	}
+}
+
+// A chart's own hours reach the backup: with the extended hours on, an hour
+// opens on the hour there too.
+func TestYahooBackupKeepsTheHours(t *testing.T) {
+	client := backupClient(t, func(r *http.Request) (*http.Response, error) {
+		switch {
+		case strings.Contains(r.URL.Host, "yahoo"):
+			return backupReply(429, nil), nil
+		case strings.Contains(r.URL.Path, "reinstatement/"):
+			return backupReply(404, nil), nil
+		}
+		return backupReply(200, []byte(`var _x=([{"d":"2026-12-21 10:30:00","o":"10","h":"12","l":"9","c":"11","v":"5"}]);`)), nil
+	})
+	y := NewYahoo(client)
+	y.ETH = true
+	bars, err := y.Klines(context.Background(), "US:MU", "1h", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := openTimes(bars, newYork), []string{"12-21 10:00"}; !slices.Equal(got, want) {
+		t.Errorf("opens %v, want %v", got, want)
+	}
+}
+
+// Only a period held twice is a repeat, not a day opening at an odd time.
+func TestYahooRepeats(t *testing.T) {
+	at := func(loc *time.Location, times ...string) []Bar {
+		var out []Bar
+		for _, s := range times {
+			d, err := time.ParseInLocation("2006-01-02 15:04", s, loc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, Bar{T: d.UnixMilli()})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name, id, iv string
+		y            Yahoo
+		bars         []Bar
+		want         bool
+	}{
+		{"a day twice", "TSE:7203", "1d", Yahoo{}, at(tokyo, "2026-12-21 09:00", "2026-12-22 00:00", "2026-12-22 09:00"), true},
+		{"odd opens", "CME:NQ", "1d", Yahoo{}, at(newYork, "2026-11-25 00:00", "2026-11-26 09:30", "2026-11-27 00:00"), false},
+		{"an afternoon's open", "US:MU", "1d", Yahoo{}, at(newYork, "2026-12-21 13:00", "2026-12-22 09:30"), false},
+		{"days for weeks", "US:MU", "1w", Yahoo{}, at(newYork, "2026-12-21 09:30", "2026-12-22 09:30"), true},
+		{"weeks", "CBOE:VIX", "1w", Yahoo{}, at(newYork, "2026-12-14 01:00", "2026-12-21 01:00"), false},
+		{"two days twice", "US:MU", "2d", Yahoo{}, at(newYork, "2026-12-22 00:00", "2026-12-22 09:30"), true},
+		{"an hour twice", "US:MU", "1h", Yahoo{}, at(newYork, "2026-12-22 09:30", "2026-12-22 10:00", "2026-12-22 10:30"), true},
+		{"hours", "US:MU", "1h", Yahoo{}, at(newYork, "2026-12-21 15:30", "2026-12-22 09:30", "2026-12-22 10:30"), false},
+		{"extended hours", "US:MU", "1h", Yahoo{ETH: true}, at(newYork, "2026-12-22 08:00", "2026-12-22 09:00", "2026-12-22 10:00"), false},
+	} {
+		if got := c.y.Repeats(c.id, c.iv, c.bars); got != c.want {
+			t.Errorf("%s: repeats %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// The bar still trading keeps moving while the backup streams it.
+func TestBackupStreamUpdatesTheNewestBar(t *testing.T) {
+	asked := 0
+	b := Backup{Every: time.Millisecond, HTTP: backupClient(t, func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Path, "reinstatement/") {
+			return backupReply(404, nil), nil
+		}
+		asked++
+		return backupReply(200, fmt.Appendf(nil, `var _x=([{"d":"2026-12-22","o":"10","h":"20","l":"9","c":"%d","v":"5"}]);`, 10+asked)), nil
+	})}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var closes []float64
+	_ = b.Stream(ctx, "US:MU", "1d", func(bar Bar, _ bool, _ int64) {
+		if closes = append(closes, bar.C); len(closes) == 3 {
+			cancel()
+		}
+	})
+	if !slices.Equal(closes, []float64{11, 12, 13}) {
+		t.Fatalf("closes %v, want the newest bar's price each time", closes)
 	}
 }
 
@@ -179,6 +356,34 @@ func TestBackupUSDaysApplyQfq(t *testing.T) {
 	}
 	if bars[1].C != 105 || bars[1].V != 1000 {
 		t.Fatalf("latest bar changed: %+v", bars[1])
+	}
+}
+
+// Sina dates its days; Yahoo's open at 9:30 New York time. Stamped at
+// midnight, a day served by the backup sat next to Yahoo's own in the cache
+// and every candle showed twice.
+func TestBackupUSDaysOpenAt930(t *testing.T) {
+	client := backupClient(t, func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.String(), "reinstatement/") {
+			return backupReply(200, []byte(`var MU_qfq= {"data":[{"d":"2026-01-02","f":"1","c":"0"}]};`)), nil
+		}
+		body := `var _x=([` +
+			`{"d":"2026-10-30","o":"100","h":"110","l":"90","c":"105","v":"500"},` +
+			`{"d":"2026-12-18","o":"100","h":"110","l":"90","c":"105","v":"1000"}]);`
+		return backupReply(200, []byte(body)), nil
+	})
+	bars, err := Backup{HTTP: client}.Klines(context.Background(), "US:MU", "1d", 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bars) != 2 {
+		t.Fatalf("got %d bars: %+v", len(bars), bars)
+	}
+	// Summer time and winter time: 13:30 and 14:30 UTC.
+	for i, want := range []time.Time{time.Date(2026, 10, 30, 13, 30, 0, 0, time.UTC), time.Date(2026, 12, 18, 14, 30, 0, 0, time.UTC)} {
+		if bars[i].T != want.UnixMilli() {
+			t.Errorf("day %d opens at %s, want %s", i, time.UnixMilli(bars[i].T).UTC(), want)
+		}
 	}
 }
 

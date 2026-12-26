@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"image/png"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -478,15 +479,28 @@ func TestSMCStructureFVGAndOrderBlocks(t *testing.T) {
 	if len(m.Lines()) == 0 || bosCount == 0 || chochCount == 0 {
 		t.Fatalf("expected BOS & CHoCH structures; got lines=%d BOS=%d CHoCH=%d", len(m.Lines()), bosCount, chochCount)
 	}
-	if fvgCount < 2 {
-		t.Fatalf("expected bullish & bearish FVG boxes; got %d", fvgCount)
+	// The bearish gap is still open at the end; the bullish one was there till
+	// price fell back through it.
+	_, early := runShippedScript(t, "smc", bars[:36], nil)
+	bullGap := func(m *pine.Machine) bool {
+		return slices.ContainsFunc(m.Boxes(), func(b pine.Box) bool { return b.Text == "FVG" && b.Left == 29 })
+	}
+	if !bullGap(early) || bullGap(m) || fvgCount == 0 {
+		t.Fatalf("bullish gap open early %v, at the end %v; %d gaps at the end", bullGap(early), bullGap(m), fvgCount)
 	}
 	if obCount < 2 {
 		t.Fatalf("expected bullish & bearish OB boxes; got %d", obCount)
 	}
 
 	// Verify feature toggles suppress each layer independently.
-	_, noStruct := runShippedScript(t, "smc", bars, []float64{5, 0, 1, 1})
+	k, _ := kindOf("smc")
+	off := make([]float64, len(k.params)) // the groups added since, off; numbers and colors as they are
+	for j, pd := range k.params {
+		if off[j] = pd.def; pd.kind == paramBool {
+			off[j] = 0
+		}
+	}
+	_, noStruct := runShippedScript(t, "smc", bars, append([]float64{5, 0, 1, 1}, off[4:]...))
 	if len(noStruct.Lines()) != 0 || len(noStruct.Labels()) != 0 {
 		t.Fatalf("showStructure=false still emitted lines=%d labels=%d", len(noStruct.Lines()), len(noStruct.Labels()))
 	}
@@ -504,6 +518,74 @@ func TestSMCStructureFVGAndOrderBlocks(t *testing.T) {
 	}
 
 	assertIncrementalObjectsMatch(t, "smc", bars, nil)
+}
+
+// What SMC marked once a bar closed stays as the bars after it come, and the
+// bar still forming marks nothing: only a zone narrows, fades or goes.
+func TestSMCMarksDoNotRepaint(t *testing.T) {
+	k, _ := kindOf("smc")
+	bars := readmeBars(500, 900_000)
+	env := pine.Env{IntervalMs: 900_000, Period: "15", Tick: 0.01}
+	type mark struct {
+		text string
+		bar  int
+		y    float64
+	}
+	marks := func(n int, closed bool) map[mark]bool {
+		env.LastClosed = closed
+		m := k.script.Run(nil, bars[:n], nil, 0, env)
+		if m.Err != nil {
+			t.Fatal(m.Err)
+		}
+		out := map[mark]bool{}
+		for _, l := range m.Labels() {
+			if l.Text != "PDH" && l.Text != "PDL" { // the newest day's, moved on every day
+				out[mark{l.Text, l.X, l.Y}] = true
+			}
+		}
+		return out
+	}
+	kinds := map[string]bool{}
+	was := marks(200, true)
+	for n := 201; n <= len(bars); n++ {
+		if forming := marks(n, false); !maps.Equal(forming, was) {
+			t.Fatalf("bar %d still forming changed the marks:\n%v\n%v", n-1, was, forming)
+		}
+		now := marks(n, true)
+		for m := range was {
+			if !now[m] {
+				t.Fatalf("bar %d took %v away", n-1, m)
+			}
+			kinds[m.text] = true
+		}
+		was = now
+	}
+	for _, want := range []string{"BOS", "CHoCH", "Sweep"} {
+		if !kinds[want] {
+			t.Errorf("no %s among %v: the bars prove nothing about it", want, kinds)
+		}
+	}
+}
+
+// Settings saved with the six inputs SMC had keep them, the inputs since at
+// their defaults.
+func TestSMCKeepsSavedInputs(t *testing.T) {
+	ind := indicator{Kind: "smc", Params: []float64{9, 1, 0, 1, 0x112233ff, 0x445566ff}}
+	if !ind.fix() {
+		t.Fatal("the saved indicator was dropped")
+	}
+	k, _ := kindOf("smc")
+	names := []string{"摆动周期", "显示 BOS / CHoCH", "显示公允价值缺口 (FVG)", "显示订单块 (OB)", "看涨颜色", "看跌颜色"}
+	for j, want := range []float64{9, 1, 0, 1, 0x112233ff, 0x445566ff} {
+		if k.params[j].name != names[j] || ind.Params[j] != want {
+			t.Errorf("input %d is %s = %v, want %s = %v", j, k.params[j].name, ind.Params[j], names[j], want)
+		}
+	}
+	for j := len(names); j < len(k.params); j++ {
+		if ind.Params[j] != k.params[j].def {
+			t.Errorf("input %s = %v, want its default %v", k.params[j].name, ind.Params[j], k.params[j].def)
+		}
+	}
 }
 
 // TestCandlestickPatternsDetection verifies TA-Lib geometric detection of

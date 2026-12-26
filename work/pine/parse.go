@@ -187,10 +187,19 @@ type parser struct {
 	more  bool  // the line goes on, past a comma, with another statement: a = 0, b = 0
 }
 
+// maxLineTokens bounds how deep one line's expression nests: the parser and
+// the compiler recurse into it, and a stack overflow ends the whole app.
+const maxLineTokens = 20_000
+
 func parse(src string) ([]stmt, error) {
 	ls, err := lines(src)
 	if err != nil {
 		return nil, err
+	}
+	for _, l := range ls {
+		if len(l.toks) > maxLineTokens {
+			return nil, errAt(l.toks[0], "这一行太长了，最多 %d 个词", maxLineTokens)
+		}
 	}
 	p := &parser{lines: ls}
 	if len(ls) > 0 && ls[0].level != 0 {

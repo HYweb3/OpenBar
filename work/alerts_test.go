@@ -31,13 +31,13 @@ func TestAlertSeriesBarConfirmation(t *testing.T) {
 	}
 	kind := scriptKind("confirmation", script, "", "")
 	al := priceAlert{ID: 1, Symbol: a.symbol, Interval: a.interval}
-	s := a.evalIndAlertSeries(&al, &kind, a.bars, false)
+	s := a.evalIndAlertSeries(&al, 0, &kind, a.bars, false)
 	last := len(a.bars) - 1
 	vm := s.vm
 	if s.at(0, last) != 0 {
 		t.Fatal("open bar marked confirmed")
 	}
-	a.evalIndAlertSeries(&al, &kind, a.bars, true)
+	a.evalIndAlertSeries(&al, 0, &kind, a.bars, true)
 	if s.vm != vm || s.at(0, last) != a.bars[last].C {
 		t.Fatal("confirmation did not update the existing Pine machine")
 	}

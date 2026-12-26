@@ -53,7 +53,7 @@ func (a *application) toolGroups() []toolGroup {
 		{"proj", "更多预测和测量工具", "盈亏比、价格区间、锚定 VWAP 和固定范围成交量分布", []string{"long", "short", "range", "avwap", "vprange"}, &a.set.ProjTool, &a.projMenu},
 		{"brush", "更多画笔工具", "画笔和路径", []string{"brush", "path"}, &a.set.BrushTool, &a.brushMenu},
 		{"shape", "更多形状工具", "矩形、旋转矩形、圆形、椭圆、三角形、曲线和双曲线", []string{"rect", "rotrect", "circle", "ellipse", "triangle", "curve", "double_curve"}, &a.set.ShapeTool, &a.shapeMenu},
-		{"fib", "更多斐波那契工具", "斐波那契回撤、通道和江恩箱", []string{"fib", "fib_channel", "gann_box"}, &a.set.FibTool, &a.fibMenu},
+		{"fib", "更多斐波那契工具", "斐波那契回撤、趋势扩展、通道和江恩箱", []string{"fib", "fib_ext", "fib_channel", "gann_box"}, &a.set.FibTool, &a.fibMenu},
 		{"text", "更多文字工具", "文字、标注和箭头", []string{"text", "callout", "arrow_up", "arrow_down"}, &a.set.TextTool, &a.textMenu},
 	}
 }
@@ -88,7 +88,7 @@ func (a *application) mapper() mapper {
 
 // mapReady reports whether a frame has laid the chart out to draw on.
 func (a *application) mapReady() bool {
-	return len(a.bars) > 0 && a.plotW > 0 && a.axis.h > 0 && a.shown.hi > a.shown.lo
+	return len(a.bars) > 0 && a.plotW > 0 && a.plotH > 0 && a.axis.h > 0 && a.shown.hi > a.shown.lo
 }
 
 func (a *application) selected() *drawing {
@@ -675,7 +675,7 @@ func (a *application) groupButton(t *ui.Theme, k palette, g toolGroup) {
 		a.toolWithStar(t, k, shown)
 		more := a.cornerMore(t, k, g.key+"-tools-more", g.more, g.tip, g.menu)
 		ui.Popover(more, a.popup(g.menu), func(panel ui.Element) {
-			ui.Column().Style(s.Width(184), s.Padding(4), s.Gap(2)).Children(func() {
+			ui.Column().Style(s.Width(236), s.Padding(4), s.Gap(2)).Children(func() {
 				for _, kind := range g.tools {
 					tl, _ := toolOf(kind)
 					row := ui.Row().Key(g.key+"-tool-"+kind).Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 4, 0, 10), s.Gap(10), s.Align(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(lang.T(tl.label))
@@ -1025,8 +1025,21 @@ func (a *application) drawingWidth(t *ui.Theme, k palette, d *drawing) {
 	})
 }
 
-// drawingShortcuts: Escape puts the tool down, drops what is half drawn (a
-// path is kept as far as it was placed) and unselects; Enter ends a path;
+// putDown puts the tool down, drops what is half drawn (a path is kept as
+// far as it was placed) and unselects.
+func (a *application) putDown() {
+	defer a.publishUI()
+	a.clearRuler()
+	if d := a.creating; d != nil && d.Kind == "path" { // kept as far as it was placed
+		a.endPath()
+	}
+	a.creating, a.tool, a.sel = nil, "", 0
+	if a.drag == dragCreate || a.drag == dragDrawing {
+		a.drag = dragNone
+	}
+}
+
+// drawingShortcuts: Escape puts the tool down (putDown); Enter ends a path;
 // Delete and Backspace delete the selected drawing; Cmd+Z, Cmd+Y, Cmd+C
 // and Cmd+V (Ctrl on Windows) undo, redo, copy and paste drawings. A text
 // input with the focus takes all of those keys first, so typing edits text.
@@ -1035,17 +1048,10 @@ func (a *application) drawingShortcuts() {
 	if a.modalOpen() || a.typing() {
 		return
 	}
-	if (a.creating != nil || a.tool != "" || a.sel != 0 || a.ruler.state != rulerOff) && !a.replay.picking {
+	if (a.creating != nil || a.tool != "" || a.sel != 0 || a.ruler.state != rulerOff || a.stratPick != nil) && !a.replay.picking {
 		keyDrawEsc.on(func() {
-			defer a.publishUI()
-			a.clearRuler()
-			if d := a.creating; d != nil && d.Kind == "path" { // kept as far as it was placed
-				a.endPath()
-			}
-			a.creating, a.tool, a.sel = nil, "", 0
-			if a.drag == dragCreate || a.drag == dragDrawing {
-				a.drag = dragNone
-			}
+			a.pickStrategyTrade(nil)
+			a.putDown()
 		})
 	}
 	if d := a.creating; d != nil && d.Kind == "path" {

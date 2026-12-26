@@ -27,7 +27,7 @@ func updateApp(found *release, fail error) (*application, *int) {
 // installs it, showing how far it got, and starts it.
 func TestUpdateInstalls(t *testing.T) {
 	var reports []float64
-	found := &release{Version: "9.9.0", Notes: "## 9.9.0\n\n- **更快**的 K 线\n- 新指标"}
+	found := &release{Version: "9.9.0"}
 	a, relaunched := updateApp(found, nil)
 	found.install = func(_ context.Context, progress func(done, total int64)) error {
 		for _, n := range []int64{0, 10, 11, 50, 100} {
@@ -46,10 +46,8 @@ func TestUpdateInstalls(t *testing.T) {
 	if !a.dialog || settingsPages[a.page].label != "关于" {
 		t.Fatalf("the badge opened page %d, dialog %v", a.page, a.dialog)
 	}
-	for _, s := range []string{"有新版本 9.9.0", "· 更快的 K 线", "· 新指标"} {
-		if !tt.HasText(s) {
-			t.Fatalf("关于 shows no %q", s)
-		}
+	if !tt.HasText("有新版本 9.9.0") {
+		t.Fatal("关于 shows no new version")
 	}
 	shot(t, tt, "update-available")
 	click(t, tt, "更新并重启")
@@ -182,13 +180,5 @@ func TestAutoUpdateSavedAtOnce(t *testing.T) {
 	}
 	if _, err := os.Stat(a.file); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestNoteLines(t *testing.T) {
-	got := noteLines("## 0.2.0\n\n- 新增 **macOS** 版\n* `⌘,` 打开设置\n\n一段话\n- 四\n- 五", 4)
-	want := []string{"· 新增 macOS 版", "· ⌘, 打开设置", "一段话", "…"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %q, want %q", got, want)
 	}
 }

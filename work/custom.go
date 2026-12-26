@@ -194,8 +194,20 @@ func (a *application) takeScripts(files map[string]scriptFile, first bool) {
 			a.notify(lang.F("已把「%s」加到图上", k.name), "")
 		}
 	}
+	a.scriptsChanged()
+}
+
+// scriptsChanged tells the folder's status, the search and the charts of
+// the scripts as they are now, not leaving a chart to its next tick.
+func (a *application) scriptsChanged() {
 	a.writeStatus()
 	a.searchGen++
+	for _, cl := range a.windowCells() {
+		cl.repaintData()
+		if cl.legendRevision != nil {
+			cl.legendRevision.Set(cl.legendRevision.Peek() + 1)
+		}
+	}
 }
 
 // notice is a word on the chart for a moment: what came into the folder.
@@ -233,6 +245,12 @@ func (a *application) saveScript(key, src string) (string, error) {
 		}
 		file = freeName(dir, fileName(name))
 	}
+	return a.writeScript(file, src)
+}
+
+// writeScript writes src to file, in the scripts' folder, and reads it at
+// once. It returns the script's key.
+func (a *application) writeScript(file, src string) (string, error) {
 	tmp := file + ".tmp"
 	if err := os.WriteFile(tmp, []byte(src), 0o644); err != nil {
 		return "", err
@@ -241,7 +259,7 @@ func (a *application) saveScript(key, src string) (string, error) {
 		os.Remove(tmp)
 		return "", err
 	}
-	key = scriptKey(file)
+	key := scriptKey(file)
 	info, _ := os.Stat(file)
 	f := scriptFile{path: file, src: src}
 	if info != nil {
@@ -264,8 +282,7 @@ func (a *application) saveScript(key, src string) (string, error) {
 			ind.fix()
 		}
 	})
-	a.writeStatus()
-	a.searchGen++
+	a.scriptsChanged()
 	return key, nil
 }
 

@@ -228,6 +228,35 @@ func TestSearchRanksPairsInDollars(t *testing.T) {
 	if b, q := splitPair("ETHBTC"); b != "ETH" || q != "BTC" {
 		t.Fatalf("ETHBTC is %s in %s", b, q)
 	}
+	if b, q := splitPair("BTC_USDT"); b != "BTC" || q != "USDT" {
+		t.Fatalf("BTC_USDT is %s in %s", b, q)
+	}
+}
+
+// Gate's pairs carry an underscore; the search counts and orders them as the
+// same pair as the other exchanges' (BTC_USDT with BTCUSDT), and finds them
+// by the concatenated code users type.
+func TestGatePairRanksWithOthers(t *testing.T) {
+	pairs := []market.Ticker{
+		{Symbol: "BTCUSDT", Last: 80000, QuoteVolume: 1e9},
+		{Symbol: "GATE:BTC_USDT", Last: 80000, QuoteVolume: 5e9},
+		{Symbol: "BTCUSDC", Last: 80000, QuoteVolume: 4e9},
+		{Symbol: "GATE:ETH_USDT", Last: 3000, QuoteVolume: 9e9},
+		{Symbol: "GATE:BTC_USDT.P", Last: 80000, QuoteVolume: 1e9},
+	}
+	for q, want := range map[string][]string{
+		"btc":      {"BTCUSDT", "GATE:BTC_USDT", "BTCUSDC", "GATE:BTC_USDT.P"},
+		"BTCUSDT":  {"BTCUSDT", "GATE:BTC_USDT", "GATE:BTC_USDT.P"},
+		"BTC_USDT": {"BTCUSDT", "GATE:BTC_USDT", "GATE:BTC_USDT.P"},
+	} {
+		var got []string
+		for _, h := range searchAll(q, pairs, nil, nil, nil, 10) {
+			got = append(got, h.Symbol)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", q, got, want)
+		}
+	}
 }
 
 // A perpetual's detail shows its four figures whole at the height it

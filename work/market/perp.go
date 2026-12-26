@@ -24,8 +24,9 @@ const (
 )
 
 // IsPerp is whether OpenBar's name for a market is a perpetual's: its
-// symbol and ".P", as TradingView writes it, "BTCUSDT.P".
-func IsPerp(id string) bool { return len(id) > 2 && strings.HasSuffix(id, ".P") }
+// symbol and ".P", as TradingView writes it, "BTCUSDT.P". An MT5 broker's
+// own suffix is not one.
+func IsPerp(id string) bool { return len(id) > 2 && strings.HasSuffix(id, ".P") && !IsMT5(id) }
 
 // perpSymbol is Binance's symbol for a perpetual OpenBar names id.
 func perpSymbol(id string) string { return strings.TrimSuffix(id, ".P") }

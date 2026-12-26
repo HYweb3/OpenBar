@@ -8,13 +8,20 @@ import (
 	"candle/pine"
 )
 
+// strategyReport is a strategy's result with what it was worked out from:
+// the inputs, and the first and last bars, 0 without any.
+type strategyReport struct {
+	strategyEntry
+	params      []float64
+	first, last int64
+}
+
 // activeStrategyResult resolves the strategy shown in the report dialog and
-// the result for its selected date range. The UI and the Excel export share
-// this so the exported rows match what the user sees.
-func (a *application) activeStrategyResult() (strategyEntry, *pine.StrategyResult) {
+// the result for its selected date range, as the dialog shows it.
+func (a *application) activeStrategyResult() strategyReport {
 	entries := a.strategyEntries()
 	if len(entries) == 0 {
-		return strategyEntry{}, nil
+		return strategyReport{}
 	}
 	active := entries[0]
 	for _, e := range entries {
@@ -24,24 +31,27 @@ func (a *application) activeStrategyResult() (strategyEntry, *pine.StrategyResul
 		}
 	}
 	a.stratID = active.ind.ID
-	res := active.res
+	s := a.series[active.ind.ID]
+	out := strategyReport{active, s.params, s.first, s.last.T}
 	bars, _ := a.displayBars()
 	if from, to, ok := a.strategyRangeBounds(bars); ok {
 		if ranged := a.strategyRangedResult(active, from, to); ranged != nil {
-			res = ranged
+			r := &a.stratRange
+			out.res, out.params, out.first, out.last = ranged, r.params, r.first, r.last
 		}
 	}
-	if res == nil {
-		res = &pine.StrategyResult{InitialCapital: active.kind.script.Strategy.InitialCapital, Equity: active.kind.script.Strategy.InitialCapital, Cash: active.kind.script.Strategy.InitialCapital}
+	if out.res == nil {
+		out.res = &pine.StrategyResult{InitialCapital: active.kind.script.Strategy.InitialCapital, Equity: active.kind.script.Strategy.InitialCapital, Cash: active.kind.script.Strategy.InitialCapital}
 	}
-	return active, res
+	return out
 }
 
 // exportStrategyExcel writes the current backtest report to a multi-sheet
-// .xlsx: summary, round-trip trades, raw signals and the equity curve.
+// .xlsx: summary, round-trip trades, raw signals, the equity curve and the
+// inputs it ran with.
 func (a *application) exportStrategyExcel() {
-	active, res := a.activeStrategyResult()
-	if active.kind == nil || res == nil {
+	report := a.activeStrategyResult()
+	if report.kind == nil {
 		a.notify(lang.T("当前图表还没有回测策略"), "")
 		return
 	}
@@ -49,7 +59,8 @@ func (a *application) exportStrategyExcel() {
 	base, _ := a.names(a.symbol)
 	iv, _ := intervalOf(a.interval)
 	name := fmt.Sprintf("backtest-%s-%s-%s.xlsx", base, iv.name(), time.Now().Format("20060102-150405"))
-	data, err := buildXLSX(strategyReportSheets(active, res, len(bars)))
+	sheets := strategyReportSheets(report.strategyEntry, report.res, len(bars))
+	data, err := buildXLSX(append(sheets, a.strategyInputsSheet(report)))
 	if err != nil {
 		a.notify(lang.F("Excel 没导出上：%s", err), "")
 		return
@@ -60,6 +71,34 @@ func (a *application) exportStrategyExcel() {
 	case path != "":
 		a.notify(lang.F("已导出 Excel：%s", path), "")
 	}
+}
+
+// strategyInputsSheet is what the backtest ran on, then its inputs under a
+// header loadStrategyInputs knows, for the sheet saved as a CSV to load too.
+func (a *application) strategyInputsSheet(r strategyReport) xlsxSheet {
+	day := func(ms int64) string { return time.UnixMilli(ms).Format(strategyDateLayout) }
+	dates := ""
+	if r.last > 0 {
+		dates = day(r.first) + " ~ " + day(r.last)
+	}
+	base, _ := a.names(a.symbol)
+	iv, _ := intervalOf(a.interval)
+	cfg := r.kind.script.Strategy
+	rows := [][]any{
+		{lang.T("回测背景")},
+		{lang.T("策略|表头"), lang.T(r.kind.name)},
+		{lang.T("品种"), base + a.after(a.symbol)},
+		{lang.T("周期|K 线"), iv.name()},
+		{lang.T("日期范围"), dates},
+		{lang.T("初始资金"), cfg.InitialCapital},
+		{lang.T("手续费|回测"), strategyCommissionText(cfg)},
+		{},
+		{lang.T("参数|表头"), lang.T("数值|表头")},
+	}
+	for _, in := range strategyInputs(r.kind, r.params, a.series[r.ind.ID].vm) {
+		rows = append(rows, []any{in.name, in.value})
+	}
+	return xlsxSheet{Name: lang.T("参数|工作表"), Rows: rows}
 }
 
 // strategyReportSheets builds the workbook's sheets from a backtest result.
@@ -124,7 +163,7 @@ func strategyReportSheets(e strategyEntry, res *pine.StrategyResult, barCount in
 		{lang.T("K 线序号"), lang.T("权益")},
 	}}
 	for i, v := range res.EquityCurve {
-		equity.Rows = append(equity.Rows, []any{i, v})
+		equity.Rows = append(equity.Rows, []any{res.FirstBar + i, v})
 	}
 
 	return []xlsxSheet{summary, trades, signals, equity}

@@ -29,9 +29,8 @@ func main() {
 	if file != "" {
 		vault = secret.System(filepath.Dir(file))
 	}
-	// MyGo's updater asks GitHub with http.DefaultClient: the system proxy
-	// for it too.
-	http.DefaultTransport.(*http.Transport).Proxy = market.SystemProxy
+	// MyGo's updater asks GitHub with http.DefaultClient: the proxy for it too.
+	http.DefaultTransport.(*http.Transport).Proxy = market.Proxy
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	bin := market.Binance{HTTP: &http.Client{Transport: tr, Timeout: 30 * time.Second}}
 	var win *mygo.Window
@@ -43,11 +42,15 @@ func main() {
 		mygo.App.WhenReady(func() { win.Update(fn) })
 	})
 	a.postModel = mygo.App.WhenReady
+	a.applyProxy()
+	a.east.MinuteHistory = true
 	a.upd = myGoUpdates()
 	a.icons.dir = iconDir()
 	a.notifyDesktop = func(title, body string) {
 		mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body}).Show()
 	}
+	a.openOS = openWindow
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
 	a.copyText = mygo.Clipboard.WriteText
 	a.copyImage = mygo.Clipboard.WriteImage
 	a.saveImage = func(name string, png []byte) (string, error) {
@@ -69,6 +72,13 @@ func main() {
 			return "", err
 		}
 		return path, os.WriteFile(path, data, 0o644)
+	}
+	a.openCSV = func() ([]byte, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("导入策略参数"), Filters: []mygo.FileFilter{{Name: "CSV", Extensions: []string{"csv"}}}})
+		if err != nil || len(paths) == 0 {
+			return nil, err
+		}
+		return os.ReadFile(paths[0])
 	}
 	a.saveXLSX = func(name string, data []byte) (string, error) {
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
@@ -148,10 +158,39 @@ func main() {
 			TrafficLightPosition: &mygo.Point{X: 13, Y: trafficLightY},
 			Content:              ui.View(a.render),
 		})
-		win.OnClosed(a.shutdown)
+		a.mainWindow().os = win
+		win.OnFocus(func() { a.activate(a.mainWindow()) })
+		win.OnClosed(func() { // the others go with it, and come back with it
+			a.quitting = true
+			a.shutdown()
+			for _, w := range a.windows[1:] {
+				w.os.Destroy()
+			}
+			for _, p := range a.panels {
+				p.os.Destroy()
+			}
+		})
 		a.start()
 	})
 	if err := mygo.App.Run(); err != nil {
 		os.Exit(1)
 	}
+}
+
+// openWindow opens a window beside the main one, where it was last.
+func openWindow(o osWindowOptions) osWindow {
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title: o.title, Width: o.width, Height: o.height, MinWidth: 360, MinHeight: 320, StateKey: o.key,
+		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: tabBarHeight,
+		TrafficLightPosition: &mygo.Point{X: 13, Y: trafficLightY},
+		Content:              ui.View(o.view),
+	})
+	win.OnFocus(o.focused)
+	win.OnClose(func(e *mygo.CloseEvent) {
+		if !o.mayClose() {
+			e.PreventDefault()
+		}
+	})
+	win.OnClosed(o.closed)
+	return win
 }

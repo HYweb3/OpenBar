@@ -4,6 +4,7 @@
 // Usage:
 //
 //	go run ./cmd/pinecheck script.pine
+//	go run ./cmd/pinecheck -security-bars bars.json script.pine
 //	go run ./cmd/pinecheck -markdown < issue.md
 //	go run ./cmd/pinecheck - < script.pine
 package main
@@ -14,6 +15,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,10 +25,17 @@ import (
 
 func main() {
 	barsN := flag.Int("bars", 600, "number of synthetic 1h bars to run on")
+	updates := flag.Int("updates", 0, "number of live price updates after the initial run")
 	markdown := flag.Bool("markdown", false, "extract fenced ```pine / ```pinescript code blocks from input")
+	securityFile := flag.String("security-bars", "", "offline JSON bars by symbol and Pine interval, e.g. {\"BTCUSDT 15\":[{\"T\":0,\"O\":1,\"H\":2,\"L\":1,\"C\":2,\"V\":10}]}")
 	flag.Parse()
 
 	src, err := readInput(flag.Args())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "pinecheck: %v\n", err)
+		os.Exit(2)
+	}
+	security, err := readSecurityBars(*securityFile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pinecheck: %v\n", err)
 		os.Exit(2)
@@ -49,7 +58,7 @@ func main() {
 		if len(snippets) > 1 {
 			fmt.Printf("### Snippet %d\n\n", i+1)
 		}
-		res := checkSnippet(code, bars)
+		res := checkSnippet(code, bars, *updates, security)
 		fmt.Print(res.format())
 		if len(snippets) > 1 && i < len(snippets)-1 {
 			fmt.Println()
@@ -77,9 +86,10 @@ type result struct {
 	compileDur time.Duration
 	runDur     time.Duration
 	bars       int
+	updateDurs []time.Duration
 }
 
-func checkSnippet(src string, bars []market.Bar) result {
+func checkSnippet(src string, bars []market.Bar, updates int, security func(string, string) ([]market.Bar, error)) result {
 	t0 := time.Now()
 	s, err := pine.Compile(src)
 	res := result{compileDur: time.Since(t0), bars: len(bars)}
@@ -95,17 +105,29 @@ func checkSnippet(src string, bars []market.Bar) result {
 	for _, w := range s.Warnings {
 		res.warnings = append(res.warnings, w.Error())
 	}
-	t1 := time.Now()
 	env := pine.Env{
 		Tick:       0.01,
 		Ticker:     "BTCUSDT",
 		IntervalMs: 3_600_000,
 		Period:     "60",
 		Loc:        time.UTC,
-		LastClosed: true,
+		LastClosed: updates <= 0,
+		Security:   security,
 	}
+	if updates > 0 {
+		bars = slices.Clone(bars)
+	}
+	t1 := time.Now()
 	m := s.Run(nil, bars, nil, 0, env)
 	res.runDur = time.Since(t1)
+	for i := 0; i < updates && m.Err == nil && len(bars) > 0; i++ {
+		last := &bars[len(bars)-1]
+		last.C += env.Tick
+		last.H = max(last.H, last.C)
+		t1 = time.Now()
+		m = s.Run(m, bars, nil, len(bars)-1, env)
+		res.updateDurs = append(res.updateDurs, time.Since(t1))
+	}
 	res.runErr = m.Err
 	res.logs, res.tables = m.Logs, len(m.Tables())
 	return res
@@ -136,6 +158,11 @@ func (r result) format() string {
 			r.compileDur.Round(time.Microsecond), r.runDur.Round(time.Microsecond), r.bars)
 		fmt.Fprintf(&b, "Script: %q (v%d %s, %d plots, %d shapes, %d tables)\n",
 			r.title, r.version, kind, r.plots, r.shapes, r.tables)
+	}
+	if len(r.updateDurs) > 0 {
+		durs := slices.Sorted(slices.Values(r.updateDurs))
+		fmt.Fprintf(&b, "Live updates: %d (%s median, %s min, %s max)\n",
+			len(durs), durs[len(durs)/2].Round(time.Microsecond), durs[0].Round(time.Microsecond), durs[len(durs)-1].Round(time.Microsecond))
 	}
 	if len(r.logs) > 0 {
 		const shown = 20

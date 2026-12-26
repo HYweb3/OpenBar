@@ -32,6 +32,10 @@ const (
 	Perpetual     Market   = "perpetual"
 )
 
+// SiteEU is Bybit's site for the European Economic Area, bybit.eu: accounts,
+// keys and markets of its own, spot only, priced in USDC, EUR and PLN.
+const SiteEU = "eu"
+
 // Credentials are excluded from ordinary JSON snapshots. SaveConfigs is the disk boundary.
 type Config struct {
 	ID, Name    string
@@ -39,6 +43,7 @@ type Config struct {
 	Exchange    Exchange
 	Market      Market
 	AccountMode string
+	Site        string `json:",omitempty"` // Bybit's: "" for bybit.com, SiteEU
 	APIKey      string `json:"-"`
 	Secret      string `json:"-"`
 	Passphrase  string `json:"-"`
@@ -255,7 +260,19 @@ func DefaultMarket(ex Exchange, market Market) Market {
 	return markets[0]
 }
 
+// Markets are the markets c's account can trade: its exchange's, on the site
+// it is on.
+func (c Config) Markets() []Market {
+	if c.Site == SiteEU {
+		return []Market{Spot}
+	}
+	return SupportedMarkets(c.Exchange)
+}
+
 func (c Config) Validate() error {
+	if c.Site != "" && (c.Exchange != Bybit || c.Site != SiteEU) {
+		return errors.New("Unsupported exchange site")
+	}
 	if c.Exchange == Bitget {
 		if c.AccountMode != "" && c.AccountMode != "classic" && c.AccountMode != "unified" {
 			return errors.New("Bitget account mode must be classic or unified")
@@ -263,7 +280,7 @@ func (c Config) Validate() error {
 	} else if c.AccountMode != "" {
 		return errors.New("Account mode is only applicable to Bitget")
 	}
-	markets := SupportedMarkets(c.Exchange)
+	markets := c.Markets()
 	if len(markets) == 0 {
 		return errors.New("Unsupported exchange")
 	}
@@ -275,6 +292,9 @@ func (c Config) Validate() error {
 		}
 	}
 	if !validMarket {
+		if c.Site == SiteEU {
+			return errors.New("Bybit EU supports spot accounts only")
+		}
 		if c.Exchange == Hyperliquid {
 			return errors.New("Hyperliquid supports perpetual accounts only")
 		}
@@ -379,10 +399,17 @@ func (c *Client) validateSymbol(symbol string) error {
 			return errors.New("Use a Kraken Futures symbol such as PF_XBTUSD")
 		}
 	case Gate:
-		// Gate native symbols use BTC_USDT; internal normalized symbols use BTCUSDT.
+		// Gate native symbols use BTC_USDT / ETH_BTC; internal normalized
+		// symbols use BTCUSDT. Perpetuals settle in USDT only.
 		native := strings.Replace(symbol, "_", "", 1)
-		if !strings.HasSuffix(native, "USDT") || strings.Count(native, "USDT") != 1 {
-			return errors.New("Use a Gate symbol such as BTC_USDT; perpetuals must settle in USDT")
+		if c.cfg.Market == Perpetual || !strings.Contains(symbol, "_") {
+			if !strings.HasSuffix(native, "USDT") || strings.Count(native, "USDT") != 1 {
+				return errors.New("Use a Gate symbol such as BTC_USDT; perpetuals must settle in USDT")
+			}
+			return nil
+		}
+		if base, quote, ok := strings.Cut(symbol, "_"); !ok || base == "" || quote == "" || strings.Contains(quote, "_") {
+			return errors.New("Use a Gate symbol such as BTC_USDT or ETH_BTC")
 		}
 	case Hyperliquid:
 		if c.cfg.Market == Spot {
@@ -399,6 +426,9 @@ func (c *Client) validateSymbol(symbol string) error {
 			}
 		}
 	default:
+		if c.cfg.Site == SiteEU && strings.HasSuffix(symbol, "USDT") {
+			return errors.New("Bybit EU has no USDT pairs; use a USDC or EUR pair such as BTCUSDC")
+		}
 		if strings.Contains(symbol, "-") || (c.cfg.Market == Perpetual && !strings.HasSuffix(symbol, "USDT")) {
 			return errors.New("Use a native symbol such as BTCUSDT; perpetuals must settle in USDT")
 		}

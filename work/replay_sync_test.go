@@ -108,6 +108,21 @@ func TestReplaySyncsTheMarketsCharts(t *testing.T) {
 	if qc.replay.cut != q+4 {
 		t.Fatalf("同步步进 stepped the quarters to %d, want %d", qc.replay.cut, q+4)
 	}
+	// So do the keys on the hour chart, back and on.
+	tt.ClickAt(testPoint(hc.bounds.X+50, hc.bounds.Y+100))
+	tt.Frame()
+	if a.activeCell() != hc {
+		t.Fatal("the hour chart is not the one in hand")
+	}
+	press(tt, ui.Shift, ui.KeyLeft)
+	if qc.replay.cut != q+3 {
+		t.Fatalf("Shift+← on the hour chart took the quarters to %d, want %d", qc.replay.cut, q+3)
+	}
+	check(q + 3)
+	press(tt, ui.Shift, ui.KeyRight)
+	if qc.replay.cut != q+4 {
+		t.Fatalf("Shift+→ on the hour chart took the quarters to %d, want %d", qc.replay.cut, q+4)
+	}
 	check(q + 4)
 
 	click(t, tt, "退出回放")

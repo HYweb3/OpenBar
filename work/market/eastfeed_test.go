@@ -205,7 +205,7 @@ func TestEastmoneyKlines(t *testing.T) {
 	if got := times(one, shanghai); !slices.Equal(got, []string{"10-29 09:30", "10-29 13:00"}) || one[0].V != 120000 || one[0].O != 5.30 || one[0].C != 5.31 || one[0].H != 5.32 || one[0].L != 5.29 {
 		t.Fatalf("1m: %v %+v", got, one)
 	}
-	if a := f.last(); !strings.Contains(a, "secid=1.600795") || !strings.Contains(a, "klt=1&lmt=400") || !strings.Contains(a, "fqt=1") {
+	if a := f.last(); !strings.Contains(a, "secid=1.600795") || !strings.Contains(a, "klt=1&lmt=400") || !strings.Contains(a, "fqt=0") {
 		t.Fatalf("asked %s", a)
 	}
 	for _, c := range []struct {
@@ -396,10 +396,35 @@ func TestYahooListed(t *testing.T) {
 	}
 }
 
-// A market trades on weekdays, from 5 minutes before each part of its day
-// to 15 after: Shanghai's lunch and evenings are quiet, Hong Kong's closing
-// auction is not. Stream and Watch ask every few seconds then, every minute
-// otherwise.
+func TestEastmoneyEvery(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		source AShareSource
+		want   time.Duration
+	}{
+		{"auto", AShareAuto, 5 * time.Second},
+		{"eastmoney", AShareEastmoney, 5 * time.Second},
+		{"tencent", AShareTencent, 5 * time.Second},
+		{"tdx", AShareTDX, 15 * time.Second},
+		{"unknown", AShareSource("unknown"), 5 * time.Second},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, every := range []time.Duration{0, -time.Second, 2 * time.Second} {
+				e := Eastmoney{AShareSource: c.source, Every: every}
+				want := c.want
+				if every > 0 {
+					want = every
+				}
+				if got := e.every(); got != want {
+					t.Errorf("Every=%v: got %v, want %v", every, got, want)
+				}
+			}
+		})
+	}
+}
+
+// Trading includes the opening and closing auctions. Polling slows by a
+// factor of 12 when every watched market is closed.
 func TestEastmoneyPace(t *testing.T) {
 	cn, _ := InstrumentOf("SSE:600795")
 	hk, _ := InstrumentOf("HKEX:HSI")
@@ -417,10 +442,48 @@ func TestEastmoneyPace(t *testing.T) {
 			t.Errorf("%s at %s: trading %v", c.in.ID, c.at, got)
 		}
 	}
-	e := Eastmoney{}
-	noon, night := time.UnixMilli(localAt(shanghai, "2026-10-29 12:10")), time.UnixMilli(localAt(shanghai, "2026-10-29 20:00"))
-	if e.pace([]Instrument{cn}, noon) != time.Minute || e.pace([]Instrument{cn, hk}, noon) != 5*time.Second || e.pace([]Instrument{cn, hk}, night) != time.Minute {
-		t.Fatal("pace")
+	for _, source := range []AShareSource{AShareAuto, AShareEastmoney, AShareTencent, AShareTDX} {
+		for _, c := range []struct {
+			name string
+			ins  []Instrument
+			at   string
+			want time.Duration
+			tdx  time.Duration
+		}{
+			{"ashare_open", []Instrument{cn}, "2026-10-29 10:00", 5 * time.Second, 15 * time.Second},
+			{"ashare_lunch", []Instrument{cn}, "2026-10-29 12:10", time.Minute, 3 * time.Minute},
+			{"ashare_night", []Instrument{cn}, "2026-10-29 20:00", time.Minute, 3 * time.Minute},
+			{"ashare_weekend", []Instrument{cn}, "2026-10-31 10:00", time.Minute, 3 * time.Minute},
+			{"hk_open", []Instrument{hk}, "2026-10-29 10:00", 5 * time.Second, 5 * time.Second},
+			{"hk_closing_auction", []Instrument{hk}, "2026-10-29 12:10", 5 * time.Second, 5 * time.Second},
+			{"hk_lunch", []Instrument{hk}, "2026-10-29 12:30", time.Minute, time.Minute},
+			{"hk_night", []Instrument{hk}, "2026-10-29 20:00", time.Minute, time.Minute},
+			{"mixed_open", []Instrument{cn, hk}, "2026-10-29 10:00", 5 * time.Second, 15 * time.Second},
+			{"mixed_hk_trading", []Instrument{cn, hk}, "2026-10-29 12:10", 5 * time.Second, 15 * time.Second},
+			{"mixed_hk_first", []Instrument{hk, cn}, "2026-10-29 12:10", 5 * time.Second, 15 * time.Second},
+			{"mixed_closed", []Instrument{cn, hk}, "2026-10-29 12:30", time.Minute, 3 * time.Minute},
+			{"empty", nil, "2026-10-29 10:00", time.Minute, time.Minute},
+		} {
+			t.Run(fmt.Sprintf("%s/%s", source.Label(), c.name), func(t *testing.T) {
+				e := Eastmoney{AShareSource: source}
+				at := time.UnixMilli(localAt(shanghai, c.at))
+				want := c.want
+				if source == AShareTDX {
+					want = c.tdx
+				}
+				if got := e.pace(c.ins, at); got != want {
+					t.Errorf("default: got %v, want %v", got, want)
+				}
+				e.Every = 2 * time.Second
+				want = 2 * time.Second
+				if c.want == time.Minute {
+					want = 24 * time.Second
+				}
+				if got := e.pace(c.ins, at); got != want {
+					t.Errorf("override: got %v, want %v", got, want)
+				}
+			})
+		}
 	}
 }
 

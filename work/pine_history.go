@@ -53,6 +53,7 @@ func (a *application) recoverPineHistory() {
 					a.pineHistoryStopped = true
 				}
 				if err != nil {
+					a.historyChanged() // the backtest's range may still want the page
 					return
 				}
 				if len(got) == 0 {

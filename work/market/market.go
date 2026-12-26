@@ -37,6 +37,7 @@ var (
 	_ Feed = Oanda{}
 	_ Feed = Biquote{}
 	_ Feed = Exness{}
+	_ Feed = MT5{}
 )
 
 func get(ctx context.Context, c *http.Client, u string) ([]byte, error) {

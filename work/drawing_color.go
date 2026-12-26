@@ -47,6 +47,11 @@ func (a *application) drawingColorControl(t *ui.Theme, k palette, key string, cu
 	}
 	button := ui.ButtonBase().Key(key).Label(lang.T(key)).Style(s.Width(28), s.Height(28), s.Padding(4), s.Radius(4), s.NoShrink(true), s.AlignSelf(s.Start), s.Cursor(s.CursorPointer), s.Hover(s.Background(k.hover))).
 		OnClick(func() { open.Set(!open.Peek()) })
+	if !pen { // a color like the panel's own still shows where it is
+		button.Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Border(ui.Rect{X: r.X + 3, Y: r.Y + 3, W: r.W - 6, H: r.H - 6}, t.TextMuted.Alpha(0.5), 1, 3)
+		})
+	}
 	button.Children(func() {
 		if pen {
 			button.Style(s.Width(36), s.Height(32), s.Padding(2, 4), s.Gap(2), s.Direction(s.Vertical), s.Align(s.Center))

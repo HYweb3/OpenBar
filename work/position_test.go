@@ -5,6 +5,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -223,5 +225,155 @@ func TestPositionColorsShowWhateverTheCandles(t *testing.T) {
 	img = tt.Image()
 	if n := countPixels(img, plot, func(c color.RGBA) bool { return near8(c, up, 30) }); n < 300 {
 		t.Errorf("a rising price range: %d pixels of its color", n)
+	}
+}
+
+// A position's entry-line grip shows only while the pointer is on that line,
+// and moving it shifts only the entry price: the take-profit, the stop-loss
+// and the box's times stay put, so the left edge never drifts sideways.
+func TestPositionMidHandle(t *testing.T) {
+	a, tt := drawApp(t)
+	clickTool(t, tt, "多头盈亏比")
+	clickPlot(tt, a, 300, 300)
+	d := drawings(a)[0]
+	orig := slices.Clone(d.Pts)
+	gs := grips(&d)
+	if len(gs) != 5 || gs[4].T != gripMid {
+		t.Fatalf("position grips: %+v", gs)
+	}
+	m := a.mapper()
+	x, y := gs[4].xy(m, &d)
+	if !onEntryLine(m, &d, x, y) || onEntryLine(m, &d, x, y-40) {
+		t.Fatalf("onEntryLine: on=%v off=%v", onEntryLine(m, &d, x, y), onEntryLine(m, &d, x, y-40))
+	}
+	wx, wy := win(a, x, y)
+	tt.Advance(time.Second)
+	tt.Press(testPoint(wx, wy), 0)
+	tt.MoveTo(testPoint(wx+40, wy-20))
+	tt.MoveTo(testPoint(wx+80, wy-40))
+	tt.Release(testPoint(wx+80, wy-40))
+	tt.Frame()
+	tt.Frame()
+	got := drawings(a)[0]
+	if got.Pts[0].P <= orig[0].P {
+		t.Fatalf("dragging the entry line up did not lift the entry: %+v", got.Pts)
+	}
+	// The entry stays inside the box, between the stop-loss and take-profit.
+	if got.Pts[0].P > orig[1].P || got.Pts[0].P < orig[2].P {
+		t.Fatalf("entry left the box: %+v", got.Pts[0])
+	}
+	// The profit, the loss and every point's time are unchanged.
+	if got.Pts[1].P != orig[1].P || got.Pts[2].P != orig[2].P {
+		t.Fatalf("the box's top or bottom moved: %+v -> %+v", orig, got.Pts)
+	}
+	for i := range orig {
+		if got.Pts[i].T != orig[i].T {
+			t.Fatalf("point %d moved in time: %+v -> %+v", i, orig[i], got.Pts[i])
+		}
+	}
+	if r, ok := riskReward(&got); !ok || r >= 2 {
+		t.Fatalf("a higher entry should lower the ratio: %v", r)
+	}
+	press(tt, ui.Cmd, ui.KeyZ)
+	if back := drawings(a)[0]; back.Pts[0].P != orig[0].P {
+		t.Fatalf("Ctrl+Z did not put the entry back: %+v", back.Pts[0])
+	}
+}
+
+// The four corner grips move on one axis each: the two ends of the entry
+// line change the box's width in time only, and the take-profit and
+// stop-loss change price only. The entry's height stays with the mid grip.
+func TestPositionGripAxes(t *testing.T) {
+	dragXY := func(tt *ui.Tester, a *application, i int, dx, dy float32) {
+		tt.Advance(time.Second)
+		x, y := a.mapper().xy(drawings(a)[0].Pts[i])
+		wx, wy := win(a, x, y)
+		tt.Press(testPoint(wx, wy), 0)
+		tt.MoveTo(testPoint(wx+dx/2, wy+dy/2))
+		tt.MoveTo(testPoint(wx+dx, wy+dy))
+		tt.Release(testPoint(wx+dx, wy+dy))
+		tt.Frame()
+		tt.Frame()
+	}
+	a, tt := drawApp(t)
+	clickTool(t, tt, "多头盈亏比")
+	clickPlot(tt, a, 300, 300)
+	orig := slices.Clone(drawings(a)[0].Pts)
+
+	// Dragging the right end up and down leaves the entry's price alone.
+	dragXY(tt, a, 3, 0, -50)
+	if got := drawings(a)[0]; got.Pts[0].P != orig[0].P || got.Pts[3].P != orig[3].P {
+		t.Fatalf("the right end moved in price: %+v", got.Pts)
+	}
+	// Dragging it sideways changes the width, not the price.
+	dragXY(tt, a, 3, 60, 0)
+	if got := drawings(a)[0]; got.Pts[3].T <= orig[3].T || got.Pts[0].P != orig[0].P {
+		t.Fatalf("the right end did not widen the box: %+v", got.Pts)
+	}
+
+	// The take-profit and stop-loss move in price only, not in time.
+	before := slices.Clone(drawings(a)[0].Pts)
+	dragXY(tt, a, 1, 80, -30)
+	if got := drawings(a)[0]; got.Pts[1].T != before[1].T || got.Pts[1].P <= before[1].P {
+		t.Fatalf("the take-profit moved in time or did not rise: %+v", got.Pts[1])
+	}
+	before = slices.Clone(drawings(a)[0].Pts)
+	dragXY(tt, a, 2, 80, 30)
+	if got := drawings(a)[0]; got.Pts[2].T != before[2].T || got.Pts[2].P >= before[2].P {
+		t.Fatalf("the stop-loss moved in time or did not fall: %+v", got.Pts[2])
+	}
+}
+
+// The percentage in a position's label is the plain distance from the entry,
+// without a sign; the money gain beside it carries the + or -.
+func TestMovePctUnsigned(t *testing.T) {
+	if got := movePct(100, 90); got != " (10.00%)" {
+		t.Fatalf("below entry: %q", got)
+	}
+	if got := movePct(100, 105); got != " (5.00%)" {
+		t.Fatalf("above entry: %q", got)
+	}
+	if got := movePct(0, 100); got != "" {
+		t.Fatalf("zero entry: %q", got)
+	}
+}
+
+// The position's settings switch the trailing number of its labels between
+// the money gain (default) and the points from the entry.
+func TestPositionTailNumberOption(t *testing.T) {
+	a, tt := drawApp(t)
+	clickTool(t, tt, "多头盈亏比")
+	clickPlot(tt, a, 300, 300)
+	d := drawings(a)[0]
+	if d.Points {
+		t.Fatal("a new position defaults to money gain")
+	}
+	a.openDrawing(d.ID)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "盈亏金额")
+	click(t, tt, "点数")
+	if !drawings(a)[0].Points {
+		t.Fatal("selecting 点数 did not set Points")
+	}
+	click(t, tt, "确认")
+	if !drawings(a)[0].Points {
+		t.Fatal("确认 did not keep Points")
+	}
+}
+
+// A short wins as the price falls: its take-profit reads as a gain in points
+// as it does in money, and its stop-loss as a loss.
+func TestPositionMoveTextFollowsSide(t *testing.T) {
+	short := drawing{Kind: "short", Pts: []point{{P: 100}, {P: 90}, {P: 105}, {P: 100}}}
+	long := drawing{Kind: "long", Pts: []point{{P: 100}, {P: 110}, {P: 95}, {P: 100}}}
+	for _, d := range []drawing{short, long} {
+		for _, points := range []bool{false, true} {
+			d.Points = points
+			win, loss := moveText(&d, d.Pts[1].P, 2), moveText(&d, d.Pts[2].P, 2)
+			if !strings.Contains(win, "  +") || strings.Contains(loss, "  +") {
+				t.Errorf("%s points=%v: take-profit %q, stop-loss %q", d.Kind, points, win, loss)
+			}
+		}
 	}
 }

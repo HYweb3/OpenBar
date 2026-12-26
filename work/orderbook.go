@@ -244,7 +244,7 @@ func (a *application) orderBookPanel(t *ui.Theme, k palette) {
 			if !market.SupportsDepth(a.symbol) {
 				ui.Column().Key("ob-unsupported").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(24, 18), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
 					ui.Icon(orderBookIcon).Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.TextColor(t.TextMuted.Alpha(0.55)))
-					ui.Text(lang.T("当前品种不支持实时 L2 盘口（支持 Binance、Bybit 加密货币与永续合约）")).
+					ui.Text(lang.T("当前品种不支持实时 L2 盘口（支持 Binance、Bybit、Gate 现货与永续合约）")).
 						Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.TextAlign(mygostyle.Center))
 				})
 				return

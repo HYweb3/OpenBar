@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"candle/market"
 	"candle/secret"
 )
 
@@ -29,8 +30,10 @@ type settings struct {
 	// Tabs are the chart area's tabs, each a layout with its charts, and Tab
 	// is the one shown: the fields above are that one's. A file from before
 	// the tabs has none, and the fields above make the one tab.
-	Tabs       []tabSettings `json:",omitempty"`
-	Tab        int           `json:",omitzero"`
+	Tabs []tabSettings `json:",omitempty"`
+	Tab  int           `json:",omitzero"`
+	// Windows are the windows of charts open beside the main one.
+	Windows    []windowSettings `json:",omitempty"`
 	Watch      []string
 	Chart      style
 	Drawings   map[string][]drawing // by market
@@ -49,15 +52,17 @@ type settings struct {
 	// StocksETH shows US stocks' intraday bars with the pre-market and the
 	// after-hours (ETH), not the regular hours only (RTH).
 	StocksETH bool `json:",omitempty"`
-	// Unadjusted shows A shares' and Hong Kong's days, weeks and months as
-	// traded (不复权), not adjusted from the newest back (前复权).
-	Unadjusted bool `json:",omitempty"`
+	// Adjustment prices A shares' and Hong Kong's daily and longer bars.
+	Adjustment   market.PriceAdjustment `json:",omitempty"`
+	AShareSource market.AShareSource    `json:",omitempty"`
 	// TqUser and TqPass are the 快期 account China's futures come with.
 	// With a credential store (vault) the file keeps the password there:
 	// TqPassIn names it, TqPass blank. In memory TqPassIn is set only while
 	// the store could not give the password back, so a save keeps the entry.
 	TqUser, TqPass string `json:",omitempty"`
 	TqPassIn       string `json:",omitempty"`
+	// Proxy is the app's own, in place of the system's.
+	Proxy proxySettings `json:",omitzero"`
 	// TwelveData is the user's own Twelve Data account, for the currency
 	// pairs and the markets the free sources have late.
 	TwelveData twelveSettings `json:",omitzero"`
@@ -148,6 +153,10 @@ type settings struct {
 	// AI / agent control and snapshots: see agent_api.go. Strictly opt-in.
 	LocalAPI     bool `json:",omitempty"`
 	LocalAPIPort int  `json:",omitempty"`
+	// LocalAPIKey is what an MCP client shows to use the script tools, and
+	// AIScripts lets those save: see mcp_scripts.go.
+	LocalAPIKey string `json:",omitempty"`
+	AIScripts   bool   `json:",omitempty"`
 	// SyncDir is the folder, as one iCloud Drive, OneDrive or Dropbox
 	// syncs, through which this machine shares its setup with others;
 	// SyncAt the stamp of the bundle there it last wrote or took: see
@@ -403,6 +412,11 @@ func loadSettings(file string) settings {
 	case s.TqPass != "":
 		saveSettings(file, s)
 	}
+	if vault != nil && s.Proxy.PassIn != "" {
+		if pass, err := vault.Get(proxyPassKey); err == nil {
+			s.Proxy.Pass, s.Proxy.PassIn = pass, ""
+		}
+	}
 	return s
 }
 
@@ -414,6 +428,16 @@ func parseSettings(data []byte) settings {
 	saved.Charts = nil
 	json.Unmarshal(data, &saved)
 	s := saved.settings
+	s.AShareSource = s.AShareSource.Normalized()
+	var legacy struct {
+		Unadjusted bool
+		Adjustment *market.PriceAdjustment
+	}
+	json.Unmarshal(data, &legacy)
+	if legacy.Adjustment == nil && legacy.Unadjusted {
+		s.Adjustment = market.AdjustmentNone
+	}
+	s.Adjustment = s.Adjustment.Normalized()
 	s.KlineCacheMB = normalizedKlineCacheMB(s.KlineCacheMB)
 	if len(s.Charts) == 0 {
 		s.Charts = []chartSettings{{Symbol: saved.Symbol, Interval: saved.Interval, Indicators: saved.Indicators}}
@@ -468,6 +492,7 @@ func parseSettings(data []byte) settings {
 	s.Paper.Acct.fix()
 	fixKept(&s)
 	fixTabs(&s)
+	fixWindows(&s)
 	return s
 }
 
@@ -527,6 +552,15 @@ func saveSettings(file string, s settings) error {
 		}
 	case s.TqPassIn == "":
 		vault.Delete(tqPassKey)
+	}
+	switch {
+	case vault == nil:
+	case s.Proxy.Pass != "":
+		if vault.Set(proxyPassKey, s.Proxy.Pass) == nil {
+			saved.Proxy.Pass, saved.Proxy.PassIn = "", vault.BackendName()
+		}
+	case s.Proxy.PassIn == "":
+		vault.Delete(proxyPassKey)
 	}
 	if len(s.Charts) > 0 {
 		cs := s.Charts[min(max(s.Active, 0), len(s.Charts)-1)]

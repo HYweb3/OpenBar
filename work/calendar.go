@@ -237,7 +237,7 @@ func (a *application) eventRow(t *ui.Theme, k palette, i int, e econEvent, at ti
 		ui.Text(clockText(at, a.set.Chart.Clock12)).Style(mygostyle.Width(52), mygostyle.NoShrink(true), mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted))
 		ui.Text(e.Currency).Style(mygostyle.Width(36), mygostyle.NoShrink(true), mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
 		ui.Box().Style(mygostyle.Width(8), mygostyle.Height(8), mygostyle.Radius(4), mygostyle.NoShrink(true), mygostyle.Background(dot))
-		ui.Text(e.Title).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.FontSize(13), mygostyle.FontWeight(weight), mygostyle.TextColor(t.Text))
+		ui.Text(calendarTitle(e.Title)).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.FontSize(13), mygostyle.FontWeight(weight), mygostyle.TextColor(t.Text))
 		if e.Impact == impactHigh {
 			pill(lang.T("高|重要性"), k.down, 18)
 		}

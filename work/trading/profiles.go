@@ -19,9 +19,9 @@ func ProfileID(c Config) string {
 	if c.Exchange == Bitget && mode == "" {
 		mode = "classic"
 	}
-	base := fmt.Sprintf("%s|%s|%s|%t", c.Exchange, c.Market, mode, c.Demo)
+	base := fmt.Sprintf("%s|%s|%s|%s|%t", c.Exchange, c.Market, mode, c.Site, c.Demo)
 	sum := sha256.Sum256([]byte(base + "|" + c.APIKey))
-	return fmt.Sprintf("legacy-%s-%s-%s-%t-%s", c.Exchange, c.Market, mode, c.Demo, hex.EncodeToString(sum[:])[:12])
+	return fmt.Sprintf("legacy-%s-%s-%s-%s-%t-%s", c.Exchange, c.Market, mode, c.Site, c.Demo, hex.EncodeToString(sum[:])[:12])
 }
 
 func NewProfileID() (string, error) {

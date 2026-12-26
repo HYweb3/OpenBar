@@ -24,15 +24,32 @@ import (
 // asked for are on their way: the values are na till they come.
 var ErrSecurityPending = errors.New("request.security: loading")
 
-// secCall is one request.security in the script.
+type secKind uint8
+
+const (
+	secScalar secKind = iota
+	secLowerTF
+)
+
+func (k secKind) name() string {
+	if k == secLowerTF {
+		return "request.security_lower_tf"
+	}
+	return "request.security"
+}
+
 type secCall struct {
-	id        int
-	sub       *Script // the expression, run on the longer bars
-	sym       func(*Machine) string
-	tf        func(*Machine) string
-	slots     []int // the sub script's buffers of its values: 1, or a tuple's size
-	lookahead func(*Machine) bool
-	gaps      func(*Machine) bool
+	kind         secKind
+	id           int
+	sub          *Script // the expression, run on the longer bars
+	sym          func(*Machine) string
+	tf           func(*Machine) string
+	slots        []int // the sub script's buffers of its values: 1, or a tuple's size
+	lookahead    func(*Machine) bool
+	gaps         func(*Machine) bool
+	ignoreSymbol func(*Machine) bool
+	ignoreTF     func(*Machine) bool
+	text         bool
 }
 
 // secRun is a secCall worked out on the bars of a run.
@@ -51,8 +68,39 @@ type secRun struct {
 }
 
 var secParams = []string{"symbol", "timeframe", "expression", "gaps", "lookahead", "ignore_invalid_symbol", "currency", "calc_bars_count"}
+var lowerTFParams = []string{"symbol", "timeframe", "expression", "ignore_invalid_symbol", "currency", "ignore_invalid_timeframe", "calc_bars_count"}
 
 func (c *compiler) security(x *callX, sc *scope) (cx, error) {
+	kind, params := secScalar, secParams
+	if x.fn == "request.security_lower_tf" {
+		kind, params = secLowerTF, lowerTFParams
+	}
+	fn := kind.name()
+	named, seen := false, map[string]bool{}
+	for i, a := range x.args {
+		name := a.name
+		if name == "" {
+			if kind == secLowerTF && named {
+				return cx{}, errAt(a.t, "带名字的参数后面不能再跟不带名字的")
+			}
+			if i >= len(params) {
+				return cx{}, errAt(a.t, "%s 最多 %d 个参数", fn, len(params))
+			}
+			name = params[i]
+		} else {
+			named = true
+			if !slices.Contains(params, name) {
+				if kind == secScalar && ignoredArgs[name] {
+					continue
+				}
+				return cx{}, errAt(a.t, "%s 没有叫 %s 的参数", fn, name)
+			}
+		}
+		if kind == secLowerTF && seen[name] {
+			return cx{}, errAt(a.t, "%s 的参数 %s 重复了", fn, name)
+		}
+		seen[name] = true
+	}
 	get := func(name string, at int) expr {
 		for i, a := range x.args {
 			if a.name == name || a.name == "" && i == at {
@@ -61,47 +109,68 @@ func (c *compiler) security(x *callX, sc *scope) (cx, error) {
 		}
 		return nil
 	}
-	for _, a := range x.args {
-		if a.name != "" && !ignoredArgs[a.name] && !slices.Contains(secParams, a.name) {
-			return cx{}, errAt(a.t, "%s 没有叫 %s 的参数", x.fn, a.name)
-		}
-	}
 	sym, tfX, ex := get("symbol", 0), get("timeframe", 1), get("expression", 2)
 	if sym == nil || tfX == nil || ex == nil {
-		return cx{}, errAt(x.t, "request.security 要有品种、周期和表达式")
+		return cx{}, errAt(x.t, "%s 要有品种、周期和表达式", fn)
 	}
 	symV, err := c.expr(sym, sc)
 	if err != nil {
 		return cx{}, err
 	}
 	if symV.k != kStr {
-		return cx{}, errAt(sym.at(), "request.security 的品种要是文字，如 \"BINANCE:ETHUSDT\"")
+		return cx{}, errAt(sym.at(), "%s 的品种要是文字，如 \"BINANCE:ETHUSDT\"", fn)
 	}
 	tfv, err := c.expr(tfX, sc)
 	if err != nil {
 		return cx{}, err
 	}
 	if tfv.k != kStr {
-		return cx{}, errAt(tfX.at(), "request.security 的周期要是文字，如 \"D\"、\"240\"")
+		return cx{}, errAt(tfX.at(), "%s 的周期要是文字，如 \"D\"、\"240\"", fn)
 	}
 	call := &secCall{
-		id:        c.s.nsec,
-		sym:       symV.s,
-		tf:        tfv.s,
-		gaps:      func(*Machine) bool { return false },
-		lookahead: func(*Machine) bool { return false },
+		kind:         kind,
+		id:           c.s.nsec,
+		sym:          symV.s,
+		tf:           tfv.s,
+		gaps:         func(*Machine) bool { return false },
+		lookahead:    func(*Machine) bool { return false },
+		ignoreSymbol: func(*Machine) bool { return false },
+		ignoreTF:     func(*Machine) bool { return false },
 	}
 	c.s.nsec++
 	lookahead := false
-	for _, p := range []struct {
+	type option struct {
 		name string
 		at   int
 		fn   *func(*Machine) bool
-	}{{"gaps", 3, &call.gaps}, {"lookahead", 4, &call.lookahead}} {
+	}
+	options := []option{{"gaps", 3, &call.gaps}, {"lookahead", 4, &call.lookahead}}
+	if kind == secLowerTF {
+		options = []option{{"ignore_invalid_symbol", 3, &call.ignoreSymbol}, {"ignore_invalid_timeframe", 5, &call.ignoreTF}}
+		for _, p := range []struct {
+			name string
+			at   int
+			k    vkind
+		}{{"currency", 4, kStr}, {"calc_bars_count", 6, kFloat}} {
+			if a := get(p.name, p.at); a != nil {
+				v, err := c.expr(a, sc)
+				if err != nil {
+					return cx{}, err
+				}
+				if v.k != p.k || v.arr || v.obj != "" {
+					return cx{}, errAt(a.at(), "%s 的参数 %s 类型不对", fn, p.name)
+				}
+			}
+		}
+	}
+	for _, p := range options {
 		if a := get(p.name, p.at); a != nil {
 			v, err := c.expr(a, sc)
 			if err != nil {
 				return cx{}, err
+			}
+			if kind == secLowerTF && (v.k != kFloat || v.arr || v.obj != "") {
+				return cx{}, errAt(a.at(), "%s 的参数 %s 要是真假值", fn, p.name)
 			}
 			if v.k == kFloat {
 				*p.fn = func(m *Machine) bool { return truth(v.f(m)) }
@@ -115,34 +184,29 @@ func (c *compiler) security(x *callX, sc *scope) (cx, error) {
 	// the longer bars. What it reads of this script's it reads in outer.
 	sub := &Script{Precision: -1, Format: "inherit", MaxLabels: defaultObjects, MaxLines: defaultObjects, MaxBoxes: defaultObjects, MaxPolylines: defaultObjects,
 		src: c.s.src, declared: true, Version: c.s.Version}
-	cc := &compiler{s: sub, funcs: c.funcs, methods: c.methods, types: c.types, global: &scope{vars: map[string]*variable{}},
+	cc := &compiler{s: sub, funcs: c.funcs, methods: c.methods, types: c.types, enums: c.enums, global: &scope{vars: map[string]*variable{}},
 		lazy: c.lazy, version: c.version, assigned: c.assigned, outer: sc, inOuter: map[string]bool{}}
-	var v cx
-	confirmed := true
-	if tu, ok := ex.(*tupleX); ok { // [close[1], time[1]]
-		xs := make([]cx, len(tu.xs))
-		for j, e := range tu.xs {
-			if xs[j], err = cc.expr(e, cc.global); err != nil {
-				return cx{}, err
-			}
-			if xs[j].k != kFloat {
-				return cx{}, errAt(e.at(), "request.security 的表达式要是数或 [a, b] 这样的几个数")
-			}
-			confirmed = confirmed && xs[j].past
-		}
-		v = cx{k: kTuple, n: len(xs), tu: func(m *Machine) []float64 {
-			out := make([]float64, len(xs))
-			for j, x := range xs {
-				out[j] = x.f(m)
-			}
-			return out
-		}}
-	} else if v, err = cc.expr(ex, cc.global); err != nil {
+	v, err := cc.value(ex, cc.global)
+	if err != nil {
 		return cx{}, err
-	} else {
-		confirmed = v.past
+	}
+	if kind == secLowerTF {
+		refs := append([]ref{v.ref}, v.refs...)
+		for _, r := range refs {
+			if r.arr || r.obj != "" {
+				return cx{}, errAt(ex.at(), "request.security_lower_tf 的表达式不能返回集合或对象 ID")
+			}
+		}
 	}
 	switch v.k {
+	case kStr:
+		if kind != secLowerTF {
+			return cx{}, errAt(ex.at(), "%s 的表达式要是数或 [a, b] 这样的几个数", fn)
+		}
+		call.text = true
+		slot := cc.slot(seriesBuffer, false)
+		call.slots = []int{slot}
+		sub.run = append(cc.preRun, func(m *Machine) { m.buf[slot][m.i] = m.intern(v.s(m)) })
 	case kFloat:
 		slot := cc.slot(seriesBuffer, false)
 		call.slots = []int{slot}
@@ -159,25 +223,44 @@ func (c *compiler) security(x *callX, sc *scope) (cx, error) {
 			}
 		})
 	default:
-		return cx{}, errAt(ex.at(), "request.security 的表达式要是数或 [a, b] 这样的几个数")
+		return cx{}, errAt(ex.at(), "%s 的表达式要是数或 [a, b] 这样的几个数", fn)
 	}
 	cc.finish()
 	for _, w := range sub.Warnings {
 		c.s.Warnings = append(c.s.Warnings, w)
 	}
-	c.s.wallClock = c.s.wallClock || sub.wallClock
 	c.s.globalTail = c.s.globalTail || sub.globalTail
 	c.s.lastHistory = c.s.lastHistory || sub.lastHistory
 	// Prior-bar expressions stay fixed within a developing bucket. Nested
 	// lookahead can still repaint that history, so retain its invalidation.
-	c.s.securityLookahead = c.s.securityLookahead || lookahead && !confirmed || sub.securityLookahead
+	c.s.securityLookahead = c.s.securityLookahead || lookahead && !v.past || sub.securityLookahead
 	call.sub = sub
+	if kind == secLowerTF {
+		c.s.arrays = true
+		elem := "float"
+		if call.text {
+			elem = "string"
+		} else if v.lit != "" {
+			elem = v.lit
+		}
+		r := ref{arr: true, elem: elem}
+		if v.k != kTuple {
+			out := numX(func(m *Machine) float64 { return m.secArrays(call)[0] })
+			out.ref = r
+			return out, nil
+		}
+		refs := make([]ref, v.n)
+		for j := range refs {
+			refs[j] = r
+		}
+		return cx{k: kTuple, n: v.n, refs: refs, tu: func(m *Machine) []float64 { return m.secArrays(call) }}, nil
+	}
 	if v.k == kFloat {
 		out := numX(func(m *Machine) float64 { return m.secValue(call, 0) })
 		out.ref = v.ref
 		return out, nil
 	}
-	return cx{k: kTuple, n: v.n, tu: func(m *Machine) []float64 {
+	return cx{k: kTuple, n: v.n, refs: v.refs, tu: func(m *Machine) []float64 {
 		out := make([]float64, v.n)
 		for j := range out {
 			out[j] = m.secValue(call, j)
@@ -240,19 +323,7 @@ func (c *compiler) outerName(t token) (cx, bool, error) {
 
 // secValue is value j of call on the bar m is on.
 func (m *Machine) secValue(call *secCall, j int) float64 {
-	tf, sym := call.tf(m), call.sym(m)
-	r := m.secs[call.id]
-	if r == nil || r.generation != m.generation || r.tf != tf || r.sym != sym {
-		if extSym, extTF, ok := m.externalOf(sym, tf); ok {
-			r = m.secExternal(call, r, tf, sym, extSym, extTF)
-		} else {
-			r = m.secRun(call, r, tf, sym)
-		}
-		if m.secs == nil {
-			m.secs = map[int]*secRun{}
-		}
-		m.secs[call.id] = r
-	}
+	r := m.securityRun(call)
 	lookahead, gaps := call.lookahead(m), call.gaps(m)
 	if r.ext != nil {
 		return r.ext.value(r, call.slots[j], m.i, lookahead, gaps)
@@ -272,6 +343,66 @@ func (m *Machine) secValue(call *secCall, j int) float64 {
 		return nan
 	}
 	return r.sub.buf[call.slots[j]][k]
+}
+
+func (m *Machine) securityRun(call *secCall) *secRun {
+	tf, sym := call.tf(m), call.sym(m)
+	r := m.secs[call.id]
+	if r == nil || r.generation != m.generation || r.tf != tf || r.sym != sym {
+		if extSym, extTF, ok := m.externalOf(sym, tf); ok {
+			r = m.secExternal(call, r, tf, sym, extSym, extTF)
+		} else {
+			r = m.secRun(call, r, tf, sym)
+		}
+		if m.secs == nil {
+			m.secs = map[int]*secRun{}
+		}
+		m.secs[call.id] = r
+	}
+	return r
+}
+
+// secArrays copies the closed intrabars within this chart bar into arrays
+// owned by the parent machine. Strings are interned again in that machine.
+func (m *Machine) secArrays(call *secCall) []float64 {
+	tf := call.tf(m)
+	_, _, valid := parseTF(tf)
+	invalid := tf != "" && !valid || tfMillis(tf, m.env) > m.env.IntervalMs
+	if invalid && !call.ignoreTF(m) {
+		m.runErr("request.security_lower_tf 的周期 %s 要有效且不大于图表周期 %s", tf, m.env.Period)
+	}
+	out := make([]float64, len(call.slots))
+	if invalid {
+		for j := range out {
+			out[j] = nan
+		}
+		return out
+	}
+	r := m.securityRun(call)
+	first, last := 0, -1
+	if e := r.ext; e != nil {
+		if !e.pending {
+			first, last = e.start[m.i], e.off[m.i]
+		}
+	} else if m.i < m.n-1 || m.env.LastClosed {
+		first, last = r.of[m.i], r.of[m.i]
+	}
+	closes := m.chartClose(m.i)
+	for j, slot := range call.slots {
+		var values []float64
+		for k := first; k <= last; k++ {
+			if e := r.ext; e != nil && barEnd(r.long[k].T, e.tf, m.env) > closes {
+				continue
+			}
+			v := r.sub.buf[slot][k]
+			if call.text {
+				v = m.intern(r.sub.text(v))
+			}
+			values = append(values, v)
+		}
+		out[j] = m.newArray(values, false)
+	}
+	return out
 }
 
 // secRun merges the chart's bars into call's longer ones and runs its

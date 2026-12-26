@@ -272,7 +272,7 @@ func TestOrderBookUI(t *testing.T) {
 	a.bars, a.loading, a.stream = fakeBars(200, 3_600_000), false, live
 	tt.Frame()
 	tt.Frame()
-	wantUnsupported := "当前品种不支持实时 L2 盘口（支持 Binance、Bybit 加密货币与永续合约）"
+	wantUnsupported := "当前品种不支持实时 L2 盘口（支持 Binance、Bybit、Gate 现货与永续合约）"
 	if !tt.HasText(wantUnsupported) {
 		t.Fatalf("switching to US:NVDA missing unsupported notice %q in %v", wantUnsupported, tt.Texts())
 	}

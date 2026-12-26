@@ -1,7 +1,9 @@
 package pine
 
 import (
+	"cmp"
 	"errors"
+	"slices"
 	"strings"
 
 	"candle/lang"
@@ -27,6 +29,9 @@ type extRun struct {
 	last      market.Bar
 	off, on   []int // by chart bar: the newest bar closed as it closes; the one holding its open
 	lookahead bool  // a value was read with lookahead: the newest bar's changes matter
+	lower     bool
+	start     []int        // first intrabar opening inside each chart bar
+	raw       []market.Bar // lower_tf's complete source snapshot, before Heikin-Ashi
 }
 
 // externalOf is the market and the bar size request.security asks for when
@@ -50,7 +55,7 @@ func (m *Machine) externalOf(rawSym, rawTF string) (sym, tf string, ok bool) {
 // secExternal works call out on the bars Env.Security gives for sym and tf.
 func (m *Machine) secExternal(call *secCall, r *secRun, rawTF, rawSym, sym, tf string) *secRun {
 	if m.env.Security == nil {
-		panic(&RunError{Bar: m.i, Msg: lang.F("request.security 要 %s 的 %s K 线，这里没有能取数据的行情源（如 pinecheck 离线检查），OpenBar 不会拿别的 K 线顶替", sym, tf)})
+		m.runErr("%s 要 %s 的 %s K 线，这里没有能取数据的行情源（如 pinecheck 离线检查），OpenBar 不会拿别的 K 线顶替", call.kind.name(), sym, tf)
 	}
 	got, err := m.env.Security(sym, tf)
 	if r == nil || r.ext == nil || r.tf != rawTF || r.sym != rawSym {
@@ -58,14 +63,23 @@ func (m *Machine) secExternal(call *secCall, r *secRun, rawTF, rawSym, sym, tf s
 	}
 	r.generation = m.generation
 	e := r.ext
+	lower := call.kind == secLowerTF
+	e.lower = lower
 	switch {
 	case errors.Is(err, ErrSecurityPending):
-		*e = extRun{sym: sym, tf: tf, pending: true}
+		*e = extRun{sym: sym, tf: tf, pending: true, lower: lower}
+		return r
+	case lower && (err != nil && call.ignoreSymbol(m) || err == nil && len(got) == 0):
+		*e = extRun{sym: sym, tf: tf, pending: err != nil, lower: true}
+		e.align(m, nil)
 		return r
 	case err != nil:
-		panic(&RunError{Bar: m.i, Msg: lang.F("request.security 取不到 %s 的 %s K 线：%s", sym, tf, err.Error())})
+		m.runErr("%s 取不到 %s 的 %s K 线：%s", call.kind.name(), sym, tf, err.Error())
 	case len(got) == 0:
-		panic(&RunError{Bar: m.i, Msg: lang.F("request.security 取不到 %s 的 %s K 线：%s", sym, tf, lang.T("没有 K 线"))})
+		m.runErr("%s 取不到 %s 的 %s K 线：%s", call.kind.name(), sym, tf, lang.T("没有 K 线"))
+	}
+	if lower {
+		got = sortedIntrabars(got)
 	}
 	from := 0
 	switch {
@@ -93,6 +107,9 @@ func (m *Machine) secExternal(call *secCall, r *secRun, rawTF, rawSym, sym, tf s
 	if len(got) > 1 {
 		e.prev = got[len(got)-2]
 	}
+	if lower {
+		e.raw = slices.Clone(got)
+	}
 	e.align(m, r.long)
 	return r
 }
@@ -119,6 +136,9 @@ func heikinAshi(long, raw []market.Bar, from int) {
 func (e *extRun) align(m *Machine, ext []market.Bar) {
 	bars, n := m.bars, len(m.bars)
 	e.off, e.on = resize(e.off, n), resize(e.on, n)
+	if e.lower {
+		e.start = resize(e.start, n)
+	}
 	end := func(k int) int64 {
 		t := barEnd(ext[k].T, e.tf, m.env)
 		if k+1 < len(ext) {
@@ -126,12 +146,9 @@ func (e *extRun) align(m *Machine, ext []market.Bar) {
 		}
 		return t
 	}
-	k, h := -1, -1
+	k, h, start := -1, -1, 0
 	for i, b := range bars {
-		closes := barEnd(b.T, m.env.Period, m.env)
-		if i+1 < n {
-			closes = min(closes, bars[i+1].T)
-		}
+		closes := m.chartClose(i)
 		for k+1 < len(ext) && end(k+1) <= closes {
 			k++
 		}
@@ -143,7 +160,31 @@ func (e *extRun) align(m *Machine, ext []market.Bar) {
 			off--
 		}
 		e.off[i], e.on[i] = off, h
+		if e.lower {
+			for start < len(ext) && ext[start].T < b.T {
+				start++
+			}
+			e.start[i] = start
+		}
 	}
+}
+
+func (m *Machine) chartClose(i int) int64 {
+	closes := barEnd(m.bars[i].T, m.env.Period, m.env)
+	if i+1 < len(m.bars) {
+		closes = min(closes, m.bars[i+1].T)
+	}
+	return closes
+}
+
+func sortedIntrabars(bars []market.Bar) []market.Bar {
+	order := func(a, b market.Bar) int { return cmp.Compare(a.T, b.T) }
+	if slices.IsSortedFunc(bars, order) {
+		return bars
+	}
+	bars = slices.Clone(bars)
+	slices.SortFunc(bars, order)
+	return bars
 }
 
 func resize(s []int, n int) []int {
@@ -170,9 +211,9 @@ func (e *extRun) value(r *secRun, slot, i int, lookahead, gaps bool) float64 {
 }
 
 // secsChanged is whether the bars Env.Security gives a request of the last
-// run have changed in a way the chart's earlier bars would see: then the
-// script runs again from the first bar.
-func (m *Machine) secsChanged(env Env) bool {
+// run have changed in a way the chart's bars before the one opening at open
+// would see: then the script runs again from the first bar.
+func (m *Machine) secsChanged(env Env, open int64) bool {
 	for _, r := range m.secs {
 		e := r.ext
 		if e == nil {
@@ -182,6 +223,22 @@ func (m *Machine) secsChanged(env Env) bool {
 			return true
 		}
 		got, err := env.Security(e.sym, e.tf)
+		if e.lower {
+			if err != nil || len(got) != e.n {
+				return true
+			}
+			if e.n == 0 {
+				continue
+			}
+			got = sortedIntrabars(got)
+			// The newest intrabar moves with every tick; only the chart bar
+			// it opens in sees it.
+			last := e.n - 1
+			if !slices.Equal(got[:last], e.raw[:last]) || got[last] != e.raw[last] && min(got[last].T, e.raw[last].T) < open {
+				return true
+			}
+			continue
+		}
 		if err != nil || len(got) != e.n || got[0].T != e.first || e.n > 1 && got[e.n-2] != e.prev {
 			return true
 		}

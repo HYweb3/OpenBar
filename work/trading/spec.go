@@ -37,10 +37,10 @@ func BaseSymbol(symbol string) string {
 			return s[:i]
 		}
 	}
-	// Gate pairs use an underscore: BTC_USDT.
+	// Gate pairs use an underscore: BTC_USDT, ETH_BTC, ETH_GUSD, BTC_USD1.
 	if i := strings.LastIndex(s, "_"); i > 0 {
 		switch s[i:] {
-		case "_USDC", "_USD", "_USDT":
+		case "_USDC", "_USD", "_USDT", "_USD1", "_GUSD", "_RLUSD", "_BTC", "_ETH", "_BNB", "_EUR", "_TRY", "_DAI":
 			return s[:i]
 		}
 	}
@@ -161,13 +161,15 @@ func OrderSpec(ex Exchange, symbol string) (LotSpec, bool) {
 	return sp, true
 }
 
-// FaceValue is the base amount held by one OKX perpetual contract.
-func FaceValue(symbol string) (float64, bool) {
-	sp, ok := OrderSpec(OKX, symbol)
-	if !ok || !sp.Contracts {
-		return 0, false
+// ContractFace is the base amount one unit of an order's quantity stands
+// for: 1 where quantities are base coins, the contract's face on a perpetual
+// sized in contracts, false when that face is not known.
+func ContractFace(ex Exchange, market Market, symbol string) (float64, bool) {
+	if market != Perpetual || !PerpetualUsesContracts(ex) {
+		return 1, true
 	}
-	return sp.Face, true
+	sp, ok := OrderSpec(ex, symbol)
+	return sp.Face, ok
 }
 
 // ExnessContractSize returns the base units (or index units) represented by
@@ -275,12 +277,12 @@ func BaseAmount(ex Exchange, market Market, symbol, wire string) string {
 	return qty
 }
 
-// perpetualUsesContracts reports whether an exchange sizes its perpetual
+// PerpetualUsesContracts reports whether an exchange sizes its perpetual
 // orders in contract counts rather than base coins. Gate and OKX do; sending
 // a base-coin amount to them without a known face value would wire the base
 // count as contract count and multiply the position by 1/Face (10x on Gate's
 // ADA_USDT, 1e7x on PEPE).
-func perpetualUsesContracts(ex Exchange) bool {
+func PerpetualUsesContracts(ex Exchange) bool {
 	for _, sp := range lotSpecs[ex] {
 		if sp.Contracts {
 			return true
@@ -303,7 +305,7 @@ func WireAmount(ex Exchange, market Market, symbol, base string) (string, error)
 		// A contract-count perpetual without a verified face value must be
 		// rejected: the base-coin number cannot be safely wired as a contract
 		// count. Base-unit venues can still use the entered decimal as-is.
-		if market == Perpetual && perpetualUsesContracts(ex) {
+		if market == Perpetual && PerpetualUsesContracts(ex) {
 			return "", ErrNoSpec
 		}
 		return s, nil

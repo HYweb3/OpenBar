@@ -310,7 +310,7 @@ func streamFrom(ctx context.Context, client *http.Client, u string, fn func([]by
 
 // pingEvery is how often subscribe pings: Bybit and MEXC close a connection
 // that has not pinged for 30 seconds to a minute.
-const pingEvery = 15 * time.Second
+var pingEvery = 15 * time.Second
 
 // subscribe is streamFrom for the exchanges whose streams are asked for on
 // the connection: it sends each of subs, as JSON, once the connection opens,

@@ -134,20 +134,27 @@ func at(a *application, i int, v float64) (float32, float32) {
 	return a.bounds.X + a.view.x(i, a.plotW, len(a.bars)), a.bounds.Y + a.shown.y(v, a.axis)
 }
 
-// A double click anywhere up a day's column opens its minutes; right of
-// the newest it goes back to the newest; on hours it does neither.
+// The daily chart's context menu opens the minutes of the selected column.
+func openDayFromMenu(t *testing.T, tt *ui.Tester, a *application, i int) {
+	t.Helper()
+	tt.RightClickAt(testPoint(at(a, i, a.bars[i].C)))
+	if !slices.Contains(tt.Menu(), "打开当天分时图") {
+		t.Fatalf("no intraday item in %v", tt.Menu())
+	}
+	if err := tt.ChooseMenuItem("打开当天分时图"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+}
+
 func TestIntradayFromTheColumn(t *testing.T) {
 	a, tt := dailyApp(t)
 	n := len(a.bars)
 	i := n - 10
 	b := a.bars[i]
-
-	tt.ClickAt(testPoint(at(a, i, b.H*1.02)))
-
-	tt.ClickCount(testPoint(at(a, i, b.H*1.02)), 2)
-	tt.Frame()
+	openDayFromMenu(t, tt, a, i)
 	if d := a.intra; d == nil || d.days[d.last] != b || d.span != 1 || d.got[b.T] == nil {
-		t.Fatalf("above the candle: %+v", d)
+		t.Fatalf("daily column menu: %+v", d)
 	}
 	if !tt.HasText("正在加载分时…") {
 		t.Fatal("no word of the minutes loading")
@@ -157,31 +164,23 @@ func TestIntradayFromTheColumn(t *testing.T) {
 		t.Fatal("关闭分时 left it open")
 	}
 
-	a.view.spacing /= 2 // zoomed out
-	// Room right of the newest wider than the ⊕ by the price axis, which
-	// the pointer brings within 24 DIPs of it.
 	a.set.Chart.RightBars = 20
 	a.view.offset = a.home()
 	tt.Frame()
-	tt.Advance(time.Second)
 	x, y := at(a, n-1, b.C)
-	tt.ClickAt(testPoint(x+3*a.view.spacing, y))
-	tt.ClickCount(testPoint(x+3*a.view.spacing, y), 2)
-	tt.Frame()
-	if a.intra != nil || a.view.spacing != defaultView().spacing {
-		t.Fatalf("right of the newest: intraday %v, spacing %v", a.intra != nil, a.view.spacing)
+	tt.RightClickAt(testPoint(x+3*a.view.spacing, y))
+	if slices.Contains(tt.Menu(), "打开当天分时图") {
+		t.Fatal("future column offers intraday")
 	}
-
+	tt.CloseMenu()
 	a.open("BTCUSDT", "1h")
 	a.loading, a.bars = false, fakeBars(300, 3_600_000)
 	tt.Frame()
-	tt.Advance(time.Second)
-	b = a.bars[n-10]
-	tt.ClickAt(testPoint(at(a, n-10, b.C)))
-	tt.ClickCount(testPoint(at(a, n-10, b.C)), 2)
-	if a.intra != nil {
-		t.Fatal("hours opened the minutes")
+	tt.RightClickAt(testPoint(at(a, 290, a.bars[290].C)))
+	if slices.Contains(tt.Menu(), "打开当天分时图") {
+		t.Fatal("hourly chart offers intraday")
 	}
+	tt.CloseMenu()
 }
 
 // With the setting on, a click opens the minutes too, not a drag; the
@@ -243,8 +242,7 @@ func TestIntradayOnAClick(t *testing.T) {
 func TestIntradayCrosshairStaysInTheDialog(t *testing.T) {
 	a, tt := dailyApp(t)
 	n := len(a.bars)
-	tt.ClickAt(testPoint(at(a, n-10, a.bars[n-10].C)))
-	tt.ClickCount(testPoint(at(a, n-10, a.bars[n-10].C)), 2)
+	openDayFromMenu(t, tt, a, n-10)
 	fillMinutes(tt, a.intra)
 	tt.MoveTo(testPoint(500, 400))
 	tt.Frame()
@@ -270,8 +268,7 @@ func TestIntradayCrosshairStaysInTheDialog(t *testing.T) {
 func TestIntradayDays(t *testing.T) {
 	a, tt := dailyApp(t)
 	n := len(a.bars)
-	tt.ClickAt(testPoint(at(a, n-3, a.bars[n-3].C)))
-	tt.ClickCount(testPoint(at(a, n-3, a.bars[n-3].C)), 2)
+	openDayFromMenu(t, tt, a, n-3)
 	d := a.intra
 	fillMinutes(tt, d)
 	loc := a.set.Chart.loc()
@@ -342,8 +339,7 @@ func TestIntradayDays(t *testing.T) {
 func TestIntradayCrosshairShots(t *testing.T) {
 	a, tt := dailyApp(t)
 	n := len(a.bars)
-	tt.ClickAt(testPoint(at(a, n-3, a.bars[n-3].C)))
-	tt.ClickCount(testPoint(at(a, n-3, a.bars[n-3].C)), 2)
+	openDayFromMenu(t, tt, a, n-3)
 	fillMinutes(tt, a.intra)
 	tt.MoveTo(testPoint(700, 330))
 	tt.Frame()

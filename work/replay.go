@@ -651,7 +651,7 @@ func (a *application) replayBar(t *ui.Theme, k palette, width float32) {
 			a.replayTextButton(t, k, "replay-cut", "切到此处", "重新选一根K线开始回放", scissorIcon, compact, a.startPicking)
 			replayDivider(k, compact)
 			busy := r.stepping || r.restoring()
-			a.replayIconButton(t, k, "replay-back", "退一步", "退一步", backIcon, r.atStart() || busy, tight).OnClick(func() {
+			a.replayIconButton(t, k, "replay-back", "退一步", withKey(lang.T("退一步"), keyReplayBack.String()), backIcon, r.atStart() || busy, tight).OnClick(func() {
 				r.playing = false
 				a.replayStep(-1)
 			})
@@ -818,7 +818,8 @@ func (a *application) speedButton(t *ui.Theme, k palette, tight bool) {
 
 func speedText(s float64) string { return strconv.FormatFloat(s, 'f', -1, 64) + "x" }
 
-// replayShortcuts: Escape stops picking; Shift+→ steps the replay on.
+// replayShortcuts: Escape stops picking; Shift+→ steps the replay on and
+// Shift+← back.
 func (a *application) replayShortcuts() {
 	if a.modalOpen() || a.typing() {
 		return
@@ -831,6 +832,10 @@ func (a *application) replayShortcuts() {
 		keyReplayStep.on(func() {
 			r.playing = false
 			a.replayStep(1)
+		})
+		keyReplayBack.on(func() {
+			r.playing = false
+			a.replayStep(-1)
 		})
 	}
 }
