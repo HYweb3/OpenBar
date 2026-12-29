@@ -12,8 +12,9 @@ import (
 // OpenInterest is a perpetual's open interest at T (Unix ms): in its base
 // coin, and its value in the quote, 0 where Binance does not tell it.
 type OpenInterest struct {
-	T         int64
-	OI, Value float64
+	T             int64
+	OI, Value     float64
+	TakerBuyShare *float64 // takers' buys of the period ending at T, 0 to 1; nil where the source has none
 }
 
 // OpenInterest asks for a perpetual's open interest now (weight 1).
@@ -101,6 +102,7 @@ func (p Perp) FundingHours(ctx context.Context, symbol string) (float64, error) 
 // ForceOrder is a liquidation Binance tells of: a long's sold off when
 // Sell, a short's bought back otherwise, filled at T (Unix ms).
 type ForceOrder struct {
+	ID         string // populated by feeds with multiple fills in the same timestamp
 	Symbol     string // OpenBar's name: BTCUSDT.P
 	T          int64
 	Sell       bool

@@ -335,7 +335,7 @@ func paintHeatmap(a *application, cv canvas, _ *indicator, _ *indKind, _ *series
 	iv := a.intervalMs()
 	from, to := max(cv.from, 0), min(cv.to, n-1)
 	x := timeX(cv, bars, iv)
-	t0, t1 := bars[from].T, bars[to].T+iv
+	t0, t1 := bars[from].T, a.barEnd(bars[to].T)
 	top := cv.y((float64(h.hi) + 0.5) * f.step)
 	bottom := cv.y((float64(h.lo) - 0.5) * f.step)
 	rows := float32(h.hi - h.lo + 1)

@@ -259,7 +259,7 @@ func (a *application) gexPanel(t *ui.Theme, k palette) {
 }
 
 func (a *application) gexHeader(t *ui.Theme, k palette, coin string, r gexReport) {
-	ui.Row().Key("gex-header").Style(s.Width(s.Fill), s.Height(36), s.NoShrink(true), s.Padding(0, 8, 0, 12), s.Gap(6), s.Align(s.Center), s.BorderColor(k.line), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Key("gex-header").Style(s.Width(s.Fill), s.Height(36), s.NoShrink(true), s.Padding(s.Pad(0, 8, 0, 12).Logical()), s.Gap(6), s.Align(s.Center), s.BorderColor(k.line), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Text(lang.T("期权 Gamma（GEX）")).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(t.Text), s.NoShrink(true), s.SingleLine(true))
 		sub := ""
 		if coin != "" {

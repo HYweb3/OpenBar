@@ -94,3 +94,42 @@ func TestHighLowMarkClearsTheLegend(t *testing.T) {
 		t.Fatalf("opened %v, legend %v high, want %v", !a.indCollapsed, a.legendBox.H, h)
 	}
 }
+
+// A high in the clear beside the legend's short rows, though within its
+// longest one's width, keeps its label by its tip.
+func TestHighLowMarkStaysByItsTip(t *testing.T) {
+	a, tt := tabletWithEMAs(t)
+	cl := a.cells[0]
+	n := len(cl.bars)
+	b, legend := cl.chartEl.Bounds(), cl.legendBox
+	hi := int(cl.view.index(legend.X+legend.W*0.72, cl.plotW, n))
+	top := 0.0
+	for _, bar := range cl.bars {
+		top = max(top, bar.H)
+	}
+	cl.bars[hi].H = top * 1.02
+	cl.repaintData()
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "highlow-beside-legend")
+	x, y := b.X+cl.view.x(hi, cl.plotW, n), b.Y+cl.shown.y(cl.bars[hi].H, cl.axis)
+	if y > b.Y+legend.Y+legend.H || x > b.X+legend.X+legend.W {
+		t.Fatalf("the tip at %v, %v is not within the legend's box %+v", x, y, legend)
+	}
+	if w := inkBox(tt.Image(), ui.Rect{X: x + 19, Y: y - 6, W: 60, H: 12})[0]; w < 25 {
+		t.Errorf("no label by the tip: %v wide there", w)
+	}
+}
+
+func tabletWithEMAs(t *testing.T) (*application, *ui.Tester) {
+	t.Helper()
+	a := testApp()
+	a.mobile, a.set.DrawTools = true, false
+	k, _ := kindOf("ema")
+	a.addIndicator(k)
+	a.addIndicator(k)
+	tt := ui.NewTester(func() { a.render() }, 1180, 820)
+	tt.Frame()
+	tt.Frame()
+	return a, tt
+}

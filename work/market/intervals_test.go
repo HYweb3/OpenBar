@@ -148,13 +148,22 @@ func (f *fakeMinutes) Stream(_ context.Context, _, iv string, fn func(Bar, bool,
 	return errors.New("closed")
 }
 
-// A grouped stream starts from the group's minutes so far, and each update
-// of a minute is the group holding it, a new group starting afresh.
+// Updates replace minutes in the current group. Older groups are ignored.
 func TestStreamGrouped(t *testing.T) {
 	t0 := int64(1795672800000)
 	f := &fakeMinutes{
-		page:    []Bar{{T: t0 - 60_000, O: 9, H: 9, L: 9, C: 9, V: 5}, {T: t0, O: 1, H: 2, L: 1, C: 2, V: 1}},
-		updates: []Bar{{T: t0 + 60_000, O: 2, H: 3, L: 2, C: 3, V: 1}, {T: t0 + 60_000, O: 2, H: 4, L: 0.5, C: 3.5, V: 2}, {T: t0 + 180_000, O: 3.5, H: 3.6, L: 3.4, C: 3.5, V: 1}},
+		page: []Bar{
+			{T: t0 - 60_000, O: 9, H: 9, L: 9, C: 9, V: 5},
+			{T: t0, O: 1, H: 2, L: 1, C: 2, V: 1},
+		},
+		updates: []Bar{
+			{T: t0 - 60_000, O: 9, H: 9, L: 9, C: 9, V: 5}, // replay on subscription
+			{T: t0 + 60_000, O: 2, H: 3, L: 2, C: 3, V: 1},
+			{T: t0 + 60_000, O: 2, H: 4, L: 0.5, C: 3.5, V: 2},
+			{T: t0, O: 1, H: 5, L: 1, C: 2, V: 3}, // earlier minute in the same group
+			{T: t0 + 180_000, O: 3.5, H: 3.6, L: 3.4, C: 3.5, V: 1},
+			{T: t0 + 60_000, O: 2, H: 4, L: 0.5, C: 3.5, V: 2}, // replay after rollover
+		},
 	}
 	var got []Bar
 	g := grouping{iv: Interval{3, 'm'}, base: "1m", n: 3, loc: time.UTC}
@@ -162,6 +171,7 @@ func TestStreamGrouped(t *testing.T) {
 	want := []Bar{
 		{T: t0, O: 1, H: 3, L: 1, C: 3, V: 2},
 		{T: t0, O: 1, H: 4, L: 0.5, C: 3.5, V: 3}, // the minute updated, not added twice
+		{T: t0, O: 1, H: 5, L: 0.5, C: 3.5, V: 5},
 		{T: t0 + 180_000, O: 3.5, H: 3.6, L: 3.4, C: 3.5, V: 1},
 	}
 	if !slices.Equal(got, want) || !slices.Equal(f.asked, []string{"klines 1m 3", "stream 1m"}) {

@@ -611,7 +611,7 @@ func TestAlertsDialog(t *testing.T) {
 		t.Fatalf("%d alerts", len(a.set.Alerts))
 	}
 	al := a.set.Alerts[1]
-	if al.Price != 78500.5 || al.Cond != "down" || al.Once || !al.Active || al.Note != "support" || al.ID != 2 {
+	if al.Price != 78500.5 || al.Cond != "down" || al.Once || !al.Active || al.Note != "support" || al.ID <= 1 {
 		t.Fatalf("made %+v", al)
 	}
 	if !tt.HasText("监控中") || a.activeAlertCount() != 1 {
@@ -651,16 +651,16 @@ func TestAlertsFire(t *testing.T) {
 	} {
 		a.addAlert(al)
 	}
-	fired := func(ids ...int64) {
+	fired := func(nth ...int) { // the first alert is 1
 		t.Helper()
-		var got []int64
-		for _, al := range a.set.Alerts {
+		var got []int
+		for i, al := range a.set.Alerts {
 			if al.TriggeredAt > 0 {
-				got = append(got, al.ID)
+				got = append(got, i+1)
 			}
 		}
-		if !slices.Equal(got, ids) {
-			t.Fatalf("fired %v, want %v", got, ids)
+		if !slices.Equal(got, nth) {
+			t.Fatalf("fired %v, want %v", got, nth)
 		}
 	}
 	a.checkAlerts("ETHUSDT", 101) // first heard: above 100 already

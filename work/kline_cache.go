@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"candle/market"
 )
@@ -92,6 +93,8 @@ func (a *application) klineProfile(sym string) (source, kind, profile string) {
 			profile = "regular-hours"
 		} else if market.IsUSStock(sym) && a.set.StocksETH {
 			profile = "extended-hours"
+		} else if market.IsEurope(sym) { // apart from those kept with Yahoo's stray days in them
+			profile = "no-strays"
 		}
 	case market.IsEastmoney(sym):
 		source, kind, profile = "Eastmoney", strings.ToLower(strings.SplitN(sym, ":", 2)[0]), "adjusted"
@@ -130,6 +133,10 @@ func (a *application) klineProfile(sym string) (source, kind, profile string) {
 		source, kind, profile = "MOEX", "moex", "default"
 	case market.IsTadawul(sym):
 		source, kind, profile = "CNBC", "tadawul", "default"
+	case market.IsCryptoCap(sym):
+		source, kind, profile = "CoinMarketCap", "cap", "default"
+	case market.IsDSE(sym):
+		source, kind, profile = "DSEIntelligence", "dse", "default"
 	default:
 		ex, _ := market.ExchangeOf(sym)
 		source, kind, profile = ex.Name, "spot", "default"
@@ -400,8 +407,21 @@ func (f *cachedBarFeed) klines(ctx context.Context, symbol, interval string, end
 	key.Symbol, key.Interval = symbol, interval
 	file := key.path(f.root)
 	lock := f.cache.lock(file)
-	lock.Lock()
+	if !lock.TryLock() {
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for !lock.TryLock() {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-tick.C:
+			}
+		}
+	}
 	defer lock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	snapshot, ok := f.read(key)
 	if end > 0 {
 		if ok {
@@ -411,7 +431,7 @@ func (f *cachedBarFeed) klines(ctx context.Context, symbol, interval string, end
 		}
 		got, err := f.Feed.Klines(ctx, symbol, interval, end, limit)
 		if err != nil {
-			return nil, err
+			return got, err
 		}
 		f.save(file, key, got, end, limit)
 		return got, nil
@@ -458,7 +478,7 @@ func (f *cachedBarFeed) klines(ctx context.Context, symbol, interval string, end
 	}
 	got, err := f.Feed.Klines(ctx, symbol, interval, 0, limit)
 	if err != nil {
-		return nil, err
+		return got, err
 	}
 	f.save(file, key, got, 0, limit)
 	return got, nil

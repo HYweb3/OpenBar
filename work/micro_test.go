@@ -152,7 +152,7 @@ func TestMicroKind(t *testing.T) {
 	click(t, tt.Tester, "搜索指标")
 	tt.Type("absorb")
 	tt.Frame()
-	if !tt.HasText(lang.T("吸收与冰山（实验）") + " · " + lang.T("需要逐笔成交和实时盘口：只支持币安现货和永续")) {
+	if !tt.HasText(lang.T("吸收与冰山（实验）") + " · " + lang.T("需要逐笔成交和实时盘口")) {
 		t.Fatal("not greyed out for a market without its book")
 	}
 }

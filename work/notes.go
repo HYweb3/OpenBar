@@ -85,7 +85,7 @@ func (a *application) addNote(sym, text, author string) (chartNote, bool) {
 			price = q.Last
 		}
 	}
-	a.noteID++
+	a.noteID = nextID(a.noteID)
 	note := chartNote{
 		ID:        a.noteID,
 		Text:      text,
@@ -269,7 +269,7 @@ func (a *application) notesFilterPill(t *ui.Theme, k palette, key, label string,
 
 func (a *application) noteRow(t *ui.Theme, k palette, e noteEntry) {
 	id := strconv.FormatInt(e.note.ID, 10)
-	ui.Column().Key("note-row-"+id).Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(12, 16, 12, 20), mygostyle.Gap(6), mygostyle.BorderColor(k.line.Alpha(0.6)), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Column().Key("note-row-"+id).Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(mygostyle.Pad(12, 16, 12, 20).Logical()), mygostyle.Gap(6), mygostyle.BorderColor(k.line.Alpha(0.6)), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 			if a.set.NotesAll {
 				symBtn := ui.Row().Key("note-sym-"+id).Style(mygostyle.Height(24), mygostyle.Padding(0, 6, 0, 6), mygostyle.Gap(5), mygostyle.Radius(4), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Background(k.field)).Label(lang.F("切换到 %s", a.alertName(e.sym)))

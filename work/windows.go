@@ -115,7 +115,9 @@ func (a *application) in(w *chartWindow, fn func()) {
 	a.enter(w)
 	defer func() {
 		a.nested--
-		if !slices.Contains(a.windows, was) {
+		// activate leaves the window it brings to the front, while nested, for
+		// the outermost return to enter.
+		if !slices.Contains(a.windows, was) || a.nested == 0 && a.front != was {
 			was, onActive = a.front, true
 		}
 		a.enter(was)

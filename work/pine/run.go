@@ -3,6 +3,7 @@ package pine
 import (
 	"math"
 	"math/bits"
+	"sort"
 	"time"
 
 	"candle/lang"
@@ -305,6 +306,10 @@ type Machine struct {
 	Logs       []LogEntry // the newest maxLogs, oldest first
 	Strategy   *StrategyResult
 	Err        error // what stopped it
+	// Short is the newest bar whose windows and past values reach before the
+	// first bar, -1 for none: up to it more history may give other values.
+	// Reach is how many bars, itself among them, the newest bar's take.
+	Short, Reach int
 
 	s             *Script
 	bars          []market.Bar
@@ -326,6 +331,7 @@ type Machine struct {
 	constants     map[uint64][]float64
 	writable      [][]float64
 	buf           [][]float64
+	valued        []int // by slot, how many bars had run when it first had a value, 0 for none yet
 	str           []string
 	jump          int
 	strat         *strategyState
@@ -369,6 +375,31 @@ const loopLimit = 200_000
 func (m *Machine) loop(n int) {
 	if n >= loopLimit {
 		panic(&RunError{Bar: m.i, Msg: lang.F("循环跑了 %d 次还没停，OpenBar 把它停下了", loopLimit)})
+	}
+}
+
+// takes notes that the bar reads the last n values of slot, -1 for one with a
+// value on every bar. The bars a value of it took to come count too, as far
+// as the windows read before explain them: a series can also be na for long
+// because what it waits for did not happen.
+func (m *Machine) takes(slot, n int) {
+	if slot >= 0 && m.valued[slot] > 0 {
+		n += min(m.valued[slot]-1, m.Reach)
+	}
+	m.Reach = max(m.Reach, n)
+}
+
+// secsShort counts the longer bars request.security made of the chart's:
+// where their windows are short, so are the chart's bars in them.
+func (m *Machine) secsShort() {
+	for _, r := range m.secs {
+		if r.ext != nil || r.sub.Short < 0 {
+			continue
+		}
+		m.Short = max(m.Short, sort.SearchInts(r.of, r.sub.Short+1)-1)
+		if r.sub.Short == r.sub.n-1 {
+			m.Reach = max(m.Reach, (m.n*r.sub.Reach+r.sub.n-1)/r.sub.n)
+		}
 	}
 }
 
@@ -498,6 +529,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 		}
 	}
 	m.lastFrom = from
+	m.Short = min(m.Short, from-1)
 	out = m
 	n := len(bars)
 	m.bars, m.env, m.n = bars, env, n
@@ -544,12 +576,16 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 		m.regs = make([]float64, len(s.slots))
 		m.masks = make([]int, len(s.slots))
 		m.buf = make([][]float64, len(s.slots))
+		m.valued = make([]int, len(s.slots))
 		for j, slot := range s.slots {
 			k := slot.lookback
 			if k != 0 && k != seriesBuffer {
 				m.histories = append(m.histories, j)
 			}
 		}
+	}
+	if from == 0 {
+		clear(m.valued)
 	}
 	for j, slot := range s.slots {
 		k := slot.lookback
@@ -647,7 +683,7 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 		for _, o := range m.writable {
 			o[i] = math.NaN()
 		}
-		m.jump = 0
+		m.jump, m.Reach = 0, 0
 		if i == n-1 {
 			m.savedStrings = append(m.savedStrings[:0], m.str...)
 			m.savedLogs = m.Logs
@@ -667,9 +703,13 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 			m.strat.beforeBar(i, bars[i], m.tick())
 		}
 		runBlock(m, s.run)
+		if m.Reach > i+1 {
+			m.Short = i
+		}
 		for _, j := range m.histories {
 			b := m.buf[j]
 			b[i&m.masks[j]] = m.regs[j]
+			m.value(j, m.regs[j])
 		}
 		if m.strat != nil {
 			if i < env.TradeFrom {
@@ -682,10 +722,18 @@ func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, 
 			m.sweep()
 		}
 	}
+	m.secsShort()
 	if m.strat != nil {
 		m.Strategy = m.strat.finalize(bars, m.env, m.Strategy, from)
 	}
 	return m
+}
+
+// value notes slot's value on the bar.
+func (m *Machine) value(slot int, v float64) {
+	if m.valued[slot] == 0 && !math.IsNaN(v) {
+		m.valued[slot] = m.i + 1
+	}
 }
 
 // Keep the public per-bar view for color readers. Repeated constant columns

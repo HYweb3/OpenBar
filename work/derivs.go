@@ -36,11 +36,14 @@ type derivSource interface {
 	FundingHours(ctx context.Context, symbol string) (float64, error)
 }
 
-// binancePerp is whether sym is a Binance USDⓈ-M perpetual, whose
-// derivatives data OpenBar reads.
 func binancePerp(sym string) bool {
 	ex, ok := market.ExchangeOf(sym)
 	return ok && ex.Prefix == "" && market.IsPerp(sym) && !market.IsYahoo(sym) && !market.IsEastmoney(sym)
+}
+
+func supportsPerpDerivatives(sym string) bool {
+	ex, ok := market.ExchangeOf(sym)
+	return ok && (ex.Prefix == "GATE:" && market.IsPerp(sym) || binancePerp(sym))
 }
 
 // derivFeed is what has come of a chart's perpetual's derivatives data.
@@ -71,7 +74,7 @@ const derivKeep = 24 * time.Hour
 // derivsFor is the chart's feed, started if it has none yet; nil for a
 // market without one.
 func (a *application) derivsFor() *derivFeed {
-	if !binancePerp(a.symbol) || len(a.live()) == 0 {
+	if !supportsPerpDerivatives(a.symbol) || len(a.live()) == 0 {
 		return nil
 	}
 	if f := a.deriv; f != nil && f.gen == a.gen && f.sym == a.symbol {
@@ -337,7 +340,7 @@ func (oiKind) fill(a *application, bars []market.Bar, p []float64, out [][]float
 	now := time.Now().UnixMilli()
 	prev := math.NaN()
 	for i, b := range bars {
-		oi, ok := f.oiAt(min(b.T+ivMs, now+derivPoll.Milliseconds()), stale)
+		oi, ok := f.oiAt(min(a.barEnd(b.T), now+derivPoll.Milliseconds()), stale)
 		v := math.NaN()
 		switch {
 		case !ok:
@@ -360,10 +363,10 @@ func (oiKind) fill(a *application, bars []market.Bar, p []float64, out [][]float
 // perpStatus is the status of a kind that reads Binance's USDⓈ-M
 // perpetuals only.
 func perpStatus(a *application) (string, bool) {
-	if binancePerp(a.symbol) {
+	if supportsPerpDerivatives(a.symbol) {
 		return "", true
 	}
-	return lang.T("仅币安 U 本位永续可用"), false
+	return lang.T("仅支持币安和 Gate 的 U 本位永续"), false
 }
 
 func (oiKind) status(a *application) (string, bool) { return perpStatus(a) }

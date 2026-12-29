@@ -20,7 +20,7 @@ import (
 )
 
 // proxySettings are the app's own proxy, Mode "" for the system's. It is
-// this machine's: no export or sync folder has it.
+// this machine's: no export has it, and the sync folder only sealed.
 type proxySettings struct {
 	Mode string `json:",omitempty"` // "http", "https" or "socks5"
 	Host string `json:",omitempty"`
@@ -31,8 +31,6 @@ type proxySettings struct {
 	Pass   string `json:",omitempty"`
 	PassIn string `json:",omitempty"`
 }
-
-const proxyPassKey = "proxy-pass"
 
 var proxyModes = []option{{"", "跟随系统"}, {"http", "HTTP"}, {"https", "HTTPS"}, {"socks5", "SOCKS5"}}
 
@@ -193,7 +191,7 @@ func proxyErrText(err error) string {
 	return lang.F("连接失败：%s", shorten(text, 160))
 }
 
-// networkPage is the app's own proxy.
+// networkPage is the app's own proxy, and the mail account.
 func (a *application) networkPage(t *ui.Theme, k palette) {
 	p := &a.set.Proxy
 	field := func(label, key, hint string, value *string, password bool) {
@@ -225,7 +223,7 @@ func (a *application) networkPage(t *ui.Theme, k palette) {
 			a.testProxy()
 			a.publishUI()
 		})
-		ui.Text(func() string { return test.Get().text }).Style(s.FontSize(12), s.Grow(1), s.MinWidth(0), s.Padding(0, 0, 0, 10), s.TextColor(func() s.Color {
+		ui.Text(func() string { return test.Get().text }).Style(s.FontSize(12), s.Grow(1), s.MinWidth(0), s.Padding(s.Pad(0, 0, 0, 10).Logical()), s.TextColor(func() s.Color {
 			switch r := test.Get(); {
 			case r.running:
 				return t.TextMuted
@@ -236,11 +234,12 @@ func (a *application) networkPage(t *ui.Theme, k palette) {
 		}))
 	})
 	rowHint(func() {
-		where := "密码存在这台电脑的设置文件里，不会进导出和同步。"
+		where := "密码存在这台电脑的设置文件里，不会进导出；设了同步密码才会加密同步。"
 		if vault != nil {
-			where = "密码存在系统凭据库里，不会进导出和同步。"
+			where = "密码存在系统凭据库里，不会进导出；设了同步密码才会加密同步。"
 		}
 		ui.Text(lang.T(where)).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		ui.Text(lang.T("不走代理的：本机地址（MT5、本地接口）和通达信行情。不支持 PAC 脚本和 SOCKS4。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 	})
+	a.mailSection(t, k)
 }

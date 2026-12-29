@@ -128,8 +128,7 @@ func (b Bitget) Klines(ctx context.Context, symbol, interval string, end int64, 
 		return bars, err
 	}
 	// /candles holds only so many bars (the perpetuals' 1d just 90): the
-	// history endpoint has the rest. Should it fail, the next older page
-	// asks again and reports it.
+	// history endpoint has the rest. Keep partial bars and its error together.
 	if len(bars) > 0 {
 		end = bars[0].T - 1
 	}
@@ -137,10 +136,7 @@ func (b Bitget) Klines(ctx context.Context, symbol, interval string, end int64, 
 		return bars, nil
 	}
 	older, err := b.historyKlines(ctx, symbol, interval, end, limit-len(bars))
-	if err != nil {
-		return bars, nil
-	}
-	return append(older, bars...), nil
+	return append(older, bars...), err
 }
 
 // historyKlines pages the /history-candles endpoint until it has limit bars
@@ -183,11 +179,11 @@ func (b Bitget) historyKlines(ctx context.Context, symbol, interval string, end 
 		}
 		var rows [][]string
 		if err := b.call(ctx, path, q, &rows); err != nil {
-			return nil, fmt.Errorf("bitget history klines: %w", err)
+			return out, fmt.Errorf("bitget history klines: %w", err)
 		}
 		got, err := parseBitgetKlines(rows)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		// Only bars opening by end count: a month is 28 to 31 days, so one
 		// opening after end may have closed. Each page thus ends before the

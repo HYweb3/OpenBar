@@ -14,6 +14,7 @@ import (
 var tvPrefixes = map[string]string{
 	"NASDAQ": "US:", "NYSE": "US:", "AMEX": "US:", "NYSEARCA": "US:", "ARCA": "US:", "BATS": "US:", "CBOE": "US:", "OTC": "US:",
 	"OANDA": "FX:", "FX_IDC": "FX:", "FXCM": "FX:", "FOREXCOM": "FX:", "SAXO": "FX:",
+	"OSL": "XOSL:",
 }
 
 // importedSection is a section of a file of markets: its name, "" for the
@@ -68,6 +69,7 @@ func (a *application) marketOf(code string) (string, bool) {
 		}
 	}
 	switch {
+	case hasEx: // a number names a share of its own exchange
 	case digits(bare, 6) && strings.ContainsAny(bare[:1], "569"):
 		ids = append(ids, "SSE:"+bare)
 	case digits(bare, 6):
@@ -81,16 +83,24 @@ func (a *application) marketOf(code string) (string, bool) {
 		}
 	}
 	// By the search: a hit whose own code is this one, not one starting with it.
+	// Under an exchange OpenBar has no share by this code of, one of another
+	// exchange is another company; a pair, a future or an index is the same.
 	for _, h := range a.foundFor(bare).hits {
 		c := market.Code(h.Symbol)
 		if i := strings.LastIndexByte(c, ':'); i >= 0 {
 			c = c[i+1:]
 		}
-		if strings.EqualFold(strings.ReplaceAll(c, "/", ""), bare) {
+		if strings.EqualFold(strings.ReplaceAll(c, "/", ""), bare) && (!hasEx || !isShare(h.Symbol)) {
 			return h.Symbol, true
 		}
 	}
 	return "", false
+}
+
+// isShare is whether id is a share or a fund, on any exchange.
+func isShare(id string) bool {
+	in, ok := market.InstrumentOf(id)
+	return ok && !in.Index && !in.FX && !in.Future
 }
 
 // knownMarket is whether id is a market OpenBar has: a crypto pair on its

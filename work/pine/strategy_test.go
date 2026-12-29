@@ -681,3 +681,154 @@ plot(close)
 		t.Fatalf("first trade %+v, curve of %d from bar %d; want an entry on bar 21, 20 from bar 20", res.Trades, len(res.EquityCurve), res.FirstBar)
 	}
 }
+
+const swingSrc = `//@version=6
+strategy("Swing", overlay = true, initial_capital = 10000, default_qty_type = strategy.fixed, default_qty_value = 10)
+if bar_index % 6 == 0
+    strategy.entry("L", strategy.long)
+if bar_index % 6 == 4
+    strategy.close("L")
+plot(close)
+`
+
+// The Sharpe ratio is annualized with the bars a year of the market has:
+// the same returns are worth less a year when nights and weekends lie between
+// them.
+func TestStrategySharpeCountsRealBars(t *testing.T) {
+	const hour, day = int64(3_600_000), int64(86_400_000)
+	s, err := Compile(swingSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(n int, open func(i int) int64) []market.Bar {
+		bars := testBars(n)
+		for i := range bars {
+			bars[i].T = open(i)
+		}
+		return bars
+	}
+	always := func(interval int64) func(int) int64 {
+		return func(i int) int64 { return int64(i) * interval }
+	}
+	weekdays := func(i int) int64 { return int64(i/5*7+i%5) * day }
+	// Seven bars a day, every day: only the nights are closed.
+	sessions := func(i int) int64 { return int64(i/7)*day + int64(i%7)*hour }
+	sharpe := func(t *testing.T, bars []market.Bar, env Env) float64 {
+		t.Helper()
+		m := s.Run(nil, bars, nil, 0, env)
+		if m.Err != nil {
+			t.Fatal(m.Err)
+		}
+		if v := m.Strategy.SharpeRatio; v != 0 && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			return v
+		}
+		t.Fatalf("SharpeRatio = %v, want a finite value other than 0", m.Strategy.SharpeRatio)
+		return 0
+	}
+	for _, c := range []struct {
+		name     string
+		n        int
+		interval int64
+		from     int
+		open     func(i int) int64
+		want     float64 // against the same bars without gaps
+	}{
+		{"weekends", 101, day, 0, weekdays, math.Sqrt(5.0 / 7)},      // 100 bars in 140 days
+		{"nights", 701, hour, 0, sessions, math.Sqrt(7.0 / 24)},      // 700 bars in 100 days
+		{"a few days", 29, hour, 0, sessions, 1},                     // too short to count
+		{"29 days", 7*29 + 1, hour, 0, sessions, 1},                  // still too short
+		{"30 days", 7*30 + 1, hour, 0, sessions, math.Sqrt(7. / 24)}, // counted from here on
+		// 50 daily bars a year apart warm up; 100 in 140 days are traded.
+		{"warm-up", 151, day, 51, func(i int) int64 {
+			if i < 50 {
+				return int64(i-50) * 365 * day
+			}
+			return weekdays(i - 50)
+		}, math.Sqrt(5.0 / 7)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := Env{IntervalMs: c.interval, TradeFrom: c.from}
+			got := sharpe(t, at(c.n, c.open), env) / sharpe(t, at(c.n, always(c.interval)), env)
+			if math.Abs(got-c.want) > 1e-9 {
+				t.Fatalf("Sharpe with gaps / without = %.12f, want %.12f", got, c.want)
+			}
+		})
+	}
+
+	// A market that never closes has 365 daily bars a year; without an interval
+	// or times, 252 are taken.
+	t.Run("factor", func(t *testing.T) {
+		daily := sharpe(t, at(101, always(day)), Env{IntervalMs: day})
+		hourly := sharpe(t, at(1001, always(hour)), Env{IntervalMs: hour})
+		none := sharpe(t, at(101, always(0)), Env{})
+		if got := daily / none; math.Abs(got-math.Sqrt(365.0/252)) > 1e-9 {
+			t.Errorf("daily / no times = %.12f, want sqrt(365/252)", got)
+		}
+		noTimes := sharpe(t, at(1001, always(0)), Env{})
+		if got := hourly / noTimes; math.Abs(got-math.Sqrt(8760.0/252)) > 1e-9 {
+			t.Errorf("hourly / no times = %.12f, want sqrt(8760/252)", got)
+		}
+	})
+
+	// Bar by bar, over the month where counting starts, the same as at once.
+	t.Run("incremental", func(t *testing.T) {
+		all, env := at(7*40, sessions), Env{IntervalMs: hour}
+		var m *Machine
+		for n := 7 * 25; n <= len(all); n++ {
+			m = s.Run(m, all[:n], nil, max(n-2, 0), env)
+			assertStrategyBitIdentical(t, "bar by bar", m.Strategy, s.Run(nil, all[:n], nil, 0, env).Strategy)
+		}
+		if m.lastFrom == 0 {
+			t.Fatal("the last run was a full one")
+		}
+	})
+}
+
+// On the bar an order is filled within, its exits see only what the price
+// did after the fill (#246): from the open to the nearer of the high and the
+// low, to the other, to the close.
+func TestStrategyExitOnEntryBar(t *testing.T) {
+	const open = -1 // still open after the bar
+	for _, c := range []struct {
+		name   string
+		orders string
+		bar    [4]float64 // open, high, low, close
+		exit   float64
+	}{
+		{"bought on the way down, closes over the target", `"L", strategy.long, limit = 95) | "L", limit = 96`, [4]float64{100, 101, 90, 98}, 96},
+		{"bought on the way down, closes under it", `"L", strategy.long, limit = 95) | "L", limit = 96`, [4]float64{100, 101, 90, 95.5}, open},
+		{"bought on the way down, the high after", `"L", strategy.long, limit = 95) | "L", limit = 96`, [4]float64{100, 110, 94, 95}, 96},
+		{"bought at the open under the limit", `"L", strategy.long, limit = 95) | "L", limit = 96`, [4]float64{94, 97, 93, 95}, 96},
+		{"sold on the way up, closes under the target", `"S", strategy.short, limit = 105) | "S", limit = 104`, [4]float64{100, 110, 99, 102}, 104},
+		{"sold on the way up, closes over it", `"S", strategy.short, limit = 105) | "S", limit = 104`, [4]float64{100, 110, 99, 104.5}, open},
+		{"a stop bought after the low", `"L", strategy.long, stop = 105) | "L", stop = 99`, [4]float64{100, 110, 98, 108}, open},
+		{"a stop bought before the low", `"L", strategy.long, stop = 105) | "L", stop = 99`, [4]float64{100, 106, 90, 101}, 99},
+	} {
+		entry, exit, _ := strings.Cut(c.orders, " | ")
+		s, err := Compile(`//@version=6
+strategy("Same bar", overlay = true, default_qty_value = 1)
+if bar_index == 1
+    strategy.entry(` + entry + `
+    strategy.exit("X", from_entry = ` + exit + `)
+`)
+		if err != nil {
+			t.Fatal(c.name, err)
+		}
+		bars := []market.Bar{{T: 1, O: 100, H: 100, L: 100, C: 100}, {T: 2, O: 100, H: 100, L: 100, C: 100},
+			{T: 3, O: c.bar[0], H: c.bar[1], L: c.bar[2], C: c.bar[3]}}
+		m := s.Run(nil, bars, nil, 0, Env{})
+		if m.Err != nil {
+			t.Fatal(c.name, m.Err)
+		}
+		got := float64(open)
+		if res := m.Strategy; len(res.Trades) == 1 && res.Trades[0].EntryBar == 2 && res.Trades[0].ExitBar == 2 {
+			got = res.Trades[0].Exit
+		} else if len(res.Trades) != 0 || res.PosSide == 0 {
+			t.Errorf("%s: not filled: %+v", c.name, res)
+			continue
+		}
+		if got != c.exit {
+			t.Errorf("%s: sold at %v, want %v", c.name, got, c.exit)
+		}
+	}
+}

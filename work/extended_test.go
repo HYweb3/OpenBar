@@ -95,7 +95,7 @@ func TestExtendedPrice(t *testing.T) {
 	a.spawn = func(func()) {}
 	a.set.Chart.WatchDetail = true
 	last := a.bars[len(a.bars)-1].C
-	a.ext["US:AAPL"] = extState{q: market.ExtQuote{Session: market.SessionPre, Price: last * 1.002, Base: last}, ok: true, asked: time.Now()}
+	a.ext["US:AAPL"] = extState{q: market.ExtQuote{Session: market.SessionPre, Price: last * 1.002, Base: last, At: time.Now().UnixMilli()}, asked: time.Now()}
 	tt := newTester(a, true)
 	if !tt.HasText("盘前") || !tt.HasText("+0.20%") {
 		t.Fatalf("no pre-market line in the detail: %v", tt.Texts())

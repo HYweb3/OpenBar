@@ -308,7 +308,7 @@ func TestUSStockPriceAfterTheClose(t *testing.T) {
 	a := yahooApp("US:AVGO", "4h", 4*3_600_000)
 	a.set.Chart.WatchDetail = true
 	a.quotes["US:AVGO"] = market.Ticker{Symbol: "US:AVGO", Open: 344.08, Last: 317.18}
-	post := extState{q: market.ExtQuote{Session: market.SessionPost, Price: 312.20, Base: 317.18}, ok: true, asked: time.Now()}
+	post := extState{q: market.ExtQuote{Session: market.SessionPost, Price: 312.20, Base: 317.18, At: time.Now().UnixMilli()}, asked: time.Now()}
 	for _, c := range []struct {
 		name string
 		eth  bool
@@ -372,7 +372,7 @@ func TestStreamKeepsTheQuote(t *testing.T) {
 	}
 
 	a.quotes["US:AVGO"] = market.Ticker{Symbol: "US:AVGO", Open: 344.08, Last: 317.18}
-	a.ext["US:AVGO"] = extState{q: market.ExtQuote{Session: market.SessionPost, Price: 312.20, Base: 317.18}, ok: true, asked: time.Now()}
+	a.ext["US:AVGO"] = extState{q: market.ExtQuote{Session: market.SessionPost, Price: 312.20, Base: 317.18, At: time.Now().UnixMilli()}, asked: time.Now()}
 	stream(usHours(t, 316.91, 930, 1330)[1])
 	a.set.StocksETH = true
 	stream(usHours(t, 312.20, 400, 800, 1200, 1600)[3])

@@ -499,8 +499,8 @@ func TestFootprintUnsupported(t *testing.T) {
 	a.set.Chart.Type = "footprint"
 	a.save()
 	tt.Frame()
-	if a.fp != nil || !tt.HasText(lang.T("足迹图目前只支持币安现货和永续")) {
-		t.Fatalf("fp %v, hint shown %v", a.fp, tt.HasText(lang.T("足迹图目前只支持币安现货和永续")))
+	if a.fp != nil || !tt.HasText(lang.T("当前品种不支持足迹图")) {
+		t.Fatalf("fp %v, hint shown %v", a.fp, tt.HasText(lang.T("当前品种不支持足迹图")))
 	}
 }
 

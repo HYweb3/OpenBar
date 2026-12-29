@@ -16,6 +16,7 @@ import (
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"candle/lang"
 	"candle/market"
 )
 
@@ -289,6 +290,66 @@ func TestRightBarsFollowsTheNewestBar(t *testing.T) {
 	}
 }
 
+// The room dragged open right of the newest bar stays for the next market,
+// also when its cached bars are too old to join the ones that come; a view
+// of the past goes back to the newest bar.
+func TestRightMarginStaysForTheNextMarket(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	tt.Frame()
+	x, y := win(a, 500, 200)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x-100, y))
+	tt.MoveTo(testPoint(x-200, y))
+	tt.Release(testPoint(x-200, y))
+	tt.Frame()
+	dragged := a.view.offset
+	if dragged <= a.home() {
+		t.Fatalf("dragged left, offset %v", dragged)
+	}
+	a.openSynced("ETHUSDT", "1h")
+	tt.Frame()
+	if a.view.offset != dragged {
+		t.Fatalf("offset %v on the next market, want %v", a.view.offset, dragged)
+	}
+	a.loading, a.bars = false, fakeBars(600, 3_600_000)
+	tt.Frame()
+	if a.view.offset != dragged {
+		t.Fatalf("offset %v with its bars, want %v", a.view.offset, dragged)
+	}
+	later := fakeBars(600, 3_600_000)
+	for i := range later {
+		later[i].T += 1000 * 3_600_000
+	}
+	a.receiveBars(a.share, later, true)
+	if a.bars[0] != later[0] || a.view.offset != dragged {
+		t.Fatalf("offset %v once the cached bars were replaced, want %v", a.view.offset, dragged)
+	}
+
+	a.view.offset = -50
+	a.openSynced("BTCUSDT", "1h")
+	if a.view.offset != a.home() {
+		t.Fatalf("offset %v after a view of the past, want %v", a.view.offset, a.home())
+	}
+
+	a.interval, a.view.offset = intradayKey, 700
+	a.openSynced("ETHUSDT", "1h")
+	if a.view.offset != a.home() {
+		t.Fatalf("offset %v after 分时, want %v", a.view.offset, a.home())
+	}
+}
+
+// A blank tab opens its first market at the settings' margin.
+func TestBlankTabOpensAtTheMargin(t *testing.T) {
+	a := testApp()
+	a.set.Chart.RightBars = 20
+	a.tabAddBlank()
+	a.choose("ETHUSDT")
+	if a.symbol != "ETHUSDT" || a.view.offset != 20 {
+		t.Fatalf("on %s at %v, want 20", a.symbol, a.view.offset)
+	}
+}
+
 // growth is n daily bars rising a hundredfold, for the log scale's pictures.
 func growth(n int) []market.Bar {
 	bars := fakeBars(n, 86_400_000)
@@ -552,9 +613,11 @@ func TestConfigBundleExportImport(t *testing.T) {
 	if b.dialog {
 		t.Fatal("the settings dialog stayed open over the setup it no longer shows")
 	}
+	alert := a.set.Alerts[0] // its webhook stays behind, a toast in its place
+	alert.Webhook, alert.WebhookErr, alert.NoToast = "", "", false
 	if !slices.Equal(b.set.Watch, a.set.Watch) || len(b.set.WatchDecks) != 1 || b.set.WatchDecks[0].Groups[0].Symbols[0] != "ETHUSDT" ||
 		len(b.set.Workspaces) != 1 || len(b.set.Templates) != 1 || len(b.set.Drawings["BTCUSDT"]) != 1 ||
-		len(b.set.Alerts) != 1 || b.set.Alerts[0] != a.set.Alerts[0] || b.set.Notes["BTCUSDT"][0].Text != "等回踩" {
+		len(b.set.Alerts) != 1 || b.set.Alerts[0] != alert || b.set.Notes["BTCUSDT"][0].Text != "等回踩" {
 		t.Fatalf("imported %+v", b.set)
 	}
 	if b.set.TqUser != "b-user" || b.set.TqPass != "b-secret" || b.set.LocalAPI {
@@ -580,7 +643,7 @@ func TestConfigBundleExportImport(t *testing.T) {
 // What is not a bundle this version takes leaves the setup as it was.
 func TestConfigBundleRefused(t *testing.T) {
 	a := setupApp(t)
-	good, _, err := a.bundle(time.Now())
+	good, err := a.bundle(time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,37 +683,39 @@ func TestConfigBundleRefused(t *testing.T) {
 	}
 }
 
-// Two machines choosing one sync folder share their setup: the second
-// picks whose to keep, then each takes what the other changes, while the
-// user is free, and neither writes the folder for what it has already.
+// Two machines choosing one sync folder share their setup: the second takes
+// the folder's, then each takes what the other changes, while
+// the user is free, and neither writes the folder for what it has already.
 func TestSyncFolder(t *testing.T) {
-	before := syncDelay
-	syncDelay = 0
-	t.Cleanup(func() { syncDelay = before })
+	noSyncDelay(t)
 	dir := t.TempDir()
-	bundle := filepath.Join(dir, bundleFile)
+	file := filepath.Join(dir, syncFile)
 	a := setupApp(t)
 	a.spawn = func(f func()) { f() }
 	a.syncer.pickDir = func() (string, error) { return dir, nil }
 	ta := syncPageOf(t, a)
 	click(t, ta, "选择同步文件夹")
-	if _, err := os.Stat(bundle); err != nil || a.set.SyncDir != dir || !ta.HasText("上次同步") {
-		t.Fatalf("choosing the folder wrote no bundle: %v, dir %q", err, a.set.SyncDir)
+	if _, err := os.Stat(file); err != nil || a.set.SyncDir != dir || !ta.HasText("上次同步") {
+		t.Fatalf("choosing the folder wrote no file: %v, dir %q", err, a.set.SyncDir)
 	}
+	shot(t, ta, "sync-folder")
+	click(t, ta, "取消")
 
 	b := testApp()
 	b.indDir, b.file = t.TempDir(), filepath.Join(t.TempDir(), "settings.json")
 	b.spawn = func(f func()) { f() }
 	b.syncer.pickDir = func() (string, error) { return dir, nil }
+	b.set.Watch = []string{"DOGEUSDT"}
 	tb := syncPageOf(t, b)
 	click(t, tb, "选择同步文件夹")
-	if b.set.SyncDir != "" || !tb.HasText("用文件夹里的") {
-		t.Fatal("a folder holding a setup did not ask whose to keep")
-	}
-	shot(t, tb, "sync-offer")
-	click(t, tb, "用文件夹里的")
-	if b.set.SyncDir != dir || !slices.Equal(b.set.Watch, a.set.Watch) || loadSettings(b.file).SyncDir != dir {
+	click(t, tb, "用已同步的")
+	if b.set.SyncDir != dir || !slices.Equal(b.set.Watch, a.set.Watch) || loadSettings(b.file).SyncDir != dir || b.dialog {
 		t.Fatalf("took %v through %q", b.set.Watch, b.set.SyncDir)
+	}
+	if !slices.ContainsFunc(tb.Texts(), func(s string) bool {
+		return strings.HasPrefix(s, "已换成另一份配置，原来的备份在 ")
+	}) {
+		t.Fatalf("no word of the change: %v", tb.Texts())
 	}
 
 	a.set.Watch = append(a.set.Watch, "SOLUSDT")
@@ -659,11 +724,11 @@ func TestSyncFolder(t *testing.T) {
 	if !slices.Contains(b.set.Watch, "SOLUSDT") {
 		t.Fatalf("the other machine's change did not come: %v", b.set.Watch)
 	}
-	held, _ := os.ReadFile(bundle)
+	held, _ := os.ReadFile(file)
 	b.save()
 	a.pullSync()
 	a.save()
-	if now, _ := os.ReadFile(bundle); string(now) != string(held) {
+	if now, _ := os.ReadFile(file); string(now) != string(held) {
 		t.Fatal("a machine wrote the folder again for the setup it already had")
 	}
 
@@ -680,18 +745,10 @@ func TestSyncFolder(t *testing.T) {
 		t.Fatal("the change waiting for the dialog did not come once it closed")
 	}
 
-	a.set.Watch = append(a.set.Watch, "ADAUSDT") // from a machine whose clock is an hour behind
-	late, _, _ := a.bundle(b.set.SyncAt.Add(-time.Hour))
-	write(t, bundle, string(late))
+	os.Remove(file)
 	b.pullSync()
-	if !slices.Contains(b.set.Watch, "ADAUSDT") {
-		t.Fatal("a bundle stamped before the last sync, by a clock behind, was not taken")
-	}
-
-	os.Remove(bundle)
-	b.pullSync()
-	if _, err := os.Stat(bundle); err != nil {
-		t.Fatal("a bundle gone from the folder was not written again")
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal("a file gone from the folder was not written again")
 	}
 }
 
@@ -873,5 +930,64 @@ func TestNewChartsHoldTheirScale(t *testing.T) {
 	before, after := openAndPan()
 	if !a.scale.manual || before.hi <= before.lo || before != after {
 		t.Fatalf("held: manual %v, shown %v then %v after panning; want the first range kept", a.scale.manual, before, after)
+	}
+}
+
+// Every control of the settings stays inside the dialog in every language, a
+// row too long for it wrapping (issue 238).
+func TestSettingsRowsFit(t *testing.T) {
+	t.Cleanup(func() { lang.Set("") })
+	for _, tag := range []string{"zh-Hans", "en", "es"} {
+		lang.Set(tag)
+		a := testApp()
+		tt := newTester(a, true)
+		for _, pg := range settingsPages {
+			a.openSettingsPage(pg.label)
+			tt.Frame()
+			tt.Frame()
+			dialog, ok := tt.AccessNamed(lang.T("图表设置"))
+			if !ok {
+				t.Fatalf("%s %s: no dialog", tag, pg.label)
+			}
+			left, right := dialog.Bounds.X, dialog.Bounds.X+dialog.Bounds.W
+			controls := 0
+			for _, e := range tt.AccessAll() {
+				if b := e.UnclippedBounds; e.Focusable && b.X > left && b.X < right {
+					controls++
+					if b.X+b.W > right-10 {
+						t.Errorf("%s %s: %q ends at %.0f, past %.0f", tag, pg.label, e.Name, b.X+b.W, right-10)
+					}
+				}
+			}
+			if controls == 0 {
+				t.Fatalf("%s %s: no controls seen", tag, pg.label)
+			}
+			shot(t, tt, "settings-fit-"+tag+"-"+pg.label)
+			a.closeSettings(false)
+			tt.Frame()
+		}
+	}
+}
+
+// A chart's zoom is in the settings file once the app closes, and is there
+// again when it opens.
+func TestZoomIsKeptForTheNextStart(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	tt := newTester(a, true)
+	tt.Frame()
+	x, y := win(a, 500, 200)
+	tt.Wheel(testPoint(x, y), 0, 120, false, 0)
+	tt.Advance(time.Second)
+	tt.Frame()
+	zoomed := a.view.spacing
+	if zoomed == defaultView().spacing {
+		t.Fatal("the wheel did not zoom")
+	}
+	a.shutdown()
+
+	next := testAppFrom(loadSettings(a.file))
+	if got := next.view; got.spacing != zoomed || got.offset != next.home() {
+		t.Fatalf("opened at %+v, want the zoom %v at the newest bar", got, zoomed)
 	}
 }

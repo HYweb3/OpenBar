@@ -20,7 +20,7 @@ type Store interface {
 	Set(key, value string) error
 	Delete(key string) error
 	// BackendName is the store's kind as the files record it: "keychain",
-	// "dpapi", "secret-service" or "memory".
+	// "dpapi", "secret-service", "memory", or a phone's "device".
 	BackendName() string
 	// IsOSProtected is whether the operating system guards the secrets.
 	IsOSProtected() bool
@@ -42,7 +42,8 @@ func checkKey(key string) error {
 // Windows; nil when none works on this machine.
 func System(dir string) Store { return system(dir) }
 
-func memoize(s Store) Store { return &memo{inner: s, known: map[string]*string{}} }
+// Memoize is s, asked for each secret once.
+func Memoize(s Store) Store { return &memo{inner: s, known: map[string]*string{}} }
 
 // memo spares a store that runs a process per call the calls whose answer
 // it already knows: settings are saved on every change, the password rarely.

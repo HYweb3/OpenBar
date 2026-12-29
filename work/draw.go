@@ -560,23 +560,23 @@ func (c barCountdown) paint(p *ui.Painter, axis ui.Rect, left int64) {
 // Chart render state belongs to the UI thread. Bound retained histories and
 // textures across closed windows and chart layouts.
 type chartBaseKey struct {
-	box                     ui.Rect
-	style                   style
-	palette                 palette
-	view                    view
-	scale                   prices
-	paneFocus               *paneTarget
-	bars                    barStamp
-	model                   uint64
-	dpi                     float32
-	gen                     int
-	sym, interval           string
-	legend                  ui.Rect
-	english, hidden, replay bool
-	selection               int64
-	active                  int
-	ext                     extState
-	gex                     time.Time
+	box                 ui.Rect
+	style               style
+	palette             palette
+	view                view
+	scale               prices
+	paneFocus           *paneTarget
+	bars                barStamp
+	model               uint64
+	dpi                 float32
+	gen                 int
+	sym, interval, lang string
+	legend              int
+	hidden, replay      bool
+	selection           int64
+	active              int
+	ext                 market.ExtQuote
+	gex                 time.Time
 }
 
 type chartOverlay struct {
@@ -675,9 +675,11 @@ func (a *application) installChartLayer(c *cell, state *chartRenderState) {
 			a.on(c, func() {
 				m, k := state.overlay.mapper, state.key.palette
 				dot := false
-				if m.h > 0 && (a.creating != nil || len(a.set.Drawings[a.symbol]) > 0) {
-					plot := ui.Rect{X: r.X, Y: r.Y, W: m.w, H: m.h}
-					p.Clip(plot, 0, func() { dot = a.drawDrawingInteraction(p, plot, m, k, state.hx, state.hy, state.over) })
+				if a.creating != nil || len(a.set.Drawings[a.symbol]) > 0 {
+					dot = a.drawInteraction(p, r, m, k, state.hx, state.hy, state.over)
+					for _, ps := range state.overlay.scales {
+						dot = a.drawInteraction(p, r, ps.m, k, state.hx, state.hy, state.over) || dot
+					}
 				}
 				a.drawCrosshair(p, r, k, state.hx, state.hy, state.over, &timer, state.overlay)
 				if dot {
@@ -693,6 +695,7 @@ func (a *application) installChartLayer(c *cell, state *chartRenderState) {
 }
 
 func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy float32, over bool, timer *barCountdown) {
+	a.measureLegend()
 	if timer != nil && a.chartEl.Valid() && a.chartContext != nil {
 		state := a.renderState()
 		useLayer := testChartCanvas || p.Accelerated()
@@ -702,15 +705,16 @@ func (a *application) drawChart(p *ui.Painter, r ui.Rect, k palette, hx, hy floa
 		background := a.set.Chart.Background.or(k.bg)
 		active := useLayer && state.layer.Valid() && background.A == 255 && a.canCacheChart(r, hy, over) && max(r.W, r.H)*p.Scale() < 8192
 		if active {
+			ext, _ := a.extQuote(a.symbol)
 			key := chartBaseKey{
 				box: r, dpi: p.Scale(), model: state.model, style: a.set.Chart, palette: k,
 				view: a.view, scale: a.scale, paneFocus: a.paneFocus, bars: a.barStamp(a.bars), gen: a.gen,
-				sym: a.symbol, interval: a.interval, english: lang.English(),
+				sym: a.symbol, interval: a.interval, lang: lang.Shown(),
 				hidden: a.set.HideDrawings, replay: a.replay.active, selection: a.sel, active: a.active,
-				ext: a.ext[a.symbol], gex: a.gex.report.at,
+				ext: ext, gex: a.gex.report.at,
 			}
 			if key.style.HighLowMarks {
-				key.legend = a.legendBox
+				key.legend = a.legendRev
 			}
 			state.hx, state.hy, state.over = hx, hy, over
 			if !state.active || state.key != key || state.overlay.paneScaleChanged() || state.timer.deadline != 0 && p.Now().UnixMilli() >= state.timer.deadline {
@@ -805,7 +809,7 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 	if !sc.manual || sc.hi <= sc.lo { // scaling itself, or held but not yet at any prices
 		sc.lo, sc.hi = priceRange(bars[from : to+1])
 		if !st.PriceOnly {
-			sc.lo, sc.hi = a.overlayRange(from, to, sc.lo, sc.hi, ax.log)
+			sc.lo, sc.hi = a.overlayRange(from, v.edge(plot.W, n), sc.lo, sc.hi, ax.log)
 		}
 		sc.lo, sc.hi = compareRange(cmps, from, to, sc.lo, sc.hi, ax.log)
 		sc.lo, sc.hi = a.intradayScale(bars, from, to, sc.lo, sc.hi)
@@ -829,6 +833,14 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 			return pctText((price/ref-1)*100, 2)
 		}
 		return formatPrice(price, d)
+	}
+
+	axisSize := size
+	if d > 8 && !pct {
+		w, _ := paintTextSize(p, 0, span(priceText(last.C), size+0.5, textCol, 600))
+		if w > axisW-12 {
+			axisSize = (size+0.5)*(axisW-12)/w - 0.5
+		}
 	}
 
 	vgrid := st.VertColor.or(k.grid)
@@ -859,6 +871,7 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 			}
 		}
 	}
+	clear(a.textBox)
 	bw := max(px, float32(math.Floor(float64(v.spacing*0.72*s)))/s)
 	if w := int(math.Round(float64(bw * s))); w > 1 && w%2 == 0 {
 		bw -= px // odd, so the wick runs down its middle
@@ -970,7 +983,7 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 			if st.NoOverlap && covered(m.y, taken) {
 				continue
 			}
-			label(p, axisX, m.y, span(m.text, size, textCol, 0), alignStart)
+			label(p, axisX, m.y, span(m.text, axisSize, textCol, 0), alignStart)
 			labelled = m.y
 		}
 		if st.Watermark {
@@ -1017,19 +1030,33 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 				i = j + 1
 			}
 			a.drawVPVR(p, plot, bars, from, to, y, px, mid, snap)
-			a.drawGEXBands(p, plot, y, k)
+			// What is known of now only, the options' levels, the liquidations
+			// waiting and the order book, tells a replay where the price goes.
+			now := !a.replay.active
+			if now {
+				a.drawGEXBands(p, plot, y, k)
+			}
 			a.drawUnderlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true})
-			a.drawLiqMap(p, plot, bars, xAt, v.spacing, y)
+			if now {
+				a.drawLiqMap(p, plot, bars, xAt, v.spacing, y)
+			}
 			a.drawBehind(p, plot, dm, k)
+			overlays := canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true,
+				hx: r.X + hx, hy: r.Y + hy, over: over}
+			a.drawOverlays(overlays, true)
 			if !a.drawIntraday(p, plot, bars, v, from, to, y, k) {
 				a.drawBars(p, plot, k, bars, v, from, to, y, basePrice, bw, px, mid, snap)
 			}
-			a.drawOverlays(canvas{p: p, r: plot, x: xAt, y: y, from: from, to: to, bw: bw, px: px, sp: v.spacing, mid: mid, k: k, main: true,
-				hx: r.X + hx, hy: r.Y + hy, over: over})
+			a.drawOverlays(overlays, false)
+			if now {
+				a.drawLiqProfile(p, plot, y, k)
+			}
 			a.drawLiqBubbles(p, plot, bars, from, to, xAt, y, k)
 			drawCompares(p, cmps, xAt, y, from, to)
-			a.drawGEXLevels(p, plot, y, mid, px, k)
-			a.drawBookWalls(p, plot, y, k)
+			if now {
+				a.drawGEXLevels(p, plot, y, mid, px, k)
+				a.drawBookWalls(p, plot, y, k)
+			}
 			if showLine {
 				dash(p, plot.X, mid(y(last.C)), plot.X+plot.W, mid(y(last.C)), px, lastCol, "")
 			}
@@ -1040,16 +1067,15 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 				dash(p, plot.X, mid(y(v)), plot.X+plot.W, mid(y(v)), px, k.amber, "")
 			}
 			if st.HighLowMarks {
-				legend := a.legendBox // clear of it: TradingView's own lies on the legend
-				legend.X, legend.Y = legend.X+r.X, legend.Y+r.Y
 				for _, m := range []struct {
 					i     int
 					price float64
 				}{{hiI, bars[hiI].H}, {loI, bars[loI].L}} {
-					extremeMark(p, plot, mid(xAt(m.i)), snap(y(m.price)), span(priceText(m.price), size, k.text, 0), k.muted, px, legend)
+					extremeMark(p, plot, mid(xAt(m.i)), snap(y(m.price)), span(priceText(m.price), size, k.text, 0), k.muted, px, r, a.legendRects)
 				}
 			}
 			a.drawDrawings(p, plot, dm, k)
+			a.drawLineBells(p, plot, dm, k)
 			if !retained {
 				a.drawDrawingInteraction(p, plot, dm, k, hx, hy, over)
 			}
@@ -1061,15 +1087,15 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 		for _, e := range extremes {
 			yy := mid(y(e))
 			p.Fill(ui.Rect{X: plot.X + plot.W, Y: yy - 10, W: axisW, H: 20}, k.label, 2)
-			label(p, axisX, yy, span(priceText(e), size+0.5, k.onLabel, 0), alignStart)
+			label(p, axisX, yy, span(priceText(e), axisSize+0.5, k.onLabel, 0), alignStart)
 		}
 		for _, v := range alerts {
-			alertTag(p, plot.X+plot.W, mid(y(v)), span(priceText(v), size+0.5, alertInk, 0), k)
+			alertTag(p, plot.X+plot.W, mid(y(v)), span(priceText(v), axisSize+0.5, alertInk, 0), k)
 		}
 		a.drawExtended(p, plot, axisX, y, mid, px, size, priceText)
 		if showValue {
 			p.Fill(ui.Rect{X: plot.X + plot.W, Y: ly - 10, W: axisW, H: lh}, lastCol, 2)
-			label(p, axisX, ly, span(priceText(last.C), size+0.5, onColor(lastCol), 600), alignStart)
+			label(p, axisX, ly, span(priceText(last.C), axisSize+0.5, onColor(lastCol), 600), alignStart)
 		}
 		a.drawDrawingLabels(p, plot, dm, k, priceText, size, bottom)
 		if running {
@@ -1084,7 +1110,10 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 	}
 	scales := make([]paneScale, len(panes))
 	for i, pn := range panes {
-		scales[i] = a.drawPane(p, ui.Rect{X: plot.X, Y: r.Y + pn.y, W: plot.W, H: pn.h}, &a.indicators[pn.idx], xAt, from, to, k, bw, px, mid)
+		scales[i] = a.drawPane(p, ui.Rect{X: plot.X, Y: r.Y + pn.y, W: plot.W, H: pn.h}, &a.indicators[pn.idx], xAt, from, to, v.edge(plot.W, n), k, bw, px, bottom, mid)
+		if !retained {
+			a.drawInteraction(p, r, scales[i].m, k, hx, hy, over)
+		}
 	}
 
 	return chartOverlay{panes, scales, dm, ref, d}
@@ -1119,8 +1148,9 @@ func (a *application) drawCrosshair(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 	}
 
 	// The crosshair runs down every pane; its line across, and the label on
-	// the axis, are in the pane the pointer is in.
-	if over && hx >= 0 && hx < plot.W && hy >= 0 && r.Y+hy < bottom {
+	// the axis, are in the pane the pointer is in. It would hide a line being
+	// dragged, and its price.
+	if over && !a.draggingLine() && hx >= 0 && hx < plot.W && hy >= 0 && r.Y+hy < bottom {
 		slot, t := a.hoverSlot(hx)
 		cx, cy := mid(plot.X+v.x(slot, plot.W, n)), mid(r.Y+hy)
 		cross := st.Cross.or(k.cross)
@@ -1177,10 +1207,11 @@ func (a *application) drawCrosshair(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 
 // extremeMark labels the wick's tip at x, y in plot with sp, on the right
 // of it or, where the label would run off the plot, on the left, a short
-// arrow pointing back at the tip. A label that would lie on the legend,
-// avoid, goes to the other side or, there too, down below it. Off the plot,
-// as on a scale held by hand, it is left out.
-func extremeMark(p *ui.Painter, plot ui.Rect, x, y float32, sp ui.Span, line mygostyle.Color, px float32, avoid ui.Rect) {
+// arrow pointing back at the tip. A label that would lie on a row of the
+// legend, whose rows in the chart's box are legend, goes to the other side or
+// down below that row, whichever keeps it nearer the tip: TradingView's own
+// lies on the legend. Off the plot, as on a scale held by hand, it is left out.
+func extremeMark(p *ui.Painter, plot ui.Rect, x, y float32, sp ui.Span, line mygostyle.Color, px float32, chart ui.Rect, legend []ui.Rect) {
 	if y < plot.Y || y > plot.Y+plot.H {
 		return
 	}
@@ -1206,13 +1237,26 @@ func extremeMark(p *ui.Painter, plot ui.Rect, x, y float32, sp ui.Span, line myg
 		}
 		return ui.Rect{X: x1 - pad - w, Y: ty - h/2, W: w, H: h}
 	}
-	if meets(box(dir, ty), avoid) {
-		switch below := avoid.Y + avoid.H + h/2 + 2; {
-		case fits(-dir) && !meets(box(-dir, ty), avoid):
-			dir = -dir
-		case below <= plot.Y+plot.H-h/2-1:
-			ty = below
+	// clear is the first place from ty down where the label is off the legend.
+	const beside = 6 // DIPs kept from a row's end
+	clear := func(dir float32) float32 {
+		at := ty
+		for _, row := range legend { // from the top down
+			row.X, row.Y, row.W = row.X+chart.X-beside, row.Y+chart.Y, row.W+2*beside
+			if meets(box(dir, at), row) {
+				at = row.Y + row.H + h/2 + 2
+			}
 		}
+		return at
+	}
+	at := clear(dir)
+	if at != ty && fits(-dir) {
+		if other := clear(-dir); other < at {
+			dir, at = -dir, other
+		}
+	}
+	if at <= plot.Y+plot.H-h/2-1 {
+		ty = at
 	}
 	x0, x1 := x+dir*gap, x+dir*(gap+lead)
 	var head ui.Path

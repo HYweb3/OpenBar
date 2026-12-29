@@ -28,7 +28,7 @@ func system(dir string) Store {
 	}
 	// DPAPI seals alike plaintexts differently: memo is what spares the
 	// file a write on every settings save.
-	return memoize(&dpapiVault{file: filepath.Join(dir, "credentials.json")})
+	return Memoize(&dpapiVault{file: filepath.Join(dir, "credentials.json")})
 }
 
 // dpapiVault keeps each secret sealed by DPAPI for the current Windows

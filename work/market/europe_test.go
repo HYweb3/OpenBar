@@ -47,6 +47,8 @@ func TestEuropeTickers(t *testing.T) {
 		{"XOSL:OSEBX", "OSEBX.OL", "NOK"},
 		{"ATHEX:ETE", "ETE.AT", "EUR"},
 		{"ATHEX:GD", "GD.AT", "EUR"},
+		{"GPW:XTB", "XTB.WA", "PLN"},
+		{"GPW:WIG20", "WIG20.WA", "PLN"},
 	} {
 		in, ok := InstrumentOf(c.id)
 		if !ok || in.Ticker != c.ticker || in.Delay != 15*time.Minute || in.Currency != c.currency || !IsYahoo(c.id) || !IsListed(c.id) {
@@ -74,7 +76,8 @@ func TestEuropeTickers(t *testing.T) {
 // Each trades straight from its open to its close on its own clock: Paris,
 // Frankfurt, Zurich, Milan and Madrid 9:00 to 17:30, London 8:00 to 16:30,
 // Lisbon an hour behind Paris, Bucharest 10:00 to 18:00, Dublin 8:00 to
-// 16:30, Oslo 9:00 to 16:20 and Athens 10:30 to 17:20 (#211); the day lines
+// 16:30, Oslo 9:00 to 16:20, Athens 10:30 to 17:20 (#211) and Warsaw 9:00 to
+// 17:05 (#242); the day lines
 // fall on the open, summer and winter alike.
 func TestEuropeSessions(t *testing.T) {
 	for _, c := range []struct {
@@ -99,6 +102,8 @@ func TestEuropeSessions(t *testing.T) {
 		{"XOSL:OSEBX", "Europe/Oslo", 9, 440, 2, 0},
 		{"ATHEX:ETE", "Europe/Athens", 10, 410, 2, 30},
 		{"ATHEX:GD", "Europe/Athens", 10, 410, 2, 30},
+		{"GPW:XTB", "Europe/Warsaw", 9, 485, 3, 0},
+		{"GPW:WIG20", "Europe/Warsaw", 9, 485, 3, 0},
 	} {
 		in, _ := InstrumentOf(c.id)
 		if in.Minutes() != c.minutes {
@@ -165,6 +170,34 @@ func TestYahooEuropeKlines(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Contains(asked, "/v8/finance/chart/SAP.DE") {
 		t.Fatalf("asked %v, want SAP.DE's chart", asked)
+	}
+}
+
+// A European market's weeks and months are made of its days, a stray one out
+// of them: Yahoo's own week of 21 December has EXUS open at 43.119 (#211).
+func TestEuropeWeeksLeaveOutStrayDays(t *testing.T) {
+	berlin := euExchanges[6].loc
+	var ts []int64
+	for _, d := range []int{14, 15, 16, 17, 21, 22, 23} {
+		ts = append(ts, time.Date(2026, 12, d, 9, 0, 0, 0, berlin).Unix())
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("interval"); got != "1d" {
+			t.Errorf("asked for %s bars", got)
+		}
+		w.Write(chartBody("1d", ts, []float64{39.9, 39.5, 39.05, 39.71, 43.119, 40.54, 40.85}, []float64{9, 9, 9, 9, 0, 9, 9}, ""))
+	}))
+	defer srv.Close()
+	y := Yahoo{HTTP: srv.Client(), Base: srv.URL}
+	end := time.Date(2026, 12, 23, 12, 0, 0, 0, berlin).UnixMilli()
+	for interval, want := range map[string]Bar{
+		"1w": {T: ts[5] * 1000, O: 40.54, H: 40.85, L: 40.54, C: 40.85, V: 18},
+		"1M": {T: ts[0] * 1000, O: 39.9, H: 40.85, L: 39.05, C: 40.85, V: 54},
+	} {
+		bars, err := y.Klines(t.Context(), "XETR:EXUS", interval, end, 3)
+		if err != nil || len(bars) == 0 || bars[len(bars)-1] != want {
+			t.Errorf("%s: %+v %v, want the last %+v", interval, bars, err, want)
+		}
 	}
 }
 

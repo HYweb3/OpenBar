@@ -558,3 +558,48 @@ func TestRightClickPutsTheToolDown(t *testing.T) {
 		})
 	}
 }
+
+// The date range, and the one of dates and prices, are drawn from the tools'
+// menu, read what is between their points and are taken by a press inside
+// (#249).
+func TestDateRanges(t *testing.T) {
+	for _, tc := range []struct {
+		label, kind string
+		starts      []string // of the lines it reads
+		color       bool     // its own, not those of a rise and a fall
+	}{
+		{"价格区间", "range", []string{"-", "-20 根K线"}, false},
+		{"日期区间", "date_range", []string{"-20 根K线", "成交量 "}, true},
+		{"日期和价格区间", "date_price_range", []string{"-", "-20 根K线", "成交量 "}, false},
+	} {
+		a, tt := drawApp(t)
+		clickTool(t, tt, tc.label)
+		dx := 20 * a.view.spacing
+		clickPlot(tt, a, 600, 200)
+		clickPlot(tt, a, 600-dx, 320)
+		if len(drawings(a)) != 1 || drawings(a)[0].Kind != tc.kind {
+			t.Fatalf("%s drew %+v", tc.label, drawings(a))
+		}
+		d := &a.set.Drawings[a.symbol][0]
+		lines := a.rangeLines(a.mapper(), d)
+		if len(lines) != len(tc.starts) {
+			t.Fatalf("%s reads %q", tc.label, lines)
+		}
+		for i, s := range tc.starts {
+			if !strings.HasPrefix(lines[i], s) {
+				t.Errorf("%s reads %q, want %q first in line %d", tc.label, lines, s, i)
+			}
+		}
+		if _, ok := tt.Find("画线颜色"); ok != tc.color {
+			t.Errorf("%s: a color of its own in the bar: %v", tc.label, ok)
+		}
+		shot(t, tt, "range-"+tc.kind)
+		a.sel = 0
+		clickPlot(tt, a, 600-dx/2+8, 230)
+		if a.sel != d.ID {
+			t.Errorf("%s: a press inside took %d", tc.label, a.sel)
+		}
+		click(t, tt, "画线设置")
+		shot(t, tt, "range-settings-"+tc.kind)
+	}
+}

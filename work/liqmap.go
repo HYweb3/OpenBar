@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	mygostyle "github.com/egoist/mygo/style"
@@ -22,7 +23,7 @@ import (
 
 // 订单流 › 爆仓价位热力图: where the positions opened over a window would be
 // liquidated, by the model of deriv.BuildMap, drawn faintly behind the
-// candles. It reads its own bars and open interest, Binance's at the
+// candles. It reads its own bars and open interest from the chart's exchange, at the
 // window's period, whatever the chart's bars are.
 
 // liqMapWindows are the windows the model runs over: the period of its
@@ -50,6 +51,8 @@ type liqMapState struct {
 	rev         int64
 	bitmap      *ui.Bitmap
 	bitmapRev   int64
+	brightness  float32
+	ramp        [17]*image.Uniform
 	cols, edges []image.Point // snapped column extents and (boundary, boundary+1 DIP) for each price
 	screen      []liqMapLayer
 	bounds      image.Rectangle
@@ -106,7 +109,7 @@ func (a *application) liqMapWin() int {
 
 func (liqMapKind) rev(a *application) int64 {
 	win := a.liqMapWin()
-	if win < 0 || !binancePerp(a.symbol) {
+	if win < 0 || !supportsPerpDerivatives(a.symbol) {
 		return 0
 	}
 	if s := a.lmap; s != nil && s.sym == a.symbol && s.gen == a.gen && s.win == win {
@@ -191,8 +194,19 @@ func loadLiqMap(ctx context.Context, src derivSource, sym string, w liqMapWindow
 		}
 	}
 	samples := make([]deriv.OISample, len(hist))
+	buyShare := make(map[int64]float64)
 	for i, h := range hist {
 		samples[i] = deriv.OISample{T: h.T, OI: h.OI}
+		if h.TakerBuyShare != nil {
+			buyShare[h.T-w.periodMs] = *h.TakerBuyShare
+		}
+	}
+	for i := range bars {
+		if share, ok := buyShare[bars[i].T]; ok {
+			bars[i].Buy = bars[i].V * share
+		} else if strings.HasPrefix(sym, "GATE:") {
+			bars[i].Buy = bars[i].V / 2
+		}
 	}
 	deriv.AttachOI(bars, samples, w.periodMs)
 	r, ok := deriv.PriceRange(bars)
@@ -209,7 +223,7 @@ func (s *liqMapState) clusters(price float64) deriv.Clusters {
 
 // legend says it is a model's, and its strongest bands either side.
 func (l liqMapKind) legend(a *application, k palette) []ui.Span {
-	if !binancePerp(a.symbol) {
+	if !supportsPerpDerivatives(a.symbol) {
 		return nil
 	}
 	s := a.lmap
@@ -221,7 +235,7 @@ func (l liqMapKind) legend(a *application, k palette) []ui.Span {
 		return append(out, span("  "+lang.F("未取得：%s", shorten(s.err, 60)), 12, k.down, 0))
 	}
 	bars := a.live()
-	if len(bars) == 0 {
+	if len(bars) == 0 || a.replay.active {
 		return out
 	}
 	c := s.clusters(bars[len(bars)-1].C)
@@ -242,16 +256,23 @@ var (
 	liqMapHigh = mygostyle.Hex("#ffca28")
 )
 
-var liqMapRamp = func() (ramp [17]*image.Uniform) {
+var liqMapRamp = liqMapColors(1)
+
+func liqMapColors(brightness float32) (ramp [17]*image.Uniform) {
 	for i := range ramp {
 		t := float32(i) / 16
-		c := liqMapLow.Mix(liqMapHigh, t).Alpha(0.05 + 0.25*t)
+		c := liqMapLow.Mix(liqMapHigh, t).Alpha((0.05 + 0.25*t) * brightness)
 		ramp[i] = image.NewUniform(color.RGBA{R: mul(c.R, c.A), G: mul(c.G, c.A), B: mul(c.B, c.A), A: c.A})
 	}
 	return
-}()
+}
 
-func (s *liqMapState) rebuildTexture() {
+func (s *liqMapState) rebuildTexture(brightness float32) {
+	s.ramp = liqMapRamp
+	if brightness != 1 {
+		s.ramp = liqMapColors(brightness)
+	}
+	s.brightness = brightness
 	m := s.m
 
 	img := image.NewRGBA(image.Rect(0, 0, len(m.Times), m.Bins))
@@ -260,7 +281,7 @@ func (s *liqMapState) rebuildTexture() {
 			i := c*m.Bins + b
 			lv := m.levels[i]
 			if lv > 0 {
-				img.SetRGBA(c, m.Bins-1-b, liqMapRamp[lv].C.(color.RGBA))
+				img.SetRGBA(c, m.Bins-1-b, s.ramp[lv].C.(color.RGBA))
 			}
 		}
 	}
@@ -291,8 +312,9 @@ func (a *application) drawLiqMap(p *ui.Painter, plot ui.Rect, bars []market.Bar,
 	if len(m.Times) == 0 || m.Bins <= 0 {
 		return
 	}
-	if s.bitmap == nil || s.bitmapRev != s.rev {
-		s.rebuildTexture()
+	brightness := a.liqMapBrightness()
+	if s.bitmap == nil || s.bitmapRev != s.rev || s.brightness != brightness {
+		s.rebuildTexture(brightness)
 	}
 	sc := p.Scale()
 	pixel := func(v float32) int { return int(math.Floor(float64(v*sc) + 0.5)) }
@@ -407,8 +429,70 @@ func (s *liqMapState) project(bounds image.Rectangle) {
 	for _, l := range layers {
 		img := image.NewRGBA(image.Rect(0, 0, l.rect.Dx(), l.rect.Dy()))
 		for _, b := range l.bands {
-			draw.Draw(img, b.r.Sub(l.rect.Min), liqMapRamp[b.level], image.Point{}, draw.Src)
+			draw.Draw(img, b.r.Sub(l.rect.Min), s.ramp[b.level], image.Point{}, draw.Src)
 		}
 		s.screen = append(s.screen, liqMapLayer{ui.NewBitmap(img), l.rect})
+	}
+}
+
+func (a *application) liqMapBrightness() float32 {
+	for _, ind := range a.indicators {
+		if ind.Kind != "liqmap" || !a.indShown(&ind) {
+			continue
+		}
+		if len(ind.Params) > 2 && ind.Params[2] > 0 {
+			return float32(min(max(ind.Params[2], 25), 200) / 100)
+		}
+		break
+	}
+	return 1
+}
+
+// drawLiqProfile shows the latest estimated distribution along the price axis.
+func (a *application) drawLiqProfile(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
+	s := a.lmap
+	if s == nil || s.sym != a.symbol || s.gen != a.gen || s.win != a.liqMapWin() {
+		return
+	}
+	for _, ind := range a.indicators {
+		if ind.Kind != "liqmap" || !a.indShown(&ind) {
+			continue
+		}
+		if len(ind.Params) < 2 || ind.Params[1] == 0 {
+			return
+		}
+		break
+	}
+	m := s.m.latest
+	if m.Bins <= 0 || len(m.Long) != m.Bins || len(m.Short) != m.Bins || a.liqMapWin() < 0 {
+		return
+	}
+	peak := float32(0)
+	for i, long := range m.Long {
+		peak = max(peak, long+m.Short[i])
+	}
+	if peak <= 0 {
+		return
+	}
+	width := min(104, plot.W*0.18)
+	step := (m.Range.Max - m.Range.Min) / float64(m.Bins)
+	for i, long := range m.Long {
+		short := m.Short[i]
+		if long+short == 0 {
+			continue
+		}
+		y0 := y(m.Range.Min + float64(i+1)*step)
+		y1 := y(m.Range.Min + float64(i)*step)
+		if y1 < plot.Y || y0 > plot.Y+plot.H {
+			continue
+		}
+		l, r := width*long/peak, width*short/peak
+		x := plot.X + plot.W
+		if l > 0 {
+			p.Fill(ui.Rect{X: x - l, Y: y0, W: l, H: max(1, y1-y0)}, k.down.Alpha(0.70), 0)
+		}
+		if r > 0 {
+			p.Fill(ui.Rect{X: x - l - r, Y: y0, W: r, H: max(1, y1-y0)}, k.up.Alpha(0.70), 0)
+		}
 	}
 }

@@ -749,6 +749,35 @@ tbody td {
   font-size: 15px;
 }
 
+/* Privacy policy */
+.policy {
+  max-width: 760px;
+  padding-block: 48px 64px;
+}
+
+.policy h1 {
+  font-size: clamp(28px, 4vw, 38px);
+}
+
+.policy h2 {
+  margin-block-start: 40px;
+  font-size: 22px;
+}
+
+.policy p,
+.policy li {
+  max-width: none;
+}
+
+.policy li + li {
+  margin-block-start: 8px;
+}
+
+.policy code {
+  font: 0.92em var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
 /* Footer */
 .site-footer {
   border-block-start: 1px solid var(--line);

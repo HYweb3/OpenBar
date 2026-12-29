@@ -205,7 +205,7 @@ func TestMeasureRuler(t *testing.T) {
 		t.Fatalf("measured %+v; drawings %d, undo %d", r, len(drawings(a)), len(a.undo))
 	}
 	m := a.mapper()
-	lines := a.measureLines(m, r.from, r.to)
+	lines := a.measureLines(m, r.from, r.to, a.chartDecimals(r.from.P))
 	bars := int(math.Round(m.idx(r.to.T) - m.idx(r.from.T)))
 	if len(lines) != 3 || !strings.HasPrefix(lines[0], "+") || !strings.HasSuffix(lines[0], "%)") ||
 		!strings.HasPrefix(lines[1], lang.F("%d 根K线", bars)) || !strings.HasPrefix(lines[2], "成交量 ") {

@@ -356,6 +356,18 @@ func TestLocalAPIEndToEnd(t *testing.T) {
 			t.Fatalf("Origin header: status=%d want 403", r.StatusCode)
 		}
 	}
+	{ // an <img> of another site's page: no Origin
+		req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/state", nil)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusForbidden {
+			t.Fatalf("another site's page: status=%d want 403", r.StatusCode)
+		}
+	}
 	{
 		req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/state", nil)
 		req.Host = "evil.example:19836"

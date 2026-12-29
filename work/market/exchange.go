@@ -173,20 +173,23 @@ func joinBar(o, b Bar) Bar {
 	return o
 }
 
-// grouper follows the newest group of g as its base bars stream in:
-// seeded with the group's bars so far, it turns each bar into the group
-// holding it.
+// grouper follows the newest group of g as its base bars stream in.
 type grouper struct {
 	g     grouping
 	parts []Bar // the newest group's, by open
 }
 
-func (gr *grouper) add(b Bar) Bar {
+// A stream may replay the last bar of an older group. We no longer
+// have the rest of that group to rebuild it.
+func (gr *grouper) add(b Bar) (Bar, bool) {
 	key := gr.g.key(b.T)
+	if len(gr.parts) > 0 && key < gr.g.key(gr.parts[0].T) {
+		return Bar{}, false
+	}
 	gr.parts = slices.DeleteFunc(gr.parts, func(p Bar) bool { return gr.g.key(p.T) != key || p.T == b.T })
 	gr.parts = append(gr.parts, b)
 	slices.SortFunc(gr.parts, func(x, y Bar) int { return cmp.Compare(x.T, y.T) })
-	return gr.g.group(gr.parts)[0]
+	return gr.g.group(gr.parts)[0], true
 }
 
 func barLengthOf(interval string) (barLength, error) {

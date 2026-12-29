@@ -11,7 +11,7 @@ func system(string) Store {
 	if _, err := os.Stat(securityTool); err != nil {
 		return nil
 	}
-	return memoize(keychain{})
+	return Memoize(keychain{})
 }
 
 // keychain is the login Keychain, driven by security(1) in its interactive

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -276,5 +277,67 @@ func TestAlertsDialogEnglish(t *testing.T) {
 		if han(s) {
 			t.Errorf("Chinese: %q", s)
 		}
+	}
+}
+
+// A right-click on an alert's line, or on its label on the price axis,
+// changes or deletes that alert; off the line the menu has neither (#221).
+func TestAlertLineMenu(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	price := a.roundPrice(a.symbol, (a.shown.hi+a.shown.lo)/2)
+	a.addAlert(priceAlert{Symbol: a.symbol, Cond: "cross", Price: price})
+	id := a.alertID
+	tt.Frame()
+	edit, del := "编辑警报 穿过 "+a.commaPrice(a.symbol, price)+"…", "删除警报 穿过 "+a.commaPrice(a.symbol, price)
+	y := a.bounds.Y + a.shown.y(price, a.axis)
+	for name, x := range map[string]float32{"line": a.bounds.X + 200, "label": a.bounds.X + a.plotW + 20} {
+		tt.RightClickAt(testPoint(x, y+2))
+		if m := tt.Menu(); !slices.Contains(m, edit) || !slices.Contains(m, del) {
+			t.Fatalf("on the %s: %q", name, m)
+		}
+	}
+	if err := tt.ChooseMenuItem(edit); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.alertsOpen || a.af.editID != id || a.af.price != a.priceText(a.symbol, price) {
+		t.Fatalf("the form: open %v, %+v", a.alertsOpen, a.af)
+	}
+	a.alertsOpen = false
+	a.publishUI()
+	tt.Frame()
+	tt.RightClickAt(testPoint(a.bounds.X+200, y+40))
+	if m := tt.Menu(); slices.Contains(m, edit) || slices.Contains(m, del) {
+		t.Fatalf("off the line: %q", m)
+	}
+	tt.RightClickAt(testPoint(a.bounds.X+200, y))
+	if err := tt.ChooseMenuItem(del); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.set.Alerts) != 0 {
+		t.Fatalf("still there: %+v", a.set.Alerts)
+	}
+}
+
+// The form's widest row stays inside the dialog in every language.
+func TestAlertFormFits(t *testing.T) {
+	t.Cleanup(func() { lang.Set("") })
+	for _, tag := range []string{"zh-CN", "en", "es"} {
+		lang.Set(tag)
+		a := testApp()
+		tt := newTester(a, true)
+		a.openAlerts(a.bars[len(a.bars)-1].C)
+		tt.Frame()
+		tt.Frame()
+		dialog, ok := tt.AccessNamed(lang.T("价格警报"))
+		every, ok2 := tt.AccessNamed(lang.T("每次"))
+		if !ok || !ok2 {
+			t.Fatalf("%s: no dialog %v or choice %v", tag, ok, ok2)
+		}
+		if got, edge := every.UnclippedBounds.X+every.UnclippedBounds.W, dialog.Bounds.X+dialog.Bounds.W-20; got > edge {
+			t.Errorf("%s: 每次 ends at %.0f, past %.0f", tag, got, edge)
+		}
+		shot(t, tt, "alert-form-"+tag)
 	}
 }

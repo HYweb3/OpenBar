@@ -54,7 +54,7 @@ func popupButtonStyle(k palette, open func() bool) s.Attr {
 // chartTypeButton shows the chart type's icon, and a menu of them all.
 func (a *application) chartTypeButton(t *ui.Theme, k palette) {
 	st := &a.set.Chart
-	b := ui.ButtonBase().Key("chart-type").Style(s.Width(32), s.Height(28), s.NoShrink(true), s.Margin(0, 2, 0, 6), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).
+	b := ui.ButtonBase().Key("chart-type").Style(s.Width(32), s.Height(28), s.NoShrink(true), s.Margin(s.Pad(0, 2, 0, 6).Logical()), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).
 		Label(lang.T("图表类型")).Tooltip(lang.T("图表类型"))
 	open := a.popup(&a.typeMenu)
 	b.Style(popupButtonStyle(k, open.Get))
@@ -78,7 +78,7 @@ func (a *application) chartTypeButton(t *ui.Theme, k palette) {
 				col := t.Text
 				switch {
 				case off:
-					row.Style(s.Cursor(s.CursorDefault)).Tooltip(lang.T("足迹图目前只支持币安现货和永续")).AccessDisabled(true)
+					row.Style(s.Cursor(s.CursorDefault)).Tooltip(lang.T("当前品种不支持足迹图")).AccessDisabled(true)
 					col = t.TextMuted.Alpha(0.6)
 				case chosen:
 					row.Style(s.Background(k.chosen))
@@ -154,7 +154,7 @@ func (a *application) intervalSyncLockButton(t *ui.Theme, k palette) {
 // Technical Screener, Strategy Tester, Chart Notes, CSV Export, Local AI API)
 // without crowding the top bar.
 func (a *application) toolsButton(t *ui.Theme, k palette) {
-	b := ui.ButtonBase().Key("tools").Style(s.Width(32), s.Height(28), s.NoShrink(true), s.Margin(0, 4, 0, 2), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).
+	b := ui.ButtonBase().Key("tools").Style(s.Width(32), s.Height(28), s.NoShrink(true), s.Margin(s.Pad(0, 4, 0, 2).Logical()), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).
 		Label(lang.T("工具")).Tooltip(lang.T("工具：盘口深度、技术扫描器、市场热力图、策略回测、交易笔记"))
 	open := a.popup(&a.toolsMenu)
 	active := modelValue(a, func() bool {
@@ -241,7 +241,7 @@ func (a *application) toolsButton(t *ui.Theme, k palette) {
 // undoButtons are 撤销 and 重做 for the drawings, as the keys and the
 // chart's menu do them, faint with nothing to take back or do again.
 func (a *application) undoButtons(t *ui.Theme, k palette) {
-	ui.Row().Style(s.NoShrink(true), s.Gap(2), s.Margin(0, 6, 0, 0), s.Align(s.Center)).Children(func() {
+	ui.Row().Style(s.NoShrink(true), s.Gap(2), s.Margin(s.Pad(0, 6, 0, 0).Logical()), s.Align(s.Center)).Children(func() {
 		for _, o := range []struct {
 			key, label, tip string
 			icon            *ui.SVG
@@ -276,7 +276,7 @@ func (a *application) undoButtons(t *ui.Theme, k palette) {
 // snapshotButton, by the watchlist's, copies the chart as a picture or
 // saves it to a file, as TradingView's camera does.
 func (a *application) snapshotButton(t *ui.Theme, k palette) {
-	b := ui.ButtonBase().Key("snapshot").Style(s.Width(32), s.Height(32), s.NoShrink(true), s.Margin(0, 4, 0, 0), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).
+	b := ui.ButtonBase().Key("snapshot").Style(s.Width(32), s.Height(32), s.NoShrink(true), s.Margin(s.Pad(0, 4, 0, 0).Logical()), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).
 		Label(lang.T("图表截图")).Tooltip(lang.T("图表截图"))
 	open := a.popup(&a.shotMenu)
 	b.Style(popupButtonStyle(k, open.Get))

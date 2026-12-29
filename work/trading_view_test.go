@@ -693,7 +693,7 @@ func TestDefaultTradingAccountPersistsOutsideExport(t *testing.T) {
 	a.trading.Config.Name = "Primary account"
 	a.saveTradingProfile()
 	a.setDefaultTradingProfile()
-	data, _, err := a.bundle(time.Unix(123, 0))
+	data, err := a.bundle(time.Unix(123, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

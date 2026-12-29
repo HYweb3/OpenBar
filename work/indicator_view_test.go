@@ -407,7 +407,7 @@ func TestIndicatorParamTipShowsOnHoverOnly(t *testing.T) {
 
 // The search finds kinds by their Chinese names too.
 func TestSearchKinds(t *testing.T) {
-	all := "MA EMA BOLL MACD RSI KDJ VOL AMO VPVR OI LIQ LIQMAP CVD VolZ SVWAP BigTrades OBI Absorb SpotPerp Heatmap WMA HMA VWMA VWAP KC DC Ichimoku SAR SuperTrend VStop DMI Aroon Pivots HL Trendlines StochRSI CCI WR ROC TRIX BIAS ATR OBV MFI CMF EMA Cross ST Strategy Trend Follow SMC Patterns Chan LinReg RSI Div"
+	all := "MA EMA BOLL MACD RSI KDJ VOL AMO VPVR OI LIQ LIQMAP CVD VolZ SVWAP BigTrades OBI Absorb SpotPerp Heatmap WMA HMA VWMA VWAP KC DC Ichimoku SAR SuperTrend VStop DMI Aroon Pivots HL Trendlines StochRSI CCI WR ROC TRIX BIAS ATR OBV MFI CMF EMA Cross ST Strategy Trend Follow SMC Patterns Chan LinReg RSI Div Vegas"
 	for q, want := range map[string]string{"": all, "布林": "BOLL", "枢轴": "Pivots HL", "趋势线": "Trendlines", "均线": "MA EMA MACD WMA HMA VWMA EMA Cross", "rsi": "RSI StochRSI RSI Div",
 		"抛物线": "SAR", "超级": "SuperTrend ST Strategy", "策略": "EMA Cross ST Strategy Trend Follow", "ichimoku": "Ichimoku", "成交量": "VOL AMO VPVR CVD VolZ SVWAP VWMA VWAP OBV MFI CMF",
 		"形态": "SMC Patterns Chan", "聪明钱": "SMC", "缠论": "Chan", "成交额": "AMO", "中枢": "Chan", "吞没": "Patterns", "线性回归": "LinReg", "背离": "CVD RSI Div", "zz": ""} {
@@ -1276,5 +1276,201 @@ func TestLegacyHiddenInputsStayHidden(t *testing.T) {
 	s := parseSettings([]byte(`{"Charts":[{"Symbol":"BTCUSDT","Interval":"1h","Indicators":[{"ID":1,"Kind":"ma","Params":[5],"NoStatusInputs":true}]}]}`))
 	if got := s.Charts[0].Indicators[0].LegendInputs; got != "hide" {
 		t.Fatalf("LegendInputs %q, want hide", got)
+	}
+}
+
+// Float inputs (Pine input.float, BOLL multiplier, drawing risk/fib levels)
+// keep full typed decimal precision instead of rounding to step's decimals.
+func TestFloatInputPreservesPrecision(t *testing.T) {
+	a, dir := customApp(t)
+	write(t, filepath.Join(dir, "prec.pine"), `//@version=6
+indicator("Prec", overlay=true)
+a = input.float(2.0, "Alpha")
+b = input.float(2.0, "Beta", step = 0.5)
+n = input.int(10, "Len")
+plot(close * a + b + n)
+`)
+	files, _ := readScripts(dir, nil)
+	a.takeScripts(files, true)
+	k, _ := kindOf("pine:prec")
+	a.addIndicator(k)
+	ind := findInd(a, "pine:prec")
+	tt := newTester(a, true)
+
+	retypeField := func(label, val string) {
+		t.Helper()
+		field, ok := tt.AccessByRole(ui.RoleTextField, label)
+		if !ok {
+			t.Fatalf("missing text field %q", label)
+		}
+		tt.ClickAt(field.Bounds.Center())
+		tt.Frame()
+		press(tt, ui.Cmd, ui.KeyA)
+		for _, ch := range val {
+			tt.Type(string(ch))
+			tt.Frame()
+		}
+	}
+
+	a.openIndicator(ind.ID)
+	tt.Frame()
+	tt.Frame()
+	retypeField("Prec Alpha", "0.375")
+	retypeField("Prec Beta", "1.625")
+	retypeField("Prec Len", "12.7")
+	click(t, tt, "确认")
+
+	ind = findInd(a, "pine:prec")
+	if ind.Params[0] != 0.375 || ind.Params[1] != 1.625 {
+		t.Fatalf("float params rounded: got %v, want [0.375 1.625 ...]", ind.Params)
+	}
+	if ind.Params[2] != 13 {
+		t.Fatalf("int param should still round to integer: got %v, want 13", ind.Params[2])
+	}
+
+	// Reopening keeps full precision in the field and steps cleanly without float noise.
+	a.openIndicator(ind.ID)
+	tt.Frame()
+	tt.Frame()
+	field, ok := tt.AccessByRole(ui.RoleTextField, "Prec Alpha")
+	if !ok || field.Now != 0.375 {
+		t.Fatalf("reopened Prec Alpha = %v (ok=%v), want 0.375", field.Now, ok)
+	}
+	if err := tt.Click("Increase"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	ind = findInd(a, "pine:prec")
+	if ind.Params[0] != 0.475 {
+		t.Fatalf("stepping 0.375 + 0.1 = %v, want 0.475", ind.Params[0])
+	}
+	tt.ClickAt(field.Bounds.Center())
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	ind = findInd(a, "pine:prec")
+	if ind.Params[0] != 0.375 {
+		t.Fatalf("KeyDown from 0.475 = %v, want 0.375", ind.Params[0])
+	}
+	click(t, tt, "确认")
+
+	// Built-in BOLL multiplier (step 0.1) also accepts 1.625.
+	bk, _ := kindOf("boll")
+	a.addIndicator(bk)
+	boll := findInd(a, "boll")
+	a.openIndicator(boll.ID)
+	tt.Frame()
+	tt.Frame()
+	retypeField("BOLL 倍数", "1.625")
+	click(t, tt, "确认")
+	boll = findInd(a, "boll")
+	if boll.Params[1] != 1.625 {
+		t.Fatalf("BOLL 倍数 = %v, want 1.625", boll.Params[1])
+	}
+	if _, ok := tt.Find("BOLL 20 1.625"); !ok {
+		t.Fatalf("BOLL legend does not show 1.625")
+	}
+
+	// Drawing dialog risk (step 0.5) and fib level (step 0.001) keep full typed precision.
+	if a.set.Drawings == nil {
+		a.set.Drawings = map[string][]drawing{}
+	}
+	b := a.bars
+	n := len(b)
+	pos := position(builtinDrawing("long"), point{b[n-10].T, b[n-10].C}, a.mapper())
+	pos.ID = 9001
+	a.set.Drawings[a.symbol] = append(a.set.Drawings[a.symbol], pos)
+	a.openDrawing(pos.ID)
+	tt.Frame()
+	tt.Frame()
+	retypeField("风险", "0.375")
+	click(t, tt, "确认")
+	if got := a.drawingByID(9001).Risk; got != 0.375 {
+		t.Fatalf("drawing Risk = %v, want 0.375", got)
+	}
+
+	fib := builtinDrawing("fib")
+	fib.ID = 9002
+	fib.Pts = []point{{b[n-20].T, b[n-20].L}, {b[n-5].T, b[n-5].H}}
+	a.set.Drawings[a.symbol] = append(a.set.Drawings[a.symbol], fib)
+	a.openDrawing(fib.ID)
+	tt.Frame()
+	tt.Frame()
+	retypeField("档位 1 数值", "0.3755")
+	click(t, tt, "确认")
+	if got := a.drawingByID(9002).Levels[0].V; got != 0.3755 {
+		t.Fatalf("fib level 1 = %v, want 0.3755", got)
+	}
+}
+
+func TestFloatInputBehavior(t *testing.T) {
+	v := ui.NewSignal(0.5)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(mygostyle.Padding(10), mygostyle.Gap(8)).Children(func() {
+			ui.NumberInput(v, 0, 10, 0.1, preciseInput).Label("Val")
+			ui.TextInput(ui.NewSignal("")).Label("Other")
+		})
+	}, 400, 120)
+
+	typeInto := func(label, s string) {
+		t.Helper()
+		f, ok := tt.AccessByRole(ui.RoleTextField, label)
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		tt.ClickAt(f.Bounds.Center())
+		tt.Frame()
+		press(tt, ui.Cmd, ui.KeyA)
+		for _, ch := range s {
+			tt.Type(string(ch))
+			tt.Frame()
+		}
+	}
+
+	typeInto("Val", "0.375")
+	if v.Peek() != 0.375 {
+		t.Fatalf("typed 0.375: got %v", v.Peek())
+	}
+	// Blurring keeps exact value (does not snap to 0.4).
+	other, _ := tt.AccessByRole(ui.RoleTextField, "Other")
+	tt.ClickAt(other.Bounds.Center())
+	tt.Frame()
+	if f, ok := tt.AccessByRole(ui.RoleTextField, "Val"); !ok || f.Now != 0.375 {
+		t.Fatalf("after blur: %v (ok=%v), want 0.375", f.Now, ok)
+	}
+
+	// Out-of-range text is not committed and reverts on blur.
+	typeInto("Val", "-5.5")
+	if v.Peek() != 0.375 {
+		t.Fatalf("out-of-range -5.5 committed: got %v", v.Peek())
+	}
+	tt.ClickAt(other.Bounds.Center())
+	tt.Frame()
+	if f, ok := tt.AccessByRole(ui.RoleTextField, "Val"); !ok || f.Now != 0.375 {
+		t.Fatalf("after out-of-range blur: %v, want 0.375", f.Now)
+	}
+
+	// Step and KeyUp/KeyDown clamp to [lo, hi] and avoid float noise.
+	typeInto("Val", "9.96")
+	if v.Peek() != 9.96 {
+		t.Fatalf("typed 9.96: got %v", v.Peek())
+	}
+	if err := tt.Click("Increase"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if v.Peek() != 10 {
+		t.Fatalf("click Increase at 9.96: got %v, want 10", v.Peek())
+	}
+	tt.ClickAt(other.Bounds.Center())
+	tt.Frame()
+	typeInto("Val", "0.02")
+	f, _ := tt.AccessByRole(ui.RoleTextField, "Val")
+	tt.ClickAt(f.Bounds.Center())
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if v.Peek() != 0 {
+		t.Fatalf("KeyDown from 0.02 with step 0.1: got %v, want 0", v.Peek())
 	}
 }

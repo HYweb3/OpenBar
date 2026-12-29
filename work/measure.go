@@ -96,12 +96,11 @@ func (a *application) clearRuler() {
 
 // measureLines are what the measure from from to to reads: the move in
 // price and percent, the bars and the time, and, where the market counts
-// it, the volume of the bars it spans.
-func (a *application) measureLines(m mapper, from, to point) []string {
-	dec := a.chartDecimals(from.P)
+// it, the volume of the bars it spans. Prices show dec decimals.
+func (a *application) measureLines(m mapper, from, to point, dec int) []string {
 	move, pct := to.P-from.P, 0.0
 	if from.P != 0 {
-		pct = move / from.P * 100
+		pct = move / math.Abs(from.P) * 100 // an indicator's may be below zero
 	}
 	i0, i1 := m.idx(from.T), m.idx(to.T)
 	bars := int(math.Round(i1 - i0))
@@ -158,7 +157,7 @@ func (a *application) drawMeasure(p *ui.Painter, plot ui.Rect, m mapper, k palet
 	ink := onColor(col)
 	var spans []ui.Span
 	var bw, bh float32
-	for i, s := range a.measureLines(m, r.from, r.to) {
+	for i, s := range a.measureLines(m, r.from, r.to, a.chartDecimals(r.from.P)) {
 		sp := span(s, 12, ink, map[bool]int{true: 600, false: 0}[i == 0])
 
 		w, h := paintTextSize(p, 0, sp)

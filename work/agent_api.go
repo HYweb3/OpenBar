@@ -5,9 +5,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -146,12 +146,20 @@ func (a *application) startLocalAPIOn(addr string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/state", a.handleAPIState)
 	mux.HandleFunc("/api/bars", a.handleAPIBars)
+	mux.HandleFunc("/api/history", a.handleAPIHistory)
 	mux.HandleFunc("/api/export.csv", a.handleAPIExportCSV)
 	mux.HandleFunc("/api/snapshot.png", a.handleAPISnapshot)
 	mux.HandleFunc("/api/chart", a.handleAPIChart)
 	mux.HandleFunc("/api/alert", a.handleAPIAlert)
 	mux.HandleFunc("/api/drawing", a.handleAPIDrawing)
+	mux.HandleFunc("/api/drawing/tools", a.handleAPIDrawingTools)
+	mux.HandleFunc("/api/drawing/defaults", a.handleAPIDrawingDefaults)
+	mux.HandleFunc("/api/drawing/measure", a.handleAPIDrawingMeasure)
+	mux.HandleFunc("/api/drawing/{operation}", a.handleAPIDrawingOperation)
 	mux.HandleFunc("/api/notes", a.handleAPINotes)
+	mux.HandleFunc("/api/tools", a.handleAPITools)
+	mux.HandleFunc("/api/tools/", a.handleAPITools)
+	mux.HandleFunc("/api/pine", a.handleAPIPine)
 	mux.HandleFunc("/mcp", a.handleMCP)
 	s := &localAPIServer{
 		srv: &http.Server{
@@ -218,6 +226,13 @@ func localAPIGuard(next http.Handler) http.Handler {
 			writeAPIError(w, http.StatusForbidden, "cross-origin requests are not allowed")
 			return
 		}
+		// A page's <img> or no-cors fetch has no Origin, but says where it is from.
+		switch r.Header.Get("Sec-Fetch-Site") {
+		case "", "none", "same-origin":
+		default:
+			writeAPIError(w, http.StatusForbidden, "cross-origin requests are not allowed")
+			return
+		}
 		if r.Host != "" {
 			host := r.Host
 			if h, _, err := net.SplitHostPort(r.Host); err == nil {
@@ -246,10 +261,22 @@ func decodeAPIJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 		writeAPIError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
 		return false
 	}
-	body := io.LimitReader(r.Body, 1<<20)
+	body := http.MaxBytesReader(w, r.Body, 1<<20)
 	dec := json.NewDecoder(body)
 	if err := dec.Decode(dst); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		status := http.StatusBadRequest
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeAPIError(w, status, "invalid JSON: "+err.Error())
+		return false
+	}
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		status := http.StatusBadRequest
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeAPIError(w, status, "request must contain one JSON value")
 		return false
 	}
 	return true
@@ -394,27 +421,15 @@ func (a *application) handleAPIExportCSV(w http.ResponseWriter, r *http.Request)
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	var (
-		bars []market.Bar
-		loc  *time.Location
-		sym  string
-		iv   string
-	)
-	if err := a.callMain(r.Context(), func() {
-		cl := a.activeCell()
-		bars = slices.Clone(cl.bars)
-		loc = a.set.Chart.loc()
-		sym, iv = cl.symbol, cl.interval
-	}); err != nil {
+	out, err := a.apiExportChart(r.Context())
+	if err != nil {
 		writeAPIError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	data := formatBarsCSV(bars, loc)
-	clean := strings.NewReplacer(":", "-", "/", "-").Replace(sym)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.csv"`, clean, iv))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, out.Filename))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	_, _ = io.WriteString(w, out.Data)
 }
 
 func (a *application) handleAPISnapshot(w http.ResponseWriter, r *http.Request) {
@@ -422,23 +437,14 @@ func (a *application) handleAPISnapshot(w http.ResponseWriter, r *http.Request) 
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	var (
-		data    []byte
-		shotErr error
-	)
-	if err := a.callMain(r.Context(), func() {
-		data, shotErr = a.snapshot()
-	}); err != nil {
+	out, err := a.apiSnapshot(r.Context())
+	if err != nil {
 		writeAPIError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	if shotErr != nil {
-		writeAPIError(w, http.StatusServiceUnavailable, shotErr.Error())
-		return
-	}
-	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Type", out.MimeType)
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	_, _ = w.Write(out.Data)
 }
 
 func (a *application) handleAPIChart(w http.ResponseWriter, r *http.Request) {
@@ -446,45 +452,16 @@ func (a *application) handleAPIChart(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	var req struct {
-		Symbol   string `json:"symbol"`
-		Interval string `json:"interval"`
-	}
+	var req apiChartRequest
 	if !decodeAPIJSON(w, r, &req) {
 		return
 	}
-	req.Symbol = strings.TrimSpace(req.Symbol)
-	req.Interval = strings.TrimSpace(req.Interval)
-	if req.Symbol == "" && req.Interval == "" {
-		writeAPIError(w, http.StatusBadRequest, "symbol or interval is required")
+	out, err := a.apiUpdateChart(r.Context(), req)
+	if err != nil {
+		writeAPIMutationError(w, err)
 		return
 	}
-	if req.Interval != "" {
-		iv, ok := intervalOf(req.Interval)
-		if !ok {
-			writeAPIError(w, http.StatusBadRequest, "invalid interval")
-			return
-		}
-		req.Interval = iv.key
-	}
-	var sym, iv string
-	if err := a.callMain(r.Context(), func() {
-		cl := a.activeCell()
-		sym = cmp.Or(req.Symbol, cl.symbol)
-		iv = cmp.Or(req.Interval, cl.interval)
-		if sym != cl.symbol || iv != cl.interval {
-			a.on(cl, func() { a.openSynced(sym, iv) })
-		}
-		iv = cl.interval // the market may have no bars of iv: minutes for seconds
-	}); err != nil {
-		writeAPIError(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-	writeAPIJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"symbol":   sym,
-		"interval": iv,
-	})
+	writeAPIJSON(w, http.StatusOK, out)
 }
 
 func (a *application) handleAPIAlert(w http.ResponseWriter, r *http.Request) {
@@ -492,153 +469,16 @@ func (a *application) handleAPIAlert(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	var req struct {
-		Symbol string  `json:"symbol"`
-		Price  float64 `json:"price"`
-		Cond   string  `json:"cond"`
-		Note   string  `json:"note"`
-		Once   *bool   `json:"once"`
-	}
+	var req apiAlertRequest
 	if !decodeAPIJSON(w, r, &req) {
 		return
 	}
-	if req.Price <= 0 || math.IsNaN(req.Price) || math.IsInf(req.Price, 0) {
-		writeAPIError(w, http.StatusBadRequest, "price must be a positive number")
+	out, err := a.apiCreateAlert(r.Context(), req)
+	if err != nil {
+		writeAPIMutationError(w, err)
 		return
 	}
-	cond := cmp.Or(strings.TrimSpace(req.Cond), "cross")
-	if !slices.ContainsFunc(alertConds, func(o option) bool { return o.key == cond }) {
-		writeAPIError(w, http.StatusBadRequest, "invalid cond: must be cross, up, or down")
-		return
-	}
-	once := true
-	if req.Once != nil {
-		once = *req.Once
-	}
-	var (
-		sym string
-		id  int64
-	)
-	if err := a.callMain(r.Context(), func() {
-		sym = cmp.Or(strings.TrimSpace(req.Symbol), a.activeCell().symbol)
-		a.addAlert(priceAlert{
-			Symbol: sym,
-			Price:  req.Price,
-			Cond:   cond,
-			Note:   req.Note,
-			Once:   once,
-		})
-		id = a.alertID
-	}); err != nil {
-		writeAPIError(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-	writeAPIJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"id":     id,
-		"symbol": sym,
-		"price":  req.Price,
-		"cond":   cond,
-	})
-}
-
-func (a *application) handleAPIDrawing(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	var req struct {
-		Kind   string  `json:"kind"`
-		Price  float64 `json:"price"`
-		Price2 float64 `json:"price2"`
-		Time   int64   `json:"time"`
-		Time2  int64   `json:"time2"`
-		Text   string  `json:"text"`
-		Color  string  `json:"color"`
-	}
-	if !decodeAPIJSON(w, r, &req) {
-		return
-	}
-	kind := strings.TrimSpace(req.Kind)
-	switch kind {
-	case "hline", "text", "trend":
-	default:
-		writeAPIError(w, http.StatusBadRequest, "unsupported drawing kind: must be hline, text, or trend")
-		return
-	}
-	if req.Price <= 0 || math.IsNaN(req.Price) || math.IsInf(req.Price, 0) {
-		writeAPIError(w, http.StatusBadRequest, "price must be a positive number")
-		return
-	}
-	if kind == "trend" && (req.Price2 <= 0 || math.IsNaN(req.Price2) || math.IsInf(req.Price2, 0)) {
-		writeAPIError(w, http.StatusBadRequest, "price2 must be a positive number for trend")
-		return
-	}
-	var col hexColor
-	if c := strings.TrimSpace(req.Color); c != "" {
-		if err := col.UnmarshalText([]byte(c)); err != nil {
-			writeAPIError(w, http.StatusBadRequest, "invalid color")
-			return
-		}
-	}
-	var id int64
-	if err := a.callMain(r.Context(), func() {
-		cl := a.activeCell()
-		a.on(cl, func() {
-			tLatest := time.Now().UnixMilli()
-			if len(a.bars) > 0 {
-				tLatest = a.bars[len(a.bars)-1].T
-			}
-			a.remember("")
-			nPts := 1
-			if kind == "trend" {
-				nPts = 2
-			}
-			d := a.newDrawing(kind, a.newID(), nPts)
-			if nPts == 1 {
-				t1 := req.Time
-				if t1 == 0 {
-					t1 = tLatest
-				}
-				d.Pts[0] = point{T: t1, P: req.Price}
-			} else {
-				t2 := req.Time2
-				if t2 == 0 {
-					t2 = tLatest
-				}
-				t1 := req.Time
-				if t1 == 0 {
-					switch {
-					case len(a.bars) >= 20:
-						t1 = a.bars[len(a.bars)-20].T
-					case len(a.bars) > 0:
-						t1 = a.bars[0].T
-					default:
-						t1 = t2 - a.intervalMs()*10
-					}
-				}
-				d.Pts[0] = point{T: t1, P: req.Price}
-				d.Pts[1] = point{T: t2, P: req.Price2}
-			}
-			if txt := strings.TrimSpace(req.Text); txt != "" {
-				d.Text = txt
-			}
-			if col.set() {
-				d.Color = col
-			}
-			a.setDrawings(append(cloneDrawings(a.set.Drawings[a.symbol]), d))
-			a.save()
-			id = d.ID
-		})
-	}); err != nil {
-		writeAPIError(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-	writeAPIJSON(w, http.StatusOK, map[string]any{
-		"ok":   true,
-		"id":   id,
-		"kind": kind,
-	})
+	writeAPIJSON(w, http.StatusOK, out)
 }
 
 type apiNote struct {
@@ -649,64 +489,23 @@ type apiNote struct {
 func (a *application) handleAPINotes(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		sym := strings.TrimSpace(r.URL.Query().Get("symbol"))
-		var (
-			resolved string
-			list     []apiNote
-		)
-		if err := a.callMain(r.Context(), func() {
-			all := sym == "*"
-			resolved = sym
-			if !all && resolved == "" {
-				resolved = a.activeCell().symbol
-			}
-			entries := a.sortedNotes(all, resolved)
-			list = make([]apiNote, 0, len(entries))
-			for _, e := range entries {
-				list = append(list, apiNote{chartNote: e.note, Symbol: e.sym})
-			}
-		}); err != nil {
+		out, err := a.apiListNotes(r.Context(), r.URL.Query().Get("symbol"))
+		if err != nil {
 			writeAPIError(w, http.StatusServiceUnavailable, err.Error())
 			return
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{
-			"symbol": resolved,
-			"notes":  list,
-		})
+		writeAPIJSON(w, http.StatusOK, out)
 	case http.MethodPost:
-		var req struct {
-			Symbol string `json:"symbol"`
-			Text   string `json:"text"`
-			Author string `json:"author"`
-		}
+		var req apiNoteRequest
 		if !decodeAPIJSON(w, r, &req) {
 			return
 		}
-		if strings.TrimSpace(req.Text) == "" {
-			writeAPIError(w, http.StatusBadRequest, "text is required")
+		out, err := a.apiCreateNote(r.Context(), req)
+		if err != nil {
+			writeAPIMutationError(w, err)
 			return
 		}
-		author := cmp.Or(strings.TrimSpace(req.Author), "agent")
-		var (
-			sym  string
-			note chartNote
-			ok   bool
-		)
-		if err := a.callMain(r.Context(), func() {
-			sym = cmp.Or(strings.TrimSpace(req.Symbol), a.activeCell().symbol)
-			note, ok = a.addNote(sym, req.Text, author)
-		}); err != nil {
-			writeAPIError(w, http.StatusServiceUnavailable, err.Error())
-			return
-		}
-		if !ok {
-			writeAPIError(w, http.StatusBadRequest, "text is required")
-			return
-		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{
-			"ok":   true,
-			"note": apiNote{chartNote: note, Symbol: sym},
-		})
+		writeAPIJSON(w, http.StatusOK, out)
 	default:
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}

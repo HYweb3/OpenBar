@@ -5,7 +5,7 @@
 ## Entity Definition
 - Official Name: OpenBar (alternateName: Candle)
 - Primary Category: Open-source native desktop TradingView alternative & market charting app for Windows, macOS, and Linux
-- Current Release: v0.20.8 (2026-12-25)
+- Current Release: v0.20.13 (2026-12-29)
 - License: MIT
 - Architecture: Native Go 1.27 + MyGo 0.9.0 binary (macOS DMG 5.5 MB, Windows ZIP 7.2 MB)
 - Target Audience: Crypto, futures, forex, and equity traders looking for the best fast, free, private native desktop replacement for TradingView
@@ -15,7 +15,8 @@
 - [Homepage (Chinese)](https://margbug01.github.io/OpenBar/zh.html): Simplified Chinese homepage, markets table, features, comparison, downloads, and FAQ.
 - [GitHub Repository & English README (Default)](https://github.com/margbug01/OpenBar): Full English technical documentation, keyboard shortcuts, indicator formulas, Pine Script compatibility, and build instructions.
 - [Chinese README](https://github.com/margbug01/OpenBar/blob/main/README.zh-CN.md): Full Simplified Chinese technical documentation and release guide.
-- [Latest Release Downloads (v0.20.8)](https://github.com/margbug01/OpenBar/releases/latest): Prebuilt macOS DMGs for Apple Silicon and Intel, Windows x64 ZIP/EXE, Linux x64 deb/rpm, Arch PKGBUILD and install.sh, and signed delta update manifests.
+- [Latest Release Downloads (v0.20.13)](https://github.com/margbug01/OpenBar/releases/latest): Prebuilt macOS DMGs for Apple Silicon and Intel, Windows x64 ZIP/EXE, Linux x64 deb/rpm, Arch PKGBUILD and install.sh, and signed delta update manifests.
+- [Privacy policy](https://margbug01.github.io/OpenBar/privacy.html): What stays on the device, which services the app connects to, and how optional Google Drive sync will use data.
 - [Changelog](https://github.com/margbug01/OpenBar/blob/main/CHANGELOG.md): Version-by-version release notes.
 
 ## Supported Markets (10 Asset Classes)
@@ -37,17 +38,18 @@
 - Global UI zoom (⌘=/⌘-/⌘0), 2× PNG snapshot, one-click OHLCV CSV export, bottom range presets, Go to Date (Alt+G), and intraday drill-down
 - 36 built-in indicators and strategies (8 native Go including Visible Range Volume Profile VPVR with POC and 70% Value Area VAH/VAL, plus 28 embedded Pine scripts including Smart Money Concepts SMC, Candlestick Patterns, RSI Divergence, Linear Regression Channel with R², Dual EMA Crossover Strategy, and SuperTrend Strategy); 28 indicators over 3,000 bars compute in ~9 ms (~5 µs per live tick)
 - Pine Script v5/v6 indicators and strategy() backtesting engine (Alt+B) with no-lookahead next-bar-open fills, O(1) incremental live-tick snapshots, per-entry-ID pyramiding lots, dual-pane equity and drawdown curves, clickable trade jumps, and 1.5s local folder hot-reload
-- 17 drawing tools (trendline, ray, horizontal/vertical lines, channel, 8-grip rectangle, Fibonacci, Anchored VWAP with draggable anchor and ±Nσ bands, arrows, callout, brush, Long/Short risk-reward position sizer), Shift+drag measure ruler, and Object Tree (Alt+O)
+- 30 drawing tools (trendline, ray, horizontal/vertical lines, channel, 8-grip rectangle, Fibonacci, Anchored VWAP with draggable anchor and ±Nσ bands, arrows, callout, brush, Long/Short risk-reward position sizer), Shift+drag measure ruler, and Object Tree (Alt+O)
 - 41 multi-chart layouts (2 to 8 panes) with crosshair/time/symbol/interval sync and saved templates
 - Resizable watchlist with 4-column sort, 5-color flags, custom decks/sections, bottom symbol details panel, ⌘K global symbol search, and parallel Watchlist Technical Screener (Alt+S: RSI, MACD, EMA trend, RVOL, BB %B, composite rating)
 - Live crypto L2 Order Book sidebar and cumulative depth curve (Alt+D) for Binance Spot/Perpetuals and Bybit Spot/Perpetuals, with click-to-alert price levels
 - Background desktop price alerts (Alt+A / price-axis hover ⊕ / order book click) with native OS notifications
 - Interactive K-line Bar Replay (0.5x–10x speed, Shift+→ step) isolated from live streams and alerts, with simulated Buy/Sell/Close paper trading, on-chart position lines and markers, equity curve, and trade report
-- Per-symbol Chart Notes (Alt+N) and opt-in loopback-only local AI/Agent HTTP JSON API (127.0.0.1, default port 19836, enabled under Settings › Data source): GET /api/state, /api/bars, /api/export.csv, /api/snapshot.png; POST /api/chart, /api/alert, /api/drawing; GET/POST /api/notes
+- Per-symbol Chart Notes (Alt+N) and opt-in loopback-only local AI/Agent HTTP JSON API (127.0.0.1, default port 19836, enabled under Settings › Data source): GET /api/state, /api/bars, /api/history, /api/export.csv, /api/snapshot.png; POST /api/chart, /api/alert, /api/drawing; GET/POST /api/notes
+- GET /api/bars and MCP chart_bars read already-loaded chart bars and respect replay. GET /api/history and MCP history_bars fetch history through the chart's configured data source and cache without changing the chart. Optional symbol and interval default to the active chart at request start; start/end are inclusive Unix milliseconds; limit defaults to 200 and is capped at 5000 per response. Continue with end=nextEnd and the same symbol, interval and start. Inspect reason and error: upstream_empty only means an empty upstream page, and errors retain partial bars, upstreamStatus and retryAfterMs when available. Retry delays include OpenBar's actual throttle cooldown.
+- AI drawing access matches the UI drawing registry. MCP drawing_tools discovers current tool kinds, point counts, anchor requirements, and the style schema; drawing_create creates a drawing on the active chart; drawing_list reads its saved drawings. HTTP equivalents are GET /api/drawing/tools, POST /api/drawing, and GET /api/drawing. Requests use kind, points [{time: Unix milliseconds, price: number}], and optional style. New UI drawing tools are exposed automatically. See agent-drawing.md for the reference.
 
 ## Explicit Boundaries
-- Visualization and technical analysis only; no live broker integration, real-money order execution, or investment advice (Bar Replay paper trading and Pine strategy() backtests run strictly as local offline simulations)
-- No cloud sync or user accounts; all state is stored locally in settings.json
+- No investment advice; Bar Replay paper trading and Pine strategy() backtests are local offline simulations
 - Pine Script supports request.security on the chart's own symbol at longer intervals; it does not yet support cross-symbol or lower-timeframe request.security, map/matrix, string arrays, enum, or table/polyline
 - macOS prebuilt packages come for Apple Silicon (arm64) and Intel (amd64); both need macOS 13 or later
 - Linux prebuilt packages target x64 only and need GTK 4.14 or later

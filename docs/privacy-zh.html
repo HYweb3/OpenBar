@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>OpenBar 隐私政策</title>
+  <meta name="description" content="OpenBar 在本机存什么、会连接哪些服务，以及可选的 Google 云端硬盘同步如何使用你的数据。OpenBar 没有服务器，不收集任何数据。">
+  <link rel="canonical" href="https://margbug01.github.io/OpenBar/privacy-zh.html">
+  <link rel="alternate" hreflang="en" href="https://margbug01.github.io/OpenBar/privacy.html">
+  <link rel="alternate" hreflang="zh-CN" href="https://margbug01.github.io/OpenBar/privacy-zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://margbug01.github.io/OpenBar/privacy.html">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="zh.html">
+        <img src="icon.svg" alt="" width="32" height="32">
+        <span>OpenBar</span>
+      </a>
+      <nav class="lang-nav" aria-label="语言切换">
+        <ul>
+          <li><a href="privacy.html" hreflang="en" lang="en">English</a></li>
+          <li><a href="privacy-zh.html" hreflang="zh-CN" lang="zh-CN" aria-current="page">中文</a></li>
+          <li><a href="https://github.com/margbug01/OpenBar">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <article class="policy">
+      <h1 id="main-content" tabindex="-1">隐私政策</h1>
+      <p>最后更新：<time datetime="2026-12-29">2026 年 12 月 29 日</time></p>
+      <p>OpenBar 是免费开源的看图软件。<strong>我们没有为它架设服务器，也收不到你的任何数据。</strong>软件里没有广告、统计分析和崩溃上报，你可以在<a href="https://github.com/margbug01/OpenBar">源代码</a>里核实。</p>
+
+      <h2>保存在你设备上的内容</h2>
+      <p>自选、画线、警报、笔记、脚本和设置都以文件形式保存在你的设备上。</p>
+      <p>你填写的密码和密钥（例如交易所 API Key）存进系统的凭据库：苹果设备是钥匙串，Windows 是 DPAPI，Linux 是 Secret Service，安卓是 Keystore。如果电脑上没有可用的凭据库，OpenBar 会把它们存在只有你的系统账户能读取的文件里。</p>
+
+      <h2>软件会连接哪些服务</h2>
+      <p>OpenBar 从你的设备直接连接下面这些服务。对方能看到你的 IP 地址和请求内容，并按各自的隐私政策处理。</p>
+      <ul>
+        <li><strong>行情数据。</strong>币安、雅虎财经、东方财富、TradingView 等交易所和数据商，会收到你查看的品种和你在品种搜索里输入的文字。数据来源列在<a href="https://github.com/margbug01/OpenBar/blob/main/README.zh-CN.md">说明文档</a>里。</li>
+        <li><strong>GitHub。</strong>软件会向 GitHub 查询有没有新版本。自动检查可以在设置里关掉。</li>
+        <li><strong>你添加的账户。</strong>如果你添加了交易所、券商或数据账户，OpenBar 只把它的凭据和你的委托发给这一家。</li>
+        <li><strong>你要求外发的警报。</strong>如果你给警报设置了 Webhook 或邮件，OpenBar 会把警报内容发到那个地址，或通过你的邮箱服务器发出。</li>
+        <li><strong>你的代理。</strong>如果你设置了代理，软件的流量会经过它。</li>
+      </ul>
+      <p>给脚本和 AI 助手用的本机接口默认关闭，开启后也只接受你自己电脑上的连接。你接入的 AI 助手能读到你的图表，并可能把内容发给它自己的服务商。</p>
+
+      <h2 id="google">Google 云端硬盘同步</h2>
+      <p>用 Google 账号登录是可选的，只用来在你的多台设备之间同步。这个功能还没有随正式版发布，本节从加入该功能的版本起适用。</p>
+      <ul>
+        <li><strong>能访问什么。</strong>OpenBar 只申请一项权限 <code>drive.appdata</code>，它对应你的云端硬盘里一个专属于 OpenBar 的隐藏文件夹。软件看不到你的其他文件。</li>
+        <li><strong>在那里存什么。</strong>自选、彩旗、画线、警报、笔记、打开的图表和上面的指标、指标模板、保存的布局、你自己的脚本和图表外观。</li>
+        <li><strong>账号和密钥。</strong>只有你设了同步密码才会同步，包括交易所账户和 API Key、数据源账号、邮箱、代理、Webhook 地址，以及下单和本机接口的设置。OpenBar 先在你的设备上加密再上传，Google 和我们都读不到。同步密码忘了，我们没法帮你找回。</li>
+        <li><strong>在你的设备上存什么。</strong>登录令牌和由同步密码生成的加密密钥，都存在系统的凭据库里；还有你的 Google 账号邮箱，用来显示当前登录的是哪个账号。</li>
+        <li><strong>谁会收到这些数据。</strong>数据只在你的设备和你自己的云端硬盘之间传输，我们读不到。我们不会出售或分享它，也不会用它投放广告或训练 AI 模型。</li>
+      </ul>
+      <p>OpenBar 对从 Google API 获得的信息的使用和传输，遵守<a href="https://developers.google.com/terms/api-services-user-data-policy?hl=zh-cn">《Google API 服务用户数据政策》</a>，包括其中的「有限使用」要求。</p>
+
+      <h2>怎样删除你的数据</h2>
+      <ul>
+        <li><strong>设备上的数据。</strong>先在 OpenBar 里移除你添加的账户和密码，因为卸载后，苹果钥匙串和 Linux Secret Service 可能还留着它们。然后卸载 OpenBar，删除它的数据文件夹。Windows 是 <code>%APPDATA%\OpenBar</code>，macOS 是 <code>~/Library/Application Support/OpenBar</code>，Linux 是 <code>~/.config/OpenBar</code>。手机和平板卸载后，软件的文件会一起删除。</li>
+        <li><strong>云端硬盘里的数据。</strong>打开网页版 Google 云端硬盘的「设置」，进入「管理应用」，找到 OpenBar，选择删除隐藏的应用数据。</li>
+        <li><strong>Google 授权。</strong>在 Google 账号的<a href="https://myaccount.google.com/connections">关联应用页面</a>移除 OpenBar。</li>
+      </ul>
+
+      <h2>本网站</h2>
+      <p>我们没有在本网站使用 Cookie 或统计工具。网站由 GitHub Pages 托管，GitHub 可能会记录访客的 IP 地址，详见 <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub 隐私声明</a>。</p>
+
+      <h2>变更与联系</h2>
+      <p>政策有改动时，我们会更新本页和上面的日期，<a href="https://github.com/margbug01/OpenBar/commits/main/docs/privacy-zh.html">修改记录</a>里能看到以前的每个版本。有问题请到 <a href="https://github.com/margbug01/OpenBar/issues">GitHub</a> 提交反馈。那里是公开的，请不要写个人信息。</p>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>OpenBar · MIT License</p>
+      <ul class="footer-links" role="list">
+        <li><a href="zh.html">首页</a></li>
+        <li><a href="https://github.com/margbug01/OpenBar/issues">反馈问题</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>

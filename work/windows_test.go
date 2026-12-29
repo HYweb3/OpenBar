@@ -241,3 +241,36 @@ func TestPanelWindows(t *testing.T) {
 		t.Fatalf("watchlist %q, screener %v, panels %d", a.set.Chart.Watchlist, a.set.Screener.Window, len(a.panels))
 	}
 }
+
+// A window focused while another is entered still gets the first period click
+// after the nested work unwinds.
+func TestWindowFocusedWhileNestedGetsFirstClick(t *testing.T) {
+	a, main, opened := windowsApp(t, defaultSettings())
+	defer main.Close()
+	a.addTab(tabSettings{Charts: []chartSettings{{Symbol: "ETHUSDT", Interval: "1h"}}})
+	main.Frame()
+	a.openTabInWindow(1)
+	w := opened["chart-1"]
+	if w == nil {
+		t.Fatal("no window opened")
+	}
+	defer w.Destroy()
+	detached := a.windows[1]
+	a.in(detached, func() { a.activate(detached) })
+	if a.front != detached || a.chartWindow != detached {
+		t.Fatalf("after nested focus front=%t embedded=%t", a.front == detached, a.chartWindow == detached)
+	}
+	w.Frame()
+	main.Frame()
+	if err := w.Click("顶栏周期 5分"); err != nil {
+		t.Fatal(err)
+	}
+	w.Frame()
+	main.Frame()
+	if mainCell := a.mainWindow().cells[0]; mainCell.interval != "1h" {
+		t.Fatalf("the main window changed to %s", mainCell.interval)
+	}
+	if detached.cells[0].interval != "5m" {
+		t.Fatalf("the focused window is on %s", detached.cells[0].interval)
+	}
+}

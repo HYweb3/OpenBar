@@ -203,3 +203,69 @@ if barstate.islast
 		t.Fatal("text of a box left of the chart did not reach into it")
 	}
 }
+
+func TestScriptOffsetPlotPastLastBar(t *testing.T) {
+	a, dir := customApp(t)
+	a.set.Chart.RightBars = 40
+	a.view.offset = 40
+	write(t, filepath.Join(dir, "Shifted.pine"), `//@version=5
+indicator("Shifted", overlay = true)
+p1 = plot(close * 1.01, "a", color = color.rgb(255, 0, 255), linewidth = 3, offset = 26)
+p2 = plot(close * 0.99, "b", color = color.rgb(255, 0, 255), linewidth = 3, offset = 26)
+fill(p1, p2, color = color.rgb(0, 255, 255))
+`)
+	files, _ := readScripts(dir, nil)
+	a.takeScripts(files, false)
+	tt := newTester(a, true)
+	defer tt.Close()
+	m := a.mapper()
+	last := len(m.bars) - 1
+	for _, k := range []int{5, 15, 25} {
+		c := m.bars[last+k-26].C
+		x, y := win(a, m.v.x(last+k, m.w, len(m.bars)), m.y(c*0.99))
+		if findColor(tt.Image(), int(x)-4, int(y)-6, int(x)+4, int(y)+6, color.RGBA{255, 0, 255, 255}) < 0 {
+			t.Fatalf("plot with offset = 26 not drawn at bar last+%d", k)
+		}
+		x, y = win(a, m.v.x(last+k, m.w, len(m.bars)), m.y(c))
+		if findColor(tt.Image(), int(x)-4, int(y)-4, int(x)+4, int(y)+4, color.RGBA{0, 255, 255, 255}) < 0 {
+			t.Fatalf("fill between plots with offset = 26 not drawn at bar last+%d", k)
+		}
+	}
+}
+
+// What is shifted past the newest bar is drawn there for the built-in lines
+// and backgrounds too, and the prices fit it.
+func TestShiftedPastLastBar(t *testing.T) {
+	a, dir := customApp(t)
+	a.set.Chart.RightBars = 40
+	a.view.offset = 40
+	write(t, filepath.Join(dir, "Ahead.pine"), `//@version=6
+indicator("Ahead", overlay = true)
+plot(barstate.islast ? close * 1.5 : close, "a", color = color.rgb(255, 0, 255), linewidth = 3, offset = 26)
+bgcolor(color.rgb(0, 255, 255), offset = 26)
+`)
+	files, _ := readScripts(dir, nil)
+	a.takeScripts(files, false)
+	ma, _ := kindOf("ma")
+	a.addIndicator(ma)
+	ind := findInd(a, "ma")
+	ind.Offset = 26
+	ind.Colors, ind.Widths = []hexColor{hexColor(mygostyle.RGBA(255, 128, 0, 1))}, []float64{3}
+	tt := newTester(a, true)
+	defer tt.Close()
+	m := a.mapper()
+	last := len(m.bars) - 1
+	near := func(bar int, price float64, c color.RGBA) bool {
+		x, y := win(a, m.v.x(bar, m.w, len(m.bars)), m.y(price))
+		return findColor(tt.Image(), int(x)-4, int(y)-6, int(x)+4, int(y)+6, c) >= 0
+	}
+	if !near(last+15, a.seriesFor(ind).at(0, last-11), color.RGBA{255, 128, 0, 255}) {
+		t.Error("MA with offset 26 is not drawn at bar last+15")
+	}
+	if !near(last+20, m.bars[last].C*0.97, color.RGBA{0, 255, 255, 255}) {
+		t.Error("bgcolor with offset 26 is not drawn at bar last+20")
+	}
+	if !near(last+26, m.bars[last].C*1.5, color.RGBA{255, 0, 255, 255}) {
+		t.Error("the prices do not fit the plot's value at bar last+26")
+	}
+}

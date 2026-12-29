@@ -113,6 +113,8 @@ var searchVenues = slices.Concat([]searchVenue{
 	{option{"SSE", "上交所"}, "cn"},
 	{option{"SZSE", "深交所"}, "cn"},
 	{option{"HKEX", "港交所"}, "hk"},
+	{option{"TWSE", "台湾证券交易所"}, "tw"},
+	{option{"TPEX", "台湾柜买中心"}, "tw"},
 	{option{"KRX", "韩国交易所"}, "kr"},
 	{option{"TSE", "东京证券交易所"}, "jp"},
 	{option{"NSE", "印度国家证券交易所"}, "in"},
@@ -120,11 +122,13 @@ var searchVenues = slices.Concat([]searchVenue{
 	{option{"PSX", "巴基斯坦证券交易所"}, "pk"},
 	{option{"MOEX", "莫斯科交易所"}, "ru"},
 	{option{"TADAWUL", "沙特交易所"}, "sa"},
+	{option{"DSEBD", "达卡证券交易所"}, "bd"},
 }, europeVenues(), []searchVenue{
 	{option{"Oanda", "Oanda"}, "oanda"},
 	{option{"Biquote", "Biquote"}, "bq"},
 	{option{"Exness", "Exness"}, "exness"},
 	{option{"MT5", "MT5"}, "mt5"},
+	{option{"CRYPTOCAP", "CoinMarketCap"}, "cap"},
 })
 
 // europeVenues are Europe's exchanges, as the filter offers them: London's
@@ -224,7 +228,8 @@ func (a *application) searchGroups(f searchFilter) []hitGroup {
 // pills, the one picked dark. Picking one keeps the type the same weight, so
 // none of them moves.
 func (a *application) symbolFilters(t *ui.Theme, k palette, field ui.Element) {
-	ui.Row().Key("market-filters").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Wrap(true), mygostyle.Padding(2, 28, 12, 28), mygostyle.Gap(6)).Children(func() {
+	row := ui.Row().Key("market-filters").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Wrap(true), mygostyle.Padding(2, 28, 12, 28), mygostyle.Gap(6))
+	chips := func() {
 		category := func(key, label string) {
 			on := a.set.SearchKind == key
 			b := ui.ButtonBase().Key("category-"+key).Style(mygostyle.Height(34), mygostyle.Padding(0, 15, 0, 15), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(17), mygostyle.Cursor(mygostyle.CursorPointer)).
@@ -252,7 +257,13 @@ func (a *application) symbolFilters(t *ui.Theme, k palette, field ui.Element) {
 		for _, sec := range sections {
 			category(sec.key, sec.label)
 		}
-	})
+	}
+	if !a.phone {
+		row.Children(chips)
+		return
+	}
+	// One line that scrolls sideways: wrapped, the markets took half the screen.
+	row.Style(mygostyle.Wrap(false), mygostyle.Padding(2, 12, 10, 12), mygostyle.Overflow(mygostyle.ScrollX)).Children(chips)
 }
 
 // exchangeMenu is the symbol search's 交易所 ⌄ beside the field: the exchanges
@@ -276,7 +287,7 @@ func (a *application) exchangeMenu(t *ui.Theme, k palette, field ui.Element) {
 			shown = lang.T(v.label)
 		}
 	}
-	b := ui.ButtonBase().Key("exchange-menu").Style(mygostyle.Height(34), mygostyle.Padding(0, 12, 0, 14), mygostyle.NoShrink(true), mygostyle.Radius(17), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("选择交易所"))
+	b := ui.ButtonBase().Key("exchange-menu").Style(mygostyle.Height(34), mygostyle.Padding(mygostyle.Pad(0, 12, 0, 14).Logical()), mygostyle.NoShrink(true), mygostyle.Radius(17), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("选择交易所"))
 	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	open := ui.NewSignal(false)
 	ui.Watch(open.Get, func(value, _ bool) { a.exMenu = value })
@@ -360,7 +371,7 @@ func (a *application) pickRow(t *ui.Theme, k palette, sym string) {
 		label += "  " + tag
 	}
 	listed := market.IsListed(sym)
-	row := ui.Row().Key("row-"+sym).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(pickRowH), mygostyle.NoShrink(true), mygostyle.Padding(0, 22, 0, 28), mygostyle.Gap(16), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label)
+	row := ui.Row().Key("row-"+sym).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(pickRowH), mygostyle.NoShrink(true), mygostyle.Padding(mygostyle.Pad(0, 22, 0, 28).Logical()), mygostyle.Gap(16), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label)
 	selected := ui.NewMemo(func() bool { return a.qb.selected.Get() == sym })
 	row.AccessSelected(selected).Style(mygostyle.Dynamic(func() mygostyle.Attr {
 		if selected.Get() {
@@ -480,11 +491,12 @@ func (a *application) symbolSearch(t *ui.Theme, k palette) {
 		}
 		// Large as TradingView's, and no title: the field says what it is.
 
-		panel.Style(mygostyle.Width(func() float32 { return min(860, size.Get().Width-48) })).Style(mygostyle.Height(func() float32 { return min(760, size.Get().Height-48) })).Style(mygostyle.Radius(18), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(ring), mygostyle.Shadow(mygostyle.BoxShadow{Y: 16, Blur: 48, Color: shade})).Label(panelLabel)
+		a.dialogSize(panel, size, 860, 760, 18)
+		panel.Style(mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(ring), mygostyle.Shadow(mygostyle.BoxShadow{Y: 16, Blur: 48, Color: shade})).Label(panelLabel)
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			filters := modelValue(a, func() searchFilter { return a.filter("") })
 			var field ui.Element
-			ui.Row().Key("pick-field").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(70), mygostyle.NoShrink(true), mygostyle.Padding(22, 20, 12, 28), mygostyle.Gap(14), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Row().Key("pick-field").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(70), mygostyle.NoShrink(true), mygostyle.Padding(mygostyle.Pad(22, 20, 12, 28).Logical()), mygostyle.Gap(14), mygostyle.Align(mygostyle.Center)).Children(func() {
 				ui.Icon(searchIcon).Style(mygostyle.Width(22), mygostyle.Height(22), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true))
 				field = a.searchField(t, k, pickFont)
 				if first {
@@ -531,7 +543,7 @@ func (a *application) symbolSearch(t *ui.Theme, k palette) {
 							sym := cs.Symbol
 							name := a.compareDisplayName(sym)
 							col := modelValue(a, cs.color)
-							ui.Row().Key("cmp-pill-"+sym).Style(mygostyle.Height(26), mygostyle.Padding(0, 4, 0, 8), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Radius(13), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Children(func() {
+							ui.Row().Key("cmp-pill-"+sym).Style(mygostyle.Height(26), mygostyle.Padding(mygostyle.Pad(0, 4, 0, 8).Logical()), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Radius(13), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Children(func() {
 								ui.Box().Style(mygostyle.Width(8), mygostyle.Height(8), mygostyle.Radius(4), mygostyle.NoShrink(true), mygostyle.Background(col))
 								ui.Text(name).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true))
 								x := ui.ButtonBase().Key("cmp-pill-del-"+sym).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(9), mygostyle.Cursor(mygostyle.CursorPointer)).
@@ -632,7 +644,7 @@ func (a *application) navShortcuts() {
 
 // modalOpen is whether a dialog takes the keys.
 func (a *application) modalOpen() bool {
-	return a.dialog || a.indList || a.indDialog || a.drawDialog || a.ed != nil || a.intra != nil || a.symSearch || a.ivq.open || a.alertsOpen || a.gotoOpen || a.treeOpen || a.replay.sim.ReportOpen || a.set.Paper.Acct.ReportOpen || a.stratOpen || a.scr.Open || a.mkt.Open || a.notesOpen || a.sharing.Open || a.urlImport.Open || a.news.Open || a.cal.Open || a.trading.Open || a.realTrade.ReportOpen || a.realTrade.Pending != nil || a.realTrade.Editing != nil
+	return a.syncer.asks || a.dialog || a.indList || a.indDialog || a.drawDialog || a.ed != nil || a.intra != nil || a.symSearch || a.ivq.open || a.alertsOpen || a.gotoOpen || a.treeOpen || a.replay.sim.ReportOpen || a.set.Paper.Acct.ReportOpen || a.stratOpen || a.scr.Open || a.mkt.Open || a.notesOpen || a.sharing.Open || a.urlImport.Open || a.news.Open || a.cal.Open || a.trading.Open || a.realTrade.ReportOpen || a.realTrade.Pending != nil || a.realTrade.Editing != nil
 }
 
 // typing is whether text is being typed outside a dialog: in the search,

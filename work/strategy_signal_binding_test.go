@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"math"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -345,5 +347,68 @@ func TestAutoRunStillPausesOnSameTabIndicatorConflict(t *testing.T) {
 	a.pollOneAuto(run)
 	if run.Error == "" {
 		t.Fatal("same-tab conflicting binding did not pause the run")
+	}
+}
+
+// A run trades by the script and the inputs it was started with. A script
+// saved over, as by hand, an import or a sync folder, or an input changed on
+// the chart shows there, and in the manager, but moves no order until the run
+// is started again.
+func TestAutoRunKeepsTheScriptItWasStartedWith(t *testing.T) {
+	src := func(id string) string {
+		return "//@version=6\nstrategy(\"S\", overlay=true)\nn = input.int(20, \"N\")\nif bar_index % n == 0\n    strategy.entry(\"" + id + "\", strategy.long)\nif bar_index % n == 5\n    strategy.close(\"" + id + "\")\n"
+	}
+	for _, c := range []struct {
+		name   string
+		change func(a *application, file string)
+	}{
+		{"the script saved over", func(a *application, file string) {
+			write(t, file, src("changed"))
+			files, _ := readScripts(filepath.Dir(file), nil)
+			a.takeScripts(files, false)
+		}},
+		{"an input", func(a *application, _ string) { a.cells[0].indicators[0].Params = []float64{30} }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, dir := customApp(t)
+			file := filepath.Join(dir, "S.pine")
+			write(t, file, src("first"))
+			a, _ := multiAuto(t)
+			files, _ := readScripts(dir, nil)
+			a.takeScripts(files, true)
+			a.cells[0].indicators[0].Kind, a.cells[0].indicators[0].Params = "pine:S", []float64{20}
+			a.armAutoTrade()
+			run := a.autoState()
+			want := fmt.Sprint(a.runResultSignals(run))
+			if !run.On || !strings.Contains(want, "first") {
+				t.Fatalf("not started: %q, signals %.80s", run.Error, want)
+			}
+			const notice = "启动后改过脚本或参数，仍按启动时的运行"
+			a.pollOneAuto(run)
+			if got := a.autoRunStatus(run); strings.Contains(got, notice) {
+				t.Fatalf("said to be changed at once: %s", got)
+			}
+
+			c.change(a, file)
+			a.pollOneAuto(run)
+			if got := fmt.Sprint(a.runResultSignals(run)); got != want {
+				t.Fatal("the running strategy follows the change")
+			}
+			if got := a.autoRunStatus(run); !run.On || !strings.Contains(got, notice) {
+				t.Fatalf("on %v, status %q", run.On, got)
+			}
+
+			a.stopRun(run)
+			if !a.armRun(run) {
+				t.Fatal(run.Error)
+			}
+			a.pollOneAuto(run)
+			if got := fmt.Sprint(a.runResultSignals(run)); got == want {
+				t.Fatal("started again, it still has the old script or input")
+			}
+			if got := a.autoRunStatus(run); strings.Contains(got, notice) {
+				t.Fatalf("started again, status %q", got)
+			}
+		})
 	}
 }

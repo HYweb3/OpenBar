@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"candle/pine"
 )
@@ -127,7 +128,7 @@ func TestStrategyReportSheets(t *testing.T) {
 		EquityCurve: []float64{1000, 1010, 1020},
 	}
 	e := strategyEntry{kind: &indKind{name: "MA"}}
-	sheets := strategyReportSheets(e, res, 3)
+	sheets := strategyReportSheets(e, res, 3, time.UTC)
 	if len(sheets) != 4 {
 		t.Fatalf("sheets = %d, want 4", len(sheets))
 	}
@@ -145,7 +146,7 @@ func TestStrategyReportSheets(t *testing.T) {
 	trades := readXLSXSheet(t, data, 2)
 	for ref, want := range map[string]xlsxTestCell{
 		"A2": {"1", true}, "B2": {text: "多"}, "C2": {"0.1", true},
-		"E2": {text: xlsxTime(1700003600000)}, "F2": {"100", true},
+		"E2": {text: "2023-11-14 23:13:20"}, "F2": {"100", true},
 	} {
 		if trades[ref] != want {
 			t.Errorf("trades %s = %v, want %v", ref, trades[ref], want)

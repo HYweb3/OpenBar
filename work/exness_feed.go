@@ -11,7 +11,8 @@ import (
 
 // Exness's market data reads the Exness trading account kept with the other
 // exchange accounts (the 交易所 API dialog): its credentials never go into
-// settings.json, so no export, share link or sync folder carries them.
+// settings.json, so no export or share link carries them, and the sync folder
+// only sealed (sync_secrets.go).
 
 // exnessProfile is the Exness account the charts read: the default
 // exchange account when it is Exness's, else the first Exness one.

@@ -118,7 +118,7 @@ func defaultStyle() style {
 		Title: true, Values: true, Change: true, VolumeValue: true, Logo: true, IndTitles: true, IndInputs: true, IndLegendValues: true,
 		NoOverlap: true, IndValues: true, Countdown: true, HighLowMarks: true, Weekday: true, DateFormat: "2006-01-02",
 		VertGrid: true, HorzGrid: true, BreakWidth: 1, TextSize: 12, TopMargin: 8, BottomMargin: 22, RightBars: 6,
-		WatchH: 220, WatchW: watchW, WatchDetail: true, WatchDetailH: 212,
+		WatchH: 220, WatchW: watchW, WatchDetail: true, WatchDetailH: detailH,
 	}
 }
 
@@ -325,10 +325,10 @@ var weekdays = [...]string{"日", "一", "二", "三", "四", "五", "六"}
 
 // weekday is t's day of the week, short: 周一, Mon.
 func weekday(t time.Time) string {
-	if lang.English() {
+	if !lang.Chinese() {
 		return t.Weekday().String()[:3]
 	}
-	return "周" + weekdays[t.Weekday()]
+	return lang.T("周" + weekdays[t.Weekday()])
 }
 
 // crossTime is the full time of a bar ivMs long opening at ms, as the
@@ -352,7 +352,7 @@ func clockText(t time.Time, twelve bool) string {
 	switch {
 	case !twelve:
 		return t.Format("15:04")
-	case lang.English():
+	case !lang.Chinese():
 		return t.Format("3:04 PM")
 	case t.Hour() < 12:
 		return "上午" + t.Format("3:04")

@@ -11,7 +11,7 @@
 //
 //	openbar-release changelog 0.12.14
 //	openbar-release bump 0.12.14
-//	openbar-release build -platform darwin/arm64,darwin/amd64,windows/amd64,linux/amd64
+//	openbar-release build -platform darwin/arm64,darwin/amd64,windows/amd64,linux/amd64,android/arm64,ios/arm64
 //	openbar-release upload -publish
 //	openbar-release cut 0.12.14 -mode local   # build & publish locally (~25-35s)
 //	openbar-release cut 0.12.14 -mode tag     # push tag for GitHub Actions (~2s local)
@@ -48,7 +48,11 @@ const (
 	winresVersion    = "v0.3.3"
 	defaultKeyRel    = "Library/Application Support/mygo/update-keys/Candle/mygo-update.key"
 	defaultRepo      = "margbug01/OpenBar"
-	defaultPlatforms = "darwin/arm64,darwin/amd64,windows/amd64,linux/amd64"
+	defaultPlatforms = "darwin/arm64,darwin/amd64,windows/amd64,linux/amd64,android/arm64,ios/arm64"
+	// androidKeyDir, in the home directory, has the key that signs OpenBar for
+	// Android, openbar-release.jks, and keystore.env: its password, and where
+	// this machine keeps the JDK, the SDK and the NDK, a KEY=value a line.
+	androidKeyDir = ".config/openbar-android"
 )
 
 type mygoConfig struct {
@@ -382,11 +386,101 @@ func regenWinRes(ver string) error {
 	return nil
 }
 
+// googleSecretFile is where a build embeds the secret of OpenBar's desktop
+// client at Google from: see work/googleapp/README.md.
+const googleSecretFile = "work/googleapp/desktop-secret"
+
+// putGoogleSecret writes the secret there, from OPENBAR_GOOGLE_SECRET or the
+// file Google gave with it, and returns what takes it away. Without one
+// computers get no Google sign-in: a release must have it.
+func putGoogleSecret(must bool) (func(), error) {
+	secret := strings.TrimSpace(os.Getenv("OPENBAR_GOOGLE_SECRET"))
+	if home, err := os.UserHomeDir(); err == nil && secret == "" {
+		var f struct {
+			Installed struct {
+				Secret string `json:"client_secret"`
+			}
+		}
+		if data, err := os.ReadFile(filepath.Join(home, ".config", "openbar-google", "desktop.json")); err == nil && json.Unmarshal(data, &f) == nil {
+			secret = f.Installed.Secret
+		}
+	}
+	if secret == "" {
+		if must {
+			return nil, errors.New("no Google client secret: set OPENBAR_GOOGLE_SECRET, or keep ~/.config/openbar-google/desktop.json")
+		}
+		fmt.Println("  no Google client secret: this build offers no Google sign-in")
+		return func() {}, nil
+	}
+	if err := os.WriteFile(googleSecretFile, []byte(secret), 0o600); err != nil {
+		return nil, err
+	}
+	return func() { os.Remove(googleSecretFile) }, nil
+}
+
+// editMyGo changes work/mygo.json for a build; what it returns puts the file
+// back.
+func editMyGo(edit func(conf map[string]any)) (putBack func(), err error) {
+	const file = "work/mygo.json"
+	was, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	var conf map[string]any
+	if err := json.Unmarshal(was, &conf); err != nil {
+		return nil, err
+	}
+	edit(conf)
+	data, err := json.MarshalIndent(conf, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := writeFileAtomic(file, data, 0o644); err != nil {
+		return nil, err
+	}
+	return func() { writeFileAtomic(file, was, 0o644) }, nil
+}
+
+// section is conf's object of that name, made if it has none.
+func section(conf map[string]any, name string) map[string]any {
+	s, ok := conf[name].(map[string]any)
+	if !ok {
+		s = map[string]any{}
+		conf[name] = s
+	}
+	return s
+}
+
+// signAndroid has mygo sign Android's build with OpenBar's own key. env is
+// keystore.env's. A phone takes an update signed with this key alone, so there
+// is no build without it.
+func signAndroid() (putBack func(), env []string, err error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, nil, err
+	}
+	dir := filepath.Join(home, androidKeyDir)
+	lines, err := os.ReadFile(filepath.Join(dir, "keystore.env"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("no key to sign Android's build (leave android/arm64 out of -platform): %w", err)
+	}
+	for l := range strings.Lines(string(lines)) {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			env = append(env, l)
+		}
+	}
+	putBack, err = editMyGo(func(conf map[string]any) {
+		android := section(conf, "android")
+		android["keystore"], android["keyAlias"] = filepath.Join(dir, "openbar-release.jks"), "openbar"
+	})
+	return putBack, env, err
+}
+
 // cmdBuild compiles requested platforms in parallel and packages all GitHub
 // Release assets into <out>/release/.
 func cmdBuild(args []string) error {
 	fs := flag.NewFlagSet("build", flag.ExitOnError)
-	platformsFlag := fs.String("platform", defaultPlatforms, "comma-separated platforms (darwin/arm64,darwin/amd64,windows/amd64,linux/amd64)")
+	platformsFlag := fs.String("platform", defaultPlatforms, "comma-separated platforms (darwin/arm64,darwin/amd64,windows/amd64,linux/amd64,android/arm64,ios/arm64)")
 	outFlag := fs.String("out", "outputs", "output base directory")
 	keyFlag := fs.String("key", "", "path to mygo-update.key (falls back to MYGO_UPDATER_PRIVATE_KEY or default macOS key path)")
 	allowUnsigned := fs.Bool("allow-unsigned", false, "allow building without updater signing key (for PR previews)")
@@ -426,6 +520,22 @@ func cmdBuild(args []string) error {
 		if privKey == "" {
 			return errors.New("no signing key found: set MYGO_UPDATER_PRIVATE_KEY, pass -key, or use -allow-unsigned")
 		}
+	}
+
+	putBack, err := putGoogleSecret(!*allowUnsigned)
+	if err != nil {
+		return err
+	}
+	defer putBack()
+
+	var androidEnv []string
+	if slices.Contains(targets, "android/arm64") {
+		unsign, env, err := signAndroid()
+		if err != nil {
+			return err
+		}
+		defer unsign()
+		androidEnv = env
 	}
 
 	// Ensure CHANGELOG has notes when signing (mygo build requires it).
@@ -469,32 +579,50 @@ func cmdBuild(args []string) error {
 		err    error
 	}
 	results := make([]buildRes, len(targets))
+	build := func(i int, target string) {
+		tp := time.Now()
+		slug := strings.ReplaceAll(target, "/", "-")
+		platOut := filepath.Join(outAbs, ".plat-"+slug)
+		_ = os.RemoveAll(platOut)
+
+		var extraEnv []string
+		if target == "android/arm64" {
+			extraEnv, slug = slices.Clone(androidEnv), "android" // as mygo names its directory
+		}
+		if privKey != "" {
+			extraEnv = append(extraEnv, "MYGO_UPDATER_PRIVATE_KEY="+privKey)
+		}
+		mygoArgs := []string{"build", "-platform", target, "-skip-installer", "-o", platOut}
+		var cmdErr error
+		if mygoBin != "" {
+			cmdErr = runCmd("work", extraEnv, mygoBin, mygoArgs...)
+		} else {
+			full := append([]string{"run", "github.com/egoist/mygo/cmd/mygo@" + mygoCLIVersion}, mygoArgs...)
+			cmdErr = runCmd("work", extraEnv, "go", full...)
+		}
+		results[i] = buildRes{target: target, dir: filepath.Join(platOut, slug), dur: time.Since(tp), err: cmdErr}
+	}
 	var wg sync.WaitGroup
 	for i, target := range targets {
-		wg.Add(1)
-		go func(i int, target string) {
-			defer wg.Done()
-			tp := time.Now()
-			slug := strings.ReplaceAll(target, "/", "-")
-			platOut := filepath.Join(outAbs, ".plat-"+slug)
-			_ = os.RemoveAll(platOut)
-
-			var extraEnv []string
-			if privKey != "" {
-				extraEnv = append(extraEnv, "MYGO_UPDATER_PRIVATE_KEY="+privKey)
-			}
-			mygoArgs := []string{"build", "-platform", target, "-skip-installer", "-o", platOut}
-			var cmdErr error
-			if mygoBin != "" {
-				cmdErr = runCmd("work", extraEnv, mygoBin, mygoArgs...)
-			} else {
-				full := append([]string{"run", "github.com/egoist/mygo/cmd/mygo@" + mygoCLIVersion}, mygoArgs...)
-				cmdErr = runCmd("work", extraEnv, "go", full...)
-			}
-			results[i] = buildRes{target: target, dir: filepath.Join(platOut, slug), dur: time.Since(tp), err: cmdErr}
-		}(i, target)
+		if target != "ios/arm64" {
+			wg.Go(func() { build(i, target) })
+		}
 	}
 	wg.Wait()
+	// iOS after the others, which read the same mygo.json: its icon is another,
+	// that fills the square. The package is unsigned, for the tools people
+	// install one with, which sign it as theirs.
+	if i := slices.Index(targets, "ios/arm64"); i >= 0 {
+		putBack, err := editMyGo(func(conf map[string]any) {
+			conf["icon"] = "assets/icon-ios.png"
+			section(conf, "ios")["distribution"] = "unsigned"
+		})
+		if err != nil {
+			return err
+		}
+		build(i, targets[i])
+		putBack()
+	}
 
 	for _, r := range results {
 		if r.err != nil {
@@ -519,6 +647,10 @@ func cmdBuild(args []string) error {
 				stageErrs[i] = stageWindows(r.dir, stageDir, ver)
 			case "linux/amd64":
 				stageErrs[i] = stageLinux(r.dir, stageDir, ver, cmp.Or(cfg.Updates.GitHub, defaultRepo))
+			case "android/arm64":
+				stageErrs[i] = copyFile(filepath.Join(r.dir, "openbar-"+ver+".apk"), filepath.Join(stageDir, "OpenBar-v"+ver+"-android-arm64.apk"))
+			case "ios/arm64":
+				stageErrs[i] = copyFile(filepath.Join(r.dir, "openbar-"+ver+".ipa"), filepath.Join(stageDir, "OpenBar-v"+ver+"-ios-unsigned.ipa"))
 			}
 		}(i, r)
 	}

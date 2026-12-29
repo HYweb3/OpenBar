@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -123,5 +124,38 @@ func TestOrderLabelsSwitch(t *testing.T) {
 	}
 	if saved := cloneIndicator(*ind); !saved.fix() || !saved.itemHidden(orderLabelsKey) {
 		t.Fatal("the switch is not kept with the indicator")
+	}
+}
+
+// The prices orders filled at are marked on their candles, an entry's on the
+// left and an exit's on the right, and an exit's bar has an arrow too; the
+// style page's switch takes the prices off (#247).
+func TestFillPriceMarks(t *testing.T) {
+	a, ind := strategyApp(t, orderScript)
+	tt := newTester(a, true)
+	defer tt.Close()
+	tr := a.seriesFor(ind).vm.Strategy.Trades[0]
+	// ink is how much of c is in a box at dx, dy off bar's middle at price.
+	ink := func(bar int, price float64, dx, dy, w, h float32, c mygostyle.Color) int {
+		tt.MoveTo(testPoint(1319, 819))
+		tt.Frame()
+		x := chartLeft(a) + a.view.x(bar, a.plotW, len(a.bars))
+		y := chartTop(a) + a.shown.y(price, a.axis)
+		return countPixels(tt.Image(), ui.Rect{X: x + dx, Y: y + dy, W: w, H: h}, func(p color.RGBA) bool { return near8(p, c, 60) })
+	}
+	half := a.view.spacing/2 + 1
+	entry := func() int { return ink(tr.EntryBar, tr.Entry, -half-5, -4, 5, 8, paletteFor(true).up) }
+	exit := func() int { return ink(tr.ExitBar, tr.Exit, half, -4, 5, 8, exitInk) }
+	arrow := func() int { return ink(tr.ExitBar, a.bars[tr.ExitBar].H, -6, -13, 12, 9, exitInk) }
+	if entry() == 0 || exit() == 0 || arrow() == 0 {
+		t.Fatalf("ink: entry price %d, exit price %d, exit arrow %d", entry(), exit(), arrow())
+	}
+	a.openIndicator(ind.ID)
+	tt.Frame()
+	click(t, tt, "样式")
+	click(t, tt, "成交价标记")
+	click(t, tt, "确认")
+	if exit() != 0 || arrow() == 0 {
+		t.Fatalf("switched off: exit price ink %d, exit arrow ink %d", exit(), arrow())
 	}
 }

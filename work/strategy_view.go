@@ -44,9 +44,9 @@ type strategyRangeState struct {
 }
 
 // strategyRangeBounds resolves the selected range against the loaded bars, in
-// the days of this machine's zone, as the trade tables tell time.
+// the days of the chart's zone, as the report's trades tell time.
 func (a *application) strategyRangeBounds(bars []market.Bar) (time.Time, time.Time, bool) {
-	return a.strategyRangeIn(bars, time.Local)
+	return a.strategyRangeIn(bars, a.set.Chart.loc())
 }
 
 // strategyRangeIn is strategyRangeBounds in the days of loc.
@@ -157,13 +157,13 @@ func (a *application) strategyRangedResult(e strategyEntry, from, to time.Time) 
 	return res
 }
 
-// strategyTradeTime is the entry time of a round-trip trade, in the same
-// local format the other trade tables use.
-func strategyTradeTime(tr pine.StrategyTrade) string {
+// strategyTradeTime is the entry time of a round-trip trade in loc, in the
+// format the other trade tables use.
+func strategyTradeTime(tr pine.StrategyTrade, loc *time.Location) string {
 	if tr.EntryTime <= 0 {
 		return "—"
 	}
-	return time.UnixMilli(tr.EntryTime).Local().Format("2006-01-02 15:04")
+	return time.UnixMilli(tr.EntryTime).In(loc).Format("2006-01-02 15:04")
 }
 
 func (a *application) strategyEntries() []strategyEntry {
@@ -374,7 +374,7 @@ func (a *application) strategyLegendPill(t *ui.Theme, k palette, id int64, kind 
 		tint, ink = k.muted, t.TextMuted
 	}
 	pillText := lang.F("回测 %s (%d笔)", pctText(res.NetProfitPct, 1), res.TotalTrades)
-	b := ui.ButtonBase().Key(fmt.Sprintf("strat-pill-%d", id)).Style(mygostyle.Height(19), mygostyle.Padding(0, 6, 0, 6), mygostyle.Margin(0, 4, 0, 0), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.45))).Label(lang.F("%s 策略回测", kind.short)).Tooltip(a.tip(lang.T("打开策略回测报告"), cmdStrategy))
+	b := ui.ButtonBase().Key(fmt.Sprintf("strat-pill-%d", id)).Style(mygostyle.Height(19), mygostyle.Padding(0, 6, 0, 6), mygostyle.Margin(mygostyle.Pad(0, 4, 0, 0).Logical()), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.45))).Label(lang.F("%s 策略回测", kind.short)).Tooltip(a.tip(lang.T("打开策略回测报告"), cmdStrategy))
 
 	b.Style(mygostyle.Background(tint.Alpha(0.14)), mygostyle.Hover(mygostyle.Background(tint.Alpha(0.24))))
 	b.Children(func() {
@@ -520,7 +520,7 @@ func (a *application) strategyDialog(t *ui.Theme, k palette) {
 							iv.name(),
 							lang.F("初始资金 %s · 手续费 %s", formatWholeUSD(cfg.InitialCapital), strategyCommissionText(cfg)),
 						)
-						ui.Text(sub).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 18, 8, 24), mygostyle.SingleLine(true))
+						ui.Text(sub).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(mygostyle.Pad(0, 18, 8, 24).Logical()), mygostyle.SingleLine(true))
 						ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(0, 24, 9, 24), mygostyle.Gap(6)).Children(func() {
 							ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
 								ui.Text(lang.T("回测区间")).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.Width(60), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
@@ -606,7 +606,7 @@ func (a *application) strategyDialog(t *ui.Theme, k palette) {
 						return mygostyle.Hover(mygostyle.Background(k.hover))
 					}))
 					row.Children(func() {
-						ui.Text(strategyTradeTime(trade)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(116), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
+						ui.Text(modelValue(a, func() string { return strategyTradeTime(trade, a.set.Chart.loc()) })).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(116), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 						ui.Text(strconv.Itoa(trade.ID)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(32), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 						ui.Row().Style(mygostyle.Width(48), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center)).Children(func() {
 							ui.Box().Style(mygostyle.Padding(2, 7), mygostyle.Radius(4), mygostyle.Background(sideCol.Alpha(0.16))).Children(func() {
@@ -728,8 +728,8 @@ func strategyFigures(t *ui.Theme, k palette, res *pine.StrategyResult) []strateg
 	ddText, ddSub := "0.00%", "$0.00"
 	ddCol := t.Text
 	if res.MaxDrawdownPct >= 0.005 {
-		ddText = fmt.Sprintf("-%.2f%%", res.MaxDrawdownPct)
-		ddSub = "-" + formatUSD(res.MaxDrawdown)
+		ddText = lang.Signed(fmt.Sprintf("-%.2f%%", res.MaxDrawdownPct))
+		ddSub = lang.Signed("-" + formatUSD(res.MaxDrawdown))
 		ddCol = k.down
 	}
 	return []strategyFigure{

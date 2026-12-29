@@ -317,7 +317,11 @@ var pingEvery = 15 * time.Second
 // and ping, unless nil, every pingEvery. A string ping is sent as plain text:
 // Bitget answers a JSON ping with 30002 and closes the stream.
 func subscribe(ctx context.Context, client *http.Client, u string, subs []any, ping any, fn func([]byte) error) error {
-	c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: client})
+	return subscribeWithHeaders(ctx, client, u, subs, ping, nil, fn)
+}
+
+func subscribeWithHeaders(ctx context.Context, client *http.Client, u string, subs []any, ping any, headers http.Header, fn func([]byte) error) error {
+	c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: client, HTTPHeader: headers})
 	if err != nil {
 		return err
 	}

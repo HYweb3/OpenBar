@@ -60,9 +60,10 @@ func testAppFrom(set settings) *application {
 	a.tv.HTTP = offlineHTTP
 	a.twelve.HTTP = offlineHTTP
 	a.webhookHTTP = offlineHTTP
+	a.syncer.http = offlineHTTP
 	a.us.fetch = func(context.Context) ([]byte, error) { return nil, errors.New("offline test") }
 	a.nse.fetch = a.us.fetch
-	a.psx.fetch, a.moex.fetch, a.saudi.fetch = a.us.fetch, a.us.fetch, a.us.fetch
+	a.psx.fetch, a.moex.fetch, a.saudi.fetch, a.taiwan.fetch = a.us.fetch, a.us.fetch, a.us.fetch, a.us.fetch
 	a.spawn = func(func()) {}
 	a.set.DrawTools = true // the tests draw from the column, which starts folded away
 	a.open("BTCUSDT", "1h")

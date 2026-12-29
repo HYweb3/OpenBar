@@ -375,13 +375,13 @@ func (k bookKind) fill(a *application, bars []market.Bar, p []float64, out [][]f
 // Binance keeps no history of it.
 func (k bookKind) status(a *application) (string, bool) {
 	if _, ok := a.booksOf(a.symbol); !ok {
-		return lang.T("需要实时盘口：只支持币安现货和永续"), false
+		return lang.T("当前品种没有实时盘口数据"), false
 	}
 	f := a.books[a.symbol]
 	if f == nil || f.rev == 0 {
 		return lang.T("接收盘口中…"), true
 	}
-	return lang.F("盘口记录自 %s，币安不提供历史盘口", time.UnixMilli(f.since).Format("15:04")), true
+	return lang.F("盘口记录自 %s", time.UnixMilli(f.since).Format("15:04")), true
 }
 
 // calcOBI is each bar's imbalance: its last second's EMA.

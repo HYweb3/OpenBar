@@ -52,7 +52,8 @@ func TestShippedIndicatorsRun(t *testing.T) {
 			v := m.Plots[j][len(bars)-1]
 			if !math.IsNaN(v) {
 				shown++
-			} else if !oneSide && !(filepath.Base(f) == "vwap.pine" && j > 0) {
+			} else if !oneSide && !(filepath.Base(f) == "vwap.pine" && j > 0) &&
+				!(filepath.Base(f) == "vegas.pine" && j >= 3) { // long tunnel needs 676 bars
 				t.Errorf("%s: %s has no value on the last bar", f, p.Title)
 			}
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,8 +16,19 @@ import (
 
 // An English reader sees no Chinese: not on the chart, its menu, the
 // watchlist or the search, nor in any dialog or any tab of one.
-func TestEnglishShowsNoChinese(t *testing.T) {
-	lang.Set("en")
+func TestEnglishShowsNoChinese(t *testing.T) { showsNone(t, "en", han) }
+
+// Nor does it show simplified characters in traditional Chinese.
+func TestTraditionalShowsNoSimplified(t *testing.T) { showsNone(t, "zh-Hant", simplified) }
+
+// simplified is whether s has a simplified character, one that is no
+// traditional one of another word, 里 of 里昂 or 游 of 游標, too.
+func simplified(s string) bool {
+	return s != "简体中文" && strings.ContainsFunc(s, func(r rune) bool { return lang.Hant(string(r)) != string(r) && !strings.ContainsRune("里游", r) })
+}
+
+func showsNone(t *testing.T, tag string, of func(string) bool) {
+	lang.Set(tag)
 	t.Cleanup(func() { lang.Set("") })
 	a := testApp()
 	a.view.spacing = 10
@@ -35,7 +47,7 @@ func TestEnglishShowsNoChinese(t *testing.T) {
 	chinese := func(where string, texts []string) {
 		t.Helper()
 		for _, s := range texts {
-			if han(s) && !seen[s] {
+			if of(s) && !seen[s] {
 				seen[s] = true
 				t.Errorf("%s: %q", where, s)
 			}
@@ -46,7 +58,7 @@ func TestEnglishShowsNoChinese(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 		chinese(where, tt.Texts())
-		shot(t, tt, "en-"+strings.NewReplacer(" ", "-", "›", "").Replace(where))
+		shot(t, tt, tag+"-"+strings.NewReplacer(" ", "-", "›", "").Replace(where))
 	}
 
 	look("chart")
@@ -54,15 +66,15 @@ func TestEnglishShowsNoChinese(t *testing.T) {
 	chinese("chart menu", tt.Menu())
 	tt.CloseMenu()
 
-	click(t, tt, "Chart settings")
+	click(t, tt, lang.T("图表设置"))
 	for _, pg := range settingsPages { // every page, a new one too
 		page := lang.T(pg.label)
 		click(t, tt, page)
 		look("settings › " + page)
 	}
-	click(t, tt, "Cancel")
+	click(t, tt, lang.T("取消"))
 
-	click(t, tt, "Indicators")
+	click(t, tt, lang.T("指标"))
 	for range 12 {
 		look("indicators")
 		tt.Wheel(testPoint(660, 500), 0, 300, false, 0)
@@ -193,6 +205,116 @@ func TestEnglishTradingQueryTabsShowNoChinese(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Spanish, chosen in the settings, shows at once on the chart too, with
+// English and no Chinese for what it lacks (#223).
+func TestChoosingSpanish(t *testing.T) {
+	t.Cleanup(func() { lang.Set("") })
+	a := testApp()
+	tt := newTester(a, true)
+	click(t, tt, "图表设置")
+	a.lang.choose("es")
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	for _, want := range []string{"Ajustes", "Apariencia", "Indicadores", "Español (beta)"} {
+		if !tt.HasText(want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	for _, pg := range settingsPages {
+		click(t, tt, lang.T(pg.label))
+		tt.Frame()
+		for _, s := range tt.Texts() {
+			if han(s) && s != "简体中文" && s != "繁體中文" {
+				t.Errorf("%s: %q", lang.T(pg.label), s)
+			}
+		}
+	}
+	shot(t, tt, "es-settings")
+}
+
+// Arabic, chosen in the settings, mirrors the window but not the chart, and
+// keeps every number's sign before it (#248).
+func TestArabic(t *testing.T) {
+	t.Cleanup(func() { lang.Set("") })
+	a := testApp()
+	day := a.dayStart(time.Now())
+	for i, s := range a.set.Watch { // rows that rose and fell
+		a.dayOpens[s] = dayOpen{day: day, price: a.quotes[s].Last * (1 + 0.01*float64(i%3-1))}
+	}
+	tt := newTester(a, true)
+	click(t, tt, "图表设置")
+	a.lang.choose("ar")
+	tt.SetDirection(ui.RightToLeft) // as MyGo does for the locale
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+
+	loose := regexp.MustCompile(`(^|[^\x{200e}\w])[-+][$]?\d`)
+	signs := 0
+	look := func(state string) {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		for _, s := range tt.Texts() {
+			if han(s) && s != "简体中文" && s != "繁體中文" {
+				t.Errorf("%s: %q", state, s)
+			}
+			// After a letter or a mark of the left, a sign reads as it is written.
+			if strings.Contains(s, "\u200e-") || strings.Contains(s, "\u200e+") {
+				signs++
+			} else if loose.MatchString(s) && !strings.ContainsFunc(s, unicode.IsLetter) {
+				t.Errorf("%s: the sign of %q goes to its right", state, s)
+			}
+		}
+		shot(t, tt, "ar-"+strings.ReplaceAll(state, " ", "-"))
+	}
+	for _, want := range []string{"الإعدادات", "المظهر", "المؤشرات", "العربية (beta)"} {
+		if !tt.HasText(want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	for _, pg := range settingsPages {
+		click(t, tt, lang.T(pg.label))
+		look("settings " + pg.label)
+	}
+	click(t, tt, lang.T("确认"))
+	look("main")
+	if signs == 0 {
+		t.Error("no signed number shown")
+	}
+	// The watchlist is on the left, its edge by the charts dragged to the
+	// right widens it; the prices stay on the chart's right.
+	edge, ok := tt.Find(lang.T("拖动调整自选列表的宽度"))
+	plot := a.cell.chartEl.Bounds()
+	if !ok || edge.X > plot.X {
+		t.Fatalf("the watchlist's edge at %+v, the chart at %+v", edge, plot)
+	}
+	was := a.watchWidth()
+	x, y := edge.X+edge.W/2, edge.Y+edge.H*3/4
+	tt.Press(testPoint(x, y), 0)
+	for i := 1; i <= 4; i++ {
+		tt.MoveTo(testPoint(x+float32(i)*10, y))
+		tt.Frame()
+	}
+	tt.Release(testPoint(x+40, y))
+	if got := a.watchWidth(); got != was+40 {
+		t.Errorf("dragged 40 to the right, the watchlist went from %v to %v wide", was, got)
+	}
+
+	a.openAlerts(80000)
+	look("alerts")
+	a.alertsOpen = false
+	acct := newPaperAccount(10000, 1)
+	if !acct.open("BTCUSDT", 1, 0.1, 80000, 1) || !acct.closeAll("BTCUSDT", 0, 70000, 2, exitManual) {
+		t.Fatal("no losing trade")
+	}
+	acct.ReportOpen = true
+	a.set.Paper.Acct = acct
+	a.publishUI()
+	look("paper report")
 }
 
 func han(s string) bool {

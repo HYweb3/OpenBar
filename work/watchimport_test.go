@@ -43,3 +43,17 @@ func TestImportWatchFile(t *testing.T) {
 		t.Fatalf("the list Mine holds %+v", d.Groups)
 	}
 }
+
+// A code under an exchange's prefix names a share of that exchange only:
+// one of the same code elsewhere is another company (#242). What trades
+// alike everywhere is still found by its code.
+func TestImportKeepsToTheExchange(t *testing.T) {
+	a := mixedApp()
+	a.importWatch("GPW:CIG,GPW:WIG20,OSL:EQNR,NEWCONNECT:TSLA,TWSE:ABC,CAPITALCOM:EURUSD")
+	if got, want := a.set.Watch[7:], []string{"GPW:CIG", "GPW:WIG20", "XOSL:EQNR", "FX:EURUSD"}; !slices.Equal(got, want) {
+		t.Fatalf("imported %v, want %v", got, want)
+	}
+	if said := a.notices[len(a.notices)-1].text; !strings.Contains(said, "2 个没认出：NEWCONNECT:TSLA TWSE:ABC") {
+		t.Fatalf("said %q", said)
+	}
+}

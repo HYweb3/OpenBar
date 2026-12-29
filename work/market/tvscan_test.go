@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -66,57 +67,78 @@ func TestTVScanSnapshot(t *testing.T) {
 	}
 }
 
-// A watchlist's US stocks' pre-market or after-hours moves come in one
-// request, the session's as New York's clock has it: Yahoo's BRK-B asked as
-// TradingView's BRK.B, the primary listing's taken over another, the OTC's
-// and those without a move left out.
+// The scanner's pre-market or after-hours prices come in one request, those
+// of the session it says a stock is in, 15 minutes late: Yahoo's BRK-B asked
+// as TradingView's BRK.B, the primary listing's taken over another, the
+// OTC's left out; none in the regular session.
 func TestTVScanExtended(t *testing.T) {
-	var cols [][]string
+	session, requests := "pre_market", 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
 		var q struct {
-			Columns []string
-			Filter  []struct{ Right []string }
+			Filter []struct{ Right []string }
 		}
 		json.NewDecoder(r.Body).Decode(&q)
-		cols = append(cols, q.Columns)
-		if r.URL.Path != "/america/scan" || len(q.Filter) != 1 || len(cols) == 1 && !slices.Equal(q.Filter[0].Right, []string{"AAPL", "BRK.B", "MSFT"}) {
+		if r.URL.Path != "/america/scan" || len(q.Filter) != 1 || !slices.Equal(q.Filter[0].Right, []string{"AAPL", "BRK.B", "MSFT"}) {
 			t.Errorf("asked %s %+v", r.URL.Path, q.Filter)
 		}
-		fmt.Fprint(w, `{"data":[
-			{"s":"OTC:AAPL","d":["AAPL",false,1,50]},
-			{"s":"BATS:AAPL","d":["AAPL",false,2,50]},
-			{"s":"NASDAQ:AAPL","d":["AAPL",true,102,2]},
-			{"s":"NYSE:BRK.B","d":["BRK.B",false,99,-1]},
-			{"s":"NASDAQ:MSFT","d":["MSFT",true,null,null]}]}`)
+		fmt.Fprintf(w, `{"data":[
+			{"s":"OTC:AAPL","d":["AAPL",false,%[1]q,1,50,1,50]},
+			{"s":"BATS:AAPL","d":["AAPL",false,%[1]q,2,50,2,50]},
+			{"s":"NASDAQ:AAPL","d":["AAPL",true,%[1]q,102,2,103,3]},
+			{"s":"NYSE:BRK.B","d":["BRK.B",false,%[1]q,99,-1,98,-2]},
+			{"s":"NASDAQ:MSFT","d":["MSFT",true,%[1]q,null,null,null,null]}]}`, session)
 	}))
 	defer srv.Close()
 	s := TVScan{HTTP: srv.Client(), Base: srv.URL}
-	ny, _ := time.LoadLocation("America/New_York")
-	pre := time.Date(2026, 12, 18, 8, 0, 0, 0, ny)   // a Friday's pre-market
-	after := time.Date(2026, 12, 19, 8, 0, 0, 0, ny) // Saturday: Friday's after-hours
-	got, err := s.Extended(context.Background(), []string{"US:AAPL", "US:BRK-B", "BTCUSDT", "US:MSFT"}, pre)
+	now := time.Now()
+	for _, c := range []struct {
+		session   string
+		want      Session
+		aapl, brk float64
+	}{{"pre_market", SessionPre, 102, 99}, {"market", 0, 0, 0}, {"post_market", SessionPost, 103, 98}, {"out_of_session", SessionPost, 103, 98}} {
+		session = c.session
+		got, err := s.Extended(context.Background(), []string{"US:AAPL", "US:BRK-B", "BTCUSDT", "US:MSFT"}, now)
+		if err != nil || len(got) != 3 {
+			t.Fatalf("%s: %+v %v", c.session, got, err)
+		}
+		for id, price := range map[string]float64{"US:AAPL": c.aapl, "US:BRK-B": c.brk, "US:MSFT": 0} {
+			q := got[id]
+			if q.Price != price || price > 0 && (q.Session != c.want || math.Abs(q.Base-100) > 1e-9) || q.At != now.Add(-15*time.Minute).UnixMilli() {
+				t.Errorf("%s: %s %+v, want %v", c.session, id, q, price)
+			}
+		}
+	}
+	requests = 0
+	if got, err := s.Extended(context.Background(), []string{"BTCUSDT"}, now); got != nil || err != nil || requests != 0 {
+		t.Errorf("no US stock: %v %v, %d requests", got, err, requests)
+	}
+}
+
+// The stocks' sizes come in one request under the names TradingView has them,
+// a US one's exchange tried for, its over-the-counter namesake left out.
+func TestTVScanSizes(t *testing.T) {
+	var asked struct {
+		Symbols    struct{ Tickers []string }
+		Conversion struct {
+			To string `json:"to_currency"`
+		} `json:"price_conversion"`
+	}
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		json.NewDecoder(r.Body).Decode(&asked)
+		fmt.Fprint(w, `{"data":[{"s":"NYSE:BRK.B","d":[1.25e12,1.9e9]},{"s":"OTC:BRK.B","d":[1,1]},{"s":"HKEX:700","d":[4.1e11,3e8]},{"s":"RUS:SBER","d":[7.6e10,1e5]},{"s":"NSE:BAJAJ_AUTO","d":[3e10,null]}]}`)
+	}))
+	defer srv.Close()
+	got, err := TVScan{HTTP: srv.Client(), Base: srv.URL}.Sizes(context.Background(), []string{"US:BRK-B", "HKEX:00700", "MOEX:SBER", "NSE:BAJAJ-AUTO", "XAMS:ASML", "CME:NQ", "SSE:000001", "CRYPTOCAP:TOTAL"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]ExtQuote{
-		"US:AAPL":  {Session: SessionPre, Price: 102, Base: 100},
-		"US:BRK-B": {Session: SessionPre, Price: 99, Base: 100},
+	if want := map[string]Size{"US:BRK-B": {1.25e12, 1.9e9}, "HKEX:00700": {4.1e11, 3e8}, "MOEX:SBER": {7.6e10, 1e5}, "NSE:BAJAJ-AUTO": {3e10, 0}}; !maps.Equal(got, want) {
+		t.Errorf("sizes %+v, want %+v", got, want)
 	}
-	if len(got) != len(want) {
-		t.Fatalf("got %+v, want %+v", got, want)
-	}
-	for id, w := range want {
-		if g := got[id]; g.Session != w.Session || g.Price != w.Price || math.Abs(g.Base-w.Base) > 1e-9 {
-			t.Errorf("%s %+v, want %+v", id, g, w)
-		}
-	}
-	if !slices.Contains(cols[0], "premarket_change") {
-		t.Errorf("before the open it asked %v", cols[0])
-	}
-	if got, _ := s.Extended(context.Background(), []string{"US:AAPL"}, after); got["US:AAPL"].Session != SessionPost || !slices.Contains(cols[1], "postmarket_change") {
-		t.Errorf("on Saturday %+v, asked %v", got, cols[1])
-	}
-	if got, err := s.Extended(context.Background(), []string{"BTCUSDT"}, pre); got != nil || err != nil || len(cols) != 2 {
-		t.Errorf("no US stock: %v %v, %d requests", got, err, len(cols))
+	if want := []string{"NASDAQ:BRK.B", "NYSE:BRK.B", "AMEX:BRK.B", "CBOE:BRK.B", "OTC:BRK.B", "HKEX:700", "RUS:SBER", "NSE:BAJAJ_AUTO", "EURONEXT:ASML"}; requests != 1 || asked.Conversion.To != "usd" || !slices.Equal(asked.Symbols.Tickers, want) {
+		t.Errorf("%d requests, in %q for %q, want %q", requests, asked.Conversion.To, asked.Symbols.Tickers, want)
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/market"
 )
 
 // intervalBar is the chart's bar size on the top bar: the starred ones as
@@ -21,11 +23,11 @@ func (a *application) intervalBar(t *ui.Theme, k palette) {
 	c := ui.Current()
 	iv, _ := intervalOf(a.interval)
 	choices := modelValue(a, func() [3]string {
-		return [3]string{strings.Join(a.set.FavIntervals, "|"), strings.Join(a.set.CustomIntervals, "|"), strconv.FormatBool(a.hasSeconds(a.symbol))}
+		return [3]string{strings.Join(a.set.FavIntervals, "|"), strings.Join(a.set.CustomIntervals, "|"), fmt.Sprint(a.hasSeconds(a.symbol), market.DaysOnly(a.symbol), market.IsCryptoCap(a.symbol))}
 	})
 	row := a.bar.fold < foldStarred
 	if row {
-		ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Gap(2), mygostyle.Padding(0, 0, 0, 8), mygostyle.Align(mygostyle.Center)).Children(func() {
+		ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Gap(2), mygostyle.Padding(mygostyle.Pad(0, 0, 0, 8).Logical()), mygostyle.Align(mygostyle.Center)).Children(func() {
 			ui.DynamicOn(choices.Get, func([3]string) {
 				for _, o := range a.chartIntervals() {
 					if o.key == a.interval || slices.Contains(a.set.FavIntervals, o.key) {
@@ -38,9 +40,9 @@ func (a *application) intervalBar(t *ui.Theme, k palette) {
 	b := ui.ButtonBase().Key("iv-menu").Style(mygostyle.Height(28), mygostyle.NoShrink(true), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).
 		Label(lang.T("切换周期")).Tooltip(lang.T("切换周期，也可以在图表上直接打数字，如 5、240、2d"))
 	if row {
-		b.Style(mygostyle.Width(22), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Margin(0, 6, 0, 2))
+		b.Style(mygostyle.Width(22), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Margin(mygostyle.Pad(0, 6, 0, 2).Logical()))
 	} else {
-		b.Style(mygostyle.Padding(0, 6, 0, 10), mygostyle.Margin(0, 6))
+		b.Style(mygostyle.Padding(mygostyle.Pad(0, 6, 0, 10).Logical()), mygostyle.Margin(0, 6))
 	}
 	open := a.popup(&a.ivMenu)
 	b.Style(popupButtonStyle(k, open.Get))
@@ -193,7 +195,7 @@ func (a *application) intervalChip(t *ui.Theme, k palette, iv interval) {
 func (a *application) intervalRow(t *ui.Theme, k palette, iv interval) {
 	chosen := iv.key == a.interval
 	starred := slices.Contains(a.set.FavIntervals, iv.key)
-	row := ui.Row().Key("iv-row-"+iv.key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.Padding(0, 4, 0, 10), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(iv.name())
+	row := ui.Row().Key("iv-row-"+iv.key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.Padding(mygostyle.Pad(0, 4, 0, 10).Logical()), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(iv.name())
 	col := t.Text
 	switch {
 	case chosen:
@@ -258,14 +260,14 @@ func (a *application) starInterval(key string, on bool) {
 func (a *application) allIntervals() []interval { return intervalsWith(a.set.CustomIntervals) }
 
 // chartIntervals are the bar sizes the chart's market has bars of: all of
-// them, but seconds where its feed has none (hasSeconds).
+// them, but those its feed has none of (hasBarsOf).
 func (a *application) chartIntervals() []interval {
 	ivs := a.allIntervals()
 	return slices.DeleteFunc(ivs, func(iv interval) bool { return !a.hasBars(iv.key) })
 }
 
 // hasBars is whether the chart's market has bars of key.
-func (a *application) hasBars(key string) bool { return !secondsKey(key) || a.hasSeconds(a.symbol) }
+func (a *application) hasBars(key string) bool { return a.hasBarsOf(a.symbol, key) }
 
 // addInterval keeps key, a bar size typed over the chart or made at the
 // menu's foot that the menu lacks, among the user's own, and saves.
@@ -356,7 +358,13 @@ func (a *application) intervalQuick(t *ui.Theme, k palette) {
 					iv, ok := parseInterval(text)
 					switch {
 					case ok && !a.hasBars(iv.key):
-						ui.Text(lang.T("这个品种没有秒级 K 线")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
+						none := lang.T("这个品种没有秒级 K 线")
+						if market.DaysOnly(a.symbol) {
+							none = lang.T("这个品种只有日线和更长的周期")
+						} else if market.IsCryptoCap(a.symbol) {
+							none = lang.F("%s 只有 5 分钟和更长的周期", market.Code(a.symbol))
+						}
+						ui.Text(none).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 					case ok:
 						ui.Row().Style(mygostyle.Height(24), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(4), mygostyle.Align(mygostyle.Center), mygostyle.Background(k.chosen)).Children(func() {
 							ui.Text(iv.name()).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(k.accent), mygostyle.SingleLine(true))

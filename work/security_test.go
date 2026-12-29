@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -64,7 +65,7 @@ func TestTqPasswordMovesIntoVault(t *testing.T) {
 
 	a := testAppFrom(loadSettings(file))
 	a.file = file
-	bundle, _, err := a.bundle(a.set.SyncAt)
+	bundle, err := a.bundle(a.set.SyncAt)
 	if err != nil || strings.Contains(string(bundle), "TqPass") || strings.Contains(string(bundle), "tq-secret-pass") {
 		t.Fatalf("the bundle carries the password or its store: %v\n%s", err, bundle)
 	}
@@ -77,6 +78,55 @@ func TestTqPasswordMovesIntoVault(t *testing.T) {
 		t.Fatalf("the cleared password stayed in the vault: %v", keys)
 	}
 }
+
+// OANDA's token, which can trade the account, and the Twelve Data key go the
+// same way: out of the file as it is read, into the vault, back on the next
+// start, and gone from both once cleared. No bundle says where they are.
+func TestFeedKeysMoveIntoVault(t *testing.T) {
+	m := useVault(t)
+	file := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(file, []byte(`{"Oanda":{"Token":"oanda-secret","Account":"101-001","Live":true},"TwelveData":{"Key":"twelve-secret","First":true}}`), 0o600)
+	for range 2 { // from the old file, then from the one it left
+		s := loadSettings(file)
+		if s.Oanda != (oandaSettings{Token: "oanda-secret", Account: "101-001", Live: true}) || s.TwelveData != (twelveSettings{Key: "twelve-secret", First: true}) {
+			t.Fatalf("loaded %+v, %+v", s.Oanda, s.TwelveData)
+		}
+		data, _ := os.ReadFile(file)
+		if strings.Contains(string(data), "secret") || !strings.Contains(string(data), "101-001") {
+			t.Fatalf("settings.json after the move:\n%s", data)
+		}
+	}
+
+	vault = unreachable{m} // as a locked keychain: what it holds is not lost
+	s := loadSettings(file)
+	if err := saveSettings(file, s); err != nil {
+		t.Fatal(err)
+	}
+	vault = m
+	s = loadSettings(file)
+	if s.Oanda.Token != "oanda-secret" || s.TwelveData.Key != "twelve-secret" {
+		t.Fatalf("after a save without the vault: %+v, %+v", s.Oanda, s.TwelveData)
+	}
+	a := testAppFrom(s)
+	a.file = file
+	bundle, err := a.bundle(a.set.SyncAt)
+	if err != nil || strings.Contains(string(bundle), "secret") || strings.Contains(string(bundle), "TokenIn") || strings.Contains(string(bundle), "KeyIn") {
+		t.Fatalf("the bundle carries a key or its store: %v\n%s", err, bundle)
+	}
+
+	s.Oanda.Token, s.TwelveData.Key = "", ""
+	if err := saveSettings(file, s); err != nil {
+		t.Fatal(err)
+	}
+	if keys := m.Keys(); len(keys) != 0 {
+		t.Fatalf("the cleared keys stayed in the vault: %v", keys)
+	}
+}
+
+// unreachable is a vault that can be asked nothing now.
+type unreachable struct{ secret.Store }
+
+func (unreachable) Get(string) (string, error) { return "", errors.New("locked") }
 
 // The exchange API dialog says where the keys go and to give them no
 // withdrawal permission; saved, they are in the vault, not accounts.json,

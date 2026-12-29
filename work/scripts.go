@@ -55,6 +55,7 @@ var shippedScripts = []struct{ file, category, alias string }{
 	{"chan", "形态", "缠论 Chan Theory 分型 笔 线段 中枢 三买 三卖 买卖点 chanlun"},
 	{"linreg", "通道", "Linear Regression Channel 线性回归通道 回归线 R2 Pearson"},
 	{"rsi_div", "震荡", "RSI Divergence 背离 底背离 顶背离 隐藏背离"},
+	{"vegas", "通道", "拉斯维加斯 隧道 Vegas Tunnel EMA144 169 576 676"},
 }
 
 func init() {
@@ -96,7 +97,7 @@ func scriptKind(key string, s *pine.Script, category, alias string) indKind {
 		k.decimals = -3 // as many as the values need
 	}
 	for _, in := range s.Inputs {
-		pd := paramDef{name: in.Title, def: in.Def, lo: -1e9, hi: 1e9, step: 1, tip: in.Tooltip, quiet: in.Quiet, group: in.Group, inline: in.Inline}
+		pd := paramDef{name: in.Title, def: in.Def, lo: -1e9, hi: 1e9, step: 1, whole: in.Kind == "int" || in.Kind == "integer", tip: in.Tooltip, quiet: in.Quiet, group: in.Group, inline: in.Inline}
 		if !math.IsNaN(in.Def) { // a default past the bounds stays the default
 			pd.lo, pd.hi = min(pd.lo, in.Def), max(pd.hi, in.Def)
 		}
@@ -179,9 +180,8 @@ func (a *application) pineEnv() (pine.Env, string) {
 	closed := n > 0 && ms > 0 && time.Now().UnixMilli()+a.clock >= a.bars[n-1].T+ms
 	env, key := a.indEnvFor(a.symbol, ms, closed)
 	if a.replay.active {
-		end := a.replayEndAt()
-		env.Security = a.replaySecurity(end)
-		key += fmt.Sprint(" replay ", end)
+		env.Security = a.replaySecurity
+		key += fmt.Sprint(" replay ", a.replayMoment())
 	}
 	return env, key
 }

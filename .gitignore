@@ -4,3 +4,5 @@ outputs/
 .DS_Store
 work/candle
 deploy-backup/
+work/googleapp/desktop-secret
+work/.mygo/

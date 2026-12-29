@@ -1134,6 +1134,11 @@ plot(ta.ema(close, fast) - ta.ema(close, slow))
 			t.Errorf("%q %v is not beside its control %v", pair[0], name, ctl)
 		}
 	}
+	for _, s := range []string{"Wide Test Fast Length", "Wide Test Slow Length", "Wide Test Signal Smoothing"} {
+		if f, ok := tt.AccessByRole(ui.RoleTextField, s); !ok || f.UnclippedBounds.W < 70 {
+			t.Errorf("%q is %.0f wide: its − and + leave no room for the number", s, f.UnclippedBounds.W)
+		}
+	}
 	shot(t, tt, "indicator-inline-wrap")
 }
 

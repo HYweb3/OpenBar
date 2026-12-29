@@ -163,7 +163,7 @@ func TestOBIKind(t *testing.T) {
 		t.Fatal("a bar from before the book streamed has an imbalance")
 	}
 	tt.Frame()
-	if !tt.HasText(lang.F("盘口记录自 %s，币安不提供历史盘口", time.UnixMilli(a.books["BTCUSDT"].since).Format("15:04"))) {
+	if !tt.HasText(lang.F("盘口记录自 %s", time.UnixMilli(a.books["BTCUSDT"].since).Format("15:04"))) {
 		t.Fatal("the legend does not say the book is recorded from now")
 	}
 	shot(t, tt, "book-obi")
@@ -173,7 +173,7 @@ func TestOBIKind(t *testing.T) {
 	click(t, tt, "搜索指标")
 	tt.Type("obi")
 	tt.Frame()
-	if !tt.HasText(lang.T("盘口不平衡") + " · " + lang.T("需要实时盘口：只支持币安现货和永续")) {
+	if !tt.HasText(lang.T("盘口不平衡") + " · " + lang.T("当前品种没有实时盘口数据")) {
 		t.Fatal("OBI is not greyed out for a market that does not stream its book")
 	}
 }

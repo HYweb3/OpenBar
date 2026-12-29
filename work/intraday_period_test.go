@@ -4,6 +4,7 @@ import (
 	"context"
 	"image"
 	"math"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -292,6 +293,70 @@ func TestIntradayFitsTheSession(t *testing.T) {
 	lo, hi := priceRange(bars[from : to+1])
 	if math.Abs(a.shown.lo-lo) > 1e-9 || math.Abs(a.shown.hi-hi) > 1e-9 {
 		t.Fatalf("days together: %v to %v, the bars' own %v to %v", a.shown.lo, a.shown.hi, lo, hi)
+	}
+}
+
+// 分时's fit, and zooming in it, leave the chart's own zoom alone: any other
+// bars or market after it are at the zoom from before, also where the app was
+// closed on 分时; the default where there was none.
+func TestIntradayLeavesTheZoom(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	tt := newTester(a, true)
+	tt.Frame()
+	fit := func(a *application, tt *ui.Tester, sym string) {
+		t.Helper()
+		a.openSynced(sym, intradayKey)
+		a.loading, a.atStart, a.bars = false, true, oneSession()
+		a.cell.repaintData()
+		tt.Frame()
+		tt.Frame()
+		if a.view.spacing >= 1 {
+			t.Fatalf("分时 at %v, not fitted", a.view.spacing)
+		}
+	}
+	check := func(a *application, when string, want float32) {
+		t.Helper()
+		if a.view.spacing != want || a.cell.saved().Spacing != want {
+			t.Errorf("%s: at %v, saved %v, want %v", when, a.view.spacing, a.cell.saved().Spacing, want)
+		}
+	}
+
+	a.view.spacing = 20
+	fit(a, tt, "BTCUSDT")
+	a.openSynced("BTCUSDT", "1h")
+	check(a, "another bar size", 20)
+
+	fit(a, tt, "BTCUSDT")
+	fitted := a.view.spacing
+	x, y := win(a, 500, 200)
+	tt.Wheel(testPoint(x, y), 0, -240, false, 0)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.view.spacing == fitted {
+		t.Fatal("the wheel did not zoom 分时")
+	}
+	fit(a, tt, "ETHUSDT") // one 分时 after another
+	a.openSynced("SOLUSDT", "4h")
+	check(a, "another market, 分时 zoomed", 20)
+
+	fit(a, tt, "BTCUSDT")
+	a.shutdown()
+	set := loadSettings(a.file)
+	if c := set.Charts[0]; c.Interval != intradayKey || c.Spacing != 20 {
+		t.Errorf("closed on 分时, the file has %s at %v", c.Interval, c.Spacing)
+	}
+	next := testAppFrom(set)
+	nt := newTester(next, true)
+	fit(next, nt, "BTCUSDT")
+	next.openSynced("BTCUSDT", "1h")
+	check(next, "started again on 分时", 20)
+
+	b, bt := intradayApp(t, oneSession())
+	fit(b, bt, "BTCUSDT")
+	b.openSynced("BTCUSDT", "1h")
+	if b.view.spacing != defaultView().spacing || b.cell.saved().Spacing != 0 {
+		t.Errorf("never zoomed: at %v, saved %v", b.view.spacing, b.cell.saved().Spacing)
 	}
 }
 

@@ -16,7 +16,7 @@ func system(string) Store {
 	if _, code, err := run(tool, "", "lookup", "service", service, "key", "probe"); code != 0 && (code != 1 || err.Error() != "") {
 		return nil
 	}
-	return memoize(s)
+	return Memoize(s)
 }
 
 // secretTool is the Secret Service (GNOME Keyring, KWallet) through

@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	mygostyle "github.com/egoist/mygo/style"
@@ -47,74 +47,64 @@ func (a *application) eth() bool {
 	return market.IsUSStock(a.symbol) && a.set.StocksETH && a.intervalMs() < 86_400_000
 }
 
-// extState is a US stock's last asked extended-hours price.
+// extState is a US stock's last extended-hours price, and when it was asked
+// for.
 type extState struct {
 	q     market.ExtQuote
-	ok    bool
 	asked time.Time
 }
 
-// askExtended asks, a minute apart, for the pre-market or after-hours price
-// of a US stock on the chart.
-func (a *application) askExtended(sym string) {
-	if !market.IsUSStock(sym) {
-		return
+// askExtended asks, a minute apart, for the pre-market or after-hours prices
+// of the US stocks on the charts and, while its Ext column shows, in the
+// watchlist: all at once, so that every place shows the same one.
+// TradingView's come, late, for those Yahoo does not answer for.
+func (a *application) askExtended() {
+	var syms []string
+	for _, c := range a.allCells() {
+		syms = append(syms, c.symbol)
 	}
-	e := a.ext[sym]
-	if time.Since(e.asked) < time.Minute {
-		return
-	}
-	e.asked = time.Now()
-	a.ext[sym] = e
-	y := a.yahoo
-	a.spawn(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		q, ok, err := y.Extended(ctx, sym)
-		if err != nil {
-			return
-		}
-		a.post(func() {
-			e := a.ext[sym]
-			e.q, e.ok = q, ok
-			a.ext[sym] = e
-		})
-	})
-}
-
-// watchExt is the pre-market or after-hours moves of the watchlist's US
-// stocks, by symbol, for its Ext column: asked of TradingView's scanner
-// all at once, a minute apart, while the column shows.
-type watchExt struct {
-	quotes map[string]market.ExtQuote
-	asked  time.Time
-	syms   string // those asked, joined
-}
-
-// askWatchExt asks for the watchlist's US stocks' pre-market or after-hours
-// moves, again when a minute has passed or the stocks changed.
-func (a *application) askWatchExt() {
 	for _, p := range a.watchColPrefs() {
-		if p.Key == "ext" && p.Hidden {
-			return
+		if p.Key == "ext" && !p.Hidden {
+			syms = append(syms, a.watchedSymbols()...)
 		}
 	}
-	us := slices.DeleteFunc(slices.Clone(a.watchedSymbols()), func(s string) bool { return !market.IsUSStock(s) })
-	key := strings.Join(us, ",")
-	if len(us) == 0 || key == a.watchExt.syms && time.Since(a.watchExt.asked) < time.Minute {
+	var want []string
+	for _, s := range syms {
+		e := a.ext[s]
+		if !market.IsUSStock(s) || time.Since(e.asked) < time.Minute {
+			continue
+		}
+		e.asked = time.Now()
+		a.ext[s] = e
+		want = append(want, s)
+	}
+	if len(want) == 0 {
 		return
 	}
-	a.watchExt.asked, a.watchExt.syms = time.Now(), key
-	tv := a.tv
+	y, tv := a.yahoo, a.tv
 	a.spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		got, err := tv.Extended(ctx, us, time.Now())
+		got, err := y.Extended(ctx, want, time.Now())
 		if err != nil {
-			return
+			missing := slices.DeleteFunc(slices.Clone(want), func(s string) bool { _, ok := got[s]; return ok })
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			late, _ := tv.Extended(ctx, missing, time.Now())
+			if got == nil {
+				got = late
+			} else {
+				maps.Copy(got, late)
+			}
 		}
 		a.post(func() {
-			a.watchExt.quotes = got
+			for s, q := range got {
+				// One late answer does not take back a newer one.
+				if e := a.ext[s]; q.At >= e.q.At {
+					e.q = q
+					a.ext[s] = e
+				}
+			}
 			a.refreshWatch()
 		})
 	})
@@ -125,7 +115,8 @@ func (a *application) askWatchExt() {
 func (a *application) extCell(t *ui.Theme, k palette, sym string, w float32) {
 	q := ui.NewMemo(func() market.ExtQuote {
 		a.watchRevision.Get()
-		return a.watchExt.quotes[sym]
+		q, _ := a.extQuote(sym)
+		return q
 	})
 	has := func() bool { return q.Get().Base > 0 }
 	cell := ui.Row().Key("ext-"+sym).Style(mygostyle.Width(w), mygostyle.NoShrink(true), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.End))
@@ -133,7 +124,7 @@ func (a *application) extCell(t *ui.Theme, k palette, sym string, w float32) {
 		if !has() {
 			return ""
 		}
-		return sessionName(q.Get().Session) + " " + a.commaPrice(sym, q.Get().Price)
+		return a.extTip(sym, q.Get())
 	})
 	cell.Children(func() {
 		ui.Show(has, func() {
@@ -144,7 +135,7 @@ func (a *application) extCell(t *ui.Theme, k palette, sym string, w float32) {
 			if !has() {
 				return "—"
 			}
-			return fmt.Sprintf("%+.2f%%", q.Get().Change()*100)
+			return lang.Signed(fmt.Sprintf("%+.2f%%", q.Get().Change()*100))
 		}).Style(mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.SingleLine(true), mygostyle.TextColor(func() mygostyle.Color {
 			if !has() {
 				return t.TextMuted
@@ -154,10 +145,23 @@ func (a *application) extCell(t *ui.Theme, k palette, sym string, w float32) {
 	})
 }
 
-// extQuote is sym's pre-market or after-hours price, while there is one.
+// extTip is q as a tip tells it, 盘前 180.06, and how late it is when that
+// is minutes: 盘前 180.06 · 晚 15 分钟.
+func (a *application) extTip(sym string, q market.ExtQuote) string {
+	tip := sessionName(q.Session) + " " + a.commaPrice(sym, q.Price)
+	if late := time.Since(time.UnixMilli(q.At)); late >= 5*time.Minute {
+		return lang.F("%s · 晚 %d 分钟", tip, int(late.Minutes()))
+	}
+	return tip
+}
+
+// extQuote is sym's pre-market or after-hours price, while there is one: the
+// watchlist's, its order's, the detail's and the chart's.
 func (a *application) extQuote(sym string) (market.ExtQuote, bool) {
-	e := a.ext[sym]
-	return e.q, e.ok && e.q.Base > 0
+	if q := a.ext[sym].q; q.Live(time.Now()) {
+		return q, true
+	}
+	return market.ExtQuote{}, false
 }
 
 // shadeSessions tints the pre-market's and the after-hours' bars of a US
@@ -210,7 +214,7 @@ func (a *application) extDetail(t *ui.Theme, k palette) {
 		return
 	}
 	col := sessionColor(q.Session)
-	ui.Row().Key("watch-detail-ext").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(4, 14, 0, 14), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+	ui.Row().Key("watch-detail-ext").Tooltip(func() string { return a.extTip(a.symbol, q) }).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(4, 14, 0, 14), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 		ui.Box().Style(mygostyle.Padding(1, 6), mygostyle.Radius(4), mygostyle.Background(col.Alpha(0.16))).Children(func() {
 			ui.Text(sessionName(q.Session)).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(col), mygostyle.SingleLine(true))
 		})

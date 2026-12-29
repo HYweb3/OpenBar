@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -23,6 +24,8 @@ type cell struct {
 	hoveredBar                   *ui.Signal[int]
 	dataRevision, legendRevision *ui.Signal[uint64]
 	legendRow                    string   // the legend row under the pointer, by its key
+	tracking                     bool     // the crosshair is up for a finger to move
+	tapped                       int64    // the drawing under a finger, selected if it lifts there
 	legendPointer                ui.Point // where in the window it was last there
 	// The chart. gen counts the symbol and interval switches: an answer for
 	// an earlier one arrives with an older gen and is dropped.
@@ -30,6 +33,7 @@ type cell struct {
 	bars             []market.Bar
 	feedPage         *feedPage // shared live history; replay cuts and older pages are private
 	view             view
+	awayZoom         float32 // the chart's own zoom while on 分时: see ownZoom
 	glide            glide   // the mouse wheel's zoom or pan easing in
 	plotW, plotH     float32 // the candles' pane
 	boxH             float32 // the whole chart, the time axis too
@@ -94,6 +98,7 @@ type cell struct {
 	// of one being dragged.
 	paperHits []paperHit
 	grab      paperGrab
+	alertGrab alertGrab
 
 	// What waits for the bars: a range of the bottom bar's to fit, by
 	// key, and a time to go to (Unix ms, 0 for none).
@@ -109,6 +114,9 @@ type cell struct {
 	paneFocus    *paneTarget         // nil for the normal layout; temporary, never saved
 	indCollapsed bool                // the rows of those over the candles folded away
 	legendBox    ui.Rect             // the legend over the candles in the chart, as the last frame had it
+	legendRows   []ui.Element        // its rows, each as wide as what it shows
+	legendRects  []ui.Rect           // and their boxes in the chart
+	legendRev    int                 // counts the changes of legendRects
 
 	// The comparison symbols overlaid on this chart.
 	compares       []*compareSeries
@@ -142,10 +150,12 @@ func newCell(cs chartSettings, st style) *cell {
 			Hidden: sp.Hidden,
 		})
 	}
+	zoom := cmp.Or(cs.Spacing, defaultView().spacing)
 	return &cell{
 		symbol: cs.Symbol, interval: cs.Interval, indicators: cs.Indicators, compares: compares,
 		indCollapsed: cs.IndCollapsed, compareAutoPct: cs.CompareAutoPct,
-		view: defaultView(), scaleMode: st.Scale, homeShown: float32(st.RightBars),
+		view: view{spacing: zoom, offset: float32(st.RightBars)}, awayZoom: zoom,
+		scaleMode: st.Scale, homeShown: float32(st.RightBars),
 		barDirtyFrom: -1,
 		series:       map[int64]*series{}, paneViews: map[int64]*paneView{}, textBox: map[int64]ui.Rect{},
 	}
@@ -169,14 +179,27 @@ func (a *application) markBarsChanged(from int) {
 	a.cell.markBarsChanged(from)
 }
 
+// ownZoom is the chart's own zoom. 分时 fits its session, and what it is
+// zoomed to there is not the chart's: that is the one from before it.
+func (c *cell) ownZoom() float32 {
+	if c.interval == intradayKey {
+		return c.awayZoom
+	}
+	return c.view.spacing
+}
+
 // saved is what the settings keep of the cell.
 func (c *cell) saved() chartSettings {
 	var compares []compareSpec
 	for _, cs := range c.compares {
 		compares = append(compares, compareSpec{Symbol: cs.Symbol, Color: cs.Color, Hidden: cs.Hidden})
 	}
+	spacing := c.ownZoom()
+	if spacing == defaultView().spacing {
+		spacing = 0
+	}
 	return chartSettings{Symbol: c.symbol, Interval: c.interval, Indicators: c.indicators, Compares: compares,
-		IndCollapsed: c.indCollapsed, CompareAutoPct: c.compareAutoPct}
+		IndCollapsed: c.indCollapsed, CompareAutoPct: c.compareAutoPct, Spacing: spacing}
 }
 
 // on runs fn with c as the cell, as for building, drawing or handling it.
@@ -374,7 +397,7 @@ func (a *application) joinFeed(key string) bool {
 		} else {
 			a.bars = slices.Clone(peer.live())
 		}
-		a.atStart, a.err, a.stream = peer.atStart, peer.err, peer.stream
+		a.atStart, a.err, a.stream = peer.atStart && peer.replay.ahead == nil, peer.err, peer.stream
 		a.funding, a.fundingOf = peer.funding, peer.fundingOf
 		a.loading = false
 		break

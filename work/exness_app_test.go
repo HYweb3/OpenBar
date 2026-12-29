@@ -78,7 +78,7 @@ func TestExnessAccountChartsAndSearch(t *testing.T) {
 	if strings.Contains(string(file), creds.Secret) || strings.Contains(string(file), creds.APIKey) {
 		t.Fatalf("accounts.json holds a key:\n%s", file)
 	}
-	if bundle, _, _ := a.bundle(time.Now()); strings.Contains(string(bundle), creds.APIKey) || strings.Contains(string(bundle), creds.Gateway) {
+	if bundle, _ := a.bundle(time.Now()); strings.Contains(string(bundle), creds.APIKey) || strings.Contains(string(bundle), creds.Gateway) {
 		t.Fatal("the settings bundle carries the Exness account")
 	}
 	drainPosts(t, posts, func() bool { return a.exnessList != nil })

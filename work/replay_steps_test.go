@@ -104,7 +104,7 @@ func TestReplayStepsSmallerBars(t *testing.T) {
 	if !r.subbed() || r.step != "15m" || r.cut != at || len(a.bars) != at+1 || !barsNear(a.bars[at], full[at]) {
 		t.Fatalf("stepping by quarters: subbed %v cut %d bars %d last %+v want %+v", r.subbed(), r.cut, len(a.bars), a.bars[len(a.bars)-1], full[at])
 	}
-	if len(srv.asked) == 0 || len(srv.asked) > replayStepPages || srv.asked[0] != "15m "+strconv.FormatInt(full[at].T+1000*900_000-1, 10) {
+	if len(srv.asked) == 0 || len(srv.asked) > replayStepPages || srv.asked[0] != "15m "+strconv.FormatInt(full[len(full)-1].T+hourMs-1, 10) {
 		t.Fatalf("asked %v", srv.asked)
 	}
 	q := sub[4*(at+1) : 4*(at+3)] // the next two hours'

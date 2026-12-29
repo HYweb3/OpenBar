@@ -189,7 +189,8 @@ func (e Exness) Stream(ctx context.Context, symbol, interval string, fn func(bar
 	})
 }
 
-// exnessTick is a message of the ticks stream: a tick, or an error reply.
+// exnessTick is a message of the ticks stream: a tick, or the reply to the
+// subscribe, of code 200 when it is taken.
 type exnessTick struct {
 	Instrument   string  `json:"instrument"`
 	Bid          float64 `json:"bid"`

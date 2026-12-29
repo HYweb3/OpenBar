@@ -30,7 +30,7 @@ func TestHeatmapColumns(t *testing.T) {
 	if sum != 59.5 || f.step != step || c.lo != int32(math.Round(80000*0.97/step)) || c.t%1000 != 0 {
 		t.Fatalf("column at %d from row %d: %v in all, rows of %v (want %v)", c.t, c.lo, sum, f.step, step)
 	}
-	if !tt.HasText(lang.F("盘口记录自 %s，币安不提供历史盘口", time.UnixMilli(f.since).Format("15:04"))) {
+	if !tt.HasText(lang.F("盘口记录自 %s", time.UnixMilli(f.since).Format("15:04"))) {
 		t.Fatal("the legend does not say the book is recorded from now")
 	}
 	ind.Hidden = true

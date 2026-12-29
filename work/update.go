@@ -274,7 +274,11 @@ func (a *application) aboutPage(t *ui.Theme, k palette) {
 	ui.DynamicOn(modelValue(a, func() updateInfo { return updateInfo{u.stage, u.progress, u.checked, u.err, u.found} }).Get, func(updateInfo) {
 		switch {
 		case !u.enabled:
-			infoRow(t, lang.T("这一份不能自己更新"), lang.T("自己编译的，或者放在没有写入权限的地方（比如还在 dmg 里）。新版本到 GitHub 下载"), func() {
+			why := "自己编译的，或者放在没有写入权限的地方（比如还在 dmg 里）。新版本到 GitHub 下载"
+			if a.mobile {
+				why = "新版本到 GitHub 下载，直接覆盖安装，设置和数据都在"
+			}
+			infoRow(t, lang.T("这一份不能自己更新"), lang.T(why), func() {
 				ui.Link(lang.T("打开下载页"), releasesPage)
 			})
 		case u.stage == updateAvailable:

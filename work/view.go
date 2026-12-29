@@ -25,7 +25,8 @@ const (
 	watchMinW      = 280 // and as narrow and wide as it drags
 	watchMaxW      = 640
 	chartMinW      = 360 // the charts beside it at the narrowest
-	detailMinH     = 120 // the market's detail under the watchlist, as low and high as it drags
+	detailH        = 212 // the market's detail under the watchlist, as it starts
+	detailMinH     = 120 // and as low and high as it drags
 	detailMaxH     = 320
 	watchMinH      = 120 // its band under the charts at the lowest
 	watchCellW     = 300 // a market's row in the band at the narrowest
@@ -95,6 +96,11 @@ var (
 	resetIcon       = svg("<path d='M13 8A5.6 5.6 0 1 1 11.3 3.8'/><path d='M13.6 1 13 5.2 8.9 3.9z' fill='currentColor' stroke='none'/>")
 )
 
+// preciseInput is NumberInput's option for floating-point values: what is
+// typed takes the float64 it parses to, not rounded to step's decimals,
+// while Up/Down and +/- still step by step and round off float noise.
+var preciseInput = ui.NumberInputOptions{KeepPrecision: true}
+
 // modelValue projects a backend field onto a retained UI signal. Only changes to that projection notify its readers.
 func modelValue[T comparable](a *application, read func() T) *ui.Signal[T] {
 	value := ui.NewSignal(read())
@@ -142,69 +148,37 @@ func (a *application) render() {
 	c := ui.Current()
 	a.chartContext = c
 	sk := a.skin(c)
-	region, paletteState := sk.region, sk.palette
+	paletteState := sk.palette
 	a.foldSignal = ui.NewSignal(a.bar.fold)
 	a.legendLayout = ui.NewSignal(0)
 	watchCol := modelValue(a, a.watchWidth) // the watchlist's column, as wide as the window lets it be
-	ui.Watch(func() float32 { return c.Size().Get().Width }, func(w, _ float32) { a.winW = w; watchCol.Set(a.watchWidth()) })
+	ui.Watch(c.Size().Get, func(s, _ ui.Size) { a.winW = s.Width; watchCol.Set(a.watchWidth()) })
+	phone := ui.NewMemo(func() bool { return a.onPhone(c.Size().Get()) })
 	a.cell = a.activeCell()
 	a.syncBooks()
 	a.shortcuts()
-	type panels struct {
-		tools, book, gex, fold bool
-		watch                  string
-	}
-	panelState := modelValue(a, func() panels {
-		return panels{a.set.DrawTools, a.set.OrderBook, a.set.GEX, a.set.Chart.WatchFolded, a.set.Chart.Watchlist}
-	})
 	layoutState := modelValue(a, func() tabSelection {
-		return tabSelection{a.set.Tab, a.maxed, a.set.Layout}
+		return tabSelection{a.set.Tab, a.maxed, a.set.Layout, a.cells[0]}
 	})
-	symbol := modelValue(a, func() [2]string { cl := a.activeCell(); return [2]string{cl.symbol, cl.interval} })
-	tabCount := modelValue(a, func() int { return len(a.tabs) })
 	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(func() mygostyle.Color { return paletteState.Get().bg })).Children(func() {
-		region(func(t *ui.Theme, k palette) {
-			type strip struct {
-				count, tab int
-				market     string
-				bar        ui.TitleBar
+		chart := func() {
+			sk.region(func(t *ui.Theme, k palette) {
+				ui.DynamicOn(layoutState.Get, func(_ tabSelection) {
+					a.chartArea(t, k)
+				})
+			})
+		}
+		ui.DynamicOn(phone.Get, func(phone bool) {
+			a.phone = phone // before its parts are built, which read it
+			a.phoneOneChart()
+			if phone {
+				a.phoneShell(sk, chart)
+				return
 			}
-			ui.DynamicOn(func() strip { return strip{tabCount.Get(), layoutState.Get().tab, symbol.Get()[0], c.TitleBar().Get()} }, func(state strip) { a.tabBar(t, k, state.bar) })
+			a.desktopShell(sk, chart, watchCol)
 		})
-		region(func(t *ui.Theme, k palette) {
-			type toolbarSelection struct {
-				symbol [2]string
-				fold   int
-			}
-			ui.DynamicOn(func() toolbarSelection {
-				return toolbarSelection{symbol.Get(), a.foldSignal.Get()}
-			}, func(_ toolbarSelection) {
-				a.toolbar(t, k)
-			})
-		})
-		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Background(func() mygostyle.Color { return paletteState.Get().strip }), mygostyle.Gap(panelGap), mygostyle.Padding(panelGap, 0, 0, 0)).Children(func() {
-			ui.Show(func() bool { return panelState.Get().tools }, func() { region(a.toolsColumn) })
-			ui.Column().Style(mygostyle.Grow(1), mygostyle.Height(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Background(func() mygostyle.Color { return paletteState.Get().bg }), mygostyle.Radius(panelRound, panelRound, 0, 0)).Children(func() {
-				region(func(t *ui.Theme, k palette) {
-					ui.DynamicOn(layoutState.Get, func(_ tabSelection) {
-						a.chartArea(t, k)
-					})
-				})
-				a.syncLiqs()
-				a.strategySignalHook()
-				ui.DynamicOn(func() bool { return panelState.Get().tools }, func(bool) { region(a.bottomBar) })
-				ui.Show(func() bool { return panelState.Get().watch == "bottom" }, func() {
-					ui.DynamicOn(func() bool { return panelState.Get().fold }, func(bool) { region(a.watchBandView) })
-				})
-			})
-			ui.Show(func() bool { return panelState.Get().book }, func() { region(a.orderBookPanel) })
-			ui.Show(func() bool { return panelState.Get().gex }, func() { region(a.gexPanel) })
-			ui.Show(func() bool { return panelState.Get().watch == "" }, func() {
-				ui.DynamicOn(func() bool { return panelState.Get().fold }, func(bool) {
-					region(func(t *ui.Theme, k palette) { a.watchlist(t, k, watchCol) })
-				})
-			})
-		})
+		a.syncLiqs()
+		a.strategySignalHook()
 		a.refreshQuoteContext()
 		var cancelRefresh func()
 		var refresh func()
@@ -216,17 +190,78 @@ func (a *application) render() {
 	})
 }
 
+// desktopShell is a window's tabs, top bar and columns around the charts.
+func (a *application) desktopShell(sk skin, chart func(), watchCol *ui.Signal[float32]) {
+	c := ui.Current()
+	region, paletteState := sk.region, sk.palette
+	type panels struct {
+		tools, book, gex, fold bool
+		watch                  string
+	}
+	panelState := modelValue(a, func() panels {
+		return panels{a.set.DrawTools, a.set.OrderBook, a.set.GEX, a.set.Chart.WatchFolded, a.set.Chart.Watchlist}
+	})
+	layoutState := modelValue(a, func() tabSelection {
+		return tabSelection{a.set.Tab, a.maxed, a.set.Layout, a.cells[0]}
+	})
+	type marketSelection struct {
+		cell             *cell
+		symbol, interval string
+	}
+	shown := modelValue(a, func() marketSelection { cl := a.activeCell(); return marketSelection{cl, cl.symbol, cl.interval} })
+	tabCount := modelValue(a, func() int { return len(a.tabs) })
+	region(func(t *ui.Theme, k palette) {
+		type strip struct {
+			count, tab int
+			market     string
+			bar        ui.TitleBar
+		}
+		ui.DynamicOn(func() strip {
+			return strip{tabCount.Get(), layoutState.Get().tab, shown.Get().symbol, c.TitleBar().Get()}
+		}, func(state strip) { a.tabBar(t, k, state.bar) })
+	})
+	region(func(t *ui.Theme, k palette) {
+		type toolbarSelection struct {
+			market marketSelection
+			fold   int
+		}
+		ui.DynamicOn(func() toolbarSelection {
+			return toolbarSelection{shown.Get(), a.foldSignal.Get()}
+		}, func(_ toolbarSelection) {
+			a.toolbar(t, k)
+		})
+	})
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Background(func() mygostyle.Color { return paletteState.Get().strip }), mygostyle.Gap(panelGap), mygostyle.Padding(panelGap, 0, 0, 0)).Children(func() {
+		ui.Show(func() bool { return panelState.Get().tools }, func() { region(a.toolsColumn) })
+		ui.Column().Style(mygostyle.Grow(1), mygostyle.Height(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Background(func() mygostyle.Color { return paletteState.Get().bg }), mygostyle.Radius(panelRound, panelRound, 0, 0)).Children(func() {
+			chart()
+			ui.DynamicOn(func() bool { return panelState.Get().tools }, func(bool) { region(a.bottomBar) })
+			ui.Show(func() bool { return panelState.Get().watch == "bottom" }, func() {
+				ui.DynamicOn(func() bool { return panelState.Get().fold }, func(bool) { region(a.watchBandView) })
+			})
+		})
+		ui.Show(func() bool { return panelState.Get().book }, func() { region(a.orderBookPanel) })
+		ui.Show(func() bool { return panelState.Get().gex }, func() { region(a.gexPanel) })
+		ui.Show(func() bool { return panelState.Get().watch == "" }, func() {
+			ui.DynamicOn(func() bool { return panelState.Get().fold }, func(bool) {
+				region(func(t *ui.Theme, k palette) { a.watchlist(t, k, watchCol) })
+			})
+		})
+	})
+}
+
 // tabSelection is what the charts' area is built for.
 type tabSelection struct {
 	tab, zoom int
 	layout    string
+	first     *cell // the tab after one gone takes its place, and often its layout
 }
 
 // skin is a window's colors, language and zoom as the settings have them.
 type skin struct {
 	theme   ui.Reader[*ui.Theme]
 	palette ui.Reader[palette]
-	english ui.Reader[bool]
+	lang    ui.Reader[string]
 	// region builds a part again as they change.
 	region func(build func(*ui.Theme, palette))
 }
@@ -247,14 +282,14 @@ func (a *application) skin(c *ui.Context) skin {
 	})
 	themeState := ui.NewMemo(c.Theme)
 	paletteState := ui.NewMemo(func() palette { return makePalette(themeState.Get().Dark) })
-	english := modelValue(a, lang.English)
+	shown := modelValue(a, lang.Shown)
 	region := func(build func(*ui.Theme, palette)) {
 		type appearance struct {
-			t       *ui.Theme
-			k       palette
-			english bool
+			t    *ui.Theme
+			k    palette
+			lang string
 		}
-		ui.DynamicOn(func() appearance { return appearance{c.Theme(), paletteState.Get(), english.Get()} }, func(theme appearance) {
+		ui.DynamicOn(func() appearance { return appearance{c.Theme(), paletteState.Get(), shown.Get()} }, func(theme appearance) {
 			w := home
 			if w == nil {
 				w = a.front
@@ -262,7 +297,7 @@ func (a *application) skin(c *ui.Context) skin {
 			a.in(w, func() { a.pal = theme.k; build(theme.t, theme.k) })
 		})
 	}
-	return skin{themeState, paletteState, english, region}
+	return skin{themeState, paletteState, shown, region}
 }
 
 // shortcuts are a window's keys.
@@ -306,11 +341,16 @@ func (a *application) dialogs(sk skin) {
 		{func() bool { return a.news.Open }, a.newsDialog},
 		{func() bool { return a.cal.Open }, a.calendarDialog},
 		{func() bool { return a.trading.Open }, a.tradingDialog},
+		{func() bool { return a.syncer.asks }, a.syncPickDialog},
 		{func() bool { return a.realTrade.Pending != nil || a.realTrade.Editing != nil || a.realTrade.ReportOpen }, a.realTradingDialog},
 	}
 	for _, dialog := range list {
 		open := modelValue(a, func() bool { return a.chartWindow == a.front && dialog.open() })
-		ui.DynamicOn(func() [2]bool { return [2]bool{sk.theme.Get().Dark, sk.english.Get()} }, func([2]bool) {
+		type look struct {
+			dark bool
+			lang string
+		}
+		ui.DynamicOn(func() look { return look{sk.theme.Get().Dark, sk.lang.Get()} }, func(look) {
 			ui.DynamicOn(open.Get, func(bool) { dialog.build(sk.theme.Peek(), sk.palette.Peek()) })
 		})
 	}
@@ -529,7 +569,7 @@ func (a *application) headline(t *ui.Theme, k palette) {
 		w := ui.Current().ShapeText(b, mygostyle.Of(mygostyle.FontSize(15), mygostyle.FontWeight(700)), 0).Width
 		nameW = max(nameW, float32(math.Ceil(float64(w)))+1)
 	}
-	ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Gap(6), mygostyle.Padding(0, 14, 0, 6), mygostyle.Align(mygostyle.Center)).Children(func() {
+	ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Gap(6), mygostyle.Padding(mygostyle.Pad(0, 14, 0, 6).Logical()), mygostyle.Align(mygostyle.Center)).Children(func() {
 		name := ui.Row().Key("headline-symbol").Style(mygostyle.NoShrink(true), mygostyle.Height(28), mygostyle.Padding(0, 6, 0, 6), mygostyle.Gap(5), mygostyle.Radius(6), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("切换品种")).Tooltip(a.tip(lang.T("切换品种"), cmdSearch))
 		name.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		name.Children(func() {
@@ -648,12 +688,12 @@ func (a *application) status(t *ui.Theme, k palette) {
 	}
 	// Folded, its dot only, its word told on hover and to a screen reader.
 	folded := a.bar.fold >= foldMore
-	row := ui.Row().Key("feed-status").Style(mygostyle.NoShrink(true), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.End), mygostyle.Padding(0, 14, 0, 0))
+	row := ui.Row().Key("feed-status").Style(mygostyle.NoShrink(true), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.End), mygostyle.Padding(mygostyle.Pad(0, 14, 0, 0).Logical()))
 	if !folded { // wide enough for 延迟 15 分钟, as for 实时
 		w := ui.Current().ShapeText(text, mygostyle.Of(mygostyle.FontSize(12)), 0).Width
 		row.Style(mygostyle.Width(max(84, float32(math.Ceil(float64(w)))+28)))
 	} else {
-		row.Style(mygostyle.Height(28), mygostyle.Padding(0, 14, 0, 8)).Label(text)
+		row.Style(mygostyle.Height(28), mygostyle.Padding(mygostyle.Pad(0, 14, 0, 8).Logical())).Label(text)
 	}
 	row.Tooltip(text + " · " + a.feedTip(a.symbol))
 	row.Children(func() {
@@ -674,6 +714,8 @@ func (a *application) feedTip(sym string) string {
 		return lang.F("行情来自 %s，延迟 %d 分钟：%s的免费行情都晚到，价格是交易所的真实成交。在「设置 › 数据源」填上 Twelve Data API Key 可以换成实时行情", src, mins, lateWhat(sym))
 	case m.Delay > 0:
 		return lang.F("行情来自 %s，延迟 %d 分钟：%s的免费行情都晚到，价格是交易所的真实成交", src, mins, lateWhat(sym))
+	case m.Days:
+		return lang.F("行情来自 %s，只有日线和更长的周期，更新可能比交易所晚几小时到一天", src)
 	case a.twelveServes(sym):
 		return lang.F("实时行情，来自 %s（你的 API Key）", src)
 	}
@@ -685,8 +727,10 @@ func (a *application) feedTip(sym string) string {
 func (a *application) streamState(t *ui.Theme, k palette) (string, mygostyle.Color) {
 	text, col := lang.T("连接中"), k.muted
 	switch {
-	case a.err != "":
+	case a.err != "" && len(a.bars) == 0:
 		text, col = lang.T("加载失败"), k.down
+	case a.stream == live && a.feedMeta(a.symbol).Days:
+		text, col = lang.T("日线行情"), k.amber
 	case a.stream == live && a.delay() > 0:
 		text, col = lang.F("延迟 %d 分钟", int(a.delay().Minutes())), k.amber
 	case a.stream == live:
@@ -700,7 +744,8 @@ func (a *application) streamState(t *ui.Theme, k palette) (string, mygostyle.Col
 // chartArea is the charts as the layout has them.
 func (a *application) chartArea(t *ui.Theme, k palette) {
 	w := a.chartWindow
-	area := ui.Box().Key("chart-area").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0))
+	// Time runs left to right in every language, the prices on its right.
+	area := ui.Box().Key("chart-area").Direction(ui.LeftToRight).Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0))
 	ui.Watch(area.Size().Get, func(_, _ ui.Size) { w.area = area.Bounds() })
 	// The pointer is over the charts only with nothing on top of them: a
 	// dialog's backdrop takes the hover, though the pointer is inside them.
@@ -713,14 +758,21 @@ func (a *application) chartArea(t *ui.Theme, k palette) {
 		// Over all the charts, once: the bar of favorite tools and the
 		// notices of the indicators folder.
 		fav := modelValue(a, func() string { return strings.Join(a.set.FavTools, "|") + fmt.Sprint(a.favOn(), a.set.FavTop) })
-		ui.Dynamic(func() { fav.Get(); area.Size().Get(); a.area = area.Bounds(); a.favBar(t, k) })
-		type notifications struct {
-			rows      [3]notice
-			saveError string
+		if !a.phone {
+			ui.Dynamic(func() { fav.Get(); area.Size().Get(); a.area = area.Bounds(); a.favBar(t, k) })
 		}
-		notes := modelValue(a, func() notifications { n := notifications{saveError: a.saveErr}; copy(n.rows[:], a.notices); return n })
-		ui.DynamicOn(notes.Get, func(notifications) { a.noticeBar(t, k) })
+		a.noticeRegion(t, k)
 	})
+}
+
+// noticeRegion is the notices, built again as they change.
+func (a *application) noticeRegion(t *ui.Theme, k palette) {
+	type notifications struct {
+		rows      [3]notice
+		saveError string
+	}
+	notes := modelValue(a, func() notifications { n := notifications{saveError: a.saveErr}; copy(n.rows[:], a.notices); return n })
+	ui.DynamicOn(notes.Get, func(notifications) { a.noticeBar(t, k) })
 }
 
 // cellBox is a chart of the layout, in its box: the chart drawn by
@@ -774,7 +826,11 @@ func (a *application) cellBox(t *ui.Theme, k palette, i int, box ui.Element) {
 // their own clicks, the messages, the button to the newest bar and the
 // switch for scaling the prices automatically.
 func (a *application) chart(t *ui.Theme, k palette) {
-	box := ui.Box().Key("chart").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill))
+	box := ui.Box().Key("chart")
+	if lang.RightToLeft() { // its menu, unlike what is drawn in it
+		box.Direction(ui.RightToLeft)
+	}
+	box.Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill))
 	cl := a.cell
 	cl.chartEl = box
 	cl.dataRevision = ui.NewSignal(uint64(0))
@@ -790,6 +846,7 @@ func (a *application) chart(t *ui.Theme, k palette) {
 	ui.OnCleanup(func() {
 		if cl.chartEl == box {
 			cl.chartEl = ui.Element{}
+			cl.tracking = false
 			cl.hoveredBar = nil
 			cl.dataRevision = nil
 			cl.legendRevision = nil
@@ -799,6 +856,10 @@ func (a *application) chart(t *ui.Theme, k palette) {
 	var timer barCountdown
 	var hx, hy float32
 	var over, dot bool
+	// The bar read out is an index into the bars: other bars under a still pointer move it.
+	ui.Watch(cl.dataRevision.Get, func(_, _ uint64) {
+		a.on(cl, func() { cl.hoveredBar.Set(a.legendBar(hx, hy, over)) })
+	})
 	nearAxis := ui.NewSignal(false)
 	nearZoom := ui.NewSignal(false)
 	var movePlus func(float32, float32, bool)
@@ -818,7 +879,7 @@ func (a *application) chart(t *ui.Theme, k palette) {
 				cursor = mygostyle.CursorResizeRow
 			case a.drag == dragDrawing || a.drag == dragChart && math.Hypot(float64(hx-a.pressX), float64(hy-a.pressY)) > 3:
 				dot = true
-			case a.drag == dragAxis || a.drag == dragPaneAxis || a.drag == dragPaper || (len(a.bars) > 0 && hx > a.plotW && hy < a.boxH-timeH):
+			case a.drag == dragAxis || a.drag == dragPaneAxis || a.drag == dragPaper || a.drag == dragAlert || (len(a.bars) > 0 && hx > a.plotW && hy < a.boxH-timeH):
 				cursor = mygostyle.CursorResizeNS
 			case len(a.bars) == 0 || hx > a.plotW:
 				cursor = mygostyle.CursorDefault
@@ -827,11 +888,13 @@ func (a *application) chart(t *ui.Theme, k palette) {
 				if tagPart == partSL || tagPart == partTP {
 					cursor = mygostyle.CursorResizeNS
 				}
-			case a.tool == "" && a.creating == nil && over && hy < a.plotH && a.mapReady():
-				if d, h := a.hitDrawing(a.mapper(), hx, hy); h >= 0 {
+			case a.tool == "" && a.creating == nil && over:
+				if d, h := a.drawingAt(hx, hy); h >= 0 {
 					dot = true
 				} else if d != nil {
 					cursor = mygostyle.CursorPointer
+				} else if _, ok := a.alertLineAt(hx, hy); ok && a.drag == dragNone {
+					cursor = mygostyle.CursorResizeNS
 				}
 			}
 			if dot {
@@ -841,12 +904,12 @@ func (a *application) chart(t *ui.Theme, k palette) {
 				}
 			}
 			cursorShape.Set(cursor)
-			nearAxis.Set(over && hx > a.plotW)
+			nearAxis.Set(over && hx > a.plotW || a.mobile && a.scale.manual) // no finger hovers for 自动
 			left := (a.plotW - zoomBarW) / 2
 			bottom := a.boxH - zoomBarB
 			nearZoom.Set(over && a.plotW >= zoomBarW+8 && hx >= left-zoomBarSlack && hx <= left+zoomBarW+zoomBarSlack && hy >= bottom-zoomChip-zoomBarSlack && hy <= bottom+zoomBarSlack)
 			if movePlus != nil {
-				movePlus(hx, hy, over)
+				movePlus(hx, hy, over && !a.draggingLine())
 			}
 			a.findCross(cl, hx, hy, over)
 			for _, other := range a.cells[:min(layoutCells(a.set.Layout), len(a.cells))] {
@@ -866,28 +929,45 @@ func (a *application) chart(t *ui.Theme, k palette) {
 			a.publishUI()
 		}
 	}
+	hand := &chartFingers{a: a, cl: cl, c: ui.Current(), hx: &hx, hy: &hy, over: &over, redraw: func(was view) {
+		viewChanged(was)
+		refreshPointer()
+		box.Repaint()
+	}}
+	ui.OnCleanup(hand.endHold)
+	menuOpen := ui.NewSignal(false)
 	box.Style(mygostyle.Cursor(cursorShape)).OnHover(func(in bool) {
-		over = in
+		over = in && !(a.mobile && (hand.pinching() || hand.byPen)) || cl.tracking
 		if in {
 			cl.legendRow = ""
 		}
 		refreshPointer()
 	}).OnPointerMove(func(x, y float32) {
+		if a.mobile && hand.hover(x, y) {
+			return
+		}
 		r := box.Bounds()
 		hx, hy, over = x, y, x >= 0 && y >= 0 && x < r.W && y < r.H
 		a.on(cl, func() {
-			a.drawInput(ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y, Button: -1, Mods: a.chartContext.Modifiers()}, x < a.plotW && y < a.plotH)
+			a.drawInput(ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y, Button: -1, Mods: a.chartContext.Modifiers()}, x < a.plotW)
 		})
 		refreshPointer()
 	}).OnPointer(func(ev ui.PointerEvent) {
+		if a.mobile && hand.pointer(ev) {
+			return
+		}
 		hx, hy = ev.X, ev.Y
 		r := box.Bounds()
 		over = hx >= 0 && hy >= 0 && hx < r.W && hy < r.H
+		cl.tracking = false // a trackpad's pointer has the crosshair
+		if a.mobile && ev.Kind == ui.PointerPress && ev.Button == 1 {
+			menuOpen.Set(true)
+		}
 		a.on(cl, func() {
 			if ev.Kind == ui.PointerPress {
 				a.menuDrawing = 0
-				if ev.Button != 0 && a.tool == "" && a.creating == nil && ev.X < a.plotW && ev.Y < a.plotH {
-					if d, _ := a.hitDrawing(a.mapper(), ev.X, ev.Y); d != nil {
+				if ev.Button != 0 && a.tool == "" && a.creating == nil {
+					if d, _ := a.drawingAt(ev.X, ev.Y); d != nil {
 						a.menuDrawing, a.sel = d.ID, d.ID // selected, as TradingView's
 					}
 				}
@@ -901,6 +981,10 @@ func (a *application) chart(t *ui.Theme, k palette) {
 		})
 		refreshPointer()
 	}).OnPinch(func(p ui.Pinch) {
+		if a.mobile {
+			hand.pinch(p)
+			return
+		}
 		if p.Scale <= 0 || p.Scale == 1 {
 			return
 		}
@@ -919,45 +1003,54 @@ func (a *application) chart(t *ui.Theme, k palette) {
 			box.Repaint()
 			return took
 		})
-	}).
-		ContextMenu(func(m *ui.Menu) {
-			// While drawing or measuring, a right-click only goes back to the
-			// cursor, as in TradingView: a menu left empty does not open.
-			if a.tool != "" || cl.creating != nil || cl.ruler.state == rulerFollows {
-				a.on(cl, a.putDown)
-				refreshPointer()
-				box.Repaint()
-				return
+	})
+	menu := func(m *ui.Menu) {
+		// While drawing or measuring, a right-click only goes back to the
+		// cursor, as in TradingView: a menu left empty does not open.
+		if a.tool != "" || cl.creating != nil || cl.ruler.state == rulerFollows {
+			a.on(cl, a.putDown)
+			refreshPointer()
+			box.Repaint()
+			return
+		}
+		a.on(cl, func() {
+			price := math.NaN()
+			a.menuDrawing = 0
+			if hx >= 0 && hy >= 0 && hx < a.plotW && hy < a.plotH && a.shown.hi > a.shown.lo {
+				price = a.roundPrice(a.symbol, a.shown.at(hy, a.axis))
 			}
-			a.on(cl, func() {
-				price := math.NaN()
-				a.menuDrawing = 0
-				if hx >= 0 && hy >= 0 && hx < a.plotW && hy < a.plotH && a.shown.hi > a.shown.lo {
-					price = a.roundPrice(a.symbol, a.shown.at(hy, a.axis))
-					if d, _ := a.hitDrawing(a.mapper(), hx, hy); d != nil {
-						a.menuDrawing, a.sel = d.ID, d.ID
-					}
-				}
-				a.chartMenu(m, price, hx, hy)
-			})
-		}).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			a.on(cl, func() {
-				a.bounds = r
-				if a.glideStep(p.Now(), p.ReduceMotion()) {
-					p.RepaintNext()
-				}
-				var next barCountdown
-				a.drawChart(p, r, k, hx, hy, over, &next)
-				if timer != next {
-					timer = next
-					countdownAxis.Repaint()
-				}
-			})
-			if dot {
-				pointerDot(p, r.X+hx, r.Y+hy, k)
+			if d, _ := a.drawingAt(hx, hy); d != nil {
+				a.menuDrawing, a.sel = d.ID, d.ID
+			}
+			a.chartMenu(m, price, hx, hy)
+		})
+	}
+	if a.mobile {
+		box.ObserveInput(hand.observe)
+		// ContextMenu would open for a finger held too, which the crosshair
+		// is for: a trackpad's click opens it, by the pointer.
+		at := ui.Box().Key("chart-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0), mygostyle.Width(1), mygostyle.Height(1), ui.LivePose(func() mygostyle.Transform { menuOpen.Get(); return mygostyle.Transform{X: hx, Y: hy} })).PassThrough(true)
+		at.PopoverMenuButton(a.menu(menu), ui.PopoverMenuButtonOptions{Open: menuOpen})
+	} else {
+		box.ContextMenu(a.menu(menu))
+	}
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		a.on(cl, func() {
+			a.bounds = r
+			if a.glideStep(p.Now(), p.ReduceMotion()) {
+				p.RepaintNext()
+			}
+			var next barCountdown
+			a.drawChart(p, r, k, hx, hy, over, &next)
+			if timer != next {
+				timer = next
+				countdownAxis.Repaint()
 			}
 		})
+		if dot {
+			pointerDot(p, r.X+hx, r.Y+hy, k)
+		}
+	})
 	countdownAxis = ui.Box().Key("bar-countdown").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Right(0), mygostyle.Width(axisW)).IgnoreInput(true)
 	countdownAxis.Draw(func(p *ui.Painter, r ui.Rect) {
 		if timer.deadline == 0 {
@@ -1030,23 +1123,15 @@ func (a *application) chart(t *ui.Theme, k palette) {
 				return selection{cl.sel, cl.creating != nil, a.set.HideDrawings, d != nil && d.Locked}
 			})
 			ui.DynamicOn(sel.Get, func(selection) { a.on(cl, func() { a.drawingBar(t, k) }) })
-			movePlus = a.plusButton(k)
-			type transport struct {
-				active, playing, picking, stepping, atStart, atEnd bool
-				step                                               string
-				speed                                              float64
-				lead                                               *cell
+			if a.phone {
+				movePlus = a.phonePlusButton(k)
+			} else {
+				movePlus = a.plusButton(k)
 			}
-			replay := modelValue(a, func() transport {
-				r := &cl.replay
-				if r.lead != nil { // its bar's buttons are of the replay it follows
-					r = &r.lead.replay
-				}
-				return transport{r.active, r.playing, r.picking, r.stepping || r.restoring(), r.active && r.atStart(), r.active && r.atEnd(), r.step, a.replayRate(), cl.replay.lead}
-			})
+			replay := modelValue(a, func() replayTransport { return a.replayTransport(cl) })
 			ui.Dynamic(func() {
 				r := replay.Get()
-				if r.active || r.picking {
+				if (r.active || r.picking) && !a.phone { // a phone's is under the charts
 					w := box.Size().Get().Width - axisW
 					a.on(cl, func() { a.replayBar(t, k, w) })
 				}
@@ -1085,7 +1170,7 @@ func (a *application) noticeBar(t *ui.Theme, k palette) {
 			})
 		}
 		for i, n := range a.notices {
-			ui.Row().Key(fmt.Sprintf("notice-%d", i)).Style(mygostyle.Height(34), mygostyle.Padding(0, 6, 0, 14), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.MaxWidth(640), mygostyle.Radius(6), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.25)})).Children(func() {
+			ui.Row().Key(fmt.Sprintf("notice-%d", i)).Style(mygostyle.Height(34), mygostyle.Padding(mygostyle.Pad(0, 6, 0, 14).Logical()), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.MaxWidth(640), mygostyle.Radius(6), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.25)})).Children(func() {
 				ui.Text(n.text).Style(mygostyle.FontSize(12), mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Shrink(1))
 				if n.edit != "" {
 					ui.Button(lang.T("去改")).OnClick(func() {
@@ -1263,8 +1348,12 @@ func (a *application) chartMenu(m *ui.Menu, price float64, x, y float32) {
 	st := &a.set.Chart
 	if d := a.drawingByID(a.menuDrawing); d != nil {
 		a.stackMenu(m, d.ID)
+		if id := d.ID; alertable(d) {
+			m.Item(lang.T("给这条线添加警报…")).ID("line-alert").OnClick(func() { a.openLineAlert(id) })
+		}
 		m.Separator()
 	}
+	a.alertItems(m, x, y)
 	if !math.IsNaN(price) {
 		m.Item(lang.F("复制价格 %s", a.commaPrice(a.symbol, price))).ID("copy-price").OnClick(func() {
 			a.copyText(a.priceText(a.symbol, price))
@@ -1389,12 +1478,12 @@ func (a *application) chartInput(ev ui.PointerEvent) bool {
 	onAxis := ev.X > a.plotW
 	corner := onAxis && ev.Y >= a.boxH-timeH // under the price axes, the auto switch's
 	paneAxis := onAxis && !inMain && !corner
-	// Picking the bar to replay from: a click anywhere over the bars.
-	if a.replay.picking && ev.Kind == ui.PointerPress && ev.Button == 0 && !onAxis && ev.Y < a.boxH-timeH {
-		a.cutAt(a.rawBarIndex(a.hoverBar(ev.X, ev.Y, true)))
+	// Picking the bar to replay from: anywhere over the bars.
+	picking := a.replay.picking && !onAxis
+	if picking && ev.Y < a.boxH-timeH && a.pickInput(ev) {
 		return true
 	}
-	if a.paperInput(ev) || a.paneInput(ev) || a.drawInput(ev, !onAxis && inMain) {
+	if a.paperInput(ev) || a.alertInput(ev) || a.paneInput(ev) || a.drawInput(ev, !onAxis) {
 		return true
 	}
 
@@ -1403,8 +1492,8 @@ func (a *application) chartInput(ev ui.PointerEvent) bool {
 		if ev.Button != 0 || corner || paneAxis {
 			return false
 		}
-		a.glide = glide{} // the chart taken in hand stops
-		if ev.Clicks >= 2 {
+		a.glide = glide{}               // the chart taken in hand stops
+		if ev.Clicks >= 2 && !picking { // a phone's taps while picking only mark
 			switch {
 			case onAxis:
 				a.scale = prices{}
@@ -1532,7 +1621,7 @@ func (a *application) chartZoom(x, y float32, f float64) bool {
 // dx, added to what the glide has still to do unless the view moved since.
 func (a *application) wheel(f float64, x, dx float32, at time.Time) {
 	g := &a.glide
-	if !g.moving() || a.view != g.last {
+	if !g.moving() || a.view != g.last || g.tau != 0 {
 		*g = glide{at: at}
 	}
 	g.zoom, g.x, g.pan, g.last = g.zoom+math.Log(f), x, g.pan+dx, a.view
@@ -1552,8 +1641,9 @@ func (a *application) glideStep(now time.Time, still bool) bool {
 		*g = glide{}
 		return false
 	}
-	k := 1 - math.Exp(-float64(max(now.Sub(g.at), 0))/float64(glideTau))
-	done := still || math.Abs(g.zoom*(1-k)) < 1e-3 && math.Abs(float64(g.pan)*(1-k)) < 0.25
+	k := 1 - math.Exp(-float64(max(now.Sub(g.at), 0))/float64(cmp.Or(g.tau, glideTau)))
+	// Less motion keeps the fling: the user threw it.
+	done := still && g.tau == 0 || math.Abs(g.zoom*(1-k)) < 1e-3 && math.Abs(float64(g.pan)*(1-k)) < 0.25
 	if done {
 		k = 1
 	}
@@ -1601,7 +1691,7 @@ func (a *application) watchFoldStrip(t *ui.Theme, k palette) {
 // charts; on the band's edge it folds the band down, or opens it up. The
 // column folds from the button in its bar.
 func (a *application) watchFoldButton(t *ui.Theme, k palette, folded, band bool) {
-	label, angle := "打开自选列表", float32(180)
+	label, angle := "打开自选列表", alongAngle(180)
 	if band {
 		label, angle = "折叠自选列表", 90
 		if folded {
@@ -1627,9 +1717,14 @@ func (a *application) foldWatch(folded bool) {
 }
 
 // watchWidth is the watchlist's column as wide as the settings have it, but
-// narrower where the window would leave the charts less than chartMinW.
+// narrower where the window would leave the charts less than chartMinW. Until
+// it is dragged, a tablet held upright has it take a third or so of its width.
 func (a *application) watchWidth() float32 {
-	return min(max(float32(cmp.Or(a.set.Chart.WatchW, watchW)), watchMinW), a.watchMaxWidth())
+	w := float32(cmp.Or(a.set.Chart.WatchW, watchW))
+	if a.mobile && w == watchW {
+		w = min(w, a.winW*0.35)
+	}
+	return min(max(w, watchMinW), a.watchMaxWidth())
 }
 
 func (a *application) watchMaxWidth() float32 {
@@ -1646,19 +1741,22 @@ func (a *application) watchMaxWidth() float32 {
 	return min(watchMaxW, max(room, watchMinW))
 }
 
-// watchSplitter is the column's left edge, dragged to make it wider or
+// watchSplitter is the column's edge by the charts, dragged to make it wider or
 // narrower, as TradingView's.
 func (a *application) watchSplitter(k palette, w *ui.Signal[float32]) {
-	grip := ui.Box().Key("watch-splitter").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Width(5), mygostyle.Cursor(mygostyle.CursorResizeColumn)).
+	grip := ui.Box().Key("watch-splitter").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.InsetStart(0), mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Width(a.gripW(5)), mygostyle.Cursor(mygostyle.CursorResizeColumn)).
 		Label(lang.T("拖动调整自选列表的宽度"))
 	grip.Draw(func(p *ui.Painter, r ui.Rect) {
 		if p.Hovered() || p.Pressed() {
+			if lang.RightToLeft() {
+				r.X += r.W - 3
+			}
 			r.W = 3
 			p.Fill(r, k.accent.Alpha(.6), 0)
 		}
 	})
 	onHandleDrag(grip, func(dx, _ float32) {
-		next := min(max(w.Peek()-dx, watchMinW), a.watchMaxWidth())
+		next := min(max(w.Peek()-alongText(dx), watchMinW), a.watchMaxWidth())
 		a.set.Chart.WatchW = float64(next)
 		w.Set(next)
 	}, a.save, nil)
@@ -1681,7 +1779,7 @@ func (a *application) watchBandView(t *ui.Theme, k palette) {
 	band := ui.Column().Key("watch-band").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(h), mygostyle.NoShrink(true))
 	ui.Watch(band.Size().Get, func(_, _ ui.Size) { a.watchBand = band.Bounds() })
 	band.Children(func() {
-		grip := ui.Box().Key("watch-grip").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(5), mygostyle.NoShrink(true), mygostyle.Cursor(mygostyle.CursorResizeRow)).
+		grip := ui.Box().Key("watch-grip").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(a.gripW(5)), mygostyle.NoShrink(true), mygostyle.Cursor(mygostyle.CursorResizeRow)).
 			Label(lang.T("拖动调整自选列表的高度"))
 		grip.Draw(func(p *ui.Painter, r ui.Rect) {
 			edge := k.line
@@ -1718,7 +1816,7 @@ var (
 // on the right, under the charts or nowhere, which it brings back from.
 func (a *application) watchButton(t *ui.Theme, k palette) {
 	st := &a.set.Chart
-	b := ui.ButtonBase().Key("watch-place").Style(mygostyle.Width(32), mygostyle.Height(32), mygostyle.NoShrink(true), mygostyle.Margin(0, 4, 0, 0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).
+	b := ui.ButtonBase().Key("watch-place").Style(mygostyle.Width(32), mygostyle.Height(32), mygostyle.NoShrink(true), mygostyle.Margin(mygostyle.Pad(0, 4, 0, 0).Logical()), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).
 		Label(lang.T("自选列表的位置")).Tooltip(lang.T("自选列表：放在右边、下方，或者隐藏"))
 	open := a.popup(&a.watchMenu)
 	b.Style(popupButtonStyle(k, open.Get))
@@ -1859,7 +1957,7 @@ var checkIcon = svg("<path d='m3.5 8.5 3 3 6-7'/>")
 // quoteRow is one market on the watchlist: name, last price and the day's
 // move, with a flag and a remove button. act reports a click on the remove
 // button. Listed names and crypto exchanges sit below the symbol.
-func (a *application) quoteRow(t *ui.Theme, k palette, sym string, nums []shownCol) {
+func (a *application) quoteRow(t *ui.Theme, k palette, sym string, nums []shownCol) ui.Element {
 	base, _ := a.names(sym)
 	tag, label := exchangeTag(sym), base+a.after(sym)
 	if tag != "" {
@@ -1869,11 +1967,14 @@ func (a *application) quoteRow(t *ui.Theme, k palette, sym string, nums []shownC
 	if market.IsListed(sym) {
 		head, sub = "", strings.TrimSpace(a.after(sym))
 	}
-	row := ui.Row().Key("row-"+sym).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(quoteRowH), mygostyle.NoShrink(true), mygostyle.Padding(0, watchRemovePad, 0, 16), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).ContextMenu(func(m *ui.Menu) { a.rowMenu(m, sym) })
+	row := ui.Row().Key("row-"+sym).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(quoteRowH), mygostyle.NoShrink(true), mygostyle.Padding(mygostyle.Pad(0, watchRemovePad, 0, 16).Logical()), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label)
 	hovered := ui.NewSignal(false)
 	row.OnHover(hovered.Set).OnClick(func() {
 		if sym != a.symbol {
 			a.openSynced(sym, a.interval)
+		}
+		if a.phone { // its chart, also for the market already shown
+			a.showPhoneWatch(false)
 		}
 	})
 	row.Style(mygostyle.Background(func() mygostyle.Color {
@@ -1900,10 +2001,11 @@ func (a *application) quoteRow(t *ui.Theme, k palette, sym string, nums []shownC
 			a.symIcon(sym, 24)
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
 				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(2), mygostyle.Align(mygostyle.Start)).Children(func() {
+					// A RichText takes the press, which would not drag the row.
 					ui.RichText(func() {
 						ui.Text(base).Style(mygostyle.FontSize(14), mygostyle.FontWeight(600), mygostyle.TextColor(k.text))
 						ui.Text(head).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
-					}).
+					}).PassThrough(true).
 						Style(mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 					if a.feedMeta(sym).Delay > 0 { // TradingView's D, high beside the name
 
@@ -1917,26 +2019,32 @@ func (a *application) quoteRow(t *ui.Theme, k palette, sym string, nums []shownC
 			})
 		})
 		type values struct {
-			price, move, pct, vol string
-			ink                   mygostyle.Color
+			price, move, pct string
+			ink              mygostyle.Color
 		}
 		day := modelValue(a, func() dayOpen { return a.dayOpens[sym] })
 		quote := ui.NewMemo(func() values {
 			day.Get()
 			a.watchRevision.Get()
 			q, hasQ := a.quotes[sym]
-			price, move, pct, vol, col := "—", "", "", "", t.TextMuted
-			if hasQ && q.QuoteVolume > 0 {
-				vol = formatVolume(q.QuoteVolume)
-			}
+			price, move, pct, col := "—", "", "", t.TextMuted
 			if hasQ {
 				price = a.commaPrice(sym, q.Last)
 				if chg, ok := a.change(sym, q); ok { // from when the day began
-					move, pct, col = a.signedPrice(sym, q.Last-q.Last/(1+chg)), fmt.Sprintf("%+.2f%%", chg*100), k.move(chg)
+					move, pct, col = a.signedPrice(sym, q.Last-q.Last/(1+chg)), lang.Signed(fmt.Sprintf("%+.2f%%", chg*100)), k.move(chg)
 				}
 			}
-			return values{price, move, pct, vol, col}
+			return values{price, move, pct, col}
 		})
+		size := func(of func(string) (float64, bool)) func() string {
+			return ui.NewMemo(func() string {
+				a.watchRevision.Get()
+				if v, ok := of(sym); ok {
+					return formatVolume(v)
+				}
+				return "—"
+			}).Get
+		}
 		for _, n := range nums {
 			cell := func(s func() string, size float32, ink func() mygostyle.Color) ui.Element {
 				return ui.Text(s).Style(mygostyle.FontSize(size), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(ink), mygostyle.Width(n.w), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
@@ -1949,7 +2057,9 @@ func (a *application) quoteRow(t *ui.Theme, k palette, sym string, nums []shownC
 			case "pct":
 				cell(func() string { return quote.Get().pct }, 13, func() mygostyle.Color { return quote.Get().ink }).Style(mygostyle.FontWeight(500))
 			case "vol":
-				cell(func() string { return quote.Get().vol }, 13, func() mygostyle.Color { return t.TextMuted })
+				cell(size(a.turnover), 13, func() mygostyle.Color { return t.TextMuted })
+			case "cap":
+				cell(size(a.marketCap), 13, func() mygostyle.Color { return t.TextMuted })
 			case "ext":
 				a.extCell(t, k, sym, n.w)
 			}
@@ -1962,6 +2072,7 @@ func (a *application) quoteRow(t *ui.Theme, k palette, sym string, nums []shownC
 			})
 		})
 	})
+	return row
 }
 
 // flagRibbon is a watchlist row's flag, on its left edge as TradingView's:
@@ -2038,16 +2149,16 @@ func (a *application) commaPrice(sym string, p float64) string { return commas(a
 // signedPrice is a move in price, signed: +7.22, -214.50.
 func (a *application) signedPrice(sym string, d float64) string {
 	if d < 0 {
-		return "-" + a.commaPrice(sym, -d)
+		return lang.Signed("-" + a.commaPrice(sym, -d))
 	}
-	return "+" + a.commaPrice(sym, d)
+	return lang.Signed("+" + a.commaPrice(sym, d))
 }
 
 // commas puts a comma between each three digits of a number's whole part.
 func commas(s string) string {
 	sign := ""
-	if s != "" && (s[0] == '-' || s[0] == '+') {
-		sign, s = s[:1], s[1:]
+	if i := strings.IndexAny(s, "0123456789"); i > 0 { // its sign, and the mark that keeps it there (lang.Signed)
+		sign, s = s[:i], s[i:]
 	}
 	whole, frac, dot := strings.Cut(s, ".")
 	if len(whole) <= 3 || strings.ContainsAny(whole, "eE") {
@@ -2068,7 +2179,7 @@ func commas(s string) string {
 }
 
 // sortBy is how the watchlist's sections are sorted: by col ("sym", "last",
-// "chg", "pct", "ext", "vol"), high to low when desc; "" as dragged.
+// "chg", "pct", "ext", "vol", "cap"), high to low when desc; "" as dragged.
 type sortBy struct {
 	Col  string `json:",omitempty"`
 	Desc bool   `json:",omitempty"`

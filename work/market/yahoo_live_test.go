@@ -2,10 +2,12 @@ package market
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -218,4 +220,65 @@ func TestYahooWorldIndicesLive(t *testing.T) {
 		}
 	}
 	t.Logf("quotes: %+v", q)
+}
+
+// TestUSSessionLive asks Yahoo and TradingView themselves about US stocks, at
+// any hour: Yahoo's day's move counts from the regular close before, as
+// TradingView's does; and the extended-hours prices, Yahoo's and the
+// scanner's late ones, are of the session New York's clock is in, none
+// while the regular one runs. CANDLE_LIVE=1 turns it on.
+func TestUSSessionLive(t *testing.T) {
+	if os.Getenv("CANDLE_LIVE") == "" {
+		t.Skip("CANDLE_LIVE is not set")
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = SystemProxy
+	h := &http.Client{Transport: tr, Timeout: 30 * time.Second}
+	ctx, y, tv := context.Background(), Yahoo{HTTP: h}, TVScan{HTTP: h}
+	ids := []string{"US:SPY", "US:QQQ", "US:ARM", "US:NVDA", "US:BRK-B"}
+	quotes, err := y.Quotes(ctx, ids)
+	if err != nil || len(quotes) != len(ids) {
+		t.Fatal(quotes, err)
+	}
+	rows, err := tv.scan(ctx, "america", "watchlist", map[string]any{
+		"columns": []string{"name", "close", "change_abs", "current_session"},
+		"filter":  []map[string]any{{"left": "name", "operation": "in_range", "right": []string{"SPY", "QQQ", "ARM", "NVDA", "BRK.B"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, session := map[string]float64{}, ""
+	for _, r := range rows {
+		var name string
+		json.Unmarshal(r.D[0], &name)
+		json.Unmarshal(r.D[3], &session)
+		if !strings.HasPrefix(r.S, "OTC:") {
+			base["US:"+strings.ReplaceAll(name, ".", "-")] = number(r.D[1]) - number(r.D[2])
+		}
+	}
+	now := time.Now()
+	t.Logf("New York %s, TradingView says %s", now.In(newYork).Format("Mon 2006-01-02 15:04:05"), session)
+	for _, q := range quotes {
+		t.Logf("%s %.2f %+.2f%%, from %.2f; TradingView's from %.2f", q.Symbol, q.Last, q.Change()*100, q.Open, base[q.Symbol])
+		if math.Abs(q.Open-base[q.Symbol]) > 0.011 {
+			t.Errorf("%s moves from %v, TradingView's from %v", q.Symbol, q.Open, base[q.Symbol])
+		}
+	}
+	got, err := y.Extended(ctx, ids, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := tv.Extended(ctx, ids, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		t.Logf("%s Yahoo %+v live %v; TradingView %+v live %v", id, got[id], got[id].Live(now), late[id], late[id].Live(now))
+		if session == "market" && (got[id].Live(now) || late[id].Live(now)) {
+			t.Errorf("%s has an extended-hours price in the regular session", id)
+		}
+		if session == "pre_market" && got[id].Live(now) && got[id].Session != SessionPre {
+			t.Errorf("%s has session %d in the pre-market", id, got[id].Session)
+		}
+	}
 }

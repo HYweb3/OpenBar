@@ -186,10 +186,10 @@ func sheetName(s string) string {
 	return string(r)
 }
 
-// xlsxTime renders a millisecond timestamp for a spreadsheet cell.
-func xlsxTime(ms int64) string {
+// xlsxTime renders a millisecond timestamp in loc for a spreadsheet cell.
+func xlsxTime(ms int64, loc *time.Location) string {
 	if ms <= 0 {
 		return ""
 	}
-	return time.UnixMilli(ms).Local().Format("2006-01-02 15:04:05")
+	return time.UnixMilli(ms).In(loc).Format("2006-01-02 15:04:05")
 }

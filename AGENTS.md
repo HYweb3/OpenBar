@@ -44,7 +44,7 @@ openbar-release cut 0.12.14 -mode tag     # tag push for GitHub Actions release
 
 ## Non-Negotiable Repository Invariants
 
-1. **Bilingual UI (zh-CN / en)**: Every user-visible Chinese string must go through `lang.T` or `lang.F` with a matching translation in `work/lang/en.go`. `go test ./lang` and `TestEnglishShowsNoChinese` must pass.
+1. **Bilingual UI (zh-CN / en)**: Every user-visible Chinese string must go through `lang.T` or `lang.F` with a matching translation in `work/lang/en.go`. `go test ./lang` and `TestEnglishShowsNoChinese` must pass. Spanish (`work/lang/es.go`) and Arabic (`work/lang/ar.go`) may lack words, which show in English: translate a new string there if you can, but it is not required. Arabic mirrors the window: give uneven paddings as `Pad(…).Logical()`, and pass a number with its sign through `lang.Signed` or `lang.F`, or `-20` reads `20-`.
 2. **Offline, Deterministic Tests**: Every UI or chart fix must add an offscreen `ui.Tester` test built on `testApp()` (which stubs all HTTP clients and icon loaders). Never make real network requests in default `go test ./...`; live market tests must require `CANDLE_LIVE=1`.
 3. **Cross-Platform Parity**: Account for macOS (`darwin/arm64`), Windows (`windows/amd64`) and Linux (`linux/amd64`) differences (HiDPI scaling, font metrics, file paths, hidden files). Keep `go vet ./...` clean on all three targets. On Linux the UI tests need Pango and Noto fonts: `.github/scripts/linux-ui-deps.sh` installs them.
 4. **Pine Script Issues**: Always reproduce first with `go run ./cmd/pinecheck`, then add a focused regression test in `work/pine/`.

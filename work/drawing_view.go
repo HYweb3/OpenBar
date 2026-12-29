@@ -50,7 +50,7 @@ type toolGroup struct {
 func (a *application) toolGroups() []toolGroup {
 	return []toolGroup{
 		{"line", "更多线条工具", "趋势线、射线、水平线和垂直线", []string{"trend", "ray", "hline", "hray", "vline"}, &a.set.LineTool, &a.lineMenu},
-		{"proj", "更多预测和测量工具", "盈亏比、价格区间、锚定 VWAP 和固定范围成交量分布", []string{"long", "short", "range", "avwap", "vprange"}, &a.set.ProjTool, &a.projMenu},
+		{"proj", "更多预测和测量工具", "盈亏比、价格和日期区间、锚定 VWAP 和固定范围成交量分布", []string{"long", "short", "range", "date_range", "date_price_range", "avwap", "vprange"}, &a.set.ProjTool, &a.projMenu},
 		{"brush", "更多画笔工具", "画笔和路径", []string{"brush", "path"}, &a.set.BrushTool, &a.brushMenu},
 		{"shape", "更多形状工具", "矩形、旋转矩形、圆形、椭圆、三角形、曲线和双曲线", []string{"rect", "rotrect", "circle", "ellipse", "triangle", "curve", "double_curve"}, &a.set.ShapeTool, &a.shapeMenu},
 		{"fib", "更多斐波那契工具", "斐波那契回撤、趋势扩展、通道和江恩箱", []string{"fib", "fib_ext", "fib_channel", "gann_box"}, &a.set.FibTool, &a.fibMenu},
@@ -105,7 +105,7 @@ func (a *application) selected() *drawing {
 }
 
 func (a *application) newID() int64 {
-	a.nextID++
+	a.nextID = nextID(a.nextID)
 	return a.nextID
 }
 
@@ -117,7 +117,7 @@ func (a *application) pickTool(kind string) {
 		kind = ""
 	}
 	a.clearRuler()
-	a.tool = kind
+	a.tool, a.penInk = kind, false
 	if g, ok := a.groupOf(kind); ok && *g.last != kind {
 		*g.last = kind
 		a.save()
@@ -231,14 +231,15 @@ func (a *application) clearDrawings() {
 // duplicate adds a copy of src, unlocked, three bars right of it and 16
 // DIPs lower, and selects it.
 func (a *application) duplicate(src drawing) (drawing, bool) {
-	if !a.mapReady() {
+	m, ok := a.mapperOf(&src)
+	if !ok {
 		return drawing{}, false
 	}
 	d := cloneDrawing(src)
 	d.ID, d.Locked = a.newID(), false
-	d.Pts = a.mapper().move(src.Pts, 3, 16)
+	d.Pts = m.move(src.Pts, 3, 16)
 	if d.Kind == "avwap" {
-		clampAVWAPAnchor(&d, a.mapper().bars)
+		clampAVWAPAnchor(&d, m.bars)
 	}
 	a.add(d)
 	return d, true
@@ -270,13 +271,17 @@ func (a *application) pasteClip() {
 // zooms: with a tool in hand a press places the next point (a drag places
 // two), and with the cursor a press on a drawing selects it and drags it, or
 // one of its points; a locked one stays put and the press pans the chart.
-// It reports whether it took the event.
+// A drawing goes in the pane its first press is in and stays there. inPlot
+// is whether the pointer is over the panes, off their axes. It reports
+// whether it took the event.
 func (a *application) drawInput(ev ui.PointerEvent, inPlot bool) bool {
-	if !a.mapReady() {
+	m, ok := a.inputMapper(ev.Y)
+	if !ok {
 		return false
 	}
-	m := a.mapper()
-	if a.measureInput(ev, inPlot, m) {
+	ev.Y -= m.top
+	inPlot = inPlot && ev.Y >= 0 && ev.Y < m.h
+	if a.measureInput(ev, inPlot && m.pane == 0, m) {
 		return true
 	}
 	mg, shift := a.magnet(ev.Mods&ui.Cmd != 0), ev.Mods&ui.Shift != 0
@@ -290,13 +295,19 @@ func (a *application) drawInput(ev ui.PointerEvent, inPlot bool) bool {
 		return snap()
 	}
 
+	fresh := func(n int) drawing {
+		d := a.newDrawing(a.tool, a.newID(), n)
+		d.Pane = a.paneRefOf(m.pane)
+		return d
+	}
+
 	switch ev.Kind {
 	case ui.PointerPress:
-		if ev.Button != 0 || !inPlot {
+		if ev.Button != 0 || !inPlot || m.pane != 0 && candleTool(a.tool) {
 			return false
 		}
 		if a.tool == "brush" { // a stroke from the press, where the pointer goes
-			d := a.newDrawing("brush", a.newID(), 0)
+			d := fresh(0)
 			d.Pts = []point{m.free(ev.X, ev.Y)}
 			a.creating, a.sel = &d, 0
 			a.drag, a.pressX, a.pressY, a.dragged = dragCreate, ev.X, ev.Y, false
@@ -308,7 +319,7 @@ func (a *application) drawInput(ev ui.PointerEvent, inPlot bool) bool {
 			return true
 		}
 		if isPosition(a.tool) { // one click places the whole box
-			a.finish(position(a.newDrawing(a.tool, a.newID(), 4), snap(), m))
+			a.finish(position(fresh(4), snap(), m))
 			return true
 		}
 		if a.tool != "" {
@@ -317,7 +328,7 @@ func (a *application) drawInput(ev ui.PointerEvent, inPlot bool) bool {
 			if n == manyPoints { // its first point, and the next following the pointer
 				n = 2
 			}
-			d := a.newDrawing(a.tool, a.newID(), n)
+			d := fresh(n)
 			for i := range d.Pts {
 				d.Pts[i] = snap()
 			}
@@ -333,8 +344,16 @@ func (a *application) drawInput(ev ui.PointerEvent, inPlot bool) bool {
 			return true
 		}
 		d, h := a.hitDrawing(m, ev.X, ev.Y)
-		fresh := d != nil && d.ID == a.justDrawn
+		justDrawn := d != nil && d.ID == a.justDrawn
 		a.justDrawn = 0
+		// A finger or pen panning lands on drawings: it drags the one selected only,
+		// and a tap selects.
+		if a.mobile && ev.Pointer != ui.PointerMouse && ev.Clicks < 2 && (d == nil || d.ID != a.sel) {
+			if d != nil {
+				a.tapped = d.ID
+			}
+			return false
+		}
 		if d == nil {
 			a.sel = 0
 			return false
@@ -342,7 +361,7 @@ func (a *application) drawInput(ev ui.PointerEvent, inPlot bool) bool {
 		a.sel = d.ID
 		// Its settings, as TradingView opens them; not for the press that
 		// comes on the click that just drew it, to drag it.
-		if ev.Clicks >= 2 && !fresh {
+		if ev.Clicks >= 2 && !justDrawn {
 			a.openDrawing(d.ID)
 			return true
 		}
@@ -407,7 +426,7 @@ func (a *application) drawInput(ev ui.PointerEvent, inPlot bool) bool {
 // stroke.
 func (a *application) endStroke() {
 	d := a.creating
-	if m := a.mapper(); len(d.Pts) >= 2 {
+	if m, ok := a.mapperOf(d); ok && len(d.Pts) >= 2 {
 		x0, y0 := m.xy(d.Pts[0])
 		x1, y1 := m.xy(d.Pts[len(d.Pts)-1])
 		if len(d.Pts) == 2 && math.Hypot(float64(x1-x0), float64(y1-y0)) < 4 {
@@ -522,6 +541,9 @@ func (a *application) toolsToggle(t *ui.Theme, k palette) ui.Element {
 	if !shown {
 		tip, icon = "画图工具栏：展开", foldRightIcon
 	}
+	if lang.RightToLeft() { // the column is on the right
+		icon = map[bool]*ui.SVG{true: foldRightIcon, false: foldLeftIcon}[shown]
+	}
 	b := ui.ButtonBase().Key("tools-toggle").Style(s.Height(bottomBarH), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
 		Label(lang.T(tip)).Tooltip(lang.T(tip))
 	ink := t.TextMuted
@@ -592,7 +614,7 @@ func (a *application) toolControls(t *ui.Theme, k palette) {
 			favTip = "常用工具栏：隐藏"
 		}
 		fb := toolButton(t, k, "tool-favbar", "常用工具栏", starIcon, a.set.FavBar).Tooltip(lang.T(favTip) + "\n" + lang.T("右键可固定到顶栏"))
-		fb.ContextMenu(a.favPlaceMenu)
+		fb.ContextMenu(a.menu(a.favPlaceMenu))
 		fb.OnClick(func() {
 			a.set.FavBar = !a.set.FavBar
 			a.save()
@@ -678,7 +700,7 @@ func (a *application) groupButton(t *ui.Theme, k palette, g toolGroup) {
 			ui.Column().Style(s.Width(236), s.Padding(4), s.Gap(2)).Children(func() {
 				for _, kind := range g.tools {
 					tl, _ := toolOf(kind)
-					row := ui.Row().Key(g.key+"-tool-"+kind).Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 4, 0, 10), s.Gap(10), s.Align(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(lang.T(tl.label))
+					row := ui.Row().Key(g.key+"-tool-"+kind).Style(s.Width(s.Fill), s.Height(32), s.Padding(s.Pad(0, 4, 0, 10).Logical()), s.Gap(10), s.Align(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(lang.T(tl.label))
 					ink := t.Text
 					switch {
 					case a.tool == kind:
@@ -880,8 +902,8 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 	chart := a.cell.chartEl
 	ui.Row().Key("drawing-bar").Style(s.MinHeight(38), s.MaxWidth(func() float32 { return max(0, chart.Size().Get().Width-axisW) }), s.Wrap(true), s.Padding(3, 6), s.Gap(4), s.Align(s.Center), s.Radius(6), s.Background(k.field), s.BorderWidth(1), s.BorderColor(k.line), s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: s.RGBA(0, 0, 0, 0.25)})).Children(func() {
 		grip()
-		ui.Text(lang.T(tool.label)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(0, 6, 0, 4), s.SingleLine(true))
-		if d.Kind != "range" && !isPosition(d.Kind) { // those take the up and down colors
+		ui.Text(lang.T(tool.label)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(s.Pad(0, 6, 0, 4).Logical()), s.SingleLine(true))
+		if price, _ := rangeAxes(d.Kind); !price && !isPosition(d.Kind) { // those take the up and down colors
 			a.drawingColorControl(t, k, "画线颜色", drawColor(d, k), func(h hexColor) {
 				a.remember("color:" + id)
 				d.Color = h
@@ -906,7 +928,7 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 				d.Size, _ = strconv.ParseFloat(v, 64)
 				a.saveDrawingStyle(d)
 			}).Style(s.Width(76), s.MinWidth(76)).Tooltip(lang.T(tip)) // Select keeps 140 at least otherwise
-		case "range":
+		case "range", "date_range", "date_price_range":
 		case "long", "short":
 			// Readers outlive the bar until it rebuilds: deleting the drawing
 			// publishes while d still points at its old place in the list.
@@ -925,9 +947,9 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 				{"account", "账户金额", "账户里有多少钱（按报价币计）", "账户", &a.accountPick, account(d), 1, 1e12, 100, func(v float64) { d.Account = v }},
 				riskField(d, &a.riskPick),
 			} {
-				ui.Text(lang.T(f.unit)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Margin(0, 0, 0, 6), s.SingleLine(true))
+				ui.Text(lang.T(f.unit)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Margin(s.Pad(0, 0, 0, 6).Logical()), s.SingleLine(true))
 				pValue := ui.NewSignal(f.cur)
-				ui.NumberInput(pValue, f.lo, f.hi, f.step).OnChange(func() {
+				ui.NumberInput(pValue, f.lo, f.hi, f.step, preciseInput).OnChange(func() {
 					if !a.drawingLocked(d) {
 						a.remember(f.key + ":" + id)
 						f.set(pValue.Peek())
@@ -957,9 +979,9 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 			}
 		}
 		if d.Kind == "hline" || d.Kind == "hray" {
-			step := math.Pow(10, -float64(a.chartDecimals(d.Pts[0].P)))
+			step := math.Pow(10, -float64(a.drawingDecimals(d, d.Pts[0].P)))
 			pValue := ui.NewSignal(d.Pts[0].P)
-			ui.NumberInput(pValue, -1e15, 1e15, step).OnChange(func() {
+			ui.NumberInput(pValue, -1e15, 1e15, step, preciseInput).OnChange(func() {
 				if !a.drawingLocked(d) {
 					a.remember("price:" + id)
 					d.Pts[0].P = pValue.Peek()
@@ -974,6 +996,9 @@ func (a *application) drawingBarItems(t *ui.Theme, k palette, d *drawing, tool d
 				d.BandMult, _ = strconv.ParseFloat(v, 64)
 				a.saveDrawingStyle(d)
 			}).Style(s.Width(80), s.MinWidth(80)).Tooltip(lang.T("标准差倍数"))
+		}
+		if id := d.ID; alertable(d) {
+			barButton(t, k, "drawing-alert", "添加警报", "价格穿过这条线时提醒", alarmIcon, false).OnClick(func() { a.openLineAlert(id) })
 		}
 		barButton(t, k, "drawing-settings", "画线设置", "设置（双击画线也能打开）", gearIcon, false).OnClick(func() {
 			id := d.ID

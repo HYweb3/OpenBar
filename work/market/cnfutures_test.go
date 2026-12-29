@@ -327,6 +327,50 @@ func TestTqSdkStreamAndWatch(t *testing.T) {
 	}
 }
 
+// On Monday, TqSdk replays Friday before sending Monday's bar (#217).
+func TestTqSdkStreamWeek(t *testing.T) {
+	var days []Bar // two weeks of trading days and the Monday after
+	for i := range 15 {
+		d := time.Date(2026, 6, 1+i, 0, 0, 0, 0, shanghai)
+		if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
+			p := float64(d.Day())
+			days = append(days, Bar{T: d.UnixMilli(), O: p, H: p + 10, L: p - 10, C: p + 1, V: 1})
+		}
+	}
+	f := newFakeTq(t, map[string][]Bar{"KQ.m@DCE.p/86400000000000": days})
+	tq := &TqSdk{}
+	tq.SetLogin("me", "secret")
+	weeks, err := tq.Klines(t.Context(), "DCE:p", "1w", 0, 10)
+	previous := Bar{T: days[5].T, O: 8, H: 22, L: -2, C: 13, V: 5}
+	if err != nil || len(weeks) != 3 || weeks[1] != previous || weeks[2] != days[10] {
+		t.Fatalf("weeks before streaming: %+v %v", weeks, err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	got := make(chan Bar, 16)
+	go tq.Stream(ctx, "DCE:p", "1w", func(b Bar, _ bool, _ int64) { got <- b })
+	next := func() Bar {
+		select {
+		case b := <-got:
+			return b
+		case <-time.After(5 * time.Second):
+			t.Fatal("no bar")
+			return Bar{}
+		}
+	}
+	last := len(days) - 1
+	monday := days[last]
+	if b := next(); b != monday {
+		t.Fatalf("first %+v at %v, want Monday's %+v", b, time.UnixMilli(b.T).In(shanghai), monday)
+	}
+	monday.C = 20
+	rows := map[string]any{strconv.Itoa(last): map[string]any{"close": monday.C}}
+	f.push <- map[string]any{"klines": map[string]any{"KQ.m@DCE.p": map[string]any{"86400000000000": map[string]any{"data": rows}}}}
+	if b := next(); b != monday {
+		t.Fatalf("ticked %+v, want %+v", b, monday)
+	}
+}
+
 func TestTqSdkFreeAPINoFocusKeepsStreamAlive(t *testing.T) {
 	hours := hourBars(50)
 	f := newFakeTq(t, map[string][]Bar{"KQ.m@SHFE.au/3600000000000": hours})

@@ -139,27 +139,29 @@ func (s TVScan) scan(ctx context.Context, mkt, label string, q map[string]any) (
 	return r.Data, nil
 }
 
-// Extended is the pre-market or after-hours price and move of each of the
-// US stocks ids that has one at now, by id, all in one request: the
-// session ExtSession gives. Yahoo has them a request a stock (Extended);
-// TradingView's scanner has a watchlist's at once.
+// tvDelay is how far the scanner runs behind for who has not signed in: its
+// update_mode is delayed_streaming_900 (2026-12-29).
+const tvDelay = 15 * time.Minute
+
+// Extended is the pre-market or after-hours price of each of the US stocks
+// ids at now, by id, all in one request: one without a price for a stock that
+// has none, as while the regular session runs. For when Yahoo's, which are not behind,
+// do not come.
 func (s TVScan) Extended(ctx context.Context, ids []string, now time.Time) (map[string]ExtQuote, error) {
+	at := now.Add(-tvDelay).UnixMilli()
+	out := map[string]ExtQuote{}
 	var names []string
 	for _, id := range ids {
 		if code, ok := strings.CutPrefix(id, "US:"); ok { // Yahoo's BRK-B is TradingView's BRK.B
 			names = append(names, strings.ReplaceAll(code, "-", "."))
+			out[id] = ExtQuote{At: at}
 		}
 	}
 	if len(names) == 0 {
 		return nil, nil
 	}
-	session := ExtSession(now)
-	cols := []string{"name", "is_primary", "postmarket_close", "postmarket_change"}
-	if session == SessionPre {
-		cols[2], cols[3] = "premarket_close", "premarket_change"
-	}
 	q := map[string]any{
-		"columns": cols,
+		"columns": []string{"name", "is_primary", "current_session", "premarket_close", "premarket_change", "postmarket_close", "postmarket_change"},
 		"filter":  []map[string]any{{"left": "name", "operation": "in_range", "right": names}},
 		"range":   []int{0, 4 * len(names)},
 	}
@@ -167,23 +169,123 @@ func (s TVScan) Extended(ctx context.Context, ids []string, now time.Time) (map[
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]ExtQuote{}
 	primary := map[string]bool{}
 	for _, row := range rows {
-		if len(row.D) < 4 || strings.HasPrefix(row.S, "OTC:") {
+		if len(row.D) < 7 || strings.HasPrefix(row.S, "OTC:") {
 			continue
 		}
-		var name string
+		var name, session string
 		var first bool
 		json.Unmarshal(row.D[0], &name)
 		json.Unmarshal(row.D[1], &first)
+		json.Unmarshal(row.D[2], &session)
+		e, price, pct := SessionPost, number(row.D[5]), number(row.D[6]) // out_of_session too: the last there was
+		switch session {
+		case "market":
+			continue
+		case "pre_market":
+			e, price, pct = SessionPre, number(row.D[3]), number(row.D[4])
+		}
 		id := "US:" + strings.ReplaceAll(name, ".", "-")
-		price, pct := number(row.D[2]), number(row.D[3])
-		if _, seen := out[id]; price <= 0 || seen && (primary[id] || !first) {
+		if seen, ok := out[id]; !ok || price <= 0 || seen.Base > 0 && (primary[id] || !first) {
 			continue
 		}
-		out[id] = ExtQuote{Session: session, Price: price, Base: price / (1 + pct/100)}
+		out[id] = ExtQuote{Session: e, Price: price, Base: price / (1 + pct/100), At: at}
 		primary[id] = first
+	}
+	return out, nil
+}
+
+// Size is how large a listed market is, in US dollars: its market cap and
+// the day's turnover, 0 for one it has none of, as a fund's market cap.
+type Size struct{ Cap, Turnover float64 }
+
+// tvTickers are the names TradingView may have the stock id under: a US one
+// trades on an exchange OpenBar's name does not tell, the over-the-counter
+// market last. None for what has no size: a future, an index, a pair.
+func tvTickers(id string) []string {
+	in, ok := InstrumentOf(id)
+	if !ok || in.Index || in.Future || in.FX || in.Spot > 0 || IsCnFuture(id) {
+		return nil
+	}
+	prefix, code, _ := strings.Cut(id, ":")
+	switch prefix {
+	case "US":
+		code = strings.ReplaceAll(code, "-", ".")
+		return []string{"NASDAQ:" + code, "NYSE:" + code, "AMEX:" + code, "CBOE:" + code, "OTC:" + code}
+	case "HKEX":
+		return []string{prefix + ":" + strings.TrimLeft(code, "0")}
+	case "MOEX":
+		prefix = "RUS"
+	case "XAMS", "XBRU", "XLIS", "XDUB":
+		prefix = "EURONEXT"
+	case "XOSL":
+		prefix = "OSL"
+	}
+	return []string{prefix + ":" + strings.ReplaceAll(code, "-", "_")} // BAJAJ-AUTO, BT-A
+}
+
+// Sizes are the stocks' of ids, by id, all in one request; without those the
+// scanner does not have.
+func (s TVScan) Sizes(ctx context.Context, ids []string) (map[string]Size, error) {
+	var tickers []string
+	of := map[string]string{}
+	for _, id := range ids {
+		for _, t := range tvTickers(id) {
+			of[t] = id
+			tickers = append(tickers, t)
+		}
+	}
+	if len(tickers) == 0 {
+		return nil, nil
+	}
+	rows, err := s.scan(ctx, "global", "watchlist", map[string]any{
+		"symbols":          map[string]any{"tickers": tickers},
+		"price_conversion": map[string]string{"to_currency": "usd"},
+		"columns":          []string{"market_cap_basic", "Value.Traded"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Size{}
+	for _, row := range rows {
+		id := of[row.S]
+		if _, seen := out[id]; id == "" || len(row.D) < 2 || seen && strings.HasPrefix(row.S, "OTC:") {
+			continue
+		}
+		out[id] = Size{number(row.D[0]), number(row.D[1])}
+	}
+	return out, nil
+}
+
+// Coin is a coin with its price and market cap in US dollars. Several go by
+// one code: AI was three in December 2026, told apart by their prices.
+type Coin struct {
+	Code       string
+	Price, Cap float64
+}
+
+// Coins are those that go by codes, in one request.
+func (s TVScan) Coins(ctx context.Context, codes []string) ([]Coin, error) {
+	if len(codes) == 0 {
+		return nil, nil
+	}
+	rows, err := s.scan(ctx, "coin", "watchlist", map[string]any{
+		"filter":  []map[string]any{{"left": "base_currency", "operation": "in_range", "right": codes}, {"left": "market_cap_calc", "operation": "nempty"}},
+		"columns": []string{"base_currency", "close", "market_cap_calc"},
+		"range":   []int{0, 10 * len(codes)},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []Coin
+	for _, row := range rows {
+		if len(row.D) < 3 {
+			continue
+		}
+		c := Coin{Price: number(row.D[1]), Cap: number(row.D[2])}
+		json.Unmarshal(row.D[0], &c.Code)
+		out = append(out, c)
 	}
 	return out, nil
 }

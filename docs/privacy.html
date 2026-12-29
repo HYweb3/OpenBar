@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>OpenBar Privacy Policy</title>
+  <meta name="description" content="What OpenBar stores, where it connects, and how optional Google Drive sync uses your data. OpenBar has no server and collects nothing.">
+  <link rel="canonical" href="https://margbug01.github.io/OpenBar/privacy.html">
+  <link rel="alternate" hreflang="en" href="https://margbug01.github.io/OpenBar/privacy.html">
+  <link rel="alternate" hreflang="zh-CN" href="https://margbug01.github.io/OpenBar/privacy-zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://margbug01.github.io/OpenBar/privacy.html">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="./">
+        <img src="icon.svg" alt="" width="32" height="32">
+        <span>OpenBar</span>
+      </a>
+      <nav class="lang-nav" aria-label="Language">
+        <ul>
+          <li><a href="privacy.html" hreflang="en" lang="en" aria-current="page">English</a></li>
+          <li><a href="privacy-zh.html" hreflang="zh-CN" lang="zh-CN">中文</a></li>
+          <li><a href="https://github.com/margbug01/OpenBar">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <article class="policy">
+      <h1 id="main-content" tabindex="-1">Privacy policy</h1>
+      <p>Last updated: <time datetime="2026-12-29">December 29, 2026</time></p>
+      <p>OpenBar is a free, open-source charting app. <strong>We run no server for it, and we receive none of your data.</strong> The app has no ads, no analytics and no crash reporting. You can check this in the <a href="https://github.com/margbug01/OpenBar">source code</a>.</p>
+
+      <h2>What stays on your device</h2>
+      <p>OpenBar keeps your watchlists, drawings, alerts, notes, scripts and settings in files on your device.</p>
+      <p>Passwords and keys you enter, such as an exchange API key, go into the system's credential store. That is Keychain on Apple devices, DPAPI on Windows, Secret Service on Linux and Keystore on Android. If a computer has no working credential store, OpenBar keeps them in a file only your user account can read.</p>
+
+      <h2>Where the app connects</h2>
+      <p>OpenBar connects from your device straight to the services below. Each one sees your IP address and what is asked of it, and handles that under its own privacy policy.</p>
+      <ul>
+        <li><strong>Market data.</strong> Exchanges and data providers such as Binance, Yahoo Finance, Eastmoney and TradingView receive the symbols you view and what you type in symbol search. The <a href="https://github.com/margbug01/OpenBar#readme">README</a> lists the sources.</li>
+        <li><strong>GitHub.</strong> The app asks GitHub whether there is a new version. You can turn off automatic checks in Settings.</li>
+        <li><strong>Accounts you add.</strong> If you add an exchange, broker or data account, OpenBar sends its credentials and your orders only to that service.</li>
+        <li><strong>Alerts you send elsewhere.</strong> If you set a webhook or email for an alert, OpenBar sends the alert's message to that address or through your mail server.</li>
+        <li><strong>Your proxy.</strong> If you set one, the app's traffic passes through it.</li>
+      </ul>
+      <p>The local API for scripts and AI assistants is off until you turn it on, and it accepts connections only from your own computer. An assistant you connect can read your charts and may send them to its own provider.</p>
+
+      <h2 id="google">Google Drive sync</h2>
+      <p>Signing in with Google is optional and only serves to sync your devices. The feature is not in a released version yet. This section applies from the version that adds it.</p>
+      <ul>
+        <li><strong>What it can access.</strong> OpenBar asks for one permission, <code>drive.appdata</code>. It covers a hidden folder in your Google Drive that belongs to OpenBar. The app cannot see your other files.</li>
+        <li><strong>What it stores there.</strong> Your watchlists, flags, drawings, alerts, notes, the charts you have open and their indicators, indicator templates, saved layouts, your own scripts and how the charts look.</li>
+        <li><strong>Accounts and keys.</strong> These sync only if you set a sync password. They are your exchange accounts and API keys, data source logins, mail account, proxy, webhook addresses, and order and local API settings. OpenBar encrypts them on your device before the upload. Google and we cannot read them. We cannot recover a forgotten sync password.</li>
+        <li><strong>What it keeps on your device.</strong> The sign-in token and the encryption key made from your sync password, in the system's credential store, and your Google account's email address, to show which account is in use.</li>
+        <li><strong>Who receives it.</strong> The data moves between your devices and your own Google Drive. We cannot read it. It is not sold, shared, used for ads or used to train AI models.</li>
+      </ul>
+      <p>OpenBar's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+      <h2>How to delete your data</h2>
+      <ul>
+        <li><strong>On your device.</strong> Remove the accounts and passwords you added in OpenBar first, because Apple's Keychain and Linux's Secret Service can keep them after the app is gone. Then uninstall OpenBar and delete its data folder. On Windows it is <code>%APPDATA%\OpenBar</code>, on macOS <code>~/Library/Application Support/OpenBar</code>, on Linux <code>~/.config/OpenBar</code>. On a phone or tablet, uninstalling removes the app's files.</li>
+        <li><strong>In Google Drive.</strong> In Google Drive on the web, open Settings, then Manage apps, find OpenBar and choose to delete its hidden app data.</li>
+        <li><strong>Google access.</strong> Remove OpenBar on your Google account's <a href="https://myaccount.google.com/connections">connections page</a>.</li>
+      </ul>
+
+      <h2>This website</h2>
+      <p>This site has no cookies or analytics of ours. GitHub Pages hosts it and may log visitors' IP addresses, as <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a> describes.</p>
+
+      <h2>Changes and contact</h2>
+      <p>Changes appear on this page with a new date. The <a href="https://github.com/margbug01/OpenBar/commits/main/docs/privacy.html">page history</a> shows every earlier version. For questions, open an issue on <a href="https://github.com/margbug01/OpenBar/issues">GitHub</a>. Issues are public, so leave out personal details.</p>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>OpenBar · MIT License</p>
+      <ul class="footer-links" role="list">
+        <li><a href="./">Home</a></li>
+        <li><a href="https://github.com/margbug01/OpenBar/issues">Issues</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>

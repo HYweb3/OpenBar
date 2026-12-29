@@ -1,0 +1,408 @@
+1JANATAMF	First Janata Bank Mutual Fund
+1STPRIMFMF	Prime Finance First Mutual Fund
+AAMRANET	AAMRANET
+AAMRATECH	AAMRATECH
+ABB1STMF	AB Bank 1st Mutual fund
+ABBANK	AB Bank PLC.
+ACFL	Aman Cotton Fibrous PLC.
+ACHIASF	Achia Sea Foods Limited
+ACI	Advanced Chemical Industries PLC
+ACIFORMULA	ACI Formulations PLC
+ACMELAB	The ACME Laboratories Limited
+ACMEPL	ACME Pesticides Limited
+ACTIVEFINE	Active Fine Chemicals Limited
+ADNTEL	ADN Telecom Limited
+ADVENT	Advent Pharma Limited
+AFCAGRO	AFC Agro Biotech Ltd.
+AFTABAUTO	Aftab Automobiles Limited
+AGNISYSL	Agni Systems PLC.
+AGRANINS	Agrani Insurance PLC.
+AIBL1STIMF	AIBL 1st Islamic Mutual Fund
+AIL	Alif Industries Limited
+AL-HAJTEX	Al-Haj Textile Mills Limited
+ALARABANK	Al-Arafah Islami Bank PLC.
+ALIF	Alif Manufacturing Company Ltd.
+ALLTEX	Alltex Industries Ltd.
+AMANFEED	Aman Feed PLC.
+AMBEEPHA	Ambee Pharmaceuticals PLC
+AMPL	Al-Madina Pharmaceuticals Limited
+ANLIMAYARN	Anlimayarn Dyeing Ltd.
+ANWARGALV	Anwar Galvanizing Ltd.
+AOL	Associated Oxygen Limited
+AOPLC	Agro Organica PLC
+APEXFOODS	Apex Foods Limited
+APEXFOOT	Apex Footwear Limited
+APEXSPINN	Apex Spinning & Knitting Mills Limited
+APEXTANRY	Apex Tannery Limited
+APEXWEAV	Apex Weaving and Finishing Mills Ltd.
+APOLOISPAT	Appollo Ispat Complex Limited
+ARAMIT	Aramit Limited
+ARAMITCEM	Aramit Cement Limited
+ARGONDENIM	Argon Denims Limited
+ASIAINS	Asia Insurance PLC.
+ASIAPACINS	Asia Pacific General Insurance PLC
+ASIATICLAB	Asiatic Laboratories Limited
+ATLASBANG	Atlas Bangladesh Ltd.
+AZIZPIPES	Aziz Pipes Ltd.
+BANGAS	Bangas Ltd.
+BANKASIA	Bank Asia PLC.
+BARKAPOWER	Baraka Power Limited
+BATASHOE	Bata Shoe Company (Bangladesh) Limited
+BATBC	British American Tobacco Bangladesh Company Limited
+BAYLEASING	Bay Leasing & Investment Limited
+BBS	Bangladesh Building Systems PLC.
+BBSCABLES	BBS Cables PLC.
+BDAUTOCA	Bangladesh Autocars Ltd.
+BDCOM	BDCOM Online Ltd.
+BDFINANCE	Bangladesh Finance PLC.
+BDLAMPS	Bangladesh Lamps PLC
+BDPAINTS	BD Paints Limited
+BDTHAI	Bd.Thai Aluminium Ltd.
+BDTHAIFOOD	BD Thai Food & Beverage Limited
+BDWELDING	Bangladesh Welding Electrodes Ltd.
+BEACHHATCH	Beach Hatchery Ltd.
+BEACONPHAR	Beacon Pharmaceuticals PLC
+BENGALBISC	Bengal Biscuits Ltd.
+BENGALWTL	Bengal Windsor Thermoplastics PLC.
+BERGERPBL	Berger Paints Bangladesh Ltd.
+BESTHLDNG	Best Holdings PLC.
+BEXIMCO	Bangladesh Export Import Company Ltd.
+BGIC	Bangladesh General Insurance Company PLC.
+BIFC	Bangladesh Industrial Fin. Co. Ltd.
+BNICL	Bangladesh National Insurance Company Limited
+BNIPLC	Bangladesh National Insurance PLC
+BPML	Bashundhara Paper Mills Limited
+BPPL	Baraka Patenga Power Limited
+BRACBANK	BRAC Bank PLC.
+BSC	Bangladesh Shipping Corporation
+BSCPLC	Bangladesh Submarine Cables PLC
+BSRMLTD	Bangladesh Steel Re-Rolling Mills Limited
+BSRMSTEEL	BSRM Steels Limited
+BXPHARMA	Beximco Pharmaceuticals PLC.
+CAPITECGBF	Capitec Grameen Bank Growth Fund
+CAPMBDBLMF	CAPM BDBL Mutual Fund 01
+CAPMIBBLMF	CAPM IBBL Islamic Mutual Fund
+CENTRALINS	Central Insurance PLC.
+CENTRALPHL	Central Pharmaceuticals Limited
+CITYBANK	City Bank PLC.
+CITYGENINS	City Insurance PLC.
+CLICL	Chartered Life Insurance PLC.
+CNATEX	C & A Textiles Limited
+CONFIDCEM	Confidence Cement PLC.
+CONTININS	Continental Insurance PLC.
+COPPERTECH	Coppertech Industries Limited
+CRAFTSMAN	Craftsman Footwear and Accessories PLC.
+CROWNCEMNT	Crown Cement PLC.
+CRYSTALINS	Crystal Insurance Company Limited
+CVOPRL	CVO Petrochemical Refinery PLC.
+DACCADYE	The Dacca Dyeing & Manufacturing Co.Ltd.
+DAFODILCOM	Daffodil Computers PLC.
+DBH	DBH Finance PLC.
+DBH1STMF	DBH First Mutual Fund
+DELTALIFE	Delta Life Insurance Company Ltd.
+DELTASPINN	Delta Spinners Ltd.
+DESCO	Dhaka Electricity Supply PLC
+DESHBANDHU	Deshbandhu Polymer Limited
+DGIC	Desh General Insurance Company Limited
+DHAKABANK	Dhaka Bank PLC.
+DHAKAINS	Dhaka Insurance Limited
+DOMINAGE	Dominage Steel Building Systems Limited
+DOREENPWR	Doreen Power Generations and Systems Limited
+DSHGARME	Desh Garments Ltd.
+DSSL	Dragon Sweater and Spinning Limited
+DULAMIACOT	Dulamia Cotton Spinning Mills Ltd.
+DUTCHBANGL	Dutch-Bangla Bank PLC.
+EASTERNINS	Eastern Insurance PLC.
+EASTLAND	Eastland Insurance PLC.
+EASTRNLUB	Eastern Lubricants Blenders PLC.
+EBL	Eastern Bank PLC.
+EBL1STMF	EBL First Mutual Fund
+EBLNRBMF	EBL NRB Mutual Fund
+ECABLES	Eastern Cables Ltd.
+EGEN	EGEN
+EHL	Eastern Housing Limited
+EIL	Express Insurance Limited
+EMERALDOIL	Emerald Oil Industries Ltd.
+ENVOYTEX	Envoy Textiles Limited
+EPGL	Energypac Power Generation PLC.
+ESQUIRENIT	Esquire Knit Composite PLC
+ETL	Evince Textiles Limited
+EXIM1STMF	EXIM Bank 1st Mutual Fund
+FAMILYTEX	Familytex (BD) Limited
+FARCHEM	Far Chemical & Textile Ind. PLC
+FAREASTFIN	Fareast Finance & Investment Limited
+FAREASTLIF	Fareast Islami Life Insurance Co. Ltd.
+FASFIN	FAS Finance & Investment Limited
+FBFIF	First Bangladesh Fixed Income Fund
+FEDERALINS	Federal Insurance PLC
+FEKDIL	Far East Knitting & Dyeing Industries PLC.
+FINEFOODS	Fine Foods Limited
+FIRSTFIN	First Finance Limited
+FORTUNE	Fortune Shoes Limited
+FUWANGCER	Fu-Wang Ceramic Industries Ltd.
+FUWANGFOOD	Fu Wang Food Ltd.
+GBBPOWER	GBB Power Ltd.
+GEMINISEA	Gemini Sea Food PLC
+GENEXIL	Genex Infosys PLC
+GENNEXT	Generation Next Fashions Limited
+GHAIL	Golden Harvest Agro Industries Ltd.
+GHCL	Global Heavy Chemicals Limited
+GLDNJMF	ICB AMCL CMSF Golden Jubilee Mutual Fund
+GLOBALINS	Global Insurance PLC
+GOLDENSON	Golden Son Ltd.
+GP	Grameenphone Ltd.
+GPHISPAT	GPH Ispat Ltd.
+GQBALLPEN	GQ Ball Pen Industries Ltd.
+GRAMEENS2	Grameen One : Scheme Two
+GREENDELMF	Green Delta Mutual Fund
+GREENDELT	Green Delta Insurance PLC.
+GSPFINANCE	GSP Finance Company (Bangladesh) PLC.
+HAKKANIPUL	Hakkani Pulp & Paper Mills PLC.
+HAMI	Hami Industries PLC
+HEIDELBCEM	Heidelberg Materials Bangladesh PLC.
+HFL	Hamid Fabrics PLC
+HIMADRI	Himadri Ltd.
+HRTEX	H.R.Textile Ltd.
+HWAWELLTEX	Hwa Well Textiles (BD) PLC.
+IBNSINA	The IBN SINA  Pharmaceutical Industry PLC
+IBP	Indo-Bangla Pharmaceuticals Limited
+ICB	Investment Corporation Of Bangladesh
+ICB3RDNRB	ICB AMCL Third NRB Mutual Fund
+ICBAGRANI1	ICB AMCL First Agrani Bank Mutual Fund
+ICBAMCL2ND	ICB AMCL Second Mutual Fund
+ICBEPMF1S1	ICB Employees Provident MF 1: Scheme 1
+ICBIBANK	ICB Islamic Bank Limited
+ICBSONALI1	ICB AMCL Sonali Bank Limited 1st Mutual Fund
+ICICL	Islami Commercial Insurance PLC.
+IDLC	IDLC Finance PLC.
+IFADAUTOS	IFAD Autos PLC.
+IFIC	IFIC Bank PLC
+IFIC1STMF	IFIC Bank 1st Mutual Fund
+IFILISLMF1	IFIL Islamic Mutual Fund-1
+ILFSL	International Leasing & Financial Services Limited
+INDEXAGRO	Index Agro Industries Limited
+INTECH	Intech Limited
+INTRACO	Intraco Refueling Station PLC
+IPDC	IPDC Finance PLC.
+ISLAMIBANK	Islami Bank Bangladesh PLC.
+ISLAMICFIN	Islamic Finance & Investment PLC.
+ISLAMIINS	Islami Insurance Bangladesh Limited
+ISNLTD	Information Services Network Ltd.
+ITC	IT Consultants PLC.
+JAMUNABANK	Jamuna Bank PLC.
+JAMUNAOIL	Jamuna Oil PLC.
+JANATAINS	Janata Insurance PLC
+JHRML	JMI Hospital Requisite Manufacturing Limited
+JMISMDL	JMI Syringes & Medical Devices Ltd.
+JUTESPINN	Jute Spinners Ltd.
+KARNAPHULI	Karnaphuli Insurance PLC
+KAY&QUE	Kay & Que (Bangladesh) Ltd.
+KBPPWBIL	Khan Brothers PP Woven Bag Industries Limited
+KBSEED	Krishibid Seed Limited
+KDSALTD	KDS Accessories Limited
+KEYACOSMET	Keya Cosmetics Ltd.
+KFL	Krishibid Feed Limited
+KOHINOOR	Kohinoor Chemical Company (Bangladesh) PLC.
+KPCL	Khulna Power Company Limited
+KPPL	Khulna Printing & Packaging Limited
+KTL	Kattali Textile Limited
+LANKABAFIN	LankaBangla Finance PLC.
+LBS	LankaBangla Securities PLC.
+LEGACYFOOT	Legacy Footwear Ltd.
+LHB	LafargeHolcim Bangladesh PLC.
+LIBRAINFU	Libra Infusions Limited
+LINDEBD	Linde Bangladesh Limited
+LOVELLO	Taufika Foods and Lovello Ice-cream PLC
+LRBDL	Lub-rref (Bangladesh) Limited
+LRGLOBMF1	LR Global Bangladesh Mutual Fund One
+MAGURAPLEX	Magura Multiplex PLC.
+MAKSONSPIN	Maksons Spinning Mills PLC.
+MALEKSPIN	Malek Spinning Mills PLC.
+MAMUNAGRO	Mamun Agro Products Limited
+MARICO	Marico Bangladesh Limited
+MASTERAGRO	Master feed Agrotec Ltd.
+MATINSPINN	Matin Spinning Mills PLC
+MBL1STMF	MBL 1st Mutual Fund
+MEGCONMILK	Meghna Condensed Milk Industries Ltd.
+MEGHNACEM	Meghna Cement Mills PLC.
+MEGHNAINS	Meghna Insurance PLC.
+MEGHNALIFE	Meghna Life Insurance PLC
+MEGHNAPET	Meghna Pet Industries Ltd.
+MERCANBANK	Mercantile Bank PLC.
+MERCINS	Mercantile Islami Insurance PLC
+METROSPIN	Metro Spinning Ltd.
+MHSML	Mozaffar Hossain Spinning Mills Ltd.
+MIDASFIN	MIDAS Financing PLC.
+MIDLANDBNK	Midland Bank PLC.
+MIRACLEIND	Miracle Industries Ltd.
+MIRAKHTER	Mir Akhter Hossain Limited
+MITHUNKNIT	Mithun Knitting and Dyeing Ltd.
+MJLBD	MJL Bangladesh PLC.
+MKFOOTWEAR	MK Footwear PLC
+MLDYEING	M.L. Dyeing Limited
+MONNOAGML	Monno Agro & General Machinery Limited
+MONNOCERA	Monno Ceramic Industries Ltd.
+MONNOFABR	Monno Fabrics Limited
+MONOSPOOL	Monospool Bangladesh PLC
+MOSTFAMETL	Mostafa Metal Industries PLC.
+MPETROLEUM	Meghna Petroleum PLC.
+MTB	Mutual Trust Bank PLC
+NAHEEACP	Nahee Aluminum Composite Panel PLC.
+NATLIFEINS	National Life Insurance PLC
+NAVANACNG	Navana CNG Limited
+NAVANAPHAR	Navana Pharmaceuticals PLC
+NBL	National Bank PLC.
+NCCBANK	National Credit and Commerce Bank PLC.
+NCCBLMF1	NCCBL Mutual Fund-1
+NEWLINE	New Line Clothings Limited
+NFML	National Feed Mill Limited
+NHFIL	National Housing Finance PLC
+NIALCO	Nialco Alloys Ltd.
+NITOLINS	Nitol Insurance PLC.
+NORTHERN	Northern Jute Manufacturing Co. Ltd.
+NORTHRNINS	Northern Islami Insurance PLC.
+NPOLYMER	National Polymer Industries PLC.
+NRBBANK	NRB Bank PLC.
+NRBCBANK	NRBC Bank PLC.
+NTC	National Tea Company Ltd.
+NTLTUBES	National Tubes Limited
+NURANI	Nurani Dyeing & Sweater Limited
+OAL	Olympic Accessories Limited
+OIMEX	Oimex Electrode Limited
+OLYMPIC	Olympic Industries PLC.
+ONEBANKPLC	One Bank PLC
+ORIONINFU	Orion Infusion Ltd.
+ORIONPHARM	Orion Pharma Ltd.
+ORYZAAGRO	Oryza Agro Industries Ltd.
+PADMALIFE	Padma Islami Life Insurance Limited
+PADMAOIL	Padma Oil PLC.
+PARAMOUNT	Paramount Insurance PLC.
+PDL	Pacific Denims Limited
+PENINSULA	The Peninsula Chittagong PLC
+PEOPLESINS	Peoples Insurance PLC.
+PF1STMF	Phoenix Finance 1st Mutual Fund
+PHARMAID	Pharma Aids Limited
+PHENIXINS	Phoenix Insurance PLC.
+PHOENIXFIN	Phoenix Finance and Investments Ltd.
+PHPMF1	PHP First Mutual Fund
+PIONEERINS	Pioneer Insurance PLC
+PLFSL	Peoples Leasing and Fin. Services Ltd.
+POPULAR1MF	Popular Life First Mutual Fund
+POPULARLIF	Popular Life Insurance Co. Ltd.
+POWERGRID	Power Grid Company of Bangladesh Ltd.
+PRAGATIINS	Pragati Insurance PLC.
+PRAGATILIF	Pragati Life Insurance PLC.
+PREMIERBAN	The Premier Bank PLC.
+PREMIERCEM	Premier Cement Mills PLC
+PREMIERLEA	Premier Leasing & Finance Limited
+PRIME1ICBA	Prime Bank 1st ICB AMCL Mutual Fund
+PRIMEBANK	Prime Bank PLC.
+PRIMEFIN	Prime Finance & Investment Ltd.
+PRIMEINSUR	Prime Islami Insurance PLC
+PRIMELIFE	Prime Islami Life Insurance Ltd.
+PRIMETEX	Prime Textile Spinning Mills Limited
+PROGRESLIF	Progressive Life Insurance Co. Ltd.
+PROVATIINS	Provati Insurance PLC.
+PTL	Paramount Textile PLC.
+PUBALIBANK	Pubali Bank PLC.
+PURABIGEN	Purabi Gen. Insurance Company Ltd.
+QUASEMIND	Quasem Industries Ltd.
+QUEENSOUTH	Queen South Textile Mills Limited
+RAHIMAFOOD	Rahima Food Corporation Limited
+RAHIMTEXT	Rahim Textile Mills PLC.
+RAKCERAMIC	RAK Ceramics (Bangladesh) Limited
+RANFOUNDRY	Rangpur Foundry Ltd.
+RDFOOD	Rangpur Dairy & Food Products Ltd.
+RECKITTBEN	Reckitt Benckiser (Bangladesh) PLC
+REGENTTEX	Regent Textile Mills Limited
+RELIANCE1	Reliance One the first scheme of Reliance Insurance Mutual Fund
+RELIANCINS	Reliance Insurance PLC.
+RENATA	Renata PLC
+RENATAPS	Renata PLC
+RENWICKJA	Renwick Jajneswar & Co (Bd) Ltd.
+REPUBLIC	Republic Insurance PLC.
+RINGSHINE	Ring Shine Textiles Limited
+ROBI	Robi Axiata PLC.
+RSRMSTEEL	Ratanpur Steel Re-Rolling Mills Limited
+RUNNERAUTO	Runner Automobiles PLC
+RUPALIBANK	Rupali Bank PLC.
+RUPALIINS	Rupali Insurance Company Ltd.
+RUPALILIFE	Rupali Life Insurance PLC
+SADHESIVE	Star Adhesives Limited
+SAFKOSPINN	Safko Spinnings Mills Ltd.
+SAIFPOWER	SAIF Powertec Limited
+SAIHAMCOT	Saiham Cotton Mills PLC.
+SAIHAMTEX	Saiham Textile Mills PLC.
+SALAMCRST	S. Alam Cold Rolled Steels Ltd.
+SALVO	Salvo Organic Industries PLC.
+SAMATALETH	Samata Leather Complex Ltd.
+SAMORITA	Samorita Hospital Limited
+SANDHANINS	Sandhani Life Insurance Company Ltd.
+SAPORTL	Summit Alliance Port Limited
+SBACBANK	SBAC Bank PLC.
+SEAPEARL	Sea Pearl Beach Resort & Spa Limited
+SEMLFBSLGF	SEML FBLSL Growth Fund
+SEMLIBBLSF	SEML IBBL Shariah Fund
+SHAHJABANK	Shahjalal Islami Bank PLC.
+SHARPIND	Sharp Industries PLC
+SHASHADNIM	Shasha Denims PLC.
+SHEPHERD	Shepherd Industries PLC
+SHURWID	Shurwid Industries Limited
+SHYAMPSUG	Shyampur Sugar Mills Ltd.
+SICL	Sikder Insurance PLC.
+SILCOPHL	Silco Pharmaceuticals Limited
+SILVAPHL	Silva Pharmaceuticals Limited
+SIMTEX	Simtex Industries PLC.
+SINGERBD	Singer Bangladesh Limited
+SINOBANGLA	Sinobangla Industries Ltd.
+SIPLC	Sena Insurance PLC
+SKTRIMS	SK Trims & Industries Limited
+SONALIANSH	Sonali Aansh Industries Limited
+SONALILIFE	Sonali Life Insurance PLC
+SONALIPAPR	Sonali Paper & Board Mills Ltd.
+SONARBAINS	Sonar Bangla Insurance Ltd.
+SONARGAON	Sonargaon Textiles Ltd.
+SOUTHEASTB	Southeast Bank PLC
+SPCERAMICS	Shinepukur Ceramics PLC.
+SPCL	Shahjibazar Power Co. Ltd.
+SQUARETEXT	Square Textiles PLC.
+SQURPHARMA	Square Pharmaceuticals PLC.
+SSSTEEL	S. S. Steel Limited
+STANCERAM	Standard Ceramic Industries Ltd.
+STANDARINS	Standard Insurance PLC.
+STANDBANKL	Standard Islami Bank PLC.
+STYLECRAFT	Stylecraft Limited
+SUMITPOWER	Summit Power Limited
+SUNLIFEINS	Sunlife Insurance Company Limited
+TAKAFULINS	Takaful Islami Insurance PLC
+TALLUSPIN	Tallu Spinning Mills Ltd.
+TAMIJTEX	Tamijuddin Textile Mills PLC
+TECHNODRUG	Techno Drugs Ltd.
+TILIL	Trust Islami Life Insurance PLC.
+TITASGAS	Titas Gas Transmission and Distribution PLC.
+TOSRIFA	Tosrifa Industries PLC.
+TRUSTB1MF	Trust Bank 1st Mutual Fund
+TRUSTBANK	Trust Bank PLC.
+TUNGHAI	Tung Hai Knitting & Dyeing Limited
+UCB	United Commercial Bank PLC
+UNILEVERCL	Unilever Consumer Care Limited
+UNIONCAP	Union Capital Limited
+UNIONINS	Union Insurance PLC.
+UNIQUEHRL	Unique Hotel & Resorts PLC
+UNITEDFIN	United Finance PLC.
+UNITEDINS	United Insurance Company Ltd.
+UPGDCL	United Power Generation & Distribution Company Ltd.
+USMANIAGL	Usmania Glass Sheet Factory Limited
+UTTARABANK	Uttara Bank PLC.
+UTTARAFIN	Uttara Finance and Investments Limited
+VAMLRBBF	Vanguard AML Rupali Bank Balanced Fund
+VFSTDL	VFS Thread Dyeing Limited
+WALTONHIL	Walton Hi-Tech Industries PLC
+WATACHEM	Wata Chemicals Limited
+WEBCOATS	Web Coats PLC.
+WMSHIPYARD	Western Marine Shipyard Limited
+WONDERTOYS	Wonderland Toys Ltd.
+YPL	Yeakin Polymer Limited
+ZAHEENSPIN	Zaheen Spinning PLC.
+ZAHINTEX	Zahintex Industries Limited
+ZEALBANGLA	Zeal Bangla Sugar Mills Ltd.

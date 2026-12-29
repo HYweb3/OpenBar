@@ -59,7 +59,7 @@ func (a *application) exportStrategyExcel() {
 	base, _ := a.names(a.symbol)
 	iv, _ := intervalOf(a.interval)
 	name := fmt.Sprintf("backtest-%s-%s-%s.xlsx", base, iv.name(), time.Now().Format("20060102-150405"))
-	sheets := strategyReportSheets(report.strategyEntry, report.res, len(bars))
+	sheets := strategyReportSheets(report.strategyEntry, report.res, len(bars), a.set.Chart.loc())
 	data, err := buildXLSX(append(sheets, a.strategyInputsSheet(report)))
 	if err != nil {
 		a.notify(lang.F("Excel 没导出上：%s", err), "")
@@ -76,7 +76,7 @@ func (a *application) exportStrategyExcel() {
 // strategyInputsSheet is what the backtest ran on, then its inputs under a
 // header loadStrategyInputs knows, for the sheet saved as a CSV to load too.
 func (a *application) strategyInputsSheet(r strategyReport) xlsxSheet {
-	day := func(ms int64) string { return time.UnixMilli(ms).Format(strategyDateLayout) }
+	day := func(ms int64) string { return time.UnixMilli(ms).In(a.set.Chart.loc()).Format(strategyDateLayout) }
 	dates := ""
 	if r.last > 0 {
 		dates = day(r.first) + " ~ " + day(r.last)
@@ -101,8 +101,9 @@ func (a *application) strategyInputsSheet(r strategyReport) xlsxSheet {
 	return xlsxSheet{Name: lang.T("参数|工作表"), Rows: rows}
 }
 
-// strategyReportSheets builds the workbook's sheets from a backtest result.
-func strategyReportSheets(e strategyEntry, res *pine.StrategyResult, barCount int) []xlsxSheet {
+// strategyReportSheets builds the workbook's sheets from a backtest result,
+// with its times in loc.
+func strategyReportSheets(e strategyEntry, res *pine.StrategyResult, barCount int, loc *time.Location) []xlsxSheet {
 	summary := xlsxSheet{Name: lang.T("绩效摘要"), Rows: [][]any{
 		{lang.T("指标"), lang.T("数值")},
 		{lang.T("策略"), lang.T(e.kind.name)},
@@ -136,7 +137,7 @@ func strategyReportSheets(e strategyEntry, res *pine.StrategyResult, barCount in
 		}
 		trades.Rows = append(trades.Rows, []any{
 			tr.ID, side, tr.Qty,
-			xlsxTime(tr.EntryTime), xlsxTime(tr.ExitTime),
+			xlsxTime(tr.EntryTime, loc), xlsxTime(tr.ExitTime, loc),
 			tr.Entry, tr.Exit, tr.Fee,
 			tr.PnL, tr.ReturnPct, tr.CumEquity,
 			tr.EntryID, tr.ExitID,
@@ -154,7 +155,7 @@ func strategyReportSheets(e strategyEntry, res *pine.StrategyResult, barCount in
 			side = lang.T("空")
 		}
 		signals.Rows = append(signals.Rows, []any{
-			s.Bar, xlsxTime(s.Time), s.Kind, s.ID,
+			s.Bar, xlsxTime(s.Time, loc), s.Kind, s.ID,
 			side, s.Price, s.Qty, s.SL, s.TP, s.Comment,
 		})
 	}

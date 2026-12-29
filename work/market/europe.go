@@ -35,6 +35,7 @@ var euExchanges = []euExchange{
 	{"MIL", ".MI", "意大利证券交易所", "eu", zone("Europe/Rome", 1), hm(9, 0), hm(17, 30), "EUR", "XMIL"},
 	{"BME", ".MC", "马德里证券交易所", "eu", zone("Europe/Madrid", 1), hm(9, 0), hm(17, 30), "EUR", "XMAD"},
 	{"BVB", ".RO", "布加勒斯特证券交易所", "eu", zone("Europe/Bucharest", 2), hm(10, 0), hm(18, 0), "RON", "XBSE"},
+	{"GPW", ".WA", "华沙证券交易所", "eu", warsaw, hm(9, 0), hm(17, 5), "PLN", "XWAR"},      // to the end of trading at the close
 	{"ATHEX", ".AT", "雅典证券交易所", "eu", athens, hm(10, 30), hm(17, 20), "EUR", "ASEX"}, // to the end of trading at the close
 }
 
@@ -254,7 +255,7 @@ var Europe = slices.Concat([]Instrument{
 	euNamed("BVB", "ATB", "Antibiotice", "Antibiotice", "", ""),
 	euNamed("BVB", "ONE", "One United Properties", "One United Properties", "", ""),
 	euNamed("BVB", "TVBETETF", "ETF BET Patria-Tradeville", "ETF BET Patria-Tradeville", "", ""),
-}, bvbShares)
+}, bvbShares, gpwShares)
 
 // euNamed is a market of the catalog, found by its Chinese name, its
 // pinyin and its English name; currency, where it is not its exchange's.

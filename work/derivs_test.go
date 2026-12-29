@@ -215,7 +215,7 @@ func TestOpenInterestPane(t *testing.T) {
 	tt.Type("持仓")
 	tt.Frame()
 	n := len(a.indicators)
-	if !tt.HasText("持仓量 · 仅币安 U 本位永续可用") {
+	if !tt.HasText("持仓量 · 仅支持币安和 Gate 的 U 本位永续") {
 		t.Fatal("not greyed out on a spot pair")
 	}
 	click(t, tt, "添加 OI")

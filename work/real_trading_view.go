@@ -695,7 +695,7 @@ func (a *application) realOrderControls(t *ui.Theme, k palette, compact bool) {
 		col        mygostyle.Color
 		side       string
 	}{{"real-buy", lang.T("买入"), k.up, "buy"}, {"real-sell", lang.T("卖出"), k.down, "sell"}} {
-		b := ui.ButtonBase().Key(o.key).Style(mygostyle.Height(28), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(o.col.Alpha(0.45))).Label(o.label).Disabled(modelValue(a, func() bool { return !a.realCanWrite() }))
+		b := ui.ButtonBase().Key(o.key).Style(mygostyle.Height(a.orderButtonH()), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(o.col.Alpha(0.45))).Label(o.label).Disabled(modelValue(a, func() bool { return !a.realCanWrite() }))
 		b.Style(mygostyle.Background(o.col.Alpha(0.16)), mygostyle.Hover(mygostyle.Background(o.col.Alpha(0.28))))
 		b.Children(func() {
 			fixedText(ui.Span{Text: o.label, Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(o.col))})
@@ -811,7 +811,7 @@ func (a *application) realOrdersMenu(t *ui.Theme, k palette) {
 			if o.TakeProfit != "" {
 				labelText += "  TP " + o.TakeProfit
 			}
-			ui.Row().Key(fmt.Sprintf("real-order-%d", i)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.Padding(0, 4, 0, 10), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Row().Key(fmt.Sprintf("real-order-%d", i)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.Padding(mygostyle.Pad(0, 4, 0, 10).Logical()), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 				ui.Text(labelText).Style(mygostyle.FontSize(12.5), mygostyle.FontFeatures("tnum"), mygostyle.Grow(1), mygostyle.SingleLine(true))
 				a.replayIconButton(t, k, fmt.Sprintf("real-cancel-%d", i), "撤单", "撤单", clearIcon, !a.realCanWrite(), true).OnClick(func() {
 					defer a.publishUI()
@@ -1162,7 +1162,7 @@ func (a *application) realReportStats(t *ui.Theme, k palette, st realStats) {
 	}
 	ddText, ddCol := "0.00%", t.Text
 	if st.MaxDrawdown >= 0.005 {
-		ddText = fmt.Sprintf("-%.2f%%", st.MaxDrawdown)
+		ddText = lang.Signed(fmt.Sprintf("-%.2f%%", st.MaxDrawdown))
 		ddCol = k.down
 	}
 	kpiCard := func(title, value, note string, valCol, noteCol mygostyle.Color) {
@@ -1234,6 +1234,9 @@ func (a *application) buildRealTradingDialog(t *ui.Theme, k palette) {
 		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
 
 		panel.Style(mygostyle.Width(880), mygostyle.Height(func() float32 { return min(760, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Label(lang.T("真实交易统计"))
+		if a.phone {
+			a.dialogSize(panel, size, 880, 760, 10)
+		}
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "真实交易统计", "关闭真实交易统计", func() { s.ReportOpen = false; a.publishUI() })
 			ui.ScrollView().Key("real-report-body").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0)).Children(func() {
@@ -1294,6 +1297,10 @@ func (a *application) buildRealTradingDialog(t *ui.Theme, k palette) {
 								ui.Text(lang.T(title)).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.SingleLine(true))
 								ui.Text(strconv.Itoa(len(orders))).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 							})
+							if a.phone { // the columns run off a phone's side
+								a.phoneRealOrders(t, k, title, orders, cancellable, showPnL, st.PnLByOrder)
+								return
+							}
 							ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(28), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
 								ui.Text(lang.T("时间")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(176), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 								ui.Text(lang.T("方向")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(52), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
@@ -1481,6 +1488,9 @@ func (a *application) realStopDialog(t *ui.Theme, k palette) {
 		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.5)))
 
 		panel.Style(mygostyle.Width(500), mygostyle.Height(330), mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Label(lang.T("修改真实止盈止损"))
+		if a.phone {
+			panel.Style(mygostyle.Width(func() float32 { return ui.Current().Size().Get().Width - 16 }))
+		}
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
 			dialogHeader(t, k, "修改真实止盈止损", "关闭止盈止损", func() { s.Editing = nil; a.publishUI() })
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.Padding(8, 22), mygostyle.Gap(10)).Children(func() {
@@ -1533,5 +1543,5 @@ func (a *application) realSignedMoney(v float64) string {
 	if v < 0 {
 		sign = "-"
 	}
-	return sign + strconv.FormatFloat(math.Abs(v), 'f', 2, 64) + " " + a.realQuote()
+	return lang.Signed(sign + strconv.FormatFloat(math.Abs(v), 'f', 2, 64) + " " + a.realQuote())
 }

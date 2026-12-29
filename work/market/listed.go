@@ -18,14 +18,15 @@ import (
 // shares and UCITS ETFs 15 (europe.go); Pakistan's from the PSX's Data
 // Portal 5 minutes late (psx.go), Russia's from the Moscow Exchange's ISS,
 // its shares 15 minutes late and its indices as they move (moex.go); the
-// Saudi Exchange's from CNBC 15 minutes late (tadawul.go).
+// Saudi Exchange's from CNBC 15 minutes late (tadawul.go); Dhaka's days from
+// DSE Intelligence (dse.go).
 //
 // OpenBar names them by exchange, as TradingView does: SSE:600795 (国电电力),
 // SSE:000001 (上证指数), SZSE:000001 (平安银行), HKEX:00700, HKEX:HSI,
 // KRX:000660, TSE:7203 (丰田汽车), NSE:RELIANCE, NSE:NIFTY, BSE:SENSEX,
 // CBOE:VIX, TVC:NI225, TVC:SPX, TVC:DXY, BMFBOVESPA:PETR4 (Petrobras),
 // BMFBOVESPA:IBOV, PSX:HBL, PSX:KSE100, MOEX:SBER, MOEX:IMOEX,
-// TADAWUL:2222, TADAWUL:TASI; and the currency pairs FX:EURUSD, from Yahoo
+// TADAWUL:2222, TADAWUL:TASI, DSEBD:GP, DSEBD:DSEX; and the currency pairs FX:EURUSD, from Yahoo
 // too, as they trade.
 
 // The exchanges' clocks.
@@ -40,6 +41,7 @@ var (
 	dublin    = zone("Europe/Dublin", 0)
 	oslo      = zone("Europe/Oslo", 1)
 	athens    = zone("Europe/Athens", 2)
+	warsaw    = zone("Europe/Warsaw", 1)
 	saoPaulo  = zone("America/Sao_Paulo", -3)
 	chicago   = zone("America/Chicago", -6)
 )
@@ -90,15 +92,36 @@ var Indices = []Instrument{
 	psxIndex("ALLSHR", "巴基斯坦全股指数", "PSX All Share"),
 	moexIndex("IMOEX", "俄罗斯 MOEX 指数", "MOEX Russia Index"),
 	moexIndex("RTSI", "俄罗斯 RTS 指数", "RTS Index"),
+	twIndex("TAIEX", "^TWII", "台湾加权指数", "Taiwan Weighted Index TAIEX 台灣加權指數"),
 	tadawulIndex("TASI", ".TASI", "沙特 TASI 指数", "Tadawul All Share Index"),
+	dseIndex("DSEX", "孟加拉 DSEX 指数", "DSE Broad Index Dhaka Bangladesh"),
+	dseIndex("DS30", "孟加拉 DS30 指数", "DSE 30 Index Dhaka Bangladesh"),
+	dseIndex("DSES", "孟加拉 DSES 指数", "DSE Shariah Index Dhaka Bangladesh"),
+	dseIndex("CDSET", "孟加拉 CDSET 指数", "CNI DSE Select Index Dhaka Bangladesh"),
 	{ID: "BVB:BET", Code: "BET", Name: "布加勒斯特 BET 指数", Alias: "Bucharest BET Index", Pinyin: "bu jia le si te", Ticker: "^BET.RO", Tick: 0.01, Index: true,
 		HoursOnly: true, Loc: bucharest, Opens: hm(10, 0), Closes: hm(18, 0), Delay: 15 * time.Minute, Venue: "布加勒斯特证券交易所", Currency: "RON"},
+	capIndex("BTC.D", "比特币市值占比", "Bitcoin Dominance BTCD", "%"),
+	capIndex("ETH.D", "以太坊市值占比", "Ethereum Dominance ETHD", "%"),
+	capIndex("TOTAL", "加密货币总市值", "Total Crypto Market Cap", "十亿美元"),
+	capIndex("TOTAL2", "加密货币总市值（除比特币）", "Total Crypto Market Cap Excluding BTC", "十亿美元"),
+	capIndex("TOTAL3", "加密货币总市值（除比特币和以太坊）", "Total Crypto Market Cap Excluding BTC and ETH", "十亿美元"),
+	gpwIndex("WIG20", "波兰 WIG20 指数"),
+	gpwIndex("WIG", "波兰 WIG 指数"),
+	gpwIndex("MWIG40", "波兰 mWIG40 指数"),
+	gpwIndex("SWIG80", "波兰 sWIG80 指数"),
 	{ID: "XDUB:ISEQ", Code: "ISEQ", Name: "爱尔兰 ISEQ 全股指数", Alias: "ISEQ All Share", Pinyin: "ai er lan", Ticker: "^ISEQ", Tick: 0.01, Index: true,
 		Loc: dublin, Opens: hm(8, 0), Closes: hm(16, 30), Delay: 15 * time.Minute, Venue: "泛欧交易所都柏林", Currency: "EUR"},
 	{ID: "XOSL:OSEBX", Code: "OSEBX", Name: "挪威 OSEBX 指数", Alias: "Oslo Bors Benchmark", Pinyin: "nuo wei", Ticker: "OSEBX.OL", Tick: 0.01, Index: true,
 		Loc: oslo, Opens: hm(9, 0), Closes: hm(16, 20), Delay: 15 * time.Minute, Venue: "泛欧交易所奥斯陆", Currency: "NOK"},
 	{ID: "ATHEX:GD", Code: "GD", Name: "希腊雅典综合指数", Alias: "ATHEX Composite Athens General", Pinyin: "xi la ya dian", Ticker: "GD.AT", Tick: 0.01, Index: true,
 		Loc: athens, Opens: hm(10, 30), Closes: hm(17, 20), Delay: 15 * time.Minute, Venue: "雅典证券交易所", Currency: "EUR"},
+}
+
+// gpwIndex is an index of Warsaw's exchange. Yahoo has their hours, but no
+// days but the newest.
+func gpwIndex(code, name string) Instrument {
+	return Instrument{ID: "GPW:" + code, Code: code, Name: name, Alias: code + " Warsaw Poland", Pinyin: "bo lan", Ticker: code + ".WA", Tick: 0.01, Index: true,
+		HoursOnly: true, Loc: warsaw, Opens: hm(9, 0), Closes: hm(17, 5), Delay: euDelay, Venue: "华沙证券交易所", Currency: "PLN"}
 }
 
 // Forex are the currency pairs OpenBar offers, from Yahoo (EURUSD=X): the
@@ -274,8 +297,15 @@ func listedOf(id string) (Instrument, bool) {
 		return psxStock(code), true
 	case ex == "MOEX" && moexCode(code):
 		return moexStock(code), true
+	case (ex == "TWSE" || ex == "TPEX") && twCode(code):
+		return twStock(ex, code), true
 	case ex == "TADAWUL" && tadawulCode(code):
 		return tadawulStock(code), true
+	case ex == "DSEBD" && dseCode(code):
+		if i := slices.IndexFunc(Dhaka, func(in Instrument) bool { return in.Code == code }); i >= 0 {
+			return Dhaka[i], true
+		}
+		return dseStock(code), true
 	}
 	return euOf(id)
 }
@@ -293,7 +323,7 @@ func IsEastmoney(id string) bool {
 // IsListed is whether a market is one of an exchange's, a future, a stock
 // or an index, rather than Binance's.
 func IsListed(id string) bool {
-	return IsYahoo(id) || IsEastmoney(id) || IsCnFuture(id) || IsPSX(id) || IsMOEX(id) || IsTadawul(id)
+	return IsYahoo(id) || IsEastmoney(id) || IsCnFuture(id) || IsPSX(id) || IsMOEX(id) || IsTadawul(id) || IsDSE(id) || IsCryptoCap(id)
 }
 
 // session is when a market trades on a day, from its open: the morning's and

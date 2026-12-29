@@ -668,7 +668,7 @@ func TestYahooETH(t *testing.T) {
 	}
 	rth, _ := Yahoo{HTTP: srv.Client(), Base: srv.URL}.Klines(ctx, "US:AAPL", "15m", 0, 200)
 	for _, b := range rth {
-		if USSession(b.T) != SessionRegular {
+		if d := sinceMidnight(b.T); d < rthOpen || d >= 16*3_600_000 { // the fake's half days run to 16:00
 			t.Fatalf("a regular-hours quarter at %s", time.UnixMilli(b.T).In(newYork).Format("Mon 15:04"))
 		}
 	}
@@ -712,46 +712,166 @@ func TestParseChartPrePost(t *testing.T) {
 	}
 }
 
-// The after-hours price is the newest minute's, moving from the regular
-// close; during the regular hours there is none.
+// sparkBody is a chart's answer as v7's spark has it, for symbol.
+func sparkBody(symbol string, chart map[string]any) []byte {
+	b, _ := json.Marshal(map[string]any{"spark": map[string]any{"result": []any{
+		map[string]any{"symbol": symbol, "response": chart["chart"].(map[string]any)["result"]}}}})
+	return b
+}
+
+// A stock's extended-hours price is its newest trade's, moving from the
+// regular close, in the session Yahoo's calendar of the day puts it in; from
+// the open to the close there is none, not for a stock yet to trade either.
 func TestParseExtended(t *testing.T) {
-	body, err := os.ReadFile("testdata/yahoo_nvda_5m_prepost.json")
+	body, err := os.ReadFile("testdata/yahoo_nvda_5m_prepost.json") // of 2026-12-04
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, ok, err := parseExtended(body)
-	if err != nil || !ok {
-		t.Fatal(ok, err)
+	at := func(clock string) time.Time {
+		c, err := time.ParseInLocation("2006-01-02 15:04", "2026-12-04 "+clock, newYork)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
 	}
-	if q.Session != SessionPost || q.Price != 133.63 || q.Base != 138.81 || time.UnixMilli(q.At).In(newYork).Format("15:04") != "19:59" {
-		t.Fatalf("%+v", q)
+	// asked is the answer at now, the bars up to last.
+	asked := func(last, now string, edit func(res map[string]any)) ExtQuote {
+		var r map[string]any
+		json.Unmarshal(body, &r)
+		res := r["chart"].(map[string]any)["result"].([]any)[0].(map[string]any)
+		ts, n := res["timestamp"].([]any), 0
+		for n < len(ts) && int64(ts[n].(float64)) <= at(last).Unix() {
+			n++
+		}
+		quote := res["indicators"].(map[string]any)["quote"].([]any)[0].(map[string]any)
+		res["timestamp"], quote["close"] = ts[:n], quote["close"].([]any)[:n]
+		if edit != nil {
+			edit(res)
+		}
+		out := map[string]ExtQuote{}
+		if err := parseExtended(sparkBody("NVDA", r), map[string]string{"NVDA": "US:NVDA"}, at(now), out); err != nil {
+			t.Fatal(err)
+		}
+		return out["US:NVDA"]
+	}
+	q := asked("20:00", "22:00", nil)
+	if want := (ExtQuote{Session: SessionPost, Price: 133.63, Base: 138.81, At: at("22:00").UnixMilli()}); q != want {
+		t.Fatalf("after hours %+v, want %+v", q, want)
 	}
 	if math.Abs(q.Change()-(133.63/138.81-1)) > 1e-12 {
 		t.Fatal(q.Change())
 	}
-	// Cut at 15:00: the regular session's.
-	var r map[string]any
-	json.Unmarshal(body, &r)
-	res := r["chart"].(map[string]any)["result"].([]any)[0].(map[string]any)
-	cut := 0
-	for i, ts := range res["timestamp"].([]any) {
-		if time.Unix(int64(ts.(float64)), 0).In(newYork).Hour() < 15 {
-			cut = i + 1
+	halfDay := func(res map[string]any) { // the close at 13:00
+		p := res["meta"].(map[string]any)["tradingPeriods"].(map[string]any)
+		p["regular"].([]any)[0].([]any)[0].(map[string]any)["end"] = at("13:00").Unix()
+		p["post"].([]any)[0].([]any)[0].(map[string]any)["start"] = at("13:00").Unix()
+	}
+	for _, c := range []struct {
+		name, last, now string
+		edit            func(map[string]any)
+		want            Session // SessionRegular: no price
+	}{
+		{"before the open", "09:00", "09:01", nil, SessionPre},
+		{"the regular session", "14:55", "14:56", nil, SessionRegular},
+		{"open, yet to trade", "09:25", "09:40", nil, SessionRegular},
+		{"only the opening trade, after the close", "09:30", "16:01", nil, SessionRegular},
+		{"a half day's regular session", "12:55", "12:56", halfDay, SessionRegular},
+		{"a half day's after-hours", "14:00", "14:01", halfDay, SessionPost},
+	} {
+		if q := asked(c.last, c.now, c.edit); q.Session != c.want || q.Base > 0 != (c.want != SessionRegular) {
+			t.Errorf("%s: %+v, want session %d", c.name, q, c.want)
 		}
 	}
-	res["timestamp"] = res["timestamp"].([]any)[:cut]
-	quote := res["indicators"].(map[string]any)["quote"].([]any)[0].(map[string]any)
-	quote["close"] = quote["close"].([]any)[:cut]
-	regular, _ := json.Marshal(r)
-	if q, ok, err := parseExtended(regular); ok || err != nil {
-		t.Fatalf("during the regular hours: %+v %v", q, err)
+}
+
+// Yahoo's spark takes 20 symbols at most: a longer list goes a score at a
+// time, and a request that fails leaves out its stocks alone.
+func TestYahooExtendedBatches(t *testing.T) {
+	var asked []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		syms := strings.Split(r.URL.Query().Get("symbols"), ",")
+		asked = append(asked, len(syms))
+		if r.URL.Path != "/v7/finance/spark" || r.URL.Query().Get("includePrePost") != "true" || len(syms) > 20 {
+			t.Errorf("asked %s", r.URL)
+		}
+		if len(asked) == 2 {
+			http.Error(w, "no", http.StatusBadGateway)
+			return
+		}
+		w.Write([]byte(`{"spark":{"result":[{"symbol":"S0","response":[{"meta":{}}]}]}}`))
+	}))
+	defer srv.Close()
+	var ids []string
+	for i := range 45 {
+		ids = append(ids, fmt.Sprintf("US:S%d", i))
 	}
-	// Before 9:30: the pre-market's, from the day before's close.
-	res["timestamp"] = res["timestamp"].([]any)[:10]
-	quote["close"] = quote["close"].([]any)[:10]
-	pre, _ := json.Marshal(r)
-	if q, ok, _ := parseExtended(pre); !ok || q.Session != SessionPre {
-		t.Fatalf("pre-market: %+v", q)
+	got, err := Yahoo{HTTP: srv.Client(), Base: srv.URL}.Extended(context.Background(), ids, time.Now())
+	if err == nil || !slices.Equal(asked, []int{20, 20, 5}) || len(got) != 25 {
+		t.Fatalf("asked %v, %d answered, err %v", asked, len(got), err)
+	}
+	if _, ok := got["US:S20"]; ok {
+		t.Error("a stock of the failed request has an answer")
+	}
+}
+
+// A price from before the open does not outlive it, whether or not another
+// came, nor does one long unconfirmed; New York's clock is five hours behind
+// London's in winter, four in summer. The last after-hours' stands through
+// the night, the weekend and a holiday while it is still confirmed.
+func TestExtQuoteLive(t *testing.T) {
+	ny := func(s string) time.Time {
+		c, err := time.ParseInLocation("2006-01-02 15:04", s, newYork)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	utc := func(s string) time.Time { c, _ := time.Parse("2006-01-02 15:04", s); return c }
+	for _, c := range []struct {
+		name    string
+		at, now time.Time
+		want    bool
+	}{
+		{"pre-market", ny("2026-12-28 09:28"), ny("2026-12-28 09:29"), true},
+		{"across the open", ny("2026-12-28 09:29"), ny("2026-12-28 09:30"), false},
+		{"across the open, TradingView's delay", ny("2026-12-28 09:20"), ny("2026-12-28 09:35"), false},
+		{"across the open, winter", utc("2026-12-28 14:29"), utc("2026-12-28 14:30"), false},
+		{"across the open, summer", utc("2026-07-14 13:29"), utc("2026-07-14 13:30"), false},
+		{"an hour before it, summer's clock in winter", utc("2026-12-28 13:29"), utc("2026-12-28 13:30"), true},
+		{"unconfirmed", ny("2026-12-28 07:00"), ny("2026-12-28 07:21"), false},
+		{"the weekend", ny("2026-12-26 09:29"), ny("2026-12-26 09:31"), true},
+		{"a holiday, confirmed since", ny("2026-12-25 09:31"), ny("2026-12-25 09:32"), true},
+	} {
+		if got := (ExtQuote{Price: 1, Base: 1, At: c.at.UnixMilli()}).Live(c.now); got != c.want {
+			t.Errorf("%s: live %v", c.name, got)
+		}
+	}
+	if (ExtQuote{At: time.Now().UnixMilli()}).Live(time.Now()) {
+		t.Error("no price, yet live")
+	}
+}
+
+// A half day's bars from 13:00 on are the after-hours'.
+func TestUSSessionHalfDays(t *testing.T) {
+	for _, c := range []struct {
+		day  string
+		half bool
+	}{
+		{"2026-12-24", true}, {"2026-11-27", true}, {"2025-07-03", true},
+		{"2026-12-23", false}, {"2026-11-20", false}, {"2026-07-02", false},
+		{"2022-07-01", false}, {"2021-12-23", false},
+	} {
+		d, _ := time.ParseInLocation("2006-01-02", c.day, newYork)
+		want := SessionRegular
+		if c.half {
+			want = SessionPost
+		}
+		if got := USSession(d.Add(13 * time.Hour).UnixMilli()); got != want {
+			t.Errorf("%s at 13:00: session %d, want %d", c.day, got, want)
+		}
+		if got := USSession(d.Add(12*time.Hour + 59*time.Minute).UnixMilli()); got != SessionRegular {
+			t.Errorf("%s at 12:59: session %d", c.day, got)
+		}
 	}
 }
 
@@ -783,5 +903,42 @@ func TestParseChartCloseOnlyRows(t *testing.T) {
 	}
 	if n := len(weeks.Bars); n != 1 || weeks.Bars[0].L != 38.86 || weeks.Bars[0].C != 38.91 {
 		t.Fatalf("weeks: %+v", weeks.Bars)
+	}
+}
+
+// A day nobody traded, Yahoo now and then has at another currency's price:
+// EXUS on Xetra at 43.119 between 39.71 and 40.54, VGLA at its issue price
+// before its first trade (#211). A quiet fund's untraded days, near the
+// trades around them, stay, and so does the newest, the latest quote.
+func TestParseChartLeavesOutStrayUntradedDays(t *testing.T) {
+	days := func(n int) (ts []int64) {
+		for i := range n {
+			ts = append(ts, time.Date(2026, 12, 14+i, 9, 0, 0, 0, newYork).Unix())
+		}
+		return ts
+	}
+	for _, c := range []struct {
+		name       string
+		close, vol []float64
+		want       []float64
+	}{
+		{"EXUS", []float64{39.05, 39.71, 43.119, 40.54, 40.85}, []float64{157434, 97685, 0, 90155, 111902}, []float64{39.05, 39.71, 40.54, 40.85}},
+		{"VGLA's first", []float64{5, 4.999, 4.3, 4.31}, []float64{0, 0, 900, 800}, []float64{4.3, 4.31}},
+		{"the newest", []float64{39.05, 39.71, 43.119}, []float64{157434, 97685, 0}, []float64{39.05, 39.71, 43.119}},
+		{"a quiet fund", []float64{93.86, 91.45, 91.6, 93.37}, []float64{20, 0, 0, 10}, []float64{93.86, 91.45, 91.6, 93.37}},
+		{"a real move", []float64{93.86, 88, 88.2}, []float64{20, 0, 10}, []float64{93.86, 88, 88.2}},
+		{"an index", []float64{100, 120, 100}, []float64{0, 0, 0}, []float64{100, 120, 100}},
+	} {
+		got, err := parseChart(chartBody("1d", days(len(c.close)), c.close, c.vol, ""), "1d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var closes []float64
+		for _, b := range got.Bars {
+			closes = append(closes, b.C)
+		}
+		if !slices.Equal(closes, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, closes, c.want)
+		}
 	}
 }

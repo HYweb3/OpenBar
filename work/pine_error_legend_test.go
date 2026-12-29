@@ -87,7 +87,7 @@ func TestPineErrorLegendParameterPreview(t *testing.T) {
 	for _, locale := range []string{"zh-CN", "en"} {
 		t.Run(locale, func(t *testing.T) {
 			before := "zh-CN"
-			if lang.English() {
+			if !lang.Chinese() {
 				before = "en"
 			}
 			lang.Set(locale)
@@ -127,7 +127,7 @@ func TestPineErrorLegendLiveRecovery(t *testing.T) {
 	for _, locale := range []string{"zh-CN", "en"} {
 		t.Run(locale, func(t *testing.T) {
 			before := "zh-CN"
-			if lang.English() {
+			if !lang.Chinese() {
 				before = "en"
 			}
 			lang.Set(locale)

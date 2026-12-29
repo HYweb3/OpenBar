@@ -37,7 +37,7 @@ func (a *application) watchTable(t *ui.Theme, k palette, width func() float32, b
 		return l
 	})
 	if !band {
-		head := ui.Row().Key("columns-自选").Style(s.Width(s.Fill), s.Height(26), s.NoShrink(true), s.Padding(0, watchRemovePad, 0, 16), s.Align(s.Center)).ContextMenu(a.watchColsMenu)
+		head := ui.Row().Key("columns-自选").Style(s.Width(s.Fill), s.Height(26), s.NoShrink(true), s.Padding(s.Pad(0, watchRemovePad, 0, 16).Logical()), s.Align(s.Center)).ContextMenu(a.menu(a.watchColsMenu))
 		sort := modelValue(a, func() sortBy { return a.set.WatchSort })
 		head.Children(func() {
 			a.watchSortButton(t, "sym", "自选", nil, sort)
@@ -68,6 +68,9 @@ func (a *application) watchSortButton(t *ui.Theme, key, label string, width func
 		b.Style(s.Grow(1), s.MinWidth(0))
 	} else {
 		b.Style(s.Width(width), s.NoShrink(true), s.Justify(s.End))
+	}
+	if key == "vol" || key == "cap" {
+		b.Tooltip(lang.T("折算成美元"))
 	}
 	hover := ui.NewSignal(false)
 	b.OnHover(hover.Set).OnClick(func() {

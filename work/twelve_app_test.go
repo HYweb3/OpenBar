@@ -156,7 +156,7 @@ func klineCacheKeyOf(a *application, sym string) klineCacheKey {
 func TestTwelveDataKeyStaysOnTheMachine(t *testing.T) {
 	a := testApp()
 	a.set.TwelveData = twelveSettings{Key: "a-twelve-key", First: true}
-	data, _, err := a.bundle(time.Now())
+	data, err := a.bundle(time.Now())
 	if err != nil || strings.Contains(string(data), "a-twelve-key") {
 		t.Fatalf("the bundle carries the Twelve Data key: %v", err)
 	}

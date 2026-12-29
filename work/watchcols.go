@@ -25,6 +25,7 @@ var watchColumns = [...]watchColumn{
 	{"pct", "涨跌%", pctColW, false},
 	{"ext", "盘前/后", extColW, false},
 	{"vol", "成交额", volColW, true},
+	{"cap", "市值", volColW, true},
 }
 
 // A column's edge drags it between colMinW and colMaxW wide; a market's
@@ -74,7 +75,8 @@ type shownCol struct {
 // watchCols are the columns of the watchlist's rows rowW wide: those shown,
 // as wide as dragged, the pre-market and after-hours move (Ext) while a US
 // stock is watched; where the market's name would have less than symMinW,
-// the move in price goes, as it always did, then turnover, then Ext.
+// the move in price goes, as it always did, then turnover, then Ext, and last
+// the market cap, which shows only as asked for.
 func (a *application) watchCols(rowW float32) []shownCol {
 	var cols []shownCol
 	us := slices.ContainsFunc(a.watchedSymbols(), market.IsUSStock)
@@ -88,7 +90,7 @@ func (a *application) watchCols(rowW float32) []shownCol {
 		}
 		cols = append(cols, shownCol{p.Key, watchColumns[i].label, w})
 	}
-	for _, drop := range []string{"chg", "vol", "ext"} {
+	for _, drop := range []string{"chg", "vol", "ext", "cap"} {
 		left := rowW - 12 - watchRemovePad
 		for _, col := range cols {
 			left -= col.w + 6
@@ -136,7 +138,7 @@ func (a *application) colGrip(k palette, col shownCol) {
 				if w == 0 {
 					w = float64(watchColumns[i].w)
 				}
-				prefs[i].W = min(max(w-float64(dx), colMinW), colMaxW)
+				prefs[i].W = min(max(w-float64(alongText(dx)), colMinW), colMaxW)
 			}
 		}
 		a.set.WatchCols = prefs[:]

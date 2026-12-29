@@ -188,13 +188,15 @@ func (g grouping) klines(ctx context.Context, f Feed, symbol string, end int64, 
 	want := (limit + 1) * g.n
 	var src []Bar
 	more := true
+	var failure error
 	for len(src) < want {
 		k := min(page, want-len(src))
 		got, err := f.Klines(ctx, symbol, g.base, end, k)
-		if err != nil {
-			return nil, err
-		}
 		src = append(got, src...)
+		if err != nil {
+			failure = err
+			break
+		}
 		if len(got) < k {
 			more = false
 			break
@@ -205,7 +207,7 @@ func (g grouping) klines(ctx context.Context, f Feed, symbol string, end int64, 
 	if len(bars) > 0 && (more || (g.iv.Intraday() || g.session != nil) && bars[0].T < src[0].T) {
 		bars = bars[1:]
 	}
-	return bars[max(len(bars)-limit, 0):], nil
+	return bars[max(len(bars)-limit, 0):], failure
 }
 
 // stream follows f's bars of g.iv made of its base ones: the newest group's
@@ -219,5 +221,9 @@ func (g grouping) stream(ctx context.Context, f Feed, symbol string, fn func(bar
 	for _, b := range seed {
 		gr.add(b)
 	}
-	return f.Stream(ctx, symbol, g.base, func(b Bar, _ bool, at int64) { fn(gr.add(b), false, at) })
+	return f.Stream(ctx, symbol, g.base, func(b Bar, _ bool, at int64) {
+		if whole, ok := gr.add(b); ok {
+			fn(whole, false, at)
+		}
+	})
 }

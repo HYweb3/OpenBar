@@ -71,6 +71,7 @@ func (a *application) openSettings() {
 	a.before, a.editing, a.dialog = a.set.Chart, true, true
 	a.oandaBefore = a.set.Oanda
 	a.proxyBefore, a.proxyTest = a.set.Proxy, proxyTest{gen: a.proxyTest.gen + 1}
+	a.mailBefore, a.mailTest = a.set.Mail, mailTest{gen: a.mailTest.gen + 1}
 	a.beforeTq = [2]string{a.set.TqUser, a.set.TqPass}
 	a.twelveBefore, a.twelveCheck = a.set.TwelveData, twelveCheck{}
 	a.ashareBefore = a.set.AShareSource
@@ -145,12 +146,7 @@ func (a *application) closeSettings(keep bool) {
 			a.applyTwelve()
 		}
 		if [2]string{a.set.TqUser, a.set.TqPass} != a.beforeTq {
-			a.tq.SetLogin(a.set.TqUser, a.set.TqPass)
-			for _, cl := range a.allCells() { // their charts, failed for the account, load again
-				if market.IsCnFuture(cl.symbol) {
-					a.on(cl, func() { a.open(cl.symbol, cl.interval) })
-				}
-			}
+			a.applyTq()
 		}
 	} else {
 		if a.set.Chart.Theme != a.before.Theme {
@@ -158,7 +154,7 @@ func (a *application) closeSettings(keep bool) {
 		}
 		a.set.Chart = a.before
 		a.set.Oanda = a.oandaBefore
-		a.set.Proxy = a.proxyBefore
+		a.set.Proxy, a.set.Mail = a.proxyBefore, a.mailBefore
 		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
 		a.set.TwelveData = a.twelveBefore
 		a.set.AShareSource = a.ashareBefore
@@ -173,7 +169,7 @@ func (a *application) closeSettings(keep bool) {
 }
 
 // language is the language OpenBar shows, as the user chose it: "" follows
-// the system's, else "zh-Hans" or "en". The app's is MyGo's, which keeps
+// the system's, else "zh-Hans", "zh-Hant", "en", "es" or "ar". The app's is MyGo's, which keeps
 // the choice for the next launches; ownLanguage stands in for it in tests.
 type language struct {
 	chosen func() string
@@ -189,7 +185,7 @@ func ownLanguage() language {
 }
 
 // languages are those OpenBar speaks, each named in itself.
-var languages = []option{{"", "跟随系统"}, {"zh-Hans", "简体中文"}, {"en", "English"}}
+var languages = []option{{"", "跟随系统"}, {"zh-Hans", "简体中文"}, {"zh-Hant", "繁體中文"}, {"en", "English"}, {"es", "Español (beta)"}, {"ar", "العربية (beta)"}}
 
 // gearButton opens the settings.
 func (a *application) gearButton(t *ui.Theme, k palette) {
@@ -216,22 +212,50 @@ func (a *application) settingsDialog(t *ui.Theme, k palette) {
 	dialogBase(&a.dialog, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.45)))
 
-		panel.Style(s.Width(720), s.Height(wh), s.Radius(10), s.Background(k.bg), s.BorderWidth(1), s.BorderColor(k.line), s.Shadow(s.BoxShadow{Y: 12, Blur: 40, Color: s.RGBA(0, 0, 0, 0.35)})).Label(lang.T("图表设置"))
+		panel.Style(s.Width(720), s.Height(wh), s.Radius(10))
+		if a.phone {
+			a.dialogSize(panel, c.Size(), 720, 680, 10)
+		}
+		panel.Style(s.Background(k.bg), s.BorderWidth(1), s.BorderColor(k.line), s.Shadow(s.BoxShadow{Y: 12, Blur: 40, Color: s.RGBA(0, 0, 0, 0.35)})).Label(lang.T("图表设置"))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			dialogHeader(t, k, "设置", "关闭设置", func() { a.closeSettings(false) })
-			ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-				ui.Column().Style(s.Width(168), s.NoShrink(true), s.Height(s.Fill), s.Padding(4, 10, 0, 12), s.Gap(2)).Children(func() {
-					ui.DynamicOn(page.Get, func(int) {
-						for i, pg := range settingsPages {
-							a.pageButton(t, k, i, pg.label, pg.icon)
+			// A phone has the pages over what they set, not beside it.
+			body := ui.Row()
+			if a.phone {
+				body = ui.Column()
+			}
+			body.Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+				if a.phone {
+					ui.DynamicOn(page.Get, func(i int) {
+						labels := make([]string, len(settingsPages))
+						for j, pg := range settingsPages {
+							labels[j] = pg.label
 						}
+						phoneChips(t, k, "set-pages", labels, i, func(j int) {
+							a.page = j
+							a.publishUI()
+						})
 					})
-				})
+				} else {
+					ui.Column().Style(s.Width(168), s.NoShrink(true), s.Height(s.Fill), s.Padding(s.Pad(4, 10, 0, 12).Logical()), s.Gap(2)).Children(func() {
+						ui.DynamicOn(page.Get, func(int) {
+							for i, pg := range settingsPages {
+								a.pageButton(t, k, i, pg.label, pg.icon)
+							}
+						})
+					})
+				}
 				ui.DynamicOn(func() [2]int { return [2]int{page.Get(), revision.Get()} }, func(state [2]int) {
 					i := state[0]
 					pg := settingsPages[i]
-					ui.ScrollView().Key("settings-"+pg.label).Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.Padding(0, 28, 24, 16)).Children(func() {
+					view := ui.ScrollView().Key("settings-"+pg.label).Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0))
+					pad := s.Padding(s.Pad(0, 28, 24, 16).Logical())
+					if a.phone {
+						view.Style(s.Width(s.Fill), s.MinHeight(0))
+						pad = s.Padding(0, 14, 24, 14)
+					}
+					view.Children(func() {
+						ui.Column().Style(s.Width(s.Fill), pad).Children(func() {
 							st := a.set.Chart
 							pg.build(a, t, chartPalette(t.Dark, &st))
 						})
@@ -291,20 +315,27 @@ func sectionNote(t *ui.Theme, title string) {
 	ui.Text(lang.T(title)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(0, 0, 8, 0))
 }
 
+// buttonsRight is a row of buttons at the dialog's right edge, as its own 取消
+// and 确认 are: the main one last.
+func buttonsRight(buttons func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Padding(6, 0, 0, 0), s.Align(s.Center), s.Justify(s.End)).Children(buttons)
+}
+
 // checkW is how far a dependent check box sits under the one that controls it.
 const checkW = 24
 
-// row is a setting: its name, and the controls beside it.
+// row is a setting: its name, and the controls beside it, which wrap where
+// they are too long for the dialog.
 func row(name string, controls func()) {
 	ui.Row().Style(s.Width(s.Fill), s.MinHeight(40), s.Gap(12), s.Align(s.Center)).Children(func() {
 		ui.Text(lang.T(name)).Style(s.FontSize(13), s.Width(150), s.NoShrink(true))
-		ui.Row().Style(s.Grow(1), s.Gap(8), s.Align(s.Center)).Children(controls)
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(controls)
 	})
 }
 
 // rowHint is what is said of the row above it, under its controls.
 func rowHint(build func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 8, 162), s.Gap(6)).Children(build)
+	ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(4, 0, 8, 162).Logical()), s.Gap(6)).Children(build)
 }
 
 // checkRow is a setting switched by a check box, with what else it takes
@@ -335,13 +366,17 @@ func (a *application) dropdown(key string, opts []option, cur string, set func(s
 	for i, o := range opts {
 		labels[i] = lang.T(o.label)
 	}
-	return ui.Select(selected, labels).OnChange(func() {
+	sel := ui.Select(selected, labels).OnChange(func() {
 		if i := slices.Index(labels, selected.Peek()); i >= 0 {
 			set(opts[i].key)
 			a.publishUI()
 			a.cell.repaintData()
 		}
 	}).Key(key).Style(s.Width(240)).Label(lang.T(key))
+	if narrow() { // a phone's row is narrower than the list's least width
+		sel.Style(s.Shrink(1), s.MinWidth(0))
+	}
+	return sel
 }
 
 // well follows the effective color, including inherited defaults.
@@ -400,7 +435,7 @@ func (a *application) candlesPage(t *ui.Theme, k palette) {
 		}
 		row("砖块大小", func() {
 			renkoBoxValue := ui.NewSignal(st.RenkoBox)
-			ui.NumberInput(renkoBoxValue, 0, 1e12, step).OnChange(func() { st.RenkoBox = renkoBoxValue.Peek() }).Key("renko-box").Style(s.NoShrink(true)).Label(lang.T("砖块大小"))
+			ui.NumberInput(renkoBoxValue, 0, 1e12, step, preciseInput).OnChange(func() { st.RenkoBox = renkoBoxValue.Peek() }).Key("renko-box").Style(s.NoShrink(true)).Label(lang.T("砖块大小"))
 			ui.Text(lang.T("0 为自动 (ATR)")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Grow(1), s.MinWidth(0))
 		})
 		a.checkRow(&st.RenkoWicks, "显示影线", func() {
@@ -508,7 +543,7 @@ func (a *application) chartPage(t *ui.Theme, k palette) {
 	section(t, "图例")
 	a.checkRow(&st.Title, "品种名称和周期", nil)
 	if st.Title {
-		ui.Row().Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(0, 0, 0, checkW), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(s.Pad(0, 0, 0, checkW).Logical()), s.Align(s.Center)).Children(func() {
 			logoValue := ui.NewSignal(st.Logo)
 			ui.Checkbox(logoValue, lang.T("品种图标")).OnChange(func() { st.Logo = logoValue.Peek() }).Key("check-品种图标")
 		})
@@ -518,7 +553,7 @@ func (a *application) chartPage(t *ui.Theme, k palette) {
 	a.checkRow(&st.VolumeValue, "成交量", nil)
 	a.checkRow(&st.IndTitles, "指标名称", nil)
 	if st.IndTitles {
-		ui.Row().Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(0, 0, 0, checkW), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(s.Pad(0, 0, 0, checkW).Logical()), s.Align(s.Center)).Children(func() {
 			inputsValue := ui.NewSignal(st.IndInputs)
 			ui.Checkbox(inputsValue, lang.T("指标输入")).OnChange(func() { st.IndInputs = inputsValue.Peek() }).Key("check-指标输入")
 		})
@@ -551,7 +586,7 @@ func (a *application) scalesPage(t *ui.Theme, k palette) {
 			Tooltip(lang.T("不勾时，新开的图表和换品种、换周期后，价格坐标固定在第一次显示的范围，不跟着 K 线缩放；右键菜单的「自动缩放价格」随时可以打开"))
 
 		priceOnlyValue := ui.NewSignal(st.PriceOnly)
-		ui.Checkbox(priceOnlyValue, lang.T("仅缩放 K 线")).OnChange(func() { st.PriceOnly = priceOnlyValue.Peek(); a.publishUI(); a.cell.repaintData() }).Key("check-仅缩放 K 线").Style(s.Margin(0, 0, 0, 12))
+		ui.Checkbox(priceOnlyValue, lang.T("仅缩放 K 线")).OnChange(func() { st.PriceOnly = priceOnlyValue.Peek(); a.publishUI(); a.cell.repaintData() }).Key("check-仅缩放 K 线").Style(s.Margin(s.Pad(0, 0, 0, 12).Logical()))
 	})
 	row("自动和对数按钮", func() {
 		a.dropdown("自动和对数按钮", buttonModes, st.Buttons, func(v string) { st.Buttons = v })
@@ -570,7 +605,7 @@ func (a *application) scalesPage(t *ui.Theme, k palette) {
 			Tooltip(lang.T("在最高那根 K 线的上影线顶端、最低那根的下影线底端标出价格，跟着 K 线走"))
 
 		highLowValue := ui.NewSignal(st.HighLow)
-		ui.Checkbox(highLowValue, lang.T("价格轴上")).OnChange(func() { st.HighLow = highLowValue.Peek() }).Key("check-高低点价格轴上").Style(s.Margin(0, 0, 0, 12))
+		ui.Checkbox(highLowValue, lang.T("价格轴上")).OnChange(func() { st.HighLow = highLowValue.Peek() }).Key("check-高低点价格轴上").Style(s.Margin(s.Pad(0, 0, 0, 12).Logical()))
 	})
 	a.checkRow(&st.Countdown, "当前 K 线结束倒计时", nil)
 	a.checkRow(&st.IndValues, "指标最新值", nil)
@@ -634,7 +669,7 @@ func (a *application) dataPage(t *ui.Theme, k palette) {
 		ui.TextInput(tqPassValue).OnChange(func() { a.set.TqPass = tqPassValue.Peek() }).Password(true).Key("tq-pass").Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(13), s.Background(k.field)).Label(lang.T("快期密码"))
 	})
 	rowHint(func() {
-		ui.Text(lang.T("账号和密码原样存在这台电脑的 OpenBar 设置文件里，只用来登录天勤行情。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		ui.Text(lang.T("密码存在这台电脑的系统凭据库里（没有时存在设置文件里），只用来登录天勤行情。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		ui.Link(lang.T("没有账号？到信易科技免费注册"), "https://www.shinnytech.com/register-intro/")
 	})
 	a.twelveSection(t, k)
@@ -666,7 +701,7 @@ func (a *application) oandaSettings(t *ui.Theme, k palette) {
 			Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(13), s.Background(k.field)).Label(lang.T("API Token"))
 	})
 	rowHint(func() {
-		ui.Text(lang.T("Token 在 OANDA 后台「管理 API 访问」里生成，只存在这台电脑的设置文件里。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		ui.Text(lang.T("Token 在 OANDA 后台「管理 API 访问」里生成，只存在这台电脑的系统凭据库里（没有时存在设置文件里）。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		if o.Account != "" && !oandaAccountOK(o.Account) {
 			ui.Text(lang.T("账号是数字和短横线，如 101-001-1234567-001；格式不对时不会读取这个账户的品种。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		}
@@ -704,21 +739,8 @@ func (a *application) apiPage(t *ui.Theme, k palette) {
 		ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true), s.Background(dotCol))
 		ui.Text(statusText).Style(s.FontSize(12.5), s.FontFeatures("tnum"), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0))
 	})
-	section(t, "可用接口")
-	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(8), s.Radius(6), s.Background(k.field)).Children(func() {
-		for _, g := range []struct{ method, paths string }{
-			{"GET", "/api/state  /api/bars  /api/export.csv  /api/snapshot.png  /api/notes"},
-			{"POST", "/api/chart  /api/alert  /api/drawing  /api/notes"},
-			{"MCP", "POST /mcp"},
-		} {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-				ui.Text(g.method).Style(s.FontSize(11.5), s.FontWeight(700), s.TextColor(k.accent), s.Width(40), s.NoShrink(true))
-				ui.Text(g.paths).Style(s.FontSize(12), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0))
-			})
-		}
-	})
 	section(t, "MCP")
-	sectionNote(t, "Claude Code 等 MCP 客户端可把 OpenBar 当工具用：读图表状态、K 线、足迹、GEX、永续的持仓量与资金费率、爆仓和爆仓价位估算，也能读你的 Pine 脚本、检查能不能编译。先启用上面的本地 API，再点「复制」，到终端粘贴运行：")
+	sectionNote(t, "HTTP 和 MCP 提供相同的图表、行情、Pine 脚本和绘图操作，可查询并使用界面的全部绘图工具。HTTP 通过 /api/tools 查询工具，MCP 使用下面的连接命令。")
 	cmd := func(key string) string {
 		return "claude mcp add --transport http openbar http://127.0.0.1:" + strconv.Itoa(localAPIPort(a.set.LocalAPIPort)) + "/mcp --header \"Authorization: Bearer " + key + "\""
 	}
@@ -730,27 +752,52 @@ func (a *application) apiPage(t *ui.Theme, k palette) {
 			a.notify(lang.T("已复制"), "")
 		})
 	})
-	ui.Text(lang.F("工具：%s", mcpToolNames())).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(6, 0, 0, 0))
 	a.checkRow(&a.set.AIScripts, "允许 AI 修改脚本", nil)
-	ui.Text(lang.T("允许后，AI 可以新建和改写你的 Pine 脚本。改写前的版本留在脚本文件夹的 backup 里；编译不过的不会保存；正在自动交易或往 Webhook 发信号的脚本不能改。以前添加过 OpenBar 的，要先删掉再用上面的命令重新添加。")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(0, 0, 8, checkW))
+	ui.Text(lang.T("允许后，AI 可以新建和改写你的 Pine 脚本。改写前的版本留在脚本文件夹的 backup 里；编译不过的不会保存；正在自动交易或往 Webhook 发信号的脚本不能改。以前添加过 OpenBar 的，要先删掉再用上面的命令重新添加。")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(s.Pad(0, 0, 8, checkW).Logical()))
+	ui.Text(lang.F("工具：%s", mcpToolNames())).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(6, 0, 0, 0))
+	section(t, "可用接口")
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(8), s.Radius(6), s.Background(k.field)).Children(func() {
+		for _, g := range []struct{ method, paths string }{
+			{"GET", "/api/state  /api/bars  /api/export.csv  /api/snapshot.png  /api/notes"},
+			{"GET", "/api/drawing/tools  /api/drawing"},
+			{"GET", "/api/tools  /api/pine  /api/drawing/defaults"},
+			{"POST", "/api/chart  /api/alert  /api/drawing  /api/notes"},
+			{"POST", "/api/tools/{name}  /api/pine  /api/drawing/{operation}"},
+			{"PATCH", "/api/drawing"},
+			{"DELETE", "/api/drawing"},
+			{"MCP", "POST /mcp"},
+		} {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				ui.Text(g.method).Style(s.FontSize(11.5), s.FontWeight(700), s.TextColor(k.accent), s.Width(40), s.NoShrink(true))
+				ui.Text(g.paths).Style(s.FontSize(12), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0))
+			})
+		}
+	})
 }
 
 // syncPage carries the setup to other machines: in a file exported and
 // imported, or through a folder they all sync.
 func (a *application) syncPage(t *ui.Theme, k palette) {
 	type folderStatus struct {
-		dir, message string
-		offer        *syncOffer
-		at           time.Time
+		dir, message   string
+		at             time.Time
+		lock           syncLock
+		form, deriving bool
+		keyErr, note   string
+		login          bool
+		googleErr      string
+		waits          bool
 	}
-	status := modelValue(a, func() folderStatus { return folderStatus{a.set.SyncDir, a.syncer.err, a.syncer.offer, a.set.SyncAt} })
+	status := modelValue(a, func() folderStatus {
+		return folderStatus{a.syncTarget(), a.syncer.err, a.set.SyncAt, a.syncLockNow(), a.syncer.keyForm, a.syncer.deriving, a.syncer.keyErr, a.syncer.keyNote, a.syncer.login != nil, a.syncer.googleErr, a.syncer.waits}
+	})
 	ui.DynamicOn(status.Get, func(folderStatus) { a.syncFolderControls(t, k) })
 }
 
 func (a *application) syncFolderControls(t *ui.Theme, k palette) {
 	section(t, "配置文件")
-	sectionNote(t, "自选、版面、指标模板、画线、警报、笔记和自己的指标脚本存成一个文件，在另一台电脑上导入。快期账号和本地接口留在这台电脑上。")
-	ui.Row().Style(s.Gap(8)).Children(func() {
+	sectionNote(t, "自选、版面、指标模板、画线、警报、笔记和自己的指标脚本存成一个文件，在另一台电脑上导入。账号、密钥、代理、Webhook 地址和本地接口留在这台电脑上。")
+	buttonsRight(func() {
 		ui.Button(lang.T("导出配置…")).OnClick(func() {
 			a.exportBundle()
 			a.publishUI()
@@ -761,56 +808,80 @@ func (a *application) syncFolderControls(t *ui.Theme, k palette) {
 		})
 	})
 
-	section(t, "同步文件夹")
-	sectionNote(t, "每台电脑都选同一个由 iCloud 云盘、OneDrive、Dropbox 或 Syncthing 同步的文件夹：一台改了设置，别的电脑几秒后跟着变。不用账号，也不经过服务器。")
-	row("文件夹", func() {
-		dir := a.set.SyncDir
-		if dir == "" {
-			dir = lang.T("未设置")
-		}
-		ui.Text(dir).Style(s.FontSize(12.5), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(dir)
-		ui.Button(lang.T("选择…")).Label(lang.T("选择同步文件夹")).OnClick(func() {
-			defer a.publishUI()
-			if a.syncer.pickDir != nil {
-				switch dir, err := a.syncer.pickDir(); {
-				case err != nil:
-					a.syncer.err = err.Error()
-				case dir != "":
-					a.chooseSyncDir(dir)
+	if a.phone && a.hasGoogleAccount() {
+		section(t, "谷歌账号")
+		a.googlePanel(t, k, a.googleStatusNow(), func() {})
+	}
+	if !a.mobile && a.set.SyncTo == "" { // a phone has no folder a cloud drive syncs
+		section(t, "同步文件夹")
+		sectionNote(t, "每台电脑都选同一个由 iCloud 云盘、OneDrive、Dropbox 或 Syncthing 同步的文件夹。之后所有电脑都是同一份：自选、图表、指标、画线、警报、笔记和脚本，改哪台都一样。第一次用时，如果文件夹里和这台各有一份，会问你用哪份。不用注册，也不经过服务器。")
+		row("文件夹", func() {
+			dir := a.set.SyncDir
+			if dir == "" {
+				dir = lang.T("未设置")
+			}
+			ui.Text(dir).Style(s.FontSize(12.5), s.TextColor(t.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(dir)
+			ui.Button(lang.T("选择…")).Label(lang.T("选择同步文件夹")).OnClick(func() {
+				defer a.publishUI()
+				if a.syncer.pickDir != nil {
+					switch dir, err := a.syncer.pickDir(); {
+					case err != nil:
+						a.syncer.err = err.Error()
+					case dir != "":
+						a.chooseSyncDir(dir)
+					}
 				}
+			})
+			if a.set.SyncDir != "" {
+				ui.Button(lang.T("停止同步")).OnClick(func() {
+					a.stopSync()
+				})
 			}
 		})
-		if a.set.SyncDir != "" {
-			ui.Button(lang.T("停止同步")).OnClick(func() {
-				a.stopSync()
-			})
-		}
-	})
-	if o := a.syncer.offer; o != nil {
-		ui.Column().Style(s.Width(s.Fill), s.Margin(6, 0, 0, 0), s.Padding(10, 12), s.Gap(8), s.Radius(6), s.Background(k.field), s.BorderWidth(1), s.BorderColor(k.line)).Children(func() {
-			ui.Text(lang.F("这个文件夹里已经有一份 %s 存的配置。用哪一份？", o.b.Saved.Local().Format("2006-01-02 15:04"))).Style(s.FontSize(12.5))
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				ui.PrimaryButton(lang.T("用文件夹里的")).OnClick(func() {
-					a.settleOffer(true)
-				})
-				ui.Button(lang.T("用这台电脑的")).OnClick(func() {
-					a.settleOffer(false)
-				})
-				ui.Button(lang.T("取消")).Label(lang.T("不同步这个文件夹")).OnClick(func() {
-					a.syncer.offer = nil
-					a.publishUI()
-				})
-			})
-		})
 	}
-	if a.set.SyncDir != "" && !a.set.SyncAt.IsZero() {
+	folder := a.set.SyncTo != googleTarget // the account's panel says how it goes there
+	if folder && a.syncTarget() != "" && a.syncer.err == "" && !a.set.SyncAt.IsZero() {
 		row("上次同步", func() {
 			ui.Text(a.set.SyncAt.Local().Format("2006-01-02 15:04:05")).Style(s.FontSize(12.5), s.FontFeatures("tnum"), s.TextColor(t.TextMuted))
 		})
 	}
-	if a.syncer.err != "" {
+	if folder && a.syncer.waits {
+		a.syncWaits(t)
+	}
+	if folder && a.syncer.err != "" {
 		ui.Text(a.syncer.err).Style(s.FontSize(12), s.TextColor(k.down), s.Padding(0, 0, 8, 0))
 	}
+	if a.syncTarget() != "" && !a.syncer.signedOut {
+		a.syncSecretsSection(t, k)
+	}
+}
+
+// syncWaits says that the charts here are not the other devices' for now.
+func (a *application) syncWaits(t *ui.Theme) {
+	ui.Text(lang.T("下单栏、回放或自动交易开着，图表等关掉后再同步")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(6, 0, 0, 0))
+}
+
+// syncPickDialog asks which setup every device is to have from now on, the
+// first time one with its own joins. Closed, nothing syncs.
+func (a *application) syncPickDialog(t *ui.Theme, k palette) {
+	if !a.syncer.asks {
+		return
+	}
+	c := ui.Current()
+	dialogBase(&a.syncer.asks, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.45)))
+		panel.Style(s.Width(func() float32 { return min(440, c.Size().Get().Width-32) }), s.Radius(10), s.Background(k.bg), s.BorderWidth(1), s.BorderColor(k.line), s.Shadow(s.BoxShadow{Y: 12, Blur: 40, Color: s.RGBA(0, 0, 0, 0.35)})).Label(lang.T("用哪一份配置？"))
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			dialogHeader(t, k, "用哪一份配置？", "先不同步", a.stopSync)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(0, 24, 24, 24)).Children(func() {
+				ui.Text(lang.F("已经有一份同步的配置（%s 存的），和这台的不一样。选一份，之后所有设备都是它的样子，改哪台都一样。没选的那份会先备份。", a.syncer.asksSaved.Local().Format("2006-01-02 15:04"))).Style(s.FontSize(13), s.TextColor(t.Text), s.Padding(0, 0, 12, 0))
+				buttonsRight(func() {
+					ui.Button(lang.T("用这台的")).OnClick(func() { a.pickSync(pickHere) })
+					ui.PrimaryButton(lang.T("用已同步的")).OnClick(func() { a.pickSync(pickTheirs) })
+				})
+			})
+		})
+	}, a.stopSync)
 }
 
 // tradePage configures live trading's review dialogs and the strategy
@@ -825,7 +896,7 @@ func (a *application) tradePage(t *ui.Theme, k palette) {
 		on   *bool
 		name string
 	}{{&a.confirmBuy, "买入确认"}, {&a.confirmSell, "卖出确认"}, {&a.confirmClose, "平仓确认"}, {&a.confirmStop, "止盈止损确认"}, {&a.confirmCancel, "撤单确认"}} {
-		ui.Row().Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(0, 0, 0, checkW), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(s.Pad(0, 0, 0, checkW).Logical()), s.Align(s.Center)).Children(func() {
 			onValue := ui.NewSignal(*it.on)
 			ui.Checkbox(onValue, lang.T(it.name)).OnChange(func() { *it.on = onValue.Peek() }).Key("check-" + it.name).Disabled(func() bool { return !enabled.Get() })
 		})

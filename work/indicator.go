@@ -52,13 +52,21 @@ type plotDef struct {
 func line(name, color string) plotDef { return plotDef{name: name, color: color, style: plotLine} }
 
 func pnum(name string, def, lo, hi, step float64) paramDef {
-	return paramDef{name: name, def: def, lo: lo, hi: hi, step: step}
+	return paramDef{
+		name:  name,
+		def:   def,
+		lo:    lo,
+		hi:    hi,
+		step:  step,
+		whole: step >= 1 && step == math.Trunc(step) && def == math.Trunc(def) && lo == math.Trunc(lo),
+	}
 }
 
 type paramDef struct {
 	name              string
 	def, lo, hi, step float64
 	kind              int      // paramNumber…
+	whole             bool     // integer-only number input
 	opts              []option // a choice's, keyed by place
 	tip               string
 	quiet             bool   // a script's input whose display leaves it out of the legend
@@ -205,7 +213,7 @@ var indKinds = []indKind{
 		plots:  []plotDef{{name: "空头爆仓", color: barUp, down: barUp, style: plotHist}, {name: "多头爆仓", color: barDown, down: barDown, style: plotHist}},
 		live:   liqKind{}},
 	{key: "liqmap", short: "LIQMAP", name: "爆仓价位热力图（估算）", alias: "Liquidation heatmap levels 清算 强平 热力图 衍生品 永续", decimals: -1, category: "订单流",
-		params: []paramDef{{name: "窗口", def: 1, kind: paramChoice, opts: []option{{"0", "12h"}, {"1", "24h"}, {"2", "3d"}, {"3", "7d"}}}},
+		params: []paramDef{{name: "窗口", def: 1, kind: paramChoice, opts: []option{{"0", "12h"}, {"1", "24h"}, {"2", "3d"}, {"3", "7d"}}}, {name: "右侧清算分布", kind: paramBool}, pnum("热力图亮度 (%)", 100, 25, 200, 5)},
 		live:   liqMapKind{}},
 }
 
@@ -271,6 +279,7 @@ type indicator struct {
 	// TradingView's "No scale": the candles fill the chart, and it runs off
 	// it where it strays.
 	NoScale bool `json:",omitempty"`
+	Behind  bool `json:",omitempty"` // drawn under the candles, sent there by 视觉顺序 (stack.go)
 }
 
 // switches are the places of k's parameters that are on or off, a script's

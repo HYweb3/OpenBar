@@ -147,11 +147,12 @@ func TestReplaySyncsTheMarketsCharts(t *testing.T) {
 	}
 }
 
-// A chart of another market keeps to itself through a replay; a chart the
+// Told to, a chart of another market keeps to itself through a replay; a chart the
 // layout hides lets go of the replay, and shown again it follows once its
 // bars come, cut at the replay's time from the first.
 func TestReplaySyncKeepsOtherMarketsAndLayout(t *testing.T) {
 	a, quarters, hours := syncApp("3h")
+	a.set.Sync.OwnReplay = true
 	tt := newTester(a, true)
 	qc, hc, eth := a.cells[0], a.cells[1], a.cells[2]
 	ethBars := len(eth.bars)

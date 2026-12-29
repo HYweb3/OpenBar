@@ -4,7 +4,35 @@
   "version": "0.18.2",
   "out": "../outputs",
   "icon": "assets/icon-macos.png",
-  "resources": ["../LICENSE", "../licenses"],
+  "resources": [
+    "../LICENSE",
+    "../licenses"
+  ],
+  "android": {
+    "adaptiveIcon": {
+      "foreground": "assets/icon-android.png",
+      "background": "#25b981"
+    }
+  },
+  "urlSchemes": [
+    "com.googleusercontent.apps.110909047992-tlbj8kh3sb67frj7pnlg58o8jnd0cfcd",
+    "com.googleusercontent.apps.110909047992-s4qmsikmdclnskbg02t5crvlt7svimp6",
+    "com.googleusercontent.apps.110909047992-nmavvqcpbti4noip2d4odrulkt16t944"
+  ],
+  "linux": {
+    "comment": "Native desktop charting app, a TradingView alternative",
+    "categories": [
+      "Office",
+      "Finance"
+    ],
+    "webview": false,
+    "command": "openbar",
+    "formats": [
+      "deb",
+      "rpm",
+      "pkgbuild"
+    ]
+  },
   "updates": {
     "publicKey": "a02RsNUjs3R+Dutl5itxgaAErsY9JDRnij90mtMWObI=",
     "github": "margbug01/OpenBar",

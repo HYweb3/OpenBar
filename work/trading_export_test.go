@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"candle/lang"
 	"candle/trading"
@@ -102,13 +103,13 @@ func TestPaperTradeSheets(t *testing.T) {
 	if len(sheets) != 5 {
 		t.Fatalf("sheets = %d, want 5", len(sheets))
 	}
-	if got := fmt.Sprint(sheets[1].Rows[1]); sheets[1].Name != "成交明细" || len(sheets[1].Rows) != 2 || got != fmt.Sprint([]any{1, "BTCUSDT", "多", 0.1, xlsxTime(1700000000000), xlsxTime(1700003600000), 100.0, 120.0, 0.04, 1.96, 20.0, "止盈"}) {
+	if got := fmt.Sprint(sheets[1].Rows[1]); sheets[1].Name != "成交明细" || len(sheets[1].Rows) != 2 || got != fmt.Sprint([]any{1, "BTCUSDT", "多", 0.1, xlsxTime(1700000000000, time.Local), xlsxTime(1700003600000, time.Local), 100.0, 120.0, 0.04, 1.96, 20.0, "止盈"}) {
 		t.Fatalf("trade row = %v", got)
 	}
-	if got := fmt.Sprint(sheets[2].Rows[1]); sheets[2].Name != "当前挂单" || got != fmt.Sprint([]any{2, "BTCUSDT", "限价", "买", 0.1, 110.0, xlsxTime(1700007200000)}) {
+	if got := fmt.Sprint(sheets[2].Rows[1]); sheets[2].Name != "当前挂单" || got != fmt.Sprint([]any{2, "BTCUSDT", "限价", "买", 0.1, 110.0, xlsxTime(1700007200000, time.Local)}) {
 		t.Fatalf("order row = %v", got)
 	}
-	if got := fmt.Sprint(sheets[3].Rows[2]); sheets[3].Name != "当前持仓" || len(sheets[3].Rows) != 3 || got != fmt.Sprint([]any{"BTCUSDT", "空", 0.2, 110.0, 0.08, xlsxTime(1700003600000), 120.0, 90.0}) {
+	if got := fmt.Sprint(sheets[3].Rows[2]); sheets[3].Name != "当前持仓" || len(sheets[3].Rows) != 3 || got != fmt.Sprint([]any{"BTCUSDT", "空", 0.2, 110.0, 0.08, xlsxTime(1700003600000, time.Local), 120.0, 90.0}) {
 		t.Fatalf("position sheet wrong: %+v", sheets[3])
 	}
 	if sheets[4].Name != "权益曲线" || len(sheets[4].Rows) != 4 {

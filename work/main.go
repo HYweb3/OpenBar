@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 	_ "time/tzdata" // the zones the settings offer, on machines without Go
 
@@ -27,7 +28,9 @@ func main() {
 	hideAppFiles()
 	file := settingsPath()
 	if file != "" {
-		vault = secret.System(filepath.Dir(file))
+		if vault = secret.System(filepath.Dir(file)); onDevice {
+			vault = secret.Memoize(deviceSecrets{})
+		}
 	}
 	// MyGo's updater asks GitHub with http.DefaultClient: the proxy for it too.
 	http.DefaultTransport.(*http.Transport).Proxy = market.Proxy
@@ -49,29 +52,53 @@ func main() {
 	a.notifyDesktop = func(title, body string) {
 		mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body}).Show()
 	}
+	a.alertSound, a.sendMail = newAlertSound(), sendMail
+	a.haptic = mygo.Haptics.Medium
 	a.openOS = openWindow
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
+	if onDevice { // the system ends the app in the background without shutdown
+		mygo.App.OnDidResignActive(func() { saveSettings(a.file, a.current()) })
+	}
+	a.openBrowser = mygo.Shell.OpenExternal
+	a.toFront = func() {
+		if win != nil {
+			win.Show()
+			win.Focus()
+		}
+	}
+	a.syncer.client, a.syncer.hasGoogle = googleClientHere()
+	mygo.App.OnOpenURL(func(raw string) { mygo.App.WhenReady(func() { a.googleBack(raw) }) })
 	a.copyText = mygo.Clipboard.WriteText
 	a.copyImage = mygo.Clipboard.WriteImage
-	a.saveImage = func(name string, png []byte) (string, error) {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Parent: win, Title: lang.T("保存图表图片"), DefaultPath: name,
-			Filters: []mygo.FileFilter{{Name: "PNG", Extensions: []string{"png"}}},
-		})
-		if err != nil || path == "" {
-			return "", err
+	// save writes data where the user chooses, and says where: "" when canceled.
+	save := func(title, name string, data []byte, filters ...mygo.FileFilter) (string, error) {
+		if a.mobile { // Dialog.Save there only names a temporary file, out of the user's reach
+			dir, err := os.MkdirTemp("", "export")
+			if err != nil {
+				return "", err
+			}
+			defer os.RemoveAll(dir)
+			name = strings.ReplaceAll(name, "/", "_") // as an account's name may have
+			path := filepath.Join(dir, name)
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				return "", err
+			}
+			if to, err := mygo.Dialog.SaveCopy(path, name); err != nil || to == "" {
+				return "", err
+			}
+			return name, nil
 		}
-		return path, os.WriteFile(path, png, 0o644)
-	}
-	a.saveCSV = func(name string, data []byte) (string, error) {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Parent: win, Title: lang.T("导出 CSV 数据"), DefaultPath: name,
-			Filters: []mygo.FileFilter{{Name: "CSV", Extensions: []string{"csv"}}},
-		})
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: title, DefaultPath: name, Filters: filters})
 		if err != nil || path == "" {
 			return "", err
 		}
 		return path, os.WriteFile(path, data, 0o644)
+	}
+	a.saveImage = func(name string, data []byte) (string, error) {
+		return save(lang.T("保存图表图片"), name, data, mygo.FileFilter{Name: "PNG", Extensions: []string{"png"}})
+	}
+	a.saveCSV = func(name string, data []byte) (string, error) {
+		return save(lang.T("导出 CSV 数据"), name, data, mygo.FileFilter{Name: "CSV", Extensions: []string{"csv"}})
 	}
 	a.openCSV = func() ([]byte, error) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("导入策略参数"), Filters: []mygo.FileFilter{{Name: "CSV", Extensions: []string{"csv"}}}})
@@ -81,22 +108,11 @@ func main() {
 		return os.ReadFile(paths[0])
 	}
 	a.saveXLSX = func(name string, data []byte) (string, error) {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Parent: win, Title: lang.T("导出 Excel 文件"), DefaultPath: name,
-			Filters: []mygo.FileFilter{{Name: "Excel", Extensions: []string{"xlsx"}}},
-		})
-		if err != nil || path == "" {
-			return "", err
-		}
-		return path, os.WriteFile(path, data, 0o644)
+		return save(lang.T("导出 Excel 文件"), name, data, mygo.FileFilter{Name: "Excel", Extensions: []string{"xlsx"}})
 	}
 	jsonFiles := []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}}
 	a.syncer.saveFile = func(name string, data []byte) (string, error) {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: lang.T("导出配置"), DefaultPath: name, Filters: jsonFiles})
-		if err != nil || path == "" {
-			return "", err
-		}
-		return path, os.WriteFile(path, data, 0o644)
+		return save(lang.T("导出配置"), name, data, jsonFiles...)
 	}
 	a.syncer.openFile = func() ([]byte, error) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("导入配置"), Filters: jsonFiles})
@@ -106,11 +122,7 @@ func main() {
 		return os.ReadFile(paths[0])
 	}
 	a.sharing.saveFile = func(name string, data []byte) (string, error) {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: lang.T("导出快照文件"), DefaultPath: name, Filters: jsonFiles})
-		if err != nil || path == "" {
-			return "", err
-		}
-		return path, os.WriteFile(path, data, 0o644)
+		return save(lang.T("导出快照文件"), name, data, jsonFiles...)
 	}
 	a.sharing.openFile = func() ([]byte, error) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("导入快照文件"), Filters: jsonFiles})
@@ -135,10 +147,25 @@ func main() {
 	}
 	// English for those who read no Chinese; Traditional Chinese readers
 	// get OpenBar's Simplified, and MyGo's own controls in Traditional.
-	mygo.App.SetLanguages("en", "zh-Hans", "zh-Hant")
-	a.lang = language{chosen: mygo.App.ChosenLocale, choose: mygo.App.SetLocale}
-	mygo.App.OnLocaleChanged(func(tag string) {
+	mygo.App.SetLanguages("en", "zh-Hans", "zh-Hant", "es")
+	// Arabic turns the windows right to left, so MyGo is told of it only once
+	// it is chosen: a system in Arabic would else mirror them in English.
+	speak := func(tag string) {
+		if tag == "ar" {
+			mygo.App.SetLanguages("en", "zh-Hans", "zh-Hant", "es", "ar")
+		}
+	}
+	// Spanish has English among it still: for those who choose it, not for
+	// every system in Spanish.
+	show := func(tag string) {
+		if mygo.App.ChosenLocale() == "" && tag == "es" {
+			tag = "en"
+		}
 		lang.Set(tag)
+	}
+	a.lang = language{chosen: mygo.App.ChosenLocale, choose: func(tag string) { speak(tag); mygo.App.SetLocale(tag) }}
+	mygo.App.OnLocaleChanged(func(tag string) {
+		show(tag)
 		a.publishUI()
 		a.setMenu()
 	})
@@ -150,7 +177,8 @@ func main() {
 		}
 	})
 	mygo.App.WhenReady(func() {
-		lang.Set(mygo.App.Locale())
+		speak(mygo.App.ChosenLocale())
+		show(mygo.App.Locale())
 		a.setMenu()
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title: "OpenBar", Width: 1320, Height: 820, MinWidth: 960, MinHeight: 560, StateKey: "main",

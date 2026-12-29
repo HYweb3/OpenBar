@@ -123,8 +123,8 @@ func selectSourceInSettings(t *testing.T, tt *ui.Tester, source market.AShareSou
 
 func assertToolbarLanguage(t *testing.T, tt *ui.Tester, language string) {
 	t.Helper()
-	if lang.English() != (language == "en") {
-		t.Fatalf("toolbar language changed: want %q, English=%v", language, lang.English())
+	if lang.Chinese() == (language == "en") {
+		t.Fatalf("toolbar language changed: want %q, shown %s", language, lang.Shown())
 	}
 	if language != "en" {
 		return

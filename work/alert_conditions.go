@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"slices"
@@ -29,6 +30,7 @@ type alertPart struct {
 	IndSource string  `json:"indSource,omitempty"`
 	IndItem   int     `json:"indItem,omitempty"`
 	IndLabel  string  `json:"indLabel,omitempty"`
+	Drawing   int64   `json:"-"` // the line an alert's first condition is on
 }
 
 // alertAnds are the conditions that must hold along with an alert's first,
@@ -62,6 +64,8 @@ var alertStates = []option{{"above", "高于"}, {"below", "低于"}}
 
 var alertCondLabels = slices.Concat(alertConds, alertStates)
 
+func isAlertCrossing(cond string) bool { return cond == "cross" || cond == "up" || cond == "down" }
+
 func isAlertState(cond string) bool { return cond == "above" || cond == "below" }
 
 // scripted is whether p is a script's alertcondition or alert().
@@ -84,12 +88,16 @@ func (al *priceAlert) multi() bool { return al.And[0].Cond != "" }
 
 // parts are al's conditions, its first and those that must hold with it.
 func (al *priceAlert) parts() []alertPart {
-	first := alertPart{al.Price, al.Cond, al.IndKind, al.IndParams, al.IndSource, al.IndItem, al.IndLabel}
+	first := alertPart{al.Price, al.Cond, al.IndKind, al.IndParams, al.IndSource, al.IndItem, al.IndLabel, al.Drawing}
 	return append([]alertPart{first}, al.And.list()...)
 }
 
-// onIndicators is whether al reads an indicator, and so is checked on its
-// chart's bars rather than on the market's price.
+// onChart is whether al is checked on a chart's bars rather than on the
+// market's price: it reads a line drawn there or an indicator, or is on a
+// list.
+func (al *priceAlert) onChart() bool { return al.Drawing != 0 || al.List != "" || al.onIndicators() }
+
+// onIndicators is whether al reads an indicator.
 func (al *priceAlert) onIndicators() bool {
 	return al.IndKind != "" || slices.ContainsFunc(al.And[:], func(p alertPart) bool { return p.IndKind != "" })
 }
@@ -99,7 +107,7 @@ func (al *priceAlert) onIndicators() bool {
 // fires as the last of them comes to hold, and again only after one of them
 // stopped holding.
 func (al *priceAlert) allHold(crossed bool, holds func(i int) bool, now time.Time) bool {
-	crossing := slices.Contains([]string{"cross", "up", "down"}, al.Cond)
+	crossing := isAlertCrossing(al.Cond)
 	all := !crossing || crossed
 	for i := range al.parts() {
 		if i > 0 || !crossing {
@@ -128,7 +136,11 @@ func (a *application) indicatorsHold(al *priceAlert, bars []market.Bar, closed b
 	cur := a.alertValue(al, 0, bars, closed)
 	prev, seen := a.indAlertPrev[al.ID]
 	a.indAlertPrev[al.ID] = cur
-	fires := al.allHold(seen && al.crossed(prev, cur), func(i int) bool {
+	crossed := al.crossed(prev, cur)
+	if al.Drawing != 0 {
+		crossed = a.crossedLine(*al, prev, cur)
+	}
+	fires := al.allHold(seen && crossed, func(i int) bool {
 		p := parts[i]
 		if !p.scripted() {
 			return p.holds(a.alertValue(al, i, bars, closed))
@@ -196,6 +208,8 @@ func (a *application) alertPartText(sym string, p alertPart) string {
 func (a *application) alertPartWords(sym string, p alertPart) (what, level string) {
 	what = lang.T(labelOf(alertCondLabels, p.Cond))
 	switch kind, ok := kindOf(p.IndKind); {
+	case p.Drawing != 0:
+		return what, a.lineText(sym, p.Drawing, p.Price)
 	case p.Cond == "liq":
 		return what, "$" + formatVolume(p.Price)
 	case p.IndKind == "":
@@ -249,13 +263,17 @@ func (a *application) andTargets(f *alertForm) []option {
 	if editing && al.Interval != "" && al.Interval != a.interval {
 		return []option{{"price", lang.T("最新价")}}
 	}
-	return slices.DeleteFunc(a.alertTargets(f.symbol), func(o option) bool { return o.key == "liq" })
+	return slices.DeleteFunc(a.formTargets(f), func(o option) bool { return o.key == "liq" })
 }
 
 func (a *application) addAlertAnd() {
 	defer a.publishUI()
 	f := &a.af
-	f.ands, f.err = append(f.ands, alertAndForm{target: "price", cond: "above", price: a.targetLevel(f.symbol, "price")}), ""
+	target := "price"
+	if f.list != "" {
+		target = moveTarget
+	}
+	f.ands, f.err = append(f.ands, alertAndForm{target: target, cond: "above", price: a.targetLevel(f.symbol, target)}), ""
 }
 
 func (a *application) removeAlertAnd(i int) {
@@ -284,6 +302,9 @@ func crossingOf(cond string) string {
 func (a *application) targetPart(sym, target string) (alertPart, bool) {
 	if target == "price" {
 		return alertPart{}, true
+	}
+	if target == moveTarget {
+		return movePart()
 	}
 	tag, id, item := splitAlertTarget(target)
 	ind := a.indicatorByID(id)
@@ -318,6 +339,9 @@ func (a *application) targetLevel(sym, target string) string {
 			return ""
 		}
 		return a.priceText(sym, a.roundPrice(sym, p))
+	}
+	if target == moveTarget {
+		return "3"
 	}
 	tag, id, item := splitAlertTarget(target)
 	ind := a.indicatorByID(id)
@@ -378,7 +402,7 @@ func (a *application) fillAnds(al *priceAlert) bool {
 		al.And[i] = p
 	}
 	switch {
-	case !al.onIndicators():
+	case !al.onChart():
 		al.Interval = ""
 	case al.Interval == "":
 		al.Interval = a.interval
@@ -395,9 +419,9 @@ func (a *application) alertAndRows(t *ui.Theme, k palette, f *alertForm) {
 		if row.kept.Cond != "" && row.kept.IndKind != "" {
 			targets = append([]option{{"keep", row.kept.IndLabel}}, targets...)
 		}
-		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
+		what := func() {
 			formLabel(t, "并且")
-			a.dropdown(key, targets, row.target, func(v string) {
+			a.alertControl(a.dropdown(key, targets, row.target, func(v string) {
 				row.target, row.price, f.err = v, a.targetLevel(f.symbol, v), ""
 				if p, _ := a.targetPart(f.symbol, v); v != "keep" && !p.scripted() && !isAlertState(row.cond) {
 					row.cond = "above"
@@ -406,26 +430,48 @@ func (a *application) alertAndRows(t *ui.Theme, k palette, f *alertForm) {
 					row.cond = row.kept.Cond
 					row.price = plainNumber(row.kept.Price)
 				}
-			}).Style(mygostyle.Width(210), mygostyle.MinWidth(0), mygostyle.Shrink(1)).Label(lang.F("条件 %d 的监控对象", i+2))
+			}).Style(mygostyle.MinWidth(0), mygostyle.Shrink(1)), 210).Label(lang.F("条件 %d 的监控对象", i+2))
+		}
+		value := func() {
 			if row.scripted() {
 				ui.Text(lang.T("满足警报条件")).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.Text), mygostyle.NoShrink(true))
 			} else {
-				tradeSegments(t, k, key+"-cond", alertStateOptions(), row.cond, false, func(picked string) {
+				a.alertSegments(t, k, key+"-cond", alertStateOptions(), row.cond, func(picked string) {
 					row.cond = picked
 					a.publishUI()
 				})
-				value := ui.NewSignal(row.price)
-				ui.TextInput(value).OnChange(func() { row.price = value.Peek() }).OnSubmit(a.submitAlert).
-					Key(key+"-price").Style(mygostyle.Width(120), mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.field)).
+				price := ui.NewSignal(row.price)
+				in := ui.TextInput(price).OnChange(func() { row.price = price.Peek() }).OnSubmit(a.submitAlert).
+					Key(key+"-price").Style(mygostyle.Height(32), mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.field)).
 					Label(lang.F("条件 %d 的数值", i+2))
+				a.alertControl(in, 120)
 			}
+		}
+		remove := func() {
+			del := legendButton(t, k, key+"-del", "删除条件", trashIcon)
+			if a.phone {
+				del.Style(mygostyle.Width(40), mygostyle.Height(40))
+			}
+			del.OnClick(func() { a.removeAlertAnd(i) })
+		}
+		if a.phone { // two lines: what it watches, then how
+			a.alertFields(func() { what(); remove() }, value)
+			continue
+		}
+		a.alertFields(func() {
+			what()
+			value()
 			ui.Box().Style(mygostyle.Grow(1))
-			legendButton(t, k, key+"-del", "删除条件", trashIcon).OnClick(func() { a.removeAlertAnd(i) })
+			remove()
 		})
 	}
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(28), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Children(func() {
 		if len(f.ands) < maxAlertAnds {
-			ui.Button(lang.T("添加条件")).Key("alert-and-add").Label(lang.T("添加条件")).OnClick(a.addAlertAnd)
+			add := ui.Button(lang.T("添加条件")).Key("alert-and-add").Label(lang.T("添加条件"))
+			if a.phone {
+				add.Style(mygostyle.Height(40))
+			}
+			add.OnClick(a.addAlertAnd)
 		}
 		hint := modelValue(a, func() string { return a.alertAndHint(f) })
 		ui.Text(hint).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.MinWidth(0), mygostyle.Shrink(1))
@@ -445,25 +491,36 @@ func (r alertAndForm) scripted() bool {
 
 // alertAndHint says when the form's conditions together fire the alert.
 func (a *application) alertAndHint(f *alertForm) string {
-	if len(f.ands) == 0 {
+	line := f.line() != 0
+	if len(f.ands) == 0 && !line && f.list == "" {
 		return lang.T("可以再加条件，全部同时满足才触发")
 	}
 	al, editing := a.editedAlert()
 	scripted := strings.HasPrefix(f.target, "cond:") || strings.HasPrefix(f.target, "call:") || editing && al.parts()[0].scripted()
-	hint := lang.T("穿越发生的那一刻，其余条件也都满足才触发。")
+	hint := ""
+	if len(f.ands) > 0 {
+		hint = lang.T("穿越发生的那一刻，其余条件也都满足才触发。")
+	}
 	if scripted || isAlertState(f.cond) {
 		hint = lang.T("全部条件同时满足时触发，现在就满足会马上触发。")
 		if f.repeat {
 			hint = lang.T("全部条件同时满足时触发一次；有条件不再满足、之后又全部满足，才再触发。")
 		}
 	}
-	onChart := f.target != "price" || editing && al.IndKind != "" ||
+	onIndicator := f.target != "price" && !line || editing && al.IndKind != "" ||
 		slices.ContainsFunc(f.ands, func(r alertAndForm) bool { return r.target != "price" })
-	if iv, ok := intervalOf(a.interval); onChart && ok {
+	if f.list != "" {
+		iv, _ := intervalOf(cmp.Or(al.Interval, a.interval))
+		return hint + lang.F("列表里每个品种各按自己的 %s 图检查，不用打开图表；「仅一次」是每个品种一次。", iv.name())
+	}
+	if iv, ok := intervalOf(a.interval); (onIndicator || line) && ok {
 		if own, ok := intervalOf(al.Interval); editing && ok {
 			iv = own
 		}
-		hint += lang.F("用到了指标，只在这个品种的 %s 图打开时检查。", iv.name())
+		if onIndicator {
+			return hint + lang.F("用到了指标，只在这个品种的 %s 图打开时检查。", iv.name())
+		}
+		hint += lang.F("按这个品种 %s 图上的画线算，没开就按它开着的别的图；都没开时不检查。", iv.name())
 	}
 	return hint
 }

@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"candle/market"
 	"candle/pine"
 )
 
@@ -196,4 +197,66 @@ func TestVolatilityStop(t *testing.T) {
 	if flips < 4 {
 		t.Fatalf("the trend turned %d times over %d bars", flips, len(bars))
 	}
+}
+
+// Vegas Tunnel: EMA12 filter, EMA144/169 short-term tunnel, EMA576/676
+// long-term tunnel, all seeded as TradingView seeds ta.ema.
+func TestVegasTunnel(t *testing.T) {
+	bars := fakeBars(800, 3_600_000)
+	k, ok := kindOf("vegas")
+	if !ok || k.script == nil {
+		t.Fatal("vegas not registered")
+	}
+	if k.pane || k.category != "通道" || len(k.plots) != 5 || len(k.params) != 9 {
+		t.Fatalf("Vegas %+v", k)
+	}
+	_, m := runShippedScript(t, "vegas", bars, nil)
+	for j, n := range []int{12, 144, 169, 576, 676} {
+		want := emaOf(bars, n)
+		for i := range bars {
+			got := m.Plots[j][i]
+			if math.IsNaN(got) != math.IsNaN(want[i]) || (!math.IsNaN(got) && math.Abs(got-want[i]) > 1e-6) {
+				t.Fatalf("vegas bar %d plot %d (EMA%d): %v, want %v", i, j, n, got, want[i])
+			}
+		}
+	}
+	// The filter line takes the chart's text color: white is lost on a light chart.
+	dark := pine.Pack(19, 23, 34, 255)
+	light := k.script.Run(nil, bars, nil, 0, pine.Env{IntervalMs: 3_600_000, Period: "60", Tick: 0.01, ChartFG: dark})
+	if c := uint32(light.PlotColors[0][len(bars)-1]); c>>8 != uint32(dark)>>8 {
+		t.Errorf("the filter line is %08x on a light chart, want the text's %08x", c, uint32(dark))
+	}
+	inputs := []float64{12, 144, 169, 576, 676, 0, 0, 0x089981, 0xF23645}
+	_, off := runShippedScript(t, "vegas", bars, inputs)
+	for _, j := range []int{0, 3, 4} {
+		if !math.IsNaN(off.Plots[j][len(bars)-1]) {
+			t.Errorf("vegas plot %d drawn with its display switched off", j)
+		}
+	}
+	for _, j := range []int{1, 2} {
+		if math.IsNaN(off.Plots[j][len(bars)-1]) {
+			t.Errorf("vegas plot %d missing with its display switched off", j)
+		}
+	}
+}
+
+func emaOf(bars []market.Bar, n int) []float64 {
+	out := make([]float64, len(bars))
+	al := 2 / float64(n+1)
+	for i := range bars {
+		if i < n-1 {
+			out[i] = math.NaN()
+			continue
+		}
+		if i == n-1 {
+			s := 0.0
+			for j := 0; j < n; j++ {
+				s += bars[j].C
+			}
+			out[i] = s / float64(n)
+			continue
+		}
+		out[i] = al*bars[i].C + (1-al)*out[i-1]
+	}
+	return out
 }

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"candle/exness"
 	"candle/exness/exnesstest"
@@ -217,6 +219,7 @@ func TestExnessCredentialsInVault(t *testing.T) {
 func TestExnessHistoryUsesUTCZ(t *testing.T) {
 	srv, c := exnessClient(t)
 	srv.Routes["GET /v1/history/accounts/123456/orders"] = exnesstest.JSON(200, map[string]any{"items": []any{}})
+	srv.Routes["GET /v1/history/accounts/123456/deals"] = exnesstest.JSON(200, map[string]any{"items": []any{}})
 	orders, err := c.Orders(context.Background(), "XAUUSD", true)
 	if err != nil || len(orders) != 0 {
 		t.Fatalf("history orders %+v, %v", orders, err)
@@ -229,5 +232,43 @@ func TestExnessHistoryUsesUTCZ(t *testing.T) {
 	}
 	if !strings.Contains(query, "from=") || !strings.Contains(query, "Z&") || strings.Contains(query, "%2B00%3A00") {
 		t.Fatalf("history query %q must use a UTC Z timestamp", query)
+	}
+}
+
+// The order history asks from a UTC time ending in Z, as Exness's examples
+// have it, and each order that closed a position has what it made, in the
+// account's currency, and the price the position opened at. A stop's order
+// has neither market nor volume of its own: its deal has them.
+func TestExnessHistoryHasProfits(t *testing.T) {
+	srv, c := exnessClient(t)
+	srv.Routes["GET /v1/history/accounts/123456/orders"] = exnesstest.JSON(200, map[string]any{"items": []any{
+		map[string]any{"order": map[string]any{"order_id": "1", "order_type": "market", "state": "filled", "direction": "buy", "instrument": "USDJPY", "price": "150.000", "volume": "1", "create_time": "2026-12-20T10:00:00+00:00"}},
+		map[string]any{"order": map[string]any{"order_id": "2", "order_type": "market", "state": "filled", "direction": "sell", "instrument": "USDJPY", "price": "150.300", "volume": "1", "create_time": "2026-12-20T11:00:00+00:00"}},
+		map[string]any{"order": map[string]any{"order_id": "3", "order_type": "sltp", "state": "filled", "create_time": "2026-12-20T12:00:00+00:00"}},
+	}})
+	srv.Routes["GET /v1/history/accounts/123456/deals"] = exnesstest.JSON(200, map[string]any{"items": []any{
+		map[string]any{"deal": map[string]any{"deal_id": "11", "type": "open", "order_id": "1", "position_id": "7", "direction": "buy", "instrument": "USDJPY", "price": "150.000", "volume": "1", "profit": map[string]any{"amount": "0", "currency": "USD"}}},
+		map[string]any{"deal": map[string]any{"deal_id": "12", "type": "close", "order_id": "2", "position_id": "7", "direction": "sell", "instrument": "USDJPY", "price": "150.300", "volume": "1", "profit": map[string]any{"amount": "199.60", "currency": "USD"}}},
+		map[string]any{"deal": map[string]any{"deal_id": "13", "type": "close", "order_id": "3", "position_id": "8", "direction": "buy", "instrument": "XAUUSD", "price": "2400", "volume": "0.10", "profit": map[string]any{"amount": "-50.00", "currency": "USD"}}},
+		map[string]any{"deal": map[string]any{"deal_id": "14", "type": "balance", "profit": map[string]any{"amount": "1000", "currency": "USD"}}},
+	}})
+	got, err := c.Orders(context.Background(), "", true)
+	if err != nil || len(got) != 3 {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if o := got[0]; o.PnL != "" {
+		t.Errorf("the opening order made %q", o.PnL)
+	}
+	if o := got[1]; o.PnL != "199.60" || o.EntryPrice != "150.000" {
+		t.Errorf("the closing order %+v", o)
+	}
+	if o := got[2]; o.PnL != "-50.00" || o.Symbol != "XAUUSD" || o.Side != "buy" || o.Filled != "0.10" || o.AvgPrice != "2400" || o.EntryPrice != "" {
+		t.Errorf("the stop's order %+v", o)
+	}
+	for _, r := range srv.Requests() {
+		q, _ := url.ParseQuery(r.Query)
+		if at, err := time.Parse("2006-01-02T15:04:05Z", q.Get("from")); err != nil || at.IsZero() {
+			t.Errorf("%s from %q", r.Path, q.Get("from"))
+		}
 	}
 }

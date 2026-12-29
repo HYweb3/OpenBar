@@ -45,13 +45,25 @@ const (
 )
 
 // The requests' pace: Binance weighs aggTrades 4 for a spot pair, of 6000 a
-// minute (this is 40% of it), and 20 for a perpetual, of 2400. One pacer
-// each, for every chart.
+// minute (this is 40% of it), and 20 for a perpetual, of 2400; Gate takes 200
+// every 10 seconds (this is half). One pacer each, for every chart.
 var (
 	spotTradePace = &pacer{every: 100 * time.Millisecond}
 	perpTradePace = &pacer{every: 600 * time.Millisecond}
+	gateTradePace = &pacer{every: 100 * time.Millisecond}
 	fpFlushEvery  = 250 * time.Millisecond // how often the stream's trades go to the chart
 )
+
+// tradePace is the pacer sym's trades are asked for on.
+func tradePace(sym string) *pacer {
+	switch {
+	case strings.HasPrefix(sym, "GATE:"):
+		return gateTradePace
+	case market.IsPerp(sym):
+		return perpTradePace
+	}
+	return spotTradePace
+}
 
 // fpRow is what traded at a price in a bar: sold into the bid, bought at
 // the ask.
@@ -117,8 +129,10 @@ type footprint struct {
 	rowBuffer    map[int64]fpRow
 	// since is where the trades in begin: every one after it is in, but
 	// those after hole while holes > 0, dropped streams' that are coming.
-	since, hole int64
-	holes       int
+	since, hole    int64
+	holes          int
+	historyLimited bool
+	short          bool // tradesNeed's
 	// islands are the stretches whose bars came whole. since reaches over
 	// one once it reaches into it; trades in one are counted already.
 	islands []fpIsland
@@ -433,7 +447,8 @@ func (a *application) syncFootprint() {
 		a.startFootprint(tf)
 	}
 	fp := a.fp
-	need := a.tradesNeed()
+	need, short := a.tradesNeed()
+	fp.short = short
 	first := need
 	// Cumulative indicators also read the complete candles left of the viewport.
 	if a.flowNeed() != math.MaxInt64 {
@@ -488,13 +503,12 @@ func (a *application) startFootprint(tf tradeFeed) {
 			a.sp.add(trades, market.IsPerp(a.symbol))
 		}
 	}
-	fp.need.Store(a.tradesNeed())
+	need, short := a.tradesNeed()
+	fp.need.Store(need)
+	fp.short = short
 	a.fp = fp
 	c, sym := a.cell, a.symbol
-	pace := spotTradePace
-	if market.IsPerp(sym) {
-		pace = perpTradePace
-	}
+	pace := tradePace(sym)
 	delivery := func(source context.Context) fpDeliver {
 		return func(trades []market.Trade, then func(*footprint)) {
 			a.postStream(sym, c, func() {
@@ -574,7 +588,11 @@ func streamTrades(ctx context.Context, tf tradeFeed, sym string, pace *pacer, an
 					anchor <- t
 					deliver(nil, func(fp *footprint) { fp.cover(t.T) })
 				case dropped && t.ID > last.ID+1:
-					go fillTrades(ctx, tf, sym, last.ID+1, t.ID, pace, deliver)
+					if source, ok := tf.(tradeRangeFeed); ok {
+						go fillHoleByTime(ctx, source, sym, last, t, pace, deliver)
+					} else {
+						go fillTrades(ctx, tf, sym, last.ID+1, t.ID, pace, deliver)
+					}
 				case dropped:
 					deliver(nil, (*footprint).closeHole)
 				}
@@ -745,6 +763,12 @@ func (f *fpFill) run(ctx context.Context, anchor <-chan market.Trade) {
 		if ctx.Err() != nil {
 			return
 		}
+		if errors.Is(p.err, market.ErrTradeHistoryUnavailable) {
+			if source, ok := f.tf.(tradeRangeFeed); ok {
+				f.fillByTime(ctx, source, low, islands)
+			}
+			return
+		}
 		if p.err != nil {
 			if !backoff(ctx, p.err, &retry, f.pace) {
 				return
@@ -765,6 +789,89 @@ func (f *fpFill) run(ctx context.Context, anchor <-chan market.Trade) {
 		at := low.T
 		since = min(since, at)
 		f.deliver(p.trades, func(fp *footprint) { fp.cover(at) })
+	}
+}
+
+// tradeRangeFeed is a feed whose ids reach recent trades only, Gate's, and
+// that has the earlier ones by time.
+type tradeRangeFeed interface {
+	// TradesByTime has the newest page of the trades in [from, to), oldest
+	// first, the newest skip of them passed over, and whether it was full.
+	TradesByTime(ctx context.Context, symbol string, from, to int64, skip int) ([]market.Trade, bool, error)
+}
+
+// fillByTime goes on from run where the ids end: 15 minutes at a time, back
+// from low, the oldest trade in.
+func (f *fpFill) fillByTime(ctx context.Context, source tradeRangeFeed, low market.Trade, islands []fpIsland) {
+	end := low.T + 1
+	for {
+		since, _ := reach(end-1, islands)
+		end = since + 1
+		need := f.need.Load()
+		if end <= need {
+			select {
+			case <-ctx.Done():
+				return
+			case <-f.wake:
+				continue
+			}
+		}
+		from := max(need, end-15*time.Minute.Milliseconds())
+		var err error
+		low, err = tradesByTime(ctx, source, f.sym, from, end, low, f.pace, func(rows []market.Trade) { f.deliver(rows, nil) })
+		if errors.Is(err, market.ErrTradeHistoryUnavailable) {
+			f.deliver(nil, func(fp *footprint) { fp.historyLimited = true })
+		}
+		if err != nil {
+			return
+		}
+		end = from
+		f.deliver(nil, func(fp *footprint) { fp.cover(from - 1) })
+	}
+}
+
+// fillHoleByTime is fillTrades by time: the trades between last and next.
+func fillHoleByTime(ctx context.Context, source tradeRangeFeed, sym string, last, next market.Trade, pace *pacer, deliver fpDeliver) {
+	_, err := tradesByTime(ctx, source, sym, last.T, next.T+1, next, pace, func(rows []market.Trade) {
+		deliver(slices.DeleteFunc(rows, func(t market.Trade) bool { return t.ID <= last.ID }), nil)
+	})
+	switch {
+	case errors.Is(err, market.ErrTradeHistoryUnavailable):
+		deliver(nil, func(fp *footprint) { fp.historyLimited = true })
+	case err == nil:
+		deliver(nil, (*footprint).closeHole)
+	}
+}
+
+// tradesByTime hands each the trades in [from, to) older than low, newest
+// page first, and returns the oldest of them. A page ends at the oldest trade
+// before it, so trades still coming in move none; a page all of that trade's
+// moment is passed over.
+func tradesByTime(ctx context.Context, source tradeRangeFeed, sym string, from, to int64, low market.Trade, pace *pacer, each func([]market.Trade)) (market.Trade, error) {
+	retry, skip := time.Second, 0
+	for {
+		if err := pace.wait(ctx); err != nil {
+			return low, err
+		}
+		rows, more, err := source.TradesByTime(ctx, sym, from, min(to, low.T+1), skip)
+		if errors.Is(err, market.ErrTradeHistoryUnavailable) {
+			return low, err
+		}
+		if err != nil {
+			if !backoff(ctx, err, &retry, pace) {
+				return low, ctx.Err()
+			}
+			continue
+		}
+		retry = time.Second
+		skip += fpPageSize
+		if rows = slices.DeleteFunc(rows, func(t market.Trade) bool { return t.ID >= low.ID }); len(rows) > 0 {
+			low, skip = rows[0], 0
+			each(rows)
+		}
+		if !more {
+			return low, nil
+		}
 	}
 }
 
@@ -889,15 +996,18 @@ func (p *pacer) hold(d time.Duration) {
 // why, or that its trades are coming.
 func (a *application) fpHint() string {
 	if _, ok := a.tradesOf(a.symbol); !ok {
-		return lang.T("足迹图目前只支持币安现货和永续")
+		return lang.T("当前品种不支持足迹图")
 	}
 	if a.view.spacing < fpBarSpacing {
 		return lang.T("放大后显示足迹")
 	}
 	if fp := a.fp; fp == nil || !fp.complete(fp.need.Load(), a.intervalMs()) {
+		if fp != nil && fp.historyLimited {
+			return lang.T("更早的逐笔成交不可用")
+		}
 		return lang.T("足迹图载入成交中…")
 	}
-	return ""
+	return a.fp.shortHint()
 }
 
 // fpQty is a quantity in four characters or so: 1.2K, 57, 3.25, .25.
@@ -1041,7 +1151,7 @@ func (a *application) drawFootprint(p *ui.Painter, plot ui.Rect, k palette, bars
 	for i := from; i <= to; i++ {
 		b := bars[i]
 		fb := fp.bars[b.T]
-		if fb == nil || !fp.complete(b.T, ivMs) {
+		if fb == nil || !fp.complete(b.T, ivMs) || a.replayForming(b.T) {
 			candles(i, i)
 			continue
 		}

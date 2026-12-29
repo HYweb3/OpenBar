@@ -71,3 +71,27 @@ func TestThrottledHostRests(t *testing.T) {
 		t.Fatalf("another client: asked %d times, %v", sent["a.test"], err)
 	}
 }
+
+func TestThrottleErrorReportsActualCooldown(t *testing.T) {
+	for _, code := range []int{429, 403} {
+		calls := 0
+		client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{StatusCode: code, Status: "throttled", Header: http.Header{"Retry-After": {"4"}}, Body: io.NopCloser(strings.NewReader("access too frequent")), Request: r}, nil
+		})}
+		want := time.Minute
+		if code == 403 {
+			want = 10 * time.Minute
+		}
+		for attempt := range 2 {
+			_, err := get(context.Background(), client, "https://cooldown.test/bars")
+			var status *StatusError
+			if !errors.As(err, &status) || status.RetryAfter < want-time.Second || status.RetryAfter > want {
+				t.Fatalf("code=%d attempt=%d retry delay=%v, want %v", code, attempt, err, want)
+			}
+		}
+		if calls != 1 {
+			t.Fatalf("code=%d sent %d requests during cooldown", code, calls)
+		}
+	}
+}

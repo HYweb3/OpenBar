@@ -17,7 +17,8 @@ import (
 // this machine's alone (machineOwn), and whether the currency pairs and the
 // markets the free sources have late come from it.
 type twelveSettings struct {
-	Key   string `json:",omitempty"`
+	Key   string `json:",omitempty"` // in the vault where there is one, as TqPass is
+	KeyIn string `json:",omitempty"`
 	First bool   `json:",omitempty"` // 优先用于外汇与延迟市场
 }
 
@@ -154,7 +155,7 @@ func (a *application) twelveSection(t *ui.Theme, k palette) {
 		})
 	})
 	rowHint(func() {
-		ui.Text(lang.T("Key 只存在这台电脑的设置文件里，导出和同步都不带走它。免费套餐有外汇的实时行情，每天 800 次额度；欧股等交易所要 Twelve Data 的付费套餐。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		ui.Text(lang.T("Key 只存在这台电脑的系统凭据库里（没有时存在设置文件里），导出不带走它，设了同步密码才会加密同步。免费套餐有外汇的实时行情，每天 800 次额度；欧股等交易所要 Twelve Data 的付费套餐。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		ui.Link(lang.T("没有 Key？到 Twelve Data 免费注册"), "https://twelvedata.com/register")
 	})
 }

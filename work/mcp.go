@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +34,7 @@ import (
 // newest, as the protocol's negotiation has it.
 var mcpVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
-// An mcpTool is a tool an assistant calls: its name, what it does, the JSON
+// An mcpTool is a capability shared by MCP and HTTP: its name, what it does, the JSON
 // Schema of its arguments, and what answers it, off the main thread (its
 // work on the app's state goes through a.callMain). What it returns is
 // sent as JSON; an error is the tool's, told the assistant as such.
@@ -57,7 +58,7 @@ func mcpObject(props map[string]any, req ...string) map[string]any {
 	return s
 }
 
-var mcpSymbolArg = map[string]any{"type": "string", "description": "OpenBar's name of a Binance USDⓈ-M perpetual, as BTCUSDT.P; the active chart's market when left out"}
+var mcpSymbolArg = map[string]any{"type": "string", "description": "OpenBar's name of a Binance or Gate perpetual, as BTCUSDT.P or GATE:BTC_USDT.P; the active chart's market when left out"}
 
 var mcpTools = []mcpTool{
 	{
@@ -70,7 +71,7 @@ var mcpTools = []mcpTool{
 	},
 	{
 		Name:        "chart_bars",
-		Description: "The active chart's newest bars (candles): open time in Unix ms, open, high, low, close and volume, oldest first.",
+		Description: "The active chart's newest already-loaded bars (candles), respecting replay: open time in Unix ms, open, high, low, close and volume, oldest first. Does not fetch history; use history_bars for older or other market data.",
 		Schema:      mcpObject(map[string]any{"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 5000, "default": 200, "description": "how many of the newest bars"}}),
 		Call: func(ctx context.Context, a *application, raw json.RawMessage) (any, error) {
 			var args struct{ Limit int }
@@ -94,13 +95,13 @@ var mcpTools = []mcpTool{
 	},
 	{
 		Name:        "derivatives",
-		Description: "A Binance USDⓈ-M perpetual's derivatives now: open interest in the coin and in USDT, mark and index price, basis in basis points, funding (as set, over 8 hours, annualized, and when it settles next), and the price × open interest regime over 1, 5 and 15 minutes (new longs, short covering, new shorts, long unwind, flat).",
+		Description: "A Binance or Gate perpetual's derivatives now: open interest in the coin and in USDT, mark and index price, basis in basis points, funding (as set, over 8 hours, annualized, and when it settles next), and the price × open interest regime over 1, 5 and 15 minutes (new longs, short covering, new shorts, long unwind, flat).",
 		Schema:      mcpObject(map[string]any{"symbol": mcpSymbolArg}),
 		Call:        mcpDerivatives,
 	},
 	{
 		Name:        "liquidations",
-		Description: "A Binance USDⓈ-M perpetual's liquidations heard since OpenBar began following them, which it does while a chart of it has the 爆仓 (LIQ) pane or a large-liquidation alert watches it. Binance sends at most one a second for a market, so this is a sample, not every one. With the longs' and shorts' totals over the last minutes and the pace (quiet, active, cascade) in 15s, 1m and 5m buckets.",
+		Description: "A Binance or Gate perpetual's liquidations heard since OpenBar began following them, which it does while a chart of it has the 爆仓 (LIQ) pane or a large-liquidation alert watches it. Binance samples the stream; Gate is polled from its public liquidation history. With the longs' and shorts' totals over the last minutes and the pace (quiet, active, cascade) in 15s, 1m and 5m buckets.",
 		Schema: mcpObject(map[string]any{"symbol": mcpSymbolArg,
 			"minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440, "default": 60, "description": "the totals' window"},
 			"limit":   map[string]any{"type": "integer", "minimum": 0, "maximum": 500, "default": 50, "description": "how many of the newest to list"}}),
@@ -108,7 +109,7 @@ var mcpTools = []mcpTool{
 	},
 	{
 		Name:        "liquidation_levels",
-		Description: "Estimated liquidation levels of a Binance USDⓈ-M perpetual, by the model public liquidation heatmaps use (open interest added over each bar entered at its typical price, split by taker buy share, over 10/25/50/100x leverage): the strongest band of shorts' above price and of longs' below, and the totals waiting. An estimate, not the exchange's data.",
+		Description: "Estimated liquidation levels of a Binance or Gate perpetual, by the model public liquidation heatmaps use (open interest added over each bar entered at its typical price, split by taker buy share, over 10/25/50/100x leverage): the strongest band of shorts' above price and of longs' below, and the totals waiting. An estimate, not the exchange's data.",
 		Schema: mcpObject(map[string]any{"symbol": mcpSymbolArg,
 			"window": map[string]any{"type": "string", "enum": []string{"12h", "24h", "3d", "7d"}, "default": "24h"}}),
 		Call: mcpLiquidationLevels,
@@ -126,7 +127,7 @@ func mcpToolNames() string {
 
 // mcpArgs reads a tool's arguments into dst, none being none.
 func mcpArgs(raw json.RawMessage, dst any) error {
-	if len(bytes.TrimSpace(raw)) == 0 || string(raw) == "null" {
+	if args := bytes.TrimSpace(raw); len(args) == 0 || bytes.Equal(args, []byte("null")) {
 		return nil
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
@@ -174,7 +175,7 @@ func (a *application) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, status, err.Error())
 		return
 	}
-	ctx := context.WithValue(r.Context(), mcpAuth{}, r.Header.Get("Authorization"))
+	ctx := withAPIAuth(r)
 	body = bytes.TrimSpace(body)
 	if len(body) > 0 && body[0] == '[' {
 		var batch []json.RawMessage
@@ -233,18 +234,19 @@ func (a *application) mcpMessage(ctx context.Context, raw json.RawMessage) *rpcR
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "openbar", "title": "OpenBar", "version": appVersion()},
-			"instructions": "OpenBar is a desktop charting app. Its tools read the active chart (state, bars, footprint) " +
-				"and a Binance perpetual's derivatives (open interest, funding, basis, liquidations, estimated liquidation levels) and Deribit options' gamma exposure. " +
-				"pine_read and pine_write read, check and save the user's Pine scripts; read a script before changing it.",
+			"instructions": "OpenBar is a desktop charting app. Chart tools use the main window's current tab. chart_list lists its charts with 1-based IDs and indicator instances; chart_update switches its active chart's symbol or interval. It, chart_select and replay_start refuse to take the market from under an open live trading bar, or to act behind a dialog: tell the user why, do not work around it. " +
+				"chart_state, chart_bars and footprint read the active chart; chart_snapshot returns its PNG image and chart_export its loaded bars as CSV. history_bars fetches market history independently of the chart and replay. " +
+				"chart_select makes another chart the active one and chart_goto scrolls to a time. replay_start hides everything after a time on every chart, replay_step walks on from there, replay_state tells where it is and replay_stop leaves it. chart_state's lastPrice, history_bars and the derivatives are of now, in a replay too: during a replay, do not tell the user what came later unless asked. " +
+				"Other tools read a Binance or Gate perpetual's derivatives (open interest, funding, basis, liquidations, estimated liquidation levels) and Deribit options' gamma exposure. " +
+				"drawing_tools discovers all current UI drawing tools, anchors and styles; call it before drawing_create. drawing_list and the drawing operation tools read and edit persisted drawings. " +
+				"alert_create creates price alerts; notes_list and notes_create read and add chart notes. pine_read and pine_write read, check and save the user's Pine scripts; read a script before changing it. " +
+				"Both need the OpenBar API key as Authorization: Bearer <key>, over MCP and HTTP alike. Saving also requires the user's AI script permission. check_only compiles without saving. " +
+				"GET /api/tools exposes this same catalog, and POST /api/tools/{name} calls any tool with its raw arguments and returns the same service result. GET/POST /api/pine are Pine aliases.",
 		}
 	case "ping":
 		rep.Result = map[string]any{}
 	case "tools/list":
-		tools := make([]map[string]any, len(mcpTools))
-		for i, t := range mcpTools {
-			tools[i] = map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Schema}
-		}
-		rep.Result = map[string]any{"tools": tools}
+		rep.Result = map[string]any{"tools": apiTools()}
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`
@@ -253,20 +255,28 @@ func (a *application) mcpMessage(ctx context.Context, raw json.RawMessage) *rpcR
 		if err := mcpArgs(m.Params, &p); err != nil {
 			return fail(-32602, err.Error())
 		}
-		i := slices.IndexFunc(mcpTools, func(t mcpTool) bool { return t.Name == p.Name })
-		if i < 0 {
+		tool := agentTool(p.Name)
+		if tool == nil {
 			return fail(-32602, "unknown tool: "+p.Name)
 		}
-		out, err := mcpTools[i].Call(ctx, a, p.Arguments)
+		out, err := tool.call(ctx, a, p.Arguments)
+		callErr := err
 		if err != nil {
-			rep.Result = map[string]any{"content": []map[string]any{{"type": "text", "text": err.Error()}}, "isError": true}
-			break
+			if history, ok := out.(apiHistoryResult); !ok || history.Error == nil {
+				rep.Result = map[string]any{"content": []map[string]any{{"type": "text", "text": err.Error()}}, "isError": true}
+				break
+			}
 		}
 		text, err := json.MarshalIndent(out, "", "  ")
 		if err != nil {
 			return fail(-32603, err.Error())
 		}
-		res := map[string]any{"content": []map[string]any{{"type": "text", "text": string(text)}}, "isError": false}
+		text = noNegativeZero(text)
+		content := []map[string]any{{"type": "text", "text": string(text)}}
+		if snapshot, ok := out.(apiChartSnapshot); ok {
+			content = append(content, map[string]any{"type": "image", "mimeType": snapshot.MimeType, "data": base64.StdEncoding.EncodeToString(snapshot.Data)})
+		}
+		res := map[string]any{"content": content, "isError": callErr != nil}
 		if bytes.HasPrefix(text, []byte("{")) {
 			res["structuredContent"] = json.RawMessage(text)
 		}
@@ -275,6 +285,14 @@ func (a *application) mcpMessage(ctx context.Context, raw json.RawMessage) *rpcR
 		return fail(-32601, "method not found: "+m.Method)
 	}
 	return rep
+}
+
+// noNegativeZero writes the -0 of indented JSON as 0, which some clients
+// refuse the whole answer for. A value ends its line there, and a string's
+// line ends in its quote, so texts stay as they are.
+func noNegativeZero(text []byte) []byte {
+	text = bytes.ReplaceAll(text, []byte(" -0,\n"), []byte(" 0,\n"))
+	return bytes.ReplaceAll(text, []byte(" -0\n"), []byte(" 0\n"))
 }
 
 // mcpPerp is the perpetual a tool reads, sym or the active chart's, and
@@ -290,7 +308,7 @@ func (a *application) mcpPerp(ctx context.Context, sym string) (string, derivSou
 	case err != nil:
 		return "", nil, err
 	case !ok:
-		return "", nil, fmt.Errorf("%s is no Binance USDⓈ-M perpetual (name one as BTCUSDT.P)", sym)
+		return "", nil, fmt.Errorf("%s is not a supported perpetual (use BTCUSDT.P or GATE:BTC_USDT.P)", sym)
 	}
 	return sym, src, nil
 }
@@ -323,12 +341,21 @@ func mcpFootprint(ctx context.Context, a *application, raw json.RawMessage) (any
 	var fail error
 	err := a.callMain(ctx, func() {
 		cl := a.activeCell()
-		bars, fp := cl.live(), cl.fp
+		bars, fp := cl.bars, cl.fp // a replay's too
 		if fp == nil || len(bars) == 0 {
 			fail = errors.New("the active chart shows no footprint: set its chart type to 足迹图 (footprint) first")
 			return
 		}
-		t := cmp.Or(args.Time, bars[len(bars)-1].T)
+		newest := bars[len(bars)-1].T
+		t := cmp.Or(args.Time, newest)
+		a.on(cl, func() {
+			if a.replay.active && (t > newest || a.replayForming(t)) {
+				fail = fmt.Errorf("the bar opening at %d had not closed by the replay's time", t)
+			}
+		})
+		if fail != nil {
+			return
+		}
 		b := fp.bars[t]
 		if b == nil {
 			fail = fmt.Errorf("no trades in the footprint for the bar opening at %d yet", t)
@@ -489,8 +516,8 @@ func mcpLiquidations(ctx context.Context, a *application, raw json.RawMessage) (
 	var fail error
 	err := a.callMain(ctx, func() {
 		sym := cmp.Or(args.Symbol, a.activeCell().symbol)
-		if !binancePerp(sym) {
-			fail = fmt.Errorf("%s is no Binance USDⓈ-M perpetual (name one as BTCUSDT.P)", sym)
+		if !supportsPerpDerivatives(sym) {
+			fail = fmt.Errorf("%s is not a supported perpetual (use BTCUSDT.P or GATE:BTC_USDT.P)", sym)
 			return
 		}
 		f := a.liqs[sym]
@@ -518,11 +545,15 @@ func mcpLiquidations(ctx context.Context, a *application, raw json.RawMessage) (
 		for _, w := range liqWindows {
 			pace[w.name] = []string{"quiet", "active", "cascade"}[liqPace(f, w.ms, now)]
 		}
+		note := "Binance sends at most one liquidation a second for a market: a sample, not every one."
+		if strings.HasPrefix(sym, "GATE:") {
+			note = "Gate's public liquidation history, asked for every 5 seconds."
+		}
 		out = map[string]any{
 			"symbol": sym, "followingSince": f.since, "count": len(f.list),
 			"windowMinutes": args.Minutes, "longsUsdt": longs, "shortsUsdt": shorts,
 			"pace": pace, "recent": recent,
-			"note": "Binance sends at most one liquidation a second for a market: a sample, not every one. A cascade: the newest bucket at least 5 times the median of the non-empty ones before it and over $250K a minute.",
+			"note": note + " A cascade: the newest bucket at least 5 times the median of the non-empty ones before it and over $250K a minute.",
 		}
 	})
 	return out, cmp.Or(err, fail)

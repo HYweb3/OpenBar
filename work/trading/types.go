@@ -70,8 +70,12 @@ type Order struct {
 	StopLoss, TakeProfit                                                          string
 	Time                                                                          string // exchange timestamp (raw ms, or RFC3339), used for the trade history
 	AvgPrice                                                                      string // actual average fill price (avgPrice / avgPx / priceAvg), used for realized PnL
-	ReduceOnly                                                                    bool
-	Algo                                                                          bool
+	// PnL is what the order made closing a position that opened at
+	// EntryPrice ("" when that is not known), in the account's currency, where
+	// the venue says (Exness).
+	PnL, EntryPrice string
+	ReduceOnly      bool
+	Algo            bool
 }
 type Position struct {
 	ID                                                                                   string // the venue's own, where positions have one (Exness)

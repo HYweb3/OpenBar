@@ -168,7 +168,7 @@ func TestStrategyTesterUI(t *testing.T) {
 	}
 
 	// Verify all 8 KPI cards, equity curve canvas pixels, and trade rows.
-	for _, want := range []string{"策略回测", "净利润", "胜率", "盈亏比", "最大回撤", "夏普比率", "总成交", "平均盈利", "平均亏损", "资金曲线与回撤", "成交明细", "回测区间", "最近30天", "最近60天", "最近180天", "最近1年", "最近3年", "全部", "开始日期", "结束日期", "时间", "方向", "信号", "开仓价", "平仓价", "收益率", "净盈亏", strategyTradeTime(res.Trades[0]), a.commaPrice(a.symbol, res.Trades[0].Entry)} {
+	for _, want := range []string{"策略回测", "净利润", "胜率", "盈亏比", "最大回撤", "夏普比率", "总成交", "平均盈利", "平均亏损", "资金曲线与回撤", "成交明细", "回测区间", "最近30天", "最近60天", "最近180天", "最近1年", "最近3年", "全部", "开始日期", "结束日期", "时间", "方向", "信号", "开仓价", "平仓价", "收益率", "净盈亏", strategyTradeTime(res.Trades[0], time.Local), a.commaPrice(a.symbol, res.Trades[0].Entry)} {
 		if !tt.HasText(want) {
 			t.Errorf("Strategy Tester modal missing %q in %v", want, tt.Texts())
 		}
@@ -393,6 +393,54 @@ func TestStrategyRangeUsesLocalDays(t *testing.T) {
 	start := time.Date(2026, 11, 30, 16, 0, 0, 0, time.UTC)
 	if !from.Equal(start) || !to.Equal(start.Add(24*time.Hour-time.Millisecond)) {
 		t.Fatalf("range = %v .. %v, want the local day from %v", from.UTC(), to.UTC(), start)
+	}
+}
+
+// The report's trades, its dates and its workbook tell time in the chart's
+// zone, whatever the machine's is, and follow it when it changes.
+func TestStrategyReportUsesChartZone(t *testing.T) {
+	a := testApp()
+	a.bars = readmeBars(400, 3_600_000)
+	a.addIndicator(kindOfMust(t, "strat_ma_cross"))
+	a.stratID, a.stratOpen = a.indicators[0].ID, true
+	a.stratRange.Preset = "30d"
+	var saved []byte
+	a.saveXLSX = func(name string, data []byte) (string, error) { saved = data; return name, nil }
+	tt := newTester(a, true)
+	for _, zone := range []string{"Asia/Tokyo", "America/New_York", "UTC"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.set.Chart.Zone = zone
+		a.publishUI()
+		tt.Frame()
+		res := a.activeStrategyResult().res
+		if len(res.Trades) == 0 {
+			t.Fatal("no trades to tell the time of")
+		}
+		at := func(ms int64, layout string) string { return time.UnixMilli(ms).In(loc).Format(layout) }
+		tr := res.Trades[0]
+		if want := at(tr.EntryTime, "2006-01-02 15:04"); !tt.HasExactText(want) {
+			t.Errorf("%s: the trade list has no %q in %q", zone, want, tt.Texts())
+		}
+		if want := at(a.bars[len(a.bars)-1].T, strategyDateLayout); a.stratRange.To != want {
+			t.Errorf("%s: the range ends %s, want %s", zone, a.stratRange.To, want)
+		}
+
+		click(t, tt, "导出 Excel")
+		trades, signals, inputs := readXLSXSheet(t, saved, 2), readXLSXSheet(t, saved, 3), readXLSXSheet(t, saved, 5)
+		const second = "2006-01-02 15:04:05"
+		for _, c := range []struct{ name, got, want string }{
+			{"entry", trades["D2"].text, at(tr.EntryTime, second)},
+			{"exit", trades["E2"].text, at(tr.ExitTime, second)},
+			{"signal", signals["B2"].text, at(res.Signals[0].Time, second)},
+			{"dates", inputs["B5"].text, at(a.bars[0].T, strategyDateLayout) + " ~ " + at(a.bars[len(a.bars)-1].T, strategyDateLayout)},
+		} {
+			if c.got != c.want {
+				t.Errorf("%s: the workbook's %s is %q, want %q", zone, c.name, c.got, c.want)
+			}
+		}
 	}
 }
 

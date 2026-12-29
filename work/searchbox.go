@@ -590,7 +590,11 @@ func (a *application) searchField(t *ui.Theme, k palette, font ui.Font) ui.Eleme
 		el.Value(a.query)
 		el.Repaint()
 	})
-	place := b.placeholderRun.shape(lang.T("代码、拼音或中文：PEPE、NQ、英伟达"), font)
+	hint := "代码、拼音或中文：PEPE、NQ、英伟达"
+	if a.phone {
+		hint = "代码或名称"
+	}
+	place := b.placeholderRun.shape(lang.T(hint), font)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		caret, lo, hi := client.layout(r)
 		base := caret.Y + client.metrics.Ascent

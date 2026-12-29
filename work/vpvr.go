@@ -198,6 +198,13 @@ func vpvrParams(ind *indicator) (rows int, vaPct, widthPct float64, showVA bool)
 	return rows, vaPct, widthPct, showVA
 }
 
+// vpvrShows is which of a VPVR's parts are drawn: its bars, its POC and its
+// value area, which has a switch among the inputs too.
+func vpvrShows(ind *indicator, k *indKind) (volume, poc, va bool) {
+	_, _, _, va = vpvrParams(ind)
+	return !ind.plotHidden(k, 0), !ind.plotHidden(k, 1), va && !ind.plotHidden(k, 2)
+}
+
 // visibleSpan is the range of bars currently in sight on the active cell's plot.
 func (a *application) visibleSpan() (from, to int, ok bool) {
 	bars, _ := a.displayBars()
@@ -266,24 +273,26 @@ func (a *application) drawVPVR(p *ui.Painter, plot ui.Rect, bars []market.Bar, f
 		if !ok {
 			continue
 		}
-		_, _, widthPct, showVA := vpvrParams(ind)
+		_, _, widthPct, _ := vpvrParams(ind)
+		volume, poc, va := vpvrShows(ind, k)
 		paintProfile(p, a.vpvrProfile(ind, from, to), plot, y, px, mid, snap, profileLook{
 			up: ind.color(k, 0), down: ind.downColor(k, 0), poc: ind.color(k, 1), va: ind.color(k, 2),
-			pocW: max(ind.width(1), float32(1.5)), vaW: ind.width(2), widthPct: widthPct, showVA: showVA, right: true,
+			pocW: max(ind.width(1), float32(1.5)), vaW: ind.width(2), widthPct: widthPct, hideVolume: !volume, hidePOC: !poc, showVA: va, right: true,
 		})
 	}
 }
 
 // profileLook is how paintProfile paints a volume profile: its colors and
-// widths, how wide its longest bar is in percent of its area, whether it
-// marks the Value Area, and whether its bars stand on the area's right edge
+// widths, how wide its longest bar is in percent of its area, which of its
+// parts it leaves out, and whether its bars stand on the area's right edge
 // or its left.
 type profileLook struct {
-	up, down, poc, va mygostyle.Color
-	pocW, vaW         float32
-	widthPct          float64
-	showVA, right     bool
-	pocStyle          int // the POC line's: lineSolid, lineDashed, lineDotted
+	up, down, poc, va   mygostyle.Color
+	pocW, vaW           float32
+	widthPct            float64
+	hideVolume, hidePOC bool
+	showVA, right       bool
+	pocStyle            int // the POC line's: lineSolid, lineDashed, lineDotted
 }
 
 // paintProfile paints prof across area: the Value Area band, the stacked
@@ -304,7 +313,7 @@ func paintProfile(p *ui.Painter, prof vpvrProfile, area ui.Rect, y func(float64)
 
 	maxBarW := area.W * float32(look.widthPct/100)
 	for idx, bin := range prof.Bins {
-		if bin.Total <= 0 {
+		if bin.Total <= 0 || look.hideVolume {
 			continue
 		}
 		yTop := snap(y(bin.Hi))
@@ -352,7 +361,7 @@ func paintProfile(p *ui.Painter, prof vpvrProfile, area ui.Rect, y func(float64)
 			}
 		}
 	}
-	if yPOC := mid(y(prof.POC)); yPOC >= area.Y && yPOC <= area.Y+area.H {
+	if yPOC := mid(y(prof.POC)); !look.hidePOC && yPOC >= area.Y && yPOC <= area.Y+area.H {
 		if look.pocStyle == lineSolid {
 			p.Line(left, yPOC, right, yPOC, look.pocW, look.poc)
 		} else {

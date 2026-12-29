@@ -77,6 +77,9 @@ func send(c *http.Client, req *http.Request) ([]byte, error) {
 	}
 	if res.StatusCode != http.StatusOK {
 		se := &StatusError{Code: res.StatusCode, Text: fmt.Sprintf("%s: %.300s", res.Status, body), RetryAfter: retryAfter(res.Header)}
+		if se.Throttled() {
+			se.RetryAfter = se.restFor()
+		}
 		noteThrottle(c, req.URL.Host, se)
 		return nil, se
 	}

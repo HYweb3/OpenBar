@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -127,7 +128,7 @@ func TestFlowKindsNeedTrades(t *testing.T) {
 	click(t, tt, "搜索指标")
 	tt.Type("cvd")
 	tt.Frame()
-	if !tt.HasText(lang.T("累计成交量差") + " · " + lang.T("需要逐笔成交：只支持币安现货和永续")) {
+	if !tt.HasText(lang.T("累计成交量差") + " · " + lang.T("当前品种没有逐笔成交数据")) {
 		t.Fatal("CVD is not greyed out for a market without trades")
 	}
 }
@@ -177,5 +178,35 @@ func TestDivergence(t *testing.T) {
 		if got := divergence(c.price, c.cvd, c.vol, 1); got != c.want {
 			t.Errorf("price %+v, CVD %+v of %v: %d, want %d", c.price, c.cvd, c.vol, got, c.want)
 		}
+	}
+}
+
+// Gate's trades are brought for the last 7 days at most, whatever the bars,
+// and the chart says so where it goes back further; Binance's, with its
+// archive, are not cut.
+func TestGateTradesReach(t *testing.T) {
+	last := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		sym   string
+		short bool
+	}{{"GATE:BTC_USDT.P", true}, {"BTCUSDT", false}} {
+		a := testApp()
+		a.symbol, a.interval, a.set.Chart.Type = c.sym, "1d", "footprint"
+		a.bars = nil
+		for i := 299; i >= 0; i-- {
+			a.bars = append(a.bars, market.Bar{T: last.AddDate(0, 0, -i).UnixMilli(), O: 1, H: 2, L: 1, C: 1, V: 1})
+		}
+		a.plotW, a.view.spacing = 1000, 60
+		need, short := a.tradesNeed()
+		if short != c.short || c.short != (need == last.AddDate(0, 0, 1-7).UnixMilli()) {
+			t.Errorf("%s: back to %s, short %v", c.sym, time.UnixMilli(need).UTC(), short)
+		}
+	}
+	fp := newFootprint(0, 1)
+	if fp.shortHint() != "" {
+		t.Error("said to be short when it is not")
+	}
+	if fp.short = true; fp.shortHint() == "" {
+		t.Error("nothing said of trades cut short")
 	}
 }

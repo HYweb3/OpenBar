@@ -4,7 +4,9 @@ package main
 
 import (
 	"math"
+	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -57,7 +59,7 @@ func (k tradeFlowKind) fill(a *application, bars []market.Bar, p []float64, out 
 	iv := a.intervalMs()
 	fl := make([]*fpBar, len(bars))
 	for i, b := range bars {
-		if fp.complete(b.T, iv) {
+		if fp.complete(b.T, iv) && !a.replayForming(b.T) {
 			if fl[i] = fp.bars[b.T]; fl[i] == nil {
 				fl[i] = &fpBar{} // no trade in it
 			}
@@ -70,12 +72,15 @@ func (k tradeFlowKind) fill(a *application, bars []market.Bar, p []float64, out 
 // it (ok false), or that its trades are coming.
 func (k tradeFlowKind) status(a *application) (hint string, ok bool) {
 	if _, ok := a.tradesOf(a.symbol); !ok {
-		return lang.T("需要逐笔成交：只支持币安现货和永续"), false
+		return lang.T("当前品种没有逐笔成交数据"), false
 	}
 	if fp := a.fp; fp == nil || !fp.complete(fp.need.Load(), a.intervalMs()) {
+		if fp != nil && fp.historyLimited {
+			return lang.T("更早的逐笔成交不可用"), true
+		}
 		return lang.T("载入成交中…"), true
 	}
-	return "", true
+	return a.fp.shortHint(), true
 }
 
 // A liveStatus is a liveKind that tells what keeps it from drawing: the
@@ -145,14 +150,35 @@ func (a *application) flowNeed() int64 {
 	return need
 }
 
+// gateReach is how far back Gate's trades are brought. It has no archive of
+// past days to download, as Binance has: a working day of BTC's is over two
+// thousand requests.
+const gateReach = 7 * dayMs
+
 // tradesNeed is how far back the chart's trades are brought: for the
-// footprint chart, the order flow kinds, or both.
-func (a *application) tradesNeed() int64 {
-	need := a.flowNeed()
+// footprint chart, the order flow kinds, or both; and whether gateReach cut
+// that short.
+func (a *application) tradesNeed() (need int64, short bool) {
+	need = a.flowNeed()
 	if a.set.Chart.Type == "footprint" {
 		need = min(need, a.fpNeed())
 	}
-	return need
+	bars := a.live()
+	if need == math.MaxInt64 || len(bars) == 0 || !strings.HasPrefix(a.symbol, "GATE:") {
+		return need, false
+	}
+	newest := min(time.Now().UnixMilli(), bars[len(bars)-1].T+a.intervalMs())
+	reach := newest - newest%dayMs - gateReach
+	return max(need, reach), need < reach
+}
+
+// shortHint says that a chart's trades do not go back as far as it does, ""
+// where they do.
+func (fp *footprint) shortHint() string {
+	if !fp.short {
+		return ""
+	}
+	return lang.T("Gate 只取最近 7 天的逐笔成交")
 }
 
 // calcCVD is the cumulative delta, bought less sold, from the first bar

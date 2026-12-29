@@ -30,9 +30,11 @@ const (
 
 // syncSettings are what the layout's charts follow of the active one, as
 // TradingView's Sync in layout: its market, its bars, where the pointer is
-// (the crosshair) and the time in sight.
+// (the crosshair) and the time in sight. OwnReplay has charts of other
+// markets keep out of a replay, which they go along with otherwise.
 type syncSettings struct {
 	Symbol, Interval, Crosshair, Time bool
+	OwnReplay                         bool `json:",omitempty"`
 }
 
 // crossPoint is where the crosshair is: on which chart, at what bar's time
@@ -537,7 +539,7 @@ func (a *application) cellFrame(k palette, i int, hovered *ui.Signal[bool]) {
 		}
 		return 6
 	}
-	b := ui.ButtonBase().Hidden(func() bool { return a.maxed < 0 && !hovered.Get() }).Key("maximize").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(top), mygostyle.Right(axisW+6), mygostyle.Width(24), mygostyle.Height(24), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(label)
+	b := ui.ButtonBase().Hidden(func() bool { return a.maxed < 0 && !a.mobile && !hovered.Get() }).Key("maximize").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(top), mygostyle.Right(axisW+6), mygostyle.Width(24), mygostyle.Height(24), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(label)
 	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	b.Children(func() {
 		ui.Icon(icon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(k.muted))
@@ -562,7 +564,7 @@ func (a *application) maximize(i int) {
 func (a *application) layoutButton(t *ui.Theme, k palette) {
 	layout := modelValue(a, a.layoutID)
 	open := a.popup(&a.layoutMenu)
-	b := ui.ButtonBase().Key("layouts").Style(mygostyle.Height(28), mygostyle.Padding(0, 8), mygostyle.Margin(0, 6, 0, 0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("选择布局")).Tooltip(lang.T("选择布局：一个窗口看多个图表"))
+	b := ui.ButtonBase().Key("layouts").Style(mygostyle.Height(28), mygostyle.Padding(0, 8), mygostyle.Margin(mygostyle.Pad(0, 6, 0, 0).Logical()), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("选择布局")).Tooltip(lang.T("选择布局：一个窗口看多个图表"))
 	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)), mygostyle.When(open, mygostyle.Background(k.chosen)))
 	b.Children(func() {
 		ui.DynamicOn(layout.Get, func(id string) {
@@ -639,6 +641,12 @@ func (a *application) layoutChoices(t *ui.Theme, k palette) {
 					}
 				}).Key("sync-" + o.name).Tooltip(lang.T(o.tip))
 			}
+			replays := ui.NewSignal(!sync.OwnReplay)
+			ui.Checkbox(replays, lang.T("回放")).OnChange(func() {
+				sync.OwnReplay = !replays.Peek()
+				a.save()
+				a.joinReplays()
+			}).Key("sync-回放").Tooltip(lang.T("回放一个图表，其他品种的图表也一起回放到同一时间"))
 		})
 		a.tabsMenu(t, k)
 		a.workspaces(t, k)

@@ -182,7 +182,9 @@ func (a *application) saveWorkspace(name string) {
 	w := workspace{Name: name, Layout: a.set.Layout, Active: min(a.active, n-1), Sync: a.set.Sync,
 		Splits: slices.Clone(a.set.Splits[a.layoutID()]), Auto: &auto}
 	for _, c := range a.cells[:n] {
-		w.Charts = append(w.Charts, cloneChart(c.saved()))
+		cs := cloneChart(c.saved())
+		cs.Spacing = 0 // kept layouts sync, and the zoom fits this machine's screen
+		w.Charts = append(w.Charts, cs)
 	}
 	a.set.Workspaces = putNamed(a.set.Workspaces, w, workspaceName)
 	a.set.Workspace = name
@@ -250,7 +252,7 @@ func (a *application) templates(t *ui.Theme, k palette) {
 }
 
 func (a *application) templateRows(t *ui.Theme, k palette) {
-	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(28), mygostyle.Padding(16, 12, 6, 0), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(28), mygostyle.Padding(mygostyle.Pad(16, 12, 6, 0).Logical()), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
 		ui.Text(lang.T("指标模板")).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.Grow(1))
 		if !a.tplNaming && len(a.indicators) > 0 {
 			ui.Button(lang.T("存为模板")).Label(lang.T("把图上的指标存为模板")).OnClick(func() {

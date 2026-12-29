@@ -978,6 +978,74 @@ func (a *application) autoRunStrategyStillUsable(run *autoTradeRuntime) bool {
 	return false
 }
 
+// chartStrategy is the script and inputs of run's strategy as its chart has
+// them now, nil when it has none.
+func (a *application) chartStrategy(run *autoTradeRuntime) (*pine.Script, []float64) {
+	cl := a.autoRunCell(run)
+	if cl == nil {
+		return nil, nil
+	}
+	for i := range cl.indicators {
+		if ind := &cl.indicators[i]; ind.ID == run.IndID {
+			if k, ok := kindOf(ind.Kind); ok {
+				return k.script, ind.Params
+			}
+		}
+	}
+	return nil, nil
+}
+
+// freezeStrategy copies the bound chart's strategy definition into the run at
+// arm time. Signals for a live run are computed from this frozen script and
+// parameters, never from a cell that a later layout load, template or picker
+// change may have retargeted. The market's bars still come from the bound
+// chart; only the script and its inputs are pinned. A script changes under a
+// run as its file does, by hand, an import or a sync folder: what it orders
+// must not, nor may it stop there, leaving a position nothing closes.
+func (a *application) freezeStrategy(run *autoTradeRuntime) {
+	run.StratKind, run.StratParams = "", nil
+	run.Script, run.Inputs, run.Changed = nil, nil, false
+	// A background run always uses its persisted, frozen definition. It never
+	// reads a chart, so a layout/template/picker change can never retarget it —
+	// even when its original chart is still open at arm time.
+	if run.Background {
+		if k, ok := kindOf(run.BgKind); ok && strategyKindUsable(k) && k.script != nil {
+			run.StratKind = run.BgKind
+			run.StratParams = slices.Clone(run.BgParams)
+			run.Script, run.Inputs = k.script, slices.Clone(run.BgParams)
+		}
+		return
+	}
+	cl := a.autoRunCell(run)
+	if cl == nil {
+		return
+	}
+	for i := range cl.indicators {
+		ind := &cl.indicators[i]
+		if ind.ID != run.IndID {
+			continue
+		}
+		if k, ok := kindOf(ind.Kind); ok && strategyKindUsable(k) && k.script != nil {
+			run.StratKind = ind.Kind
+			run.StratParams = slices.Clone(ind.Params)
+			run.Script, run.Inputs = k.script, slices.Clone(ind.Params)
+		}
+		break
+	}
+}
+
+const strategyChangedNote = "启动后改过脚本或参数，仍按启动时的运行；停止后重新启动才用新的"
+
+// strategyChanged is whether the chart's strategy is no longer the one run
+// was started with.
+func (a *application) strategyChanged(run *autoTradeRuntime) bool {
+	script, inputs := a.chartStrategy(run)
+	if script == nil || run.Script == nil {
+		return false
+	}
+	return script.Source() != run.Script.Source() || !slices.Equal(inputs, run.Inputs)
+}
+
 // runResultSignals reuses the primary chart VM only while it displays this
 // run's live data. Other runs recompute from their own bound chart.
 func (a *application) runResultSignals(run *autoTradeRuntime) []pine.StrategySignal {
@@ -985,9 +1053,12 @@ func (a *application) runResultSignals(run *autoTradeRuntime) []pine.StrategySig
 	// carries the exact strategy this run was armed with. A frozen run with a
 	// snapshot recomputes from its own parameters: a later layout load,
 	// template or picker change may have retargeted the chart's VM, and reusing
-	// it would silently trade a different script or parameter set.
+	// it would silently trade a different script or parameter set. A later
+	// "apply to live", picker change or edit must not silently retarget an
+	// armed run to a different script either: fall back to recomputing by the
+	// one it keeps.
 	if run == &a.autoTrade && run.StratKind == "" && a.symbol == run.Symbol && a.interval == run.Interval &&
-		!a.replay.active && a.autoRunCell(run) == a.cell && (run.IndID <= 0 || a.set.AutoTrade.IndID == run.IndID) {
+		!a.replay.active && a.autoRunCell(run) == a.cell && (run.IndID <= 0 || a.set.AutoTrade.IndID == run.IndID) && !a.strategyChanged(run) {
 		if e, ok := a.autoStrategy(); ok && e.res != nil {
 			return e.res.Signals
 		}
@@ -1189,28 +1260,31 @@ func (a *application) runSignals(run *autoTradeRuntime) []pine.StrategySignal {
 	}
 	var script *pine.Script
 	var params []float64
-	if run.StratKind != "" {
+	switch {
+	case run.Script != nil:
+		// The snapshot kept when the run started; saving over the script
+		// replaces the kind's script but not this pointer.
+		script, params = run.Script, run.Inputs
+	case run.StratKind != "":
 		// A live run uses the script and inputs frozen at arm time. A later
 		// layout load, template or picker change may have retargeted this
 		// cell; the run must keep trading the strategy it was armed with.
 		if k, ok := kindOf(run.StratKind); ok && k.script != nil {
 			script, params = k.script, run.StratParams
 		}
-	} else if !run.Background {
+	default:
 		// Legacy runs (and runs built directly in tests) follow the chart's
 		// current strategy, as before. A background run always has a frozen
 		// script, so it never reaches here.
-		cl := a.autoRunCell(run)
-		if cl == nil {
-			return nil
-		}
-		for i := range cl.indicators {
-			ind := &cl.indicators[i]
-			if ind.ID != run.IndID {
-				continue
-			}
-			if k, ok := kindOf(ind.Kind); ok && k.script != nil {
-				script, params = k.script, ind.Params
+		if cl := a.autoRunCell(run); cl != nil {
+			for i := range cl.indicators {
+				ind := &cl.indicators[i]
+				if ind.ID != run.IndID {
+					continue
+				}
+				if k, ok := kindOf(ind.Kind); ok && k.script != nil {
+					script, params = k.script, ind.Params
+				}
 			}
 		}
 	}
@@ -1326,7 +1400,7 @@ func signedAmountNoUnit(v float64) string {
 	if v < 0 {
 		sign = "-"
 	}
-	return sign + strconv.FormatFloat(abs, 'f', 2, 64)
+	return lang.Signed(sign + strconv.FormatFloat(abs, 'f', 2, 64))
 }
 
 // autoOrdersVisibleRows applies the grid filter used by the "自动交易记录"
@@ -1820,6 +1894,9 @@ func (a *application) autoRunStatus(run *autoTradeRuntime) string {
 	if run.Wait != "" {
 		return run.Wait
 	}
+	if run.Changed {
+		return lang.T(strategyChangedNote)
+	}
 	if len(run.Queue) > 0 {
 		return lang.T("信号待处理")
 	}
@@ -1949,39 +2026,6 @@ func (a *application) autoCandidates() []autoTradeRuntime {
 	return out
 }
 
-// freezeStrategy copies the bound chart's strategy definition into the run at
-// arm time. Signals for a live run are computed from this frozen script and
-// parameters, never from a cell that a later layout load, template or picker
-// change may have retargeted. The market's bars still come from the bound
-// chart; only the script and its inputs are pinned.
-func (a *application) freezeStrategy(run *autoTradeRuntime) {
-	run.StratKind, run.StratParams = "", nil
-	// A background run always uses its persisted, frozen definition. It never
-	// reads a chart, so a layout/template/picker change can never retarget it —
-	// even when its original chart is still open at arm time.
-	if run.Background {
-		if k, ok := kindOf(run.BgKind); ok && strategyKindUsable(k) && k.script != nil {
-			run.StratKind = run.BgKind
-			run.StratParams = slices.Clone(run.BgParams)
-		}
-		return
-	}
-	cl := a.autoRunCell(run)
-	if cl != nil {
-		for i := range cl.indicators {
-			ind := &cl.indicators[i]
-			if ind.ID != run.IndID {
-				continue
-			}
-			if k, ok := kindOf(ind.Kind); ok && strategyKindUsable(k) && k.script != nil {
-				run.StratKind = ind.Kind
-				run.StratParams = slices.Clone(ind.Params)
-			}
-			break
-		}
-	}
-}
-
 // armRun arms a run from the newest closed bar. Every run trades its own chart
 // market on the one connected account: the chart need not be the toolbar's
 // active one, as long as it maps to a native symbol on this exchange.
@@ -2057,6 +2101,7 @@ func (a *application) armRun(run *autoTradeRuntime) bool {
 	run.LastMessage = lang.T("已启动")
 	run.Seen = map[string]bool{}
 	run.Queue = nil
+	a.freezeStrategy(run)
 	closed, _, ok := a.runBarTimes(run)
 	if !ok {
 		closed = 0
@@ -2323,7 +2368,7 @@ func (a *application) autoManagerView(t *ui.Theme, k palette) {
 			}
 		})
 	}
-	ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(0, 28, 24, 16)).Children(func() {
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(mygostyle.Pad(0, 28, 24, 16).Logical())).Children(func() {
 		// --- Running strategies ---
 		// Retained mode only rebuilds a subtree when a signal it read changes.
 		// The stamp covers the rows and the fields they show, so a new run,
@@ -2773,7 +2818,7 @@ func (a *application) buildAutoOrdersView(t *ui.Theme, k palette) {
 			}
 		})
 	}
-	ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(0, 28, 24, 16)).Children(func() {
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill)).Style(mygostyle.Padding(mygostyle.Pad(0, 28, 24, 16).Logical())).Children(func() {
 		// --- Order records ---
 		title := lang.T("策略自动交易订单记录")
 		if a.autoShowGrid {

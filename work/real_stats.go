@@ -9,7 +9,9 @@ import (
 	"candle/trading"
 )
 
-// realClosedTrade is one FIFO-matched entry/exit pair from exchange order history.
+// realClosedTrade is one entry/exit pair from exchange order history, matched
+// FIFO unless the venue says what the exit made. OpenPrice and ReturnPct are 0
+// when the entry is older than the history.
 // Exchange APIs do not expose a position ticket, so a reduction is paired with
 // the oldest still-open fill on the same side (long/short, or net).
 type realClosedTrade struct {
@@ -146,6 +148,29 @@ func computeRealStats(cfg trading.Config, orders []trading.Order, balance, unrea
 		if qty <= 0 || price <= 0 {
 			continue
 		}
+		if cfg.Exchange == trading.Exness {
+			// Its positions stand side by side and are sized in lots: only its
+			// own figure says what closing one made.
+			if o.PnL == "" {
+				continue
+			}
+			tr := realClosedTrade{
+				OrderID: o.ID, Symbol: o.Symbol, Side: "long",
+				OpenPrice: realNumber(o.EntryPrice), ClosePrice: price, Qty: qty, PnL: realNumber(o.PnL),
+				CloseTime: trading.OrderTimeValue(o.Time),
+			}
+			move := price - tr.OpenPrice
+			if o.Side == "buy" {
+				tr.Side, move = "short", -move
+			}
+			if tr.OpenPrice > 0 {
+				tr.ReturnPct = move / tr.OpenPrice * 100
+			}
+			st.PnLByOrder[o.ID] = tr.PnL
+			st.RealizedPnL += tr.PnL
+			st.Closed = append(st.Closed, tr)
+			continue
+		}
 		b := bookFor(o.Symbol)
 		ps := strings.ToLower(o.PositionSide)
 		switch {
@@ -158,9 +183,26 @@ func computeRealStats(cfg trading.Config, orders []trading.Order, balance, unrea
 			} else if ps == "short" {
 				long = false
 			}
-			if long {
+			// A one-way account has no leg: its open lots are the net ones. The
+			// order never opens the other way, so anything beyond them is ignored.
+			net := 0.0
+			if ps != "long" && ps != "short" {
+				net = math.Min(qty, math.Max(0, b.netPos))
+				if !long {
+					net = math.Min(qty, math.Max(0, -b.netPos))
+				}
+			}
+			switch {
+			case net > 0:
+				closeLots(&b.nets, o, net, price, long)
+				if long {
+					b.netPos -= net
+				} else {
+					b.netPos += net
+				}
+			case long:
 				closeLots(&b.longs, o, qty, price, true)
-			} else {
+			default:
 				closeLots(&b.shorts, o, qty, price, false)
 			}
 		case ps == "long" || ps == "short":

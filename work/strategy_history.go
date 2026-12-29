@@ -34,7 +34,6 @@ const (
 	fillShort                       // the market's history begins inside the range
 	fillCapped                      // maxStrategyBars came first
 	fillFailed                      // maxOlderFails pages in a row did not come
-	fillReplay                      // a replay's bars are cut: none are added
 )
 
 // firstBarAt is the index of the first of bars opening at ms or later.
@@ -55,14 +54,12 @@ func (a *application) strategyFill() strategyFill {
 	if !ok || firstBarAt(a.bars, from.UnixMilli()) >= strategyWarmup {
 		return fillNone
 	}
-	short := dayIn(a.bars[0].T, time.Local).After(from)
+	short := dayIn(a.bars[0].T, a.set.Chart.loc()).After(from)
 	switch {
-	case !a.replay.active && !a.atStart && len(a.bars) < maxStrategyBars && a.olderFails < maxOlderFails:
+	case !a.atStart && len(a.bars) < maxStrategyBars && a.olderFails < maxOlderFails:
 		return fillLoading
 	case !short: // only the warm-up is not all there
 		return fillNone
-	case a.replay.active:
-		return fillReplay
 	case a.atStart:
 		return fillShort
 	case len(a.bars) >= maxStrategyBars:
@@ -92,16 +89,16 @@ func (a *application) strategyPreset() string {
 		return r.Preset
 	}
 	bars, _ := a.displayBars()
-	if from, _, ok := a.strategyRangeBounds(bars); ok && !r.chosen && len(bars) > 0 && !from.After(dayIn(bars[0].T, time.Local)) {
+	if from, _, ok := a.strategyRangeBounds(bars); ok && !r.chosen && len(bars) > 0 && !from.After(dayIn(bars[0].T, a.set.Chart.loc())) {
 		return ""
 	}
 	return r.Preset
 }
 
-// retryStrategyFill asks again, once loadOlder may, for a page the backtest's
-// range needs and that did not come.
-func (a *application) retryStrategyFill() {
-	if a.strategyFill() != fillLoading {
+// retryOlder asks again, once loadOlder may, for a page the chart needs and
+// that did not come.
+func (a *application) retryOlder() {
+	if !a.wantsOlder() {
 		return
 	}
 	c, ctx, sym := a.cell, a.ctx, a.symbol
@@ -122,7 +119,7 @@ func (a *application) retryStrategyFill() {
 // strategyFillNote says over the report's figures that they wait for more
 // bars, or why they start later than the range chosen.
 func (a *application) strategyFillNote(t *ui.Theme, k palette, state strategyReportRange) {
-	first := time.UnixMilli(state.first).Format(strategyDateLayout)
+	first := time.UnixMilli(state.first).In(a.set.Chart.loc()).Format(strategyDateLayout)
 	var text string
 	ink := k.accent
 	switch state.fill {
@@ -134,8 +131,6 @@ func (a *application) strategyFillNote(t *ui.Theme, k palette, state strategyRep
 		text = lang.F("一次回测最多下载 %d 根 K 线，回测从 %s 开始；要看更久可换大一点的周期", maxStrategyBars, first)
 	case fillFailed:
 		text = lang.F("历史 K 线没下载下来，回测从 %s 开始；重新选一次区间再试", first)
-	case fillReplay:
-		text = lang.F("回放中不下载历史 K 线，回测从 %s 开始", first)
 	default:
 		return
 	}

@@ -211,7 +211,59 @@ func firstNonEmpty(xs ...string) string {
 	return ""
 }
 
+type exnessDeal struct {
+	Type       string `json:"type"`
+	OrderID    string `json:"order_id"`
+	PositionID string `json:"position_id"`
+	Direction  string `json:"direction"`
+	Instrument string `json:"instrument"`
+	Price      string `json:"price"`
+	Volume     string `json:"volume"`
+	Profit     struct {
+		Amount string `json:"amount"`
+	} `json:"profit"`
+}
+
+// exnessHistory is the last week's closed orders. What one made comes from
+// the deal that closed its position: a lot is worth another amount on every
+// instrument, and gains in its quote currency.
 func (c *Client) exnessHistory(ctx context.Context, symbol string) ([]Order, error) {
+	var orders []struct {
+		Order exnessOrder `json:"order"`
+	}
+	if err := c.exnessHistoryPage(ctx, "/orders", symbol, &orders); err != nil {
+		return nil, err
+	}
+	var deals []struct {
+		Deal exnessDeal `json:"deal"`
+	}
+	if err := c.exnessHistoryPage(ctx, "/deals", symbol, &deals); err != nil {
+		return nil, err
+	}
+	opened, closed := map[string]string{}, map[string]exnessDeal{}
+	for _, it := range deals {
+		switch d := it.Deal; d.Type {
+		case "open":
+			opened[d.PositionID] = d.Price
+		case "close":
+			closed[d.OrderID] = d
+		}
+	}
+	out := []Order{}
+	for _, it := range orders {
+		o := exnessOrderOf(it.Order, nil)
+		if d, ok := closed[o.ID]; ok {
+			o.Symbol, o.Side = cmp.Or(o.Symbol, d.Instrument), cmp.Or(o.Side, d.Direction)
+			o.Amount, o.Filled, o.AvgPrice = cmp.Or(o.Amount, d.Volume), d.Volume, d.Price
+			o.PnL, o.EntryPrice = d.Profit.Amount, opened[d.PositionID]
+		}
+		out = append(out, o)
+	}
+	return out, nil
+}
+
+// exnessHistoryPage reads the last week's items of the history at path.
+func (c *Client) exnessHistoryPage(ctx context.Context, path, symbol string, items any) error {
 	api := c.exness()
 	// Exness's history endpoint requires a UTC RFC 3339 "Z" suffix; "+00:00"
 	// is rejected with REQUEST_INVALID_TIME_RANGE (3004).
@@ -219,23 +271,17 @@ func (c *Client) exnessHistory(ctx context.Context, symbol string) ([]Order, err
 	if symbol != "" {
 		q.Set("instrument", symbol)
 	}
-	body, err := api.Do(ctx, "GET", api.Account("/v1/history", "/orders?"+q.Encode()), nil, "")
+	body, err := api.Do(ctx, "GET", api.Account("/v1/history", path+"?"+q.Encode()), nil, "")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var got struct {
-		Items []struct {
-			Order exnessOrder `json:"order"`
-		} `json:"items"`
+		Items json.RawMessage `json:"items"`
 	}
-	if err := json.Unmarshal(body, &got); err != nil {
-		return nil, errors.New(lang.T("Exness 返回的历史订单无法解析"))
+	if json.Unmarshal(body, &got) != nil || len(got.Items) > 0 && json.Unmarshal(got.Items, items) != nil {
+		return errors.New(lang.T("Exness 返回的历史订单无法解析"))
 	}
-	out := []Order{}
-	for _, it := range got.Items {
-		out = append(out, exnessOrderOf(it.Order, nil))
-	}
-	return out, nil
+	return nil
 }
 
 // exnessWrite sends a write with idem as its idempotency key, then follows

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -13,7 +14,9 @@ import (
 )
 
 // The object tree, as TradingView's: what is on the chart, by kind. The
-// indicators with an eye, their settings and a delete each; the drawings,
+// indicators with an eye, their settings and a delete each, those on the
+// candles topmost first with the candles among them, all with a step up or
+// down; the drawings,
 // the topmost first, with an eye, a lock, their settings, a step up or down
 // the stack and a delete, a click on one selecting it on the chart; and the
 // market's alerts, with a pause and a delete. Changes to the drawings can be
@@ -76,7 +79,7 @@ func treeSection(t *ui.Theme, name string, n int, empty string, rows func()) {
 // treeRow is a row of the tree: its icon, its name and what it says, and
 // its buttons. It reports a click on the row beside the buttons.
 func treeRow(t *ui.Theme, k palette, key, label string, icon *ui.SVG, name, sub string, faint bool, buttons func()) ui.Element {
-	row := ui.Row().Key(key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(40), mygostyle.NoShrink(true), mygostyle.Padding(0, 12, 0, 24), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Label(label)
+	row := ui.Row().Key(key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(40), mygostyle.NoShrink(true), mygostyle.Padding(mygostyle.Pad(0, 12, 0, 24).Logical()), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).Label(label)
 	row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	ink, muted := t.Text, t.TextMuted
 	if faint {
@@ -92,17 +95,45 @@ func treeRow(t *ui.Theme, k palette, key, label string, icon *ui.SVG, name, sub 
 }
 
 func (a *application) treeIndicators(t *ui.Theme, k palette, changed func()) {
+	stack := a.indicatorStack()
+	steps := func(id int64) {
+		at := slices.Index(stack, id)
+		if at < 0 {
+			return
+		}
+		legendButton(t, k, fmt.Sprintf("tree-ind-up-%d", id), "上移一层", upIcon).Disabled(at == len(stack)-1).OnClick(func() {
+			a.restackIndicator(id, forward)
+			changed()
+		})
+		legendButton(t, k, fmt.Sprintf("tree-ind-down-%d", id), "下移一层", downIcon).Disabled(at == 0).OnClick(func() {
+			a.restackIndicator(id, backward)
+			changed()
+		})
+	}
 	treeSection(t, "指标", len(a.indicators), "还没有指标。顶栏「指标」里添加", func() {
+		order := slices.Clone(stack)
+		slices.Reverse(order)
 		for i := range a.indicators {
-			ind := &a.indicators[i]
+			if !slices.Contains(stack, a.indicators[i].ID) {
+				order = append(order, a.indicators[i].ID)
+			}
+		}
+		for _, id := range order {
+			if id == candlesID {
+				if len(stack) > 1 {
+					treeRow(t, k, "tree-candles", lang.T("K线"), candleIcon, lang.T("K线"), "", false, func() { steps(id) })
+				}
+				continue
+			}
+			ind := a.indicatorByID(id)
 			kind, ok := kindOf(ind.Kind)
 			if !ok {
 				continue
 			}
-			id := ind.ID
 			name := kind.short + " " + ind.paramText()
 			hidden := !a.indShown(ind)
 			treeRow(t, k, fmt.Sprintf("tree-ind-%d", id), strings.TrimSpace(name), fxIcon, strings.TrimSpace(name), lang.T(kind.name), hidden, func() {
+				steps(id)
 				label, icon := "隐藏指标", eyeIcon
 				if hidden {
 					label, icon = "显示指标", eyeOffIcon
@@ -127,6 +158,12 @@ func (a *application) treeIndicators(t *ui.Theme, k palette, changed func()) {
 					a.treeOpen = false
 					a.openIndicator(id)
 				})
+				if kind.custom != "" {
+					legendButton(t, k, fmt.Sprintf("tree-ind-edit-%d", id), "编辑代码", editIcon).OnClick(func() {
+						a.treeOpen = false
+						a.openEditor(kind.key, "")
+					})
+				}
 				legendButton(t, k, fmt.Sprintf("tree-ind-del-%d", id), "删除指标", trashIcon).OnClick(func() {
 					a.deleteIndicator(id)
 					changed()
@@ -137,8 +174,18 @@ func (a *application) treeIndicators(t *ui.Theme, k palette, changed func()) {
 }
 
 // drawingSummary is what the tree says of d beside its name: its text, or
-// where it is.
+// where it is, after its indicator's name in that one's pane.
 func (a *application) drawingSummary(d *drawing) string {
+	ind, k := a.drawingIndicator(d)
+	if k == nil {
+		return a.drawingPlace(d, a.commaPrice(a.symbol, d.Pts[0].P))
+	}
+	return k.short + " · " + a.drawingPlace(d, a.valueTextPrec(k, d.Pts[0].P, ind.precision(k)))
+}
+
+// drawingPlace is d's text, or where it is: at its first point's value,
+// unless its kind is told by something else.
+func (a *application) drawingPlace(d *drawing, value string) string {
 	switch {
 	case d.Text != "" && hasText(d.Kind):
 		return "“" + shorten(strings.ReplaceAll(d.Text, "\n", " "), 28) + "”"
@@ -153,7 +200,7 @@ func (a *application) drawingSummary(d *drawing) string {
 		}
 		return a.set.Chart.crossTime(d.Pts[0].T, a.intervalMs())
 	}
-	return a.commaPrice(a.symbol, d.Pts[0].P)
+	return value
 }
 
 func (a *application) treeDrawings(t *ui.Theme, k palette, changed func()) {
@@ -258,6 +305,8 @@ func (a *application) treeAlerts(t *ui.Theme, k palette, changed func()) {
 				state = lang.F("已触发 %s", a.alertTime(al.TriggeredAt))
 			case !al.Active:
 				state = lang.T("已暂停")
+			default:
+				state = cmp.Or(a.lineTrouble(&al), state)
 			}
 			if n := len(al.And.list()); n > 0 {
 				state = lang.F("并且还有 %d 个条件", n) + " · " + state

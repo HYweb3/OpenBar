@@ -52,10 +52,12 @@ type paperGrab struct {
 
 // paperShown is the paper account whose trades the chart shows, the market
 // they are in for it, and the newest time it shows: the replay's, the one it
-// follows' for a chart following another's (its bars end at that time), or
-// live the account's in the chart's market.
+// follows' for a chart following another's (its bars end at that time), none
+// if that is of another market, or live the account's in the chart's market.
 func (a *application) paperShown() (*paperAccount, string, int64) {
 	switch r := &a.replay; {
+	case r.lead != nil && r.lead.symbol != a.symbol:
+		return nil, "", 0
 	case r.lead != nil:
 		return &r.lead.replay.sim, "", math.MaxInt64
 	case r.active:

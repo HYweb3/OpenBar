@@ -191,13 +191,14 @@ func (a *application) hitAVWAP(m mapper, d *drawing, x, y float32) bool {
 		return false
 	}
 	n := len(m.bars)
+	tol := hitTolerance + a.reach()
 	ax, ay := m.v.x(anchorIdx, m.w, n), m.y(pts[0].VWAP)
-	if math.Hypot(float64(x-ax), float64(y-ay)) <= hitTolerance+2 {
+	if math.Hypot(float64(x-ax), float64(y-ay)) <= float64(tol+2) {
 		return true
 	}
 	from, to := m.v.span(m.w, n)
-	left := int(math.Floor(float64(m.v.index(x-hitTolerance, m.w, n)))) - 1
-	right := int(math.Ceil(float64(m.v.index(x+hitTolerance, m.w, n)))) + 1
+	left := int(math.Floor(float64(m.v.index(x-tol, m.w, n)))) - 1
+	right := int(math.Ceil(float64(m.v.index(x+tol, m.w, n)))) + 1
 	visStart := max(from-1, anchorIdx, left)
 	visEnd := min(to+1, n-1, right)
 	if visEnd <= visStart {
@@ -207,20 +208,20 @@ func (a *application) hitAVWAP(m mapper, d *drawing, x, y float32) bool {
 	for i := i0; i < i1; i++ {
 		x0 := m.v.x(pts[i].Idx, m.w, n)
 		x1 := m.v.x(pts[i+1].Idx, m.w, n)
-		if x < x0-hitTolerance || x > x1+hitTolerance {
+		if x < x0-tol || x > x1+tol {
 			continue
 		}
 		y0, y1 := m.y(pts[i].VWAP), m.y(pts[i+1].VWAP)
-		if distSeg(x, y, x0, y0, x1, y1) <= hitTolerance {
+		if distSeg(x, y, x0, y0, x1, y1) <= tol {
 			return true
 		}
 		if d.BandMult > 0 {
 			u0, u1 := m.y(pts[i].VWAP+d.BandMult*pts[i].Stdev), m.y(pts[i+1].VWAP+d.BandMult*pts[i+1].Stdev)
-			if distSeg(x, y, x0, u0, x1, u1) <= hitTolerance {
+			if distSeg(x, y, x0, u0, x1, u1) <= tol {
 				return true
 			}
 			l0, l1 := m.y(pts[i].VWAP-d.BandMult*pts[i].Stdev), m.y(pts[i+1].VWAP-d.BandMult*pts[i+1].Stdev)
-			if distSeg(x, y, x0, l0, x1, l1) <= hitTolerance {
+			if distSeg(x, y, x0, l0, x1, l1) <= tol {
 				return true
 			}
 		}

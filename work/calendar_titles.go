@@ -163,7 +163,7 @@ var calendarTitles = map[string]string{
 // calendarTitle is an event's title in the language shown. In Chinese, one
 // with a part not known stays as the feed writes it.
 func calendarTitle(title string) string {
-	if lang.English() {
+	if !lang.Chinese() {
 		return title
 	}
 	if who, ok := strings.CutSuffix(title, " Speaks"); ok {

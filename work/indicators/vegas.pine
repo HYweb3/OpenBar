@@ -1,0 +1,37 @@
+//@version=6
+indicator("拉斯维加斯通道", "Vegas", overlay = true)
+
+// EMA144/169 构成中短期隧道，EMA576/676 为 4 倍长期隧道，
+// EMA12 是价格突破的过滤线；隧道方向（快线在慢线上方）用于判断趋势。
+
+lenFast  = input.int(12,  "过滤线 EMA", minval = 1, group = "周期")
+lenMid1  = input.int(144, "隧道快线 EMA", minval = 1, group = "周期")
+lenMid2  = input.int(169, "隧道慢线 EMA", minval = 1, group = "周期")
+lenLong1 = input.int(576, "长期隧道快 EMA", minval = 1, group = "周期")
+lenLong2 = input.int(676, "长期隧道慢 EMA", minval = 1, group = "周期")
+showLong   = input.bool(true, "显示长期隧道 576/676", group = "显示选项")
+showFilter = input.bool(true, "显示过滤线 EMA12", group = "显示选项")
+
+// 与其他内置指标一致：多头绿，空头红；红涨绿跌在设置里对调
+colBull = input.color(#089981, "多头色", group = "配色")
+colBear = input.color(#F23645, "空头色", group = "配色")
+
+emaFast = ta.ema(close, lenFast)
+emaM1   = ta.ema(close, lenMid1)
+emaM2   = ta.ema(close, lenMid2)
+emaL1   = ta.ema(close, lenLong1)
+emaL2   = ta.ema(close, lenLong2)
+
+bullMid  = emaM1 > emaM2
+bullLong = emaL1 > emaL2
+midCol   = bullMid ? colBull : colBear
+longCol  = bullLong ? colBull : colBear
+
+pFast = plot(showFilter ? emaFast : na, "过滤线 EMA12", color = color.new(chart.fg_color, 25), linewidth = 1)
+pM1   = plot(emaM1, "隧道 EMA144", color = midCol, linewidth = 2)
+pM2   = plot(emaM2, "隧道 EMA169", color = midCol, linewidth = 2)
+fill(pM1, pM2, color = bullMid ? color.new(colBull, 65) : color.new(colBear, 65), title = "维加斯隧道")
+
+pL1 = plot(showLong ? emaL1 : na, "长隧道 EMA576", color = longCol, linewidth = 1)
+pL2 = plot(showLong ? emaL2 : na, "长隧道 EMA676", color = longCol, linewidth = 1)
+fill(pL1, pL2, color = bullLong ? color.new(colBull, 78) : color.new(colBear, 78), title = "长期隧道")

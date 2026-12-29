@@ -12,14 +12,8 @@ import (
 
 func drawingWidthApp(t *testing.T, dark bool, locale string) (*application, *ui.Tester) {
 	t.Helper()
-	previousEnglish := lang.English()
-	t.Cleanup(func() {
-		if previousEnglish {
-			lang.Set("en")
-		} else {
-			lang.Set("zh-CN")
-		}
-	})
+	previous := lang.Shown()
+	t.Cleanup(func() { lang.Set(previous) })
 	lang.Set(locale)
 	a := testApp()
 	a.set.Magnet = false

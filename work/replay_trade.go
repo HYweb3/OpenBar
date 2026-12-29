@@ -60,19 +60,19 @@ func formatUSD(v float64) string {
 		return "$0.00"
 	}
 	if v < 0 {
-		return "-$" + commas(strconv.FormatFloat(-v, 'f', 2, 64))
+		return lang.Signed("-$" + commas(strconv.FormatFloat(-v, 'f', 2, 64)))
 	}
 	return "$" + commas(strconv.FormatFloat(v, 'f', 2, 64))
 }
 
 func formatSignedUSD(v float64) string {
 	if math.Abs(v) < 0.005 {
-		return "+$0.00"
+		return lang.Signed("+$0.00")
 	}
 	if v < 0 {
-		return "-$" + commas(strconv.FormatFloat(-v, 'f', 2, 64))
+		return lang.Signed("-$" + commas(strconv.FormatFloat(-v, 'f', 2, 64)))
 	}
-	return "+$" + commas(strconv.FormatFloat(v, 'f', 2, 64))
+	return lang.Signed("+$" + commas(strconv.FormatFloat(v, 'f', 2, 64)))
 }
 
 func formatWholeUSD(v float64) string {
@@ -80,7 +80,7 @@ func formatWholeUSD(v float64) string {
 		return "$0"
 	}
 	if v < 0 {
-		return "-$" + commas(strconv.FormatFloat(-v, 'f', 0, 64))
+		return lang.Signed("-$" + commas(strconv.FormatFloat(-v, 'f', 0, 64)))
 	}
 	return "$" + commas(strconv.FormatFloat(v, 'f', 0, 64))
 }
@@ -88,7 +88,7 @@ func formatWholeUSD(v float64) string {
 func formatCompactSignedUSD(v float64) string {
 	av := math.Abs(v)
 	if av < 0.005 {
-		return "+$0"
+		return lang.Signed("+$0")
 	}
 	sign := "+"
 	if v < 0 {
@@ -96,11 +96,11 @@ func formatCompactSignedUSD(v float64) string {
 	}
 	switch {
 	case av >= 100:
-		return sign + "$" + commas(strconv.FormatFloat(av, 'f', 0, 64))
+		return lang.Signed(sign + "$" + commas(strconv.FormatFloat(av, 'f', 0, 64)))
 	case av >= 10:
-		return sign + "$" + commas(strconv.FormatFloat(av, 'f', 1, 64))
+		return lang.Signed(sign + "$" + commas(strconv.FormatFloat(av, 'f', 1, 64)))
 	default:
-		return sign + "$" + commas(strconv.FormatFloat(av, 'f', 2, 64))
+		return lang.Signed(sign + "$" + commas(strconv.FormatFloat(av, 'f', 2, 64)))
 	}
 }
 
@@ -123,9 +123,16 @@ func (a *application) buildReplayTradeControls(t *ui.Theme, k palette, compact, 
 	if compact {
 		padX = 6
 	}
+	// A phone's are a finger high and share their row.
+	finger := func(b ui.Element) {
+		if a.phone {
+			b.Style(mygostyle.Height(40), mygostyle.Grow(1))
+		}
+	}
 	orderBtn := func(key, label, tip string, col mygostyle.Color, side int) {
 		b := ui.ButtonBase().Key(key).Style(mygostyle.Height(28), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.45))).Label(label).Tooltip(tip)
 		b.Style(mygostyle.Background(col.Alpha(0.16)), mygostyle.Hover(mygostyle.Background(col.Alpha(0.28))))
+		finger(b)
 		b.Children(func() {
 			fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(col))})
 		}).OnClick(func() {
@@ -144,6 +151,7 @@ func (a *application) buildReplayTradeControls(t *ui.Theme, k palette, compact, 
 	} else {
 		flat.Style(mygostyle.PaddingX(padX))
 	}
+	finger(flat)
 	flatInk := t.Text
 	if flatOff {
 		flat.Disabled(true).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line.Alpha(0.6)))
@@ -197,6 +205,7 @@ func (a *application) buildReplayTradeControls(t *ui.Theme, k palette, compact, 
 		pill.Style(mygostyle.Background(k.bg.Alpha(0.5)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
 		pill.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
+	finger(pill)
 	pill.Children(func() {
 		fixedText(ui.Span{Text: pillText, Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(pillCol), mygostyle.FontFeatures("tnum"))})
 	}).OnClick(func() {
@@ -281,8 +290,17 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 		backdrop.Style(mygostyle.Background(mygostyle.RGBA(0, 0, 0, 0.45)))
 
 		panel.Style(mygostyle.Width(680), mygostyle.Height(func() float32 { return min(640, size.Get().Height-48) })).Style(mygostyle.Radius(10), mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{Y: 12, Blur: 40, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Label(lang.T(title))
+		side := float32(24) // the page's margins
+		if a.phone {
+			a.dialogSize(panel, size, 680, 640, 10)
+			side = 12
+		}
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
-			dialogHeader(t, k, title, "关闭交易统计", func() { sim.ReportOpen = false; a.publishUI() })
+			header := dialogHeader
+			if a.phone {
+				header = phoneDialogHeader
+			}
+			header(t, k, title, "关闭交易统计", func() { sim.ReportOpen = false; a.publishUI() })
 			// The chart's market: the replay's, and that of a live trade from
 			// before trades kept theirs. The account is valued with it at
 			// price, the replay's market being "".
@@ -316,7 +334,7 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 							iv, _ := intervalOf(a.interval)
 							sub = fmt.Sprintf("%s · %s · %s", base+a.after(reportSymbol), iv.name(), sub)
 						}
-						ui.Text(sub).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, 24, 10, 24), mygostyle.SingleLine(true))
+						ui.Text(sub).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(0, side, 10, side), mygostyle.SingleLine(!a.phone))
 						ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.NoShrink(true), mygostyle.Background(k.line))
 						a.paperCurrentPosition(t, k, sim, reportSymbol, valued, price, st)
 
@@ -337,7 +355,7 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 						ddText := "0.00%"
 						ddCol := t.Text
 						if st.MaxDrawdown >= 0.005 {
-							ddText = fmt.Sprintf("-%.2f%%", st.MaxDrawdown)
+							ddText = lang.Signed(fmt.Sprintf("-%.2f%%", st.MaxDrawdown))
 							ddCol = k.down
 						}
 						tradesSub := lang.T("空仓")
@@ -353,7 +371,7 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 								}
 							})
 						}
-						ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(12, 24, 8, 24), mygostyle.Gap(8)).Children(func() {
+						ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(12, side, 8, side), mygostyle.Gap(8)).Children(func() {
 							ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8)).Children(func() {
 								kpiCard(lang.T("模拟权益"), formatUSD(st.Equity), lang.F("可用 %s", formatUSD(st.Cash)), t.Text, t.TextMuted)
 								kpiCard(lang.T("净盈亏"), formatSignedUSD(st.NetPnL), pctText(st.NetPct, 2), k.move(st.NetPnL), k.move(st.NetPnL))
@@ -366,7 +384,7 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 							})
 						})
 
-						ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(4, 24, 10, 24), mygostyle.Gap(6)).Children(func() {
+						ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(4, side, 10, side), mygostyle.Gap(6)).Children(func() {
 							ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center)).Children(func() {
 								ui.Text(lang.T("资金曲线")).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.Grow(1), mygostyle.SingleLine(true))
 								ui.Text(lang.F("基准 %s", formatWholeUSD(st.Initial))).Style(mygostyle.FontSize(11.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
@@ -377,19 +395,21 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 								})
 						})
 
-						ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(2, 24, 6, 24), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+						ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(2, side, 6, side), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 							ui.Text(lang.T("成交记录")).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.SingleLine(true))
 							ui.Text(strconv.Itoa(len(sim.Trades))).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 						})
-						ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Height(28), mygostyle.Padding(0, 24), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
-							ui.Text("#").Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(32), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
-							ui.Text(lang.T("品种")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
-							ui.Text(lang.T("方向")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(96), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
-							ui.Text(lang.T("开仓价")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
-							ui.Text(lang.T("平仓价")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
-							ui.Text(lang.T("收益率")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(84), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
-							ui.Text(lang.T("净盈亏")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(104), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
-						})
+						if !a.phone {
+							ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Height(28), mygostyle.Padding(0, 24), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+								ui.Text("#").Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(32), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
+								ui.Text(lang.T("品种")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+								ui.Text(lang.T("方向")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(96), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
+								ui.Text(lang.T("开仓价")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+								ui.Text(lang.T("平仓价")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+								ui.Text(lang.T("收益率")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(84), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
+								ui.Text(lang.T("净盈亏")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Width(104), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.SingleLine(true))
+							})
+						}
 						if len(sim.Trades) == 0 {
 							ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(28, 24), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
 								ui.Text(lang.T(empty)).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.TextAlign(mygostyle.Center))
@@ -410,6 +430,10 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 				} else {
 					sym = reportSymbol
 				}
+				if a.phone {
+					a.phoneTradeRow(t, k, tr, sym, name, sideText, sideCol)
+					return
+				}
 				ui.Row().Key(fmt.Sprintf("replay-trade-%d", tr.ID)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.NoShrink(true), mygostyle.Padding(0, 24), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line.Alpha(0.5)), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
 					ui.Text(strconv.Itoa(tr.ID)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Width(32), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 					ui.Text(name).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.Text), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
@@ -428,19 +452,25 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 				})
 			})
 
-			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(56), mygostyle.NoShrink(true), mygostyle.Padding(0, 24), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() {
-				ui.Button(lang.T("重置模拟账户")).Key("replay-reset-sim").OnClick(func() {
+			finger := func(b ui.Element) ui.Element {
+				if a.phone {
+					b.Style(mygostyle.Height(40))
+				}
+				return b
+			}
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(56), mygostyle.NoShrink(true), mygostyle.Padding(0, side), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.BorderColor(k.line), mygostyle.BorderWidth(1, 0, 0, 0)).Children(func() {
+				finger(ui.Button(lang.T("重置模拟账户")).Key("replay-reset-sim")).OnClick(func() {
 					sim.reset()
 					a.publishUI()
 					if live {
 						a.save()
 					}
 				})
-				ui.Button(lang.T("导出 Excel")).Key("replay-report-export-excel").Label(lang.T("把模拟交易记录导出为 Excel 文件")).OnClick(func() {
+				finger(ui.Button(lang.T("导出 Excel")).Key("replay-report-export-excel").Label(lang.T("把模拟交易记录导出为 Excel 文件"))).OnClick(func() {
 					a.exportPaperTradingExcel(sim, a.symbol)
 				})
 				ui.Box().Style(mygostyle.Grow(1))
-				ui.PrimaryButton(lang.T("关闭")).Key("replay-report-close").OnClick(func() {
+				finger(ui.PrimaryButton(lang.T("关闭")).Key("replay-report-close")).OnClick(func() {
 					sim.ReportOpen = false
 					a.publishUI()
 				})
@@ -449,10 +479,35 @@ func (a *application) buildPaperReportDialog(t *ui.Theme, k palette) {
 	})
 }
 
+// phoneTradeRow is a trade of the report on a phone, too narrow for the
+// desktop's columns: what it made, over where it went in and out.
+func (a *application) phoneTradeRow(t *ui.Theme, k palette, tr paperTrade, sym, name, sideText string, sideCol mygostyle.Color) {
+	pnlCol := k.move(tr.PnL)
+	ui.Column().Key(fmt.Sprintf("replay-trade-%d", tr.ID)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(8, 12), mygostyle.Gap(3), mygostyle.BorderColor(k.line.Alpha(0.5)), mygostyle.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Text(sideText).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(sideCol), mygostyle.Background(sideCol.Alpha(0.16)), mygostyle.Padding(2, 7), mygostyle.Radius(4), mygostyle.NoShrink(true))
+			ui.Text(name).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.Grow(1), mygostyle.MinWidth(0))
+			ui.Text(formatSignedUSD(tr.PnL)).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(pnlCol), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
+		})
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+			prices := fmt.Sprintf("#%d  %s → %s", tr.ID, a.commaPrice(sym, tr.Entry), a.commaPrice(sym, tr.Exit))
+			if why := exitText(tr.Why); why != "" {
+				prices += "  " + why
+			}
+			ui.Text(prices).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.Grow(1), mygostyle.MinWidth(0))
+			ui.Text(pctText(tr.ReturnPct, 2)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(pnlCol), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
+		})
+	})
+}
+
 // paperCurrentPosition lists the open positions, each in its market, chart's
 // for the replay's, worth what it is with valued at price.
 func (a *application) paperCurrentPosition(t *ui.Theme, k palette, sim *paperAccount, chart, valued string, price float64, st paperStats) {
-	ui.Column().Key("paper-current-position").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(12, 24, 4, 24), mygostyle.Gap(6)).Children(func() {
+	side := float32(24)
+	if a.phone {
+		side = 12
+	}
+	ui.Column().Key("paper-current-position").Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(12, side, 4, side), mygostyle.Gap(6)).Children(func() {
 		ui.Text(lang.T("当前持仓")).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(600))
 		ui.Text(lang.F("账户余额 %s · 当前权益 %s", formatUSD(st.Cash), formatUSD(st.Equity))).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
 		if len(sim.Positions) == 0 {

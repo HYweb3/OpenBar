@@ -35,7 +35,13 @@ func (a *application) securityBars(sym, tf string) ([]market.Bar, error) {
 	if !ok {
 		return nil, errors.New(lang.F("认不出周期 %s", tf))
 	}
-	if secondsKey(iv) && !a.hasSeconds(sym) {
+	switch {
+	case a.hasBarsOf(sym, iv):
+	case market.DaysOnly(sym):
+		return nil, errors.New(lang.F("%s 只有日线和更长的周期", sym))
+	case market.IsCryptoCap(sym):
+		return nil, errors.New(lang.F("%s 只有 5 分钟和更长的周期", sym))
+	default:
 		return nil, errors.New(lang.F("%s 没有秒级 K 线", sym))
 	}
 	key := sym + " " + iv
@@ -54,26 +60,16 @@ func (a *application) securityBars(sym, tf string) ([]market.Bar, error) {
 }
 
 // replaySecurity is securityBars cut to the bars closed by the replay's.
-func (a *application) replaySecurity(end int64) func(sym, tf string) ([]market.Bar, error) {
-	return func(sym, tf string) ([]market.Bar, error) {
-		bars, err := a.securityBars(sym, tf)
-		if err != nil {
-			return nil, err
-		}
-		iv, _ := pine.IntervalKey(tf)
-		ms := int64(0)
-		if v, ok := market.ParseInterval(iv); ok {
-			ms = v.Ms()
-		}
-		n := len(bars)
-		for n > 0 && bars[n-1].T+ms > end {
-			n--
-		}
-		if n == 0 {
-			return nil, errors.New(lang.T("回放到的时间之前没有这些 K 线"))
-		}
-		return bars[:n:n], nil
+func (a *application) replaySecurity(sym, tf string) ([]market.Bar, error) {
+	bars, err := a.securityBars(sym, tf)
+	if err != nil {
+		return nil, err
 	}
+	iv, _ := pine.IntervalKey(tf)
+	if bars = a.replayed(bars, iv); len(bars) == 0 {
+		return nil, errors.New(lang.T("回放到的时间之前没有这些 K 线"))
+	}
+	return bars, nil
 }
 
 func (a *application) startSecurityFeed(key, sym, iv string) *securityFeed {
@@ -114,13 +110,13 @@ func (a *application) startSecurityFeed(key, sym, iv string) *securityFeed {
 		}
 		land(func() {
 			f.loading = false
-			if err != nil {
+			if err != nil && len(bars) == 0 {
 				f.err = shorten(errText(err), 160)
 				return
 			}
 			f.bars = slices.Clone(bars)
 		})
-		if err != nil {
+		if err != nil && len(bars) == 0 {
 			return
 		}
 		pause := time.Second
@@ -135,7 +131,7 @@ func (a *application) startSecurityFeed(key, sym, iv string) *securityFeed {
 			case <-time.After(pause):
 			}
 			pause = min(pause*2, 30*time.Second)
-			if got, err := feed.Klines(ctx, sym, iv, 0, 1000); err == nil && len(got) > 0 {
+			if got, _ := feed.Klines(ctx, sym, iv, 0, 1000); len(got) > 0 {
 				land(func() { f.bars, _ = merge(f.bars, got) })
 			}
 		}

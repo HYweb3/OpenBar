@@ -1108,9 +1108,9 @@ func (c *compiler) index(x *indexX, sc *scope) (cx, error) {
 	if off.konst && off.kv < 0 {
 		return cx{}, errAt(x.t, "历史引用不能是负数")
 	}
-	hist := base.hist
-	if base.histSlot > 0 {
-		c.requireHistory(base.histSlot-1, off)
+	hist, slot := base.hist, base.histSlot-1
+	if slot >= 0 {
+		c.requireHistory(slot, off)
 	}
 	if base.konst { // a constant was the same on every bar before
 		kv := base.kv
@@ -1123,6 +1123,7 @@ func (c *compiler) index(x *indexX, sc *scope) (cx, error) {
 	}
 	if hist == nil { // kept as it is worked out
 		buf := c.newLocal(false)
+		slot = buf
 		if base.arr {
 			c.s.arrHistSlots = append(c.s.arrHistSlots, buf)
 		}
@@ -1141,7 +1142,9 @@ func (c *compiler) index(x *indexX, sc *scope) (cx, error) {
 		if math.IsNaN(k) || k < 0 {
 			return math.NaN()
 		}
-		return hist(m, int(k))
+		v := hist(m, int(k))
+		m.takes(slot, int(k)+1) // the bars x itself took are known now
+		return v
 	})
 	out.ref = base.ref
 	out.past = off.konst && off.kv >= 1 && !math.IsInf(off.kv, 0)

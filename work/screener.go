@@ -370,7 +370,7 @@ func (a *application) runScreener() {
 					return
 				}
 				var row screenerRow
-				if err != nil {
+				if err != nil && len(bars) == 0 {
 					row = screenerRow{
 						Symbol:    job.sym,
 						Last:      math.NaN(),
@@ -674,7 +674,7 @@ func (a *application) screenerBody(t *ui.Theme, k palette) {
 					}
 				})
 			}
-			ref := ui.ButtonBase().Key("scr-refresh").Style(mygostyle.Height(28), mygostyle.Padding(0, 10, 0, 10), mygostyle.Margin(0, 0, 0, 6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).
+			ref := ui.ButtonBase().Key("scr-refresh").Style(mygostyle.Height(28), mygostyle.Padding(0, 10, 0, 10), mygostyle.Margin(mygostyle.Pad(0, 0, 0, 6).Logical()), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).
 				Label(lang.T("刷新")).Tooltip(lang.T("重新扫描自选列表"))
 			ref.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 			ref.Children(func() {

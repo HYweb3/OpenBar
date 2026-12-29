@@ -418,8 +418,8 @@ func (a *application) writeStatus() {
 // holds a hash of the text, so any change to it, in either language, makes
 // a new first line.
 func readmeText() string {
-	text := readme
-	if lang.English() {
+	text := lang.Hant(readme)
+	if !lang.Chinese() {
 		text = readmeEn
 	}
 	sum := sha256.Sum256([]byte(text))

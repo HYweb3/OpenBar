@@ -1,0 +1,50 @@
+{
+ "TWSE": [
+  {
+   "Code": "0050",
+   "Name": "元大台灣50"
+  },
+  {
+   "Code": "00631L",
+   "Name": "元大台灣50正2"
+  },
+  {
+   "Code": "00878",
+   "Name": "國泰永續高股息"
+  },
+  {
+   "Code": "1301",
+   "Name": "台塑"
+  },
+  {
+   "Code": "2317",
+   "Name": "鴻海"
+  },
+  {
+   "Code": "2330",
+   "Name": "台積電"
+  }
+ ],
+ "TPEX": [
+  {
+   "SecuritiesCompanyCode": "006201",
+   "CompanyName": "元大富櫃50"
+  },
+  {
+   "SecuritiesCompanyCode": "3105",
+   "CompanyName": "穩懋"
+  },
+  {
+   "SecuritiesCompanyCode": "6488",
+   "CompanyName": "環球晶"
+  },
+  {
+   "SecuritiesCompanyCode": "700019",
+   "CompanyName": "宏捷科統一5C購01"
+  },
+  {
+   "SecuritiesCompanyCode": "8069",
+   "CompanyName": "元太"
+  }
+ ]
+}

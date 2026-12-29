@@ -2,14 +2,12 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"candle/lang"
@@ -19,9 +17,7 @@ import (
 // take: the settings, with the watchlists, workspaces, indicator templates,
 // drawings, alerts and notes they hold, and the user's own Pine scripts.
 // What is this machine's alone stays out (machineOwn). The settings export
-// one and import one; a sync folder, which iCloud Drive, OneDrive, Dropbox
-// or Syncthing keeps alike on every machine, holds one that each machine
-// writes as its setup changes and takes when another wrote it later.
+// one and import one; a sync folder merges them item by item: see sync.go.
 type configBundle struct {
 	App      string            `json:"app"`
 	Version  int               `json:"version"`
@@ -30,68 +26,66 @@ type configBundle struct {
 	Scripts  map[string]string `json:"scripts,omitempty"` // by file name in the indicators folder
 }
 
-const bundleApp, bundleVersion, bundleFile = "OpenBar", 1, "OpenBar-sync.json"
-
-// syncDelay is how long after a change the sync folder gets it, once for
-// the changes that come together; syncEvery how often it is looked at.
-var syncDelay, syncEvery = 2 * time.Second, 3 * time.Second
-
-// syncer is the bundles' state: the dialogs asking for a file or a folder,
-// and the sync folder's.
-type syncer struct {
-	watching bool
-	folder   *syncFolder
-	saveFile func(name string, data []byte) (string, error) // where an export goes, "" for none
-	openFile func() ([]byte, error)                         // what to import, nil for none
-	pickDir  func() (string, error)                         // the sync folder, "" for none
-	pending  bool                                           // a push waits for syncDelay
-	reading  bool                                           // the folder's bundle is being read
-	mod      time.Time                                      // the folder's bundle as last read
-	sum      [32]byte                                       // what the folder and this machine last had alike
-	err      string                                         // why the folder does not sync
-	offer    *syncOffer                                     // a folder chosen that holds a bundle already
-}
-
-// syncFolder shares only the last observed timestamp with the polling goroutine.
-// Changing directories retires the poller, including its timer.
-type syncFolder struct {
-	dir  string
-	stop chan struct{}
-	mod  atomic.Pointer[time.Time]
-}
-
-// syncOffer is a sync folder chosen that holds a bundle: whose setup to
-// keep, the folder's or this machine's, is the user's to say.
-type syncOffer struct {
-	dir string
-	b   configBundle
-	s   settings
-}
+const bundleApp, bundleVersion = "OpenBar", 1
 
 // machineOwn is s with what is this machine's alone as from has it: the
-// 快期 login, the OANDA account and its token, the Twelve Data key, the proxy, the local API and the sync
+// 快期 login, the mail account, the OANDA account and its token, the Twelve Data key, the proxy, the local API and the sync
 // folder. A token trades the account, live ones included, so it stays with
 // the machine the settings page says keeps it: never in an export, never in
-// a sync folder another machine's setup is read from.
+// a sync folder in the clear (sync_secrets.go seals them there).
 func machineOwn(s, from settings) settings {
 	s.TqUser, s.TqPass, s.TqPassIn = from.TqUser, from.TqPass, from.TqPassIn
-	s.Oanda, s.Proxy = from.Oanda, from.Proxy
-	s.TwelveData.Key = from.TwelveData.Key
+	s.Oanda, s.Proxy, s.Mail = from.Oanda, from.Proxy, from.Mail
+	s.TwelveData.Key, s.TwelveData.KeyIn = from.TwelveData.Key, from.TwelveData.KeyIn
 	s.LocalAPI, s.LocalAPIPort = from.LocalAPI, from.LocalAPIPort
 	s.LocalAPIKey, s.AIScripts = from.LocalAPIKey, from.AIScripts
-	s.SyncDir, s.SyncAt = from.SyncDir, from.SyncAt
+	s.SyncDir, s.SyncTo, s.SyncAt = from.SyncDir, from.SyncTo, from.SyncAt
 	s.TradeNotify.Webhook = from.TradeNotify.Webhook
 	s.AutoTrade.SignalWebhook = from.AutoTrade.SignalWebhook
 	return s
 }
 
-// bundle is the setup as it is, saved at saved, and the sum of what it
-// holds, whenever saved.
-func (a *application) bundle(saved time.Time) ([]byte, [32]byte, error) {
-	b := configBundle{App: bundleApp, Version: bundleVersion}
+// bundle is the setup as it is, saved at saved. It leaves this machine, so its alerts have no
+// webhooks: the address alone lets anyone post to a Discord or Slack. One
+// that had nothing else to tell by shows a toast instead.
+func (a *application) bundle(saved time.Time) ([]byte, error) {
+	s := a.current()
+	s.Alerts = withoutWebhooks(s.Alerts)
+	return a.bundleOf(s, saved)
+}
+
+// withoutWebhooks are alerts for another machine to have: see bundle.
+func withoutWebhooks(alerts []priceAlert) []priceAlert {
+	alerts = slices.Clone(alerts)
+	for i := range alerts {
+		al := &alerts[i]
+		if hookOnly(*al) {
+			al.NoToast = false
+		}
+		al.Webhook, al.WebhookErr = "", ""
+	}
+	return alerts
+}
+
+func hookOnly(al priceAlert) bool { return al.Webhook != "" && al.NoToast && al.NoDesktop }
+
+// keepWebhooks gives alerts of a bundle that came without their webhooks the
+// ones own, this machine's, have.
+func keepWebhooks(alerts, own []priceAlert) {
+	for i := range alerts {
+		al := &alerts[i]
+		if j := slices.IndexFunc(own, func(o priceAlert) bool { return o.ID == al.ID && o.Symbol == al.Symbol }); j >= 0 && al.Webhook == "" {
+			al.Webhook = own[j].Webhook
+			al.NoToast = al.NoToast || al.NoDesktop && hookOnly(own[j])
+		}
+	}
+}
+
+func (a *application) bundleOf(s settings, saved time.Time) ([]byte, error) {
+	b := configBundle{App: bundleApp, Version: bundleVersion, Saved: saved}
 	var err error
-	if b.Settings, err = json.Marshal(machineOwn(a.current(), settings{})); err != nil {
-		return nil, [32]byte{}, err
+	if b.Settings, err = json.Marshal(machineOwn(s, settings{})); err != nil {
+		return nil, err
 	}
 	if dir := a.indicatorsDir(); dir != "" {
 		files, _ := readScripts(dir, nil)
@@ -102,10 +96,7 @@ func (a *application) bundle(saved time.Time) ([]byte, [32]byte, error) {
 			b.Scripts[filepath.Base(p)] = f.src
 		}
 	}
-	held, _ := json.Marshal(b)
-	b.Saved = saved
-	data, err := json.MarshalIndent(b, "", "  ")
-	return data, sha256.Sum256(held), err
+	return json.MarshalIndent(b, "", "  ")
 }
 
 // parseBundle reads a bundle, refusing what is not one this version takes.
@@ -114,18 +105,24 @@ func parseBundle(data []byte) (configBundle, settings, error) {
 	if err := json.Unmarshal(data, &b); err != nil || b.App != bundleApp {
 		return b, settings{}, errors.New(lang.T("这不是 OpenBar 的配置文件"))
 	}
+	if !bytes.HasPrefix(bytes.TrimSpace(b.Settings), []byte("{")) { // a sync folder's file, for one
+		return b, settings{}, errors.New(lang.T("配置文件里没有设置"))
+	}
 	if b.Version < 1 || b.Version > bundleVersion {
 		return b, settings{}, errors.New(lang.T("这个配置文件来自更新版本的 OpenBar，请先升级"))
 	}
-	if !bytes.HasPrefix(bytes.TrimSpace(b.Settings), []byte("{")) {
-		return b, settings{}, errors.New(lang.T("配置文件里没有设置"))
-	}
 	for name := range b.Scripts {
-		if name != filepath.Base(name) || strings.ContainsAny(name, "/\\") || strings.HasPrefix(name, ".") || !strings.EqualFold(filepath.Ext(name), ".pine") {
+		if !scriptFileName(name) {
 			return b, settings{}, errors.New(lang.F("配置文件里的脚本名不对：%s", name))
 		}
 	}
 	return b, parseSettings(b.Settings), nil
+}
+
+// scriptFileName is whether name is a script's in the indicators folder, and
+// not a way out of it.
+func scriptFileName(name string) bool {
+	return name == filepath.Base(name) && !strings.ContainsAny(name, "/\\") && !strings.HasPrefix(name, ".") && strings.EqualFold(filepath.Ext(name), ".pine")
 }
 
 // takeBundle makes b, with its settings s, the setup here: its scripts go
@@ -152,6 +149,7 @@ func (a *application) takeBundle(b configBundle, s settings) error {
 	for _, c := range a.allCells() { // the tabs not shown keep their feeds too
 		a.on(c, a.park)
 	}
+	keepWebhooks(s.Alerts, a.set.Alerts)
 	a.set = machineOwn(s, a.set)
 	a.twelve.Key = a.set.TwelveData.key() // this machine's key, used as the bundle prefers
 	// A bundle holds the one chart area: its charts are the one tab.
@@ -165,7 +163,7 @@ func (a *application) takeBundle(b configBundle, s settings) error {
 	a.tabs = []*tab{{tabSettings: a.set.Tabs[0], cells: a.cells}}
 	a.active, a.maxed, a.sel, a.creating, a.paper = a.set.Active, -1, 0, nil, paperForm{}
 	a.cell = a.activeCell()
-	a.nextID, a.alertID, a.noteID = maxDrawingID(a.set.Drawings), maxAlertID(a.set.Alerts), maxNoteID(a.set.Notes)
+	a.nextID, a.alertID, a.noteID = maxDrawingID(a.set.Drawings, a.set.Alerts), maxAlertID(a.set.Alerts), maxNoteID(a.set.Notes)
 	if dir != "" {
 		files, _ := readScripts(dir, nil)
 		a.takeScripts(files, true) // on the charts where the settings have them, and fixed there
@@ -184,7 +182,7 @@ func (a *application) exportBundle() {
 	if a.syncer.saveFile == nil {
 		return
 	}
-	data, _, err := a.bundle(time.Now().UTC())
+	data, err := a.bundle(time.Now().UTC())
 	path := ""
 	if err == nil {
 		path, err = a.syncer.saveFile("OpenBar-"+time.Now().Format("20060102")+".json", data)
@@ -240,14 +238,15 @@ func (a *application) replaceSetup(b configBundle, s settings) error {
 }
 
 // backup writes the setup as it is beside the settings file, before
-// another's replaces it, and returns where; "" when it could not.
+// another's replaces it, and returns where; "" when it could not. It stays on
+// this machine, for its user alone, so its alerts keep their webhooks.
 func (a *application) backup() string {
 	if a.file == "" {
 		return ""
 	}
 	path := filepath.Join(filepath.Dir(a.file), "OpenBar-backup.json")
-	data, _, err := a.bundle(time.Now().UTC())
-	if err != nil || writeAtomic(path, data, 0o644) != nil {
+	data, err := a.bundleOf(a.current(), time.Now().UTC())
+	if err != nil || writeAtomic(path, data, 0o600) != nil {
 		return ""
 	}
 	return path
@@ -265,210 +264,4 @@ func usableDir(dir string) error {
 	f.Close()
 	os.Remove(f.Name())
 	return nil
-}
-
-// chooseSyncDir syncs the setup through dir. A folder holding a bundle
-// already, from another machine, waits for the user to say whose setup to
-// keep (syncOffer).
-func (a *application) chooseSyncDir(dir string) {
-	a.syncer.err, a.syncer.offer = "", nil
-	if err := usableDir(dir); err != nil {
-		a.syncer.err = err.Error()
-		return
-	}
-	if data, err := os.ReadFile(filepath.Join(dir, bundleFile)); err == nil {
-		b, s, err := parseBundle(data)
-		if err != nil {
-			a.syncer.err = lang.F("文件夹里的 %s 读不出来：%s", bundleFile, err)
-			return
-		}
-		a.syncer.offer = &syncOffer{dir, b, s}
-		return
-	}
-	a.set.SyncDir, a.set.SyncAt, a.syncer.sum = dir, time.Time{}, [32]byte{}
-	a.updateSyncWatch()
-	a.pushSync()
-}
-
-// settleOffer syncs through the folder offered: theirs takes the setup it
-// holds, else this machine's goes over it.
-func (a *application) settleOffer(theirs bool) {
-	o := a.syncer.offer
-	a.syncer.offer = nil
-	if o == nil {
-		return
-	}
-	if !theirs {
-		a.set.SyncDir, a.set.SyncAt, a.syncer.sum = o.dir, time.Time{}, [32]byte{}
-		a.updateSyncWatch()
-		a.pushSync()
-		return
-	}
-	if err := a.replaceSetup(o.b, o.s); err != nil {
-		a.syncer.err = err.Error()
-		return
-	}
-	a.synced(o.dir, o.b.Saved)
-}
-
-// synced keeps that the setup here is the bundle dir holds, saved at, which
-// a push then leaves alone.
-func (a *application) synced(dir string, at time.Time) {
-	a.set.SyncDir, a.set.SyncAt, a.syncer.err = dir, at, ""
-	a.updateSyncWatch()
-	_, a.syncer.sum, _ = a.bundle(at)
-	a.save()
-}
-
-func (a *application) stopSync() {
-	a.set.SyncDir, a.set.SyncAt = "", time.Time{}
-	a.updateSyncWatch()
-	a.syncer.err, a.syncer.offer, a.syncer.sum, a.syncer.mod = "", nil, [32]byte{}, time.Time{}
-	a.save()
-}
-
-// pushSoon pushes the setup syncDelay after it changed.
-func (a *application) pushSoon() {
-	if a.set.SyncDir == "" || a.syncer.pending {
-		return
-	}
-	a.syncer.pending = true
-	a.spawn(func() {
-		time.Sleep(syncDelay)
-		a.post(func() {
-			a.syncer.pending = false
-			a.pushSync()
-		})
-	})
-}
-
-// pushSync writes the setup to the sync folder, unless the folder has it.
-func (a *application) pushSync() {
-	if a.set.SyncDir == "" {
-		return
-	}
-	now := time.Now().UTC()
-	data, sum, err := a.bundle(now)
-	if err == nil && sum == a.syncer.sum {
-		return
-	}
-	if err == nil {
-		err = writeAtomic(filepath.Join(a.set.SyncDir, bundleFile), data, 0o644)
-	}
-	if err != nil {
-		a.syncer.err = lang.F("同步文件夹写不进去：%s", err)
-		return
-	}
-	a.syncer.err, a.syncer.sum, a.set.SyncAt = "", sum, now
-	saveSettings(a.file, a.current()) // not save, which would push again
-}
-
-// watchSync looks at the sync folder every syncEvery while OpenBar runs.
-func (a *application) watchSync() {
-	a.syncer.watching = true
-	a.updateSyncWatch()
-}
-
-func (a *application) updateSyncWatch() {
-	s := &a.syncer
-	if !s.watching {
-		return
-	}
-	dir := a.set.SyncDir
-	if s.folder != nil && s.folder.dir != dir {
-		close(s.folder.stop)
-		s.folder = nil
-		s.mod = time.Time{}
-	}
-	if dir == "" {
-		return
-	}
-	mod := s.mod
-	if s.folder != nil {
-		s.folder.mod.Store(&mod)
-		return
-	}
-	folder := &syncFolder{dir: dir, stop: make(chan struct{})}
-	folder.mod.Store(&mod)
-	s.folder = folder
-	go func() {
-		t := time.NewTicker(syncEvery)
-		defer t.Stop()
-		path := filepath.Join(dir, bundleFile)
-		for {
-			select {
-			case <-folder.stop:
-				return
-			case <-t.C:
-				if info, err := os.Stat(path); err == nil && info.ModTime().Equal(*folder.mod.Load()) {
-					continue
-				}
-				a.post(func() {
-					if s.folder == folder {
-						a.pullSync()
-					}
-				})
-			}
-		}
-	}()
-}
-
-// pullSync reads the sync folder's bundle, away from the window, once it
-// changed, and takes it when another machine wrote it since this one last
-// synced; while the user is in the middle of something, it waits for the
-// next look. A bundle gone from the folder is written again.
-func (a *application) pullSync() {
-	dir, seen := a.set.SyncDir, a.syncer.mod
-	if dir == "" || a.syncer.reading {
-		return
-	}
-	a.syncer.reading = true
-	a.spawn(func() {
-		path := filepath.Join(dir, bundleFile)
-		var data []byte
-		info, err := os.Stat(path)
-		if err == nil && !info.ModTime().Equal(seen) {
-			data, err = os.ReadFile(path)
-		}
-		a.post(func() {
-			a.syncer.reading = false
-			switch {
-			case dir != a.set.SyncDir:
-			case errors.Is(err, fs.ErrNotExist):
-				a.syncer.sum = [32]byte{}
-				a.pushSync()
-			case err != nil:
-				a.syncer.err = lang.F("同步文件夹读不出来：%s", err)
-			case data != nil:
-				a.takeSynced(dir, info.ModTime(), data)
-			}
-		})
-	})
-}
-
-// takeSynced takes data, the bundle dir holds as of mod, if the user is
-// free and another machine wrote it: it is not the one this machine last
-// wrote or took, whatever the machines' clocks say. The one it last had,
-// it gets what changed here since, as when the folder could not be written.
-func (a *application) takeSynced(dir string, mod time.Time, data []byte) {
-	defer a.updateSyncWatch()
-	b, s, err := parseBundle(data)
-	if err != nil {
-		a.syncer.err, a.syncer.mod = lang.F("文件夹里的 %s 读不出来：%s", bundleFile, err), mod
-		return
-	}
-	if b.Saved.Equal(a.set.SyncAt) {
-		a.syncer.mod = mod
-		a.pushSync()
-		return
-	}
-	if a.modalOpen() || a.drag != dragNone || a.creating != nil {
-		return
-	}
-	if err := a.takeBundle(b, s); err != nil {
-		a.syncer.err = err.Error()
-		return
-	}
-	a.syncer.mod = mod
-	a.synced(dir, b.Saved)
 }

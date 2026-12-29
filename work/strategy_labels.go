@@ -16,6 +16,54 @@ import (
 // before there were any have no such key, and show them.
 const orderLabelsKey = "orders"
 
+// fillPricesKey is the same of the marks at the prices orders filled at.
+const fillPricesKey = "fills"
+
+// exitInk is the color of an exit's marks, neither side's own.
+var exitInk = mygostyle.RGBA(186, 104, 255, 1)
+
+// drawFillPrices marks the prices res traded at on their bars: an entry's
+// by a triangle at the bar's left edge and a line across it, an exit's by
+// one at its right edge.
+func drawFillPrices(cv canvas, res *pine.StrategyResult, halo mygostyle.Color) {
+	half := max(cv.bw/2, 1)
+	mark := func(bar int, price, dir float64, col mygostyle.Color) {
+		y := cv.mid(cv.y(price))
+		if bar < cv.from || bar > cv.to || y < cv.r.Y-4 || y > cv.r.Y+cv.r.H+4 {
+			return
+		}
+		const w, h = float32(6), float32(4)
+		d, tip := float32(dir), cv.x(bar)+float32(dir)*half
+		var outer, tri ui.Path
+		outer.MoveTo(tip-d*1.5, y).LineTo(tip+d*(w+1), y-h-1.5).LineTo(tip+d*(w+1), y+h+1.5).Close()
+		cv.p.FillPath(&outer, halo)
+		tri.MoveTo(tip, y).LineTo(tip+d*w, y-h).LineTo(tip+d*w, y+h).Close()
+		cv.p.FillPath(&tri, col)
+	}
+	i0 := sort.Search(len(res.Signals), func(i int) bool { return res.Signals[i].Bar >= cv.from })
+	for _, sig := range res.Signals[i0:] {
+		if sig.Bar > cv.to {
+			break
+		}
+		if sig.Kind != "entry" {
+			continue
+		}
+		col := cv.k.up
+		if sig.Side < 0 {
+			col = cv.k.down
+		}
+		if y := cv.mid(cv.y(sig.Price)); y >= cv.r.Y && y <= cv.r.Y+cv.r.H {
+			x := cv.x(sig.Bar)
+			cv.p.Line(x-half, y, x+half, y, 3*cv.px, halo)
+			cv.p.Line(x-half, y, x+half, y, cv.px, col)
+		}
+		mark(sig.Bar, sig.Price, -1, col)
+	}
+	for _, tr := range res.Trades {
+		mark(tr.ExitBar, tr.Exit, 1, exitInk)
+	}
+}
+
 const (
 	orderLabelRunes = 28 // of a longer comment, what is drawn
 	orderLabelLines = 4  // of one bar's orders on a side, the rest counted
@@ -23,7 +71,7 @@ const (
 )
 
 // An orderStack is the labels of a bar's orders on one side of it: the buys
-// below, the sells above. entry is whether a triangle is there too.
+// below, the sells above. entry is whether one of them is an entry.
 type orderStack struct {
 	bar    int
 	below  bool
@@ -120,10 +168,7 @@ func placeOrders(stacks []orderStack, r ui.Rect, at func(orderStack) (x, y float
 		for _, l := range lines {
 			w = max(w, width(l.text))
 		}
-		gap := float32(5)
-		if s.entry {
-			gap = 15 // past the triangle
-		}
+		const gap = float32(15) // past the triangle
 		h := orderLabelLineH * float32(len(lines))
 		box := ui.Rect{X: x - w/2 - 3, Y: y + gap, W: w + 6, H: h}
 		if !s.below {

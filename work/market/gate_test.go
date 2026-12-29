@@ -474,6 +474,9 @@ func TestGateStreamsPing(t *testing.T) {
 			"watch": func(ctx context.Context) error {
 				return g.Watch(ctx, []string{g.id("BTC_USDT")}, func(Ticker) {})
 			},
+			"trades": func(ctx context.Context) error {
+				return g.StreamTrades(ctx, g.id("BTC_USDT"), func(Trade) {})
+			},
 		} {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			done := make(chan error, 1)

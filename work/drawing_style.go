@@ -220,13 +220,13 @@ func textSpan(d *drawing, text string, c mygostyle.Color) ui.Span {
 
 func hasLineStyle(kind string) bool {
 	_, arrow := arrowKind(kind)
-	return kind != "text" && kind != "range" && kind != "callout" && !arrow && !isPosition(kind)
+	return kind != "text" && !isRange(kind) && kind != "callout" && !arrow && !isPosition(kind)
 }
 func hasExtend(kind string) bool {
 	return kind == "trend" || kind == "ray" || kind == "channel" || kind == "rect" || kind == "fib" || kind == "fib_ext" || kind == "fib_channel"
 }
 func hasBack(kind string) bool {
-	return kind == "rect" || kind == "rotrect" || kind == "circle" || kind == "ellipse" || kind == "triangle" || kind == "channel" || hasLevels(kind) || kind == "avwap" || kind == "text" || kind == "range" || kind == "callout"
+	return kind == "rect" || kind == "rotrect" || kind == "circle" || kind == "ellipse" || kind == "triangle" || kind == "channel" || hasLevels(kind) || kind == "avwap" || kind == "text" || isRange(kind) || kind == "callout"
 }
 func hasMid(kind string) bool { return kind == "channel" || kind == "rect" }
 func hasLabels(kind string) bool {
@@ -248,7 +248,7 @@ func hiddenOn(d *drawing, iv string) bool { return slices.Contains(d.HideOn, iv)
 // The parts of a drawing that are its look, which a tool's default keeps.
 func styleOf(d drawing) drawing {
 	d.ID, d.Pts, d.Locked, d.Text = 0, nil, false, ""
-	d.Hidden, d.Behind = false, false
+	d.Hidden, d.Behind, d.Pane = false, false, paneRef{}
 	d.Levels = slices.Clone(d.Levels)
 	d.HideOn = slices.Clone(d.HideOn)
 	return d
@@ -343,7 +343,7 @@ func strokeLine(p *ui.Painter, x0, y0, x1, y1, w float32, c mygostyle.Color, sty
 	}
 	on, off := dashOf(style, w)
 	dx, dy := x1-x0, y1-y0
-	n := float32(math.Hypot(float64(dx), float64(dy)))
+	n := math.Hypot(float64(dx), float64(dy))
 	if n == 0 {
 		return
 	}
@@ -353,10 +353,12 @@ func strokeLine(p *ui.Painter, x0, y0, x1, y1, w float32, c mygostyle.Color, sty
 	if t1 <= t0 {
 		return
 	}
-	period := on + off
-	start := float32(math.Floor(float64(t0*n/period))) * period
-	for s := start; s < t1*n; s += period {
-		a, b := max(s, 0)/n, min(s+on, n)/n
+	// Counted in float64: a line to a time far off is so long that a float32
+	// plus a dash is the same number, and the loop would never end.
+	period := float64(on + off)
+	for i := math.Floor(float64(t0) * n / period); i*period < float64(t1)*n; i++ {
+		s := i * period
+		a, b := float32(max(s, 0)/n), float32(min(s+float64(on), n)/n)
 		if b <= a {
 			continue
 		}
@@ -515,7 +517,7 @@ func fibText(d *drawing, l fibLevel, pr float64, dec int) string {
 func trendStats(m mapper, p0, p1 point, dec int, angle float64) []string {
 	move, pct := p1.P-p0.P, 0.0
 	if p0.P != 0 {
-		pct = move / p0.P * 100
+		pct = move / math.Abs(p0.P) * 100
 	}
 	bars := int(math.Round(m.idx(p1.T) - m.idx(p0.T)))
 	return []string{

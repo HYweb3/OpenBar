@@ -272,9 +272,15 @@ func (a *application) paperBar(t *ui.Theme, k palette) {
 
 func (a *application) buildPaperBar(t *ui.Theme, k palette, compact bool) {
 	acct, f := &a.set.Paper.Acct, &a.paper
-	a.floatingBar(t, k, "paper", &a.set.PaperBarX, &a.set.PaperBarY, lang.T("拖动模拟交易工具栏"), func(grip func()) {
+	bar := func(build func(grip func())) {
+		a.floatingBar(t, k, "paper", &a.set.PaperBarX, &a.set.PaperBarY, lang.T("拖动模拟交易工具栏"), build)
+	}
+	if a.phone {
+		bar = phoneDock
+	}
+	bar(func(grip func()) {
 		ui.Column().Key("paper-bar").Style(mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.25)})).Label(lang.T("模拟交易")).Children(func() {
-			ui.Row().Style(mygostyle.Height(40), mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
+			a.tradeRow().Children(func() {
 				grip()
 				tradeRegion(a, func() paperPillState {
 					return paperPillState{acct.Cash, a.paperMark(), fmt.Sprint(acct.Marks), acct.holding(), acct.ReportOpen}
@@ -287,7 +293,7 @@ func (a *application) buildPaperBar(t *ui.Theme, k palette, compact bool) {
 				a.paperOrderControls(t, k, compact)
 				if len(acct.in(a.symbol)) > 0 {
 					replayDivider(k, compact)
-					a.paperPositionControls(t, k, compact)
+					a.paperPositionControls(t, k, compact && !a.phone)
 				}
 				replayDivider(k, compact)
 				a.replayIconButton(t, k, "paper-off", "关闭模拟交易", "关闭模拟交易（账户会保留）", clearIcon, false, compact).OnClick(func() {
@@ -470,7 +476,7 @@ func (a *application) paperOrderControls(t *ui.Theme, k palette, compact bool) {
 		col        mygostyle.Color
 		side       int
 	}{{"paper-buy", "买入", k.up, 1}, {"paper-sell", "卖出", k.down, -1}} {
-		b := ui.ButtonBase().Key(o.key).Style(mygostyle.Height(28), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(o.col.Alpha(0.45))).Label(lang.T(o.label))
+		b := ui.ButtonBase().Key(o.key).Style(mygostyle.Height(a.orderButtonH()), mygostyle.Padding(0, padX, 0, padX), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.BorderWidth(1), mygostyle.BorderColor(o.col.Alpha(0.45))).Label(lang.T(o.label))
 		b.Style(mygostyle.Background(o.col.Alpha(0.16)), mygostyle.Hover(mygostyle.Background(o.col.Alpha(0.28))))
 		b.Children(func() {
 			fixedText(ui.Span{Text: lang.T(o.label), Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(o.col))})
@@ -488,7 +494,7 @@ func (a *application) paperOrdersMenu(t *ui.Theme, k palette) {
 	acct := &a.set.Paper.Acct
 	ui.Column().Style(mygostyle.Width(240), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 		for _, o := range acct.Orders {
-			ui.Row().Key(fmt.Sprintf("paper-order-%d", o.ID)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.Padding(0, 4, 0, 10), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Row().Key(fmt.Sprintf("paper-order-%d", o.ID)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.Padding(mygostyle.Pad(0, 4, 0, 10).Logical()), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 				text := orderText(o.Kind, o.Side) + "  " + a.commaPrice(o.Symbol, o.Price)
 				if o.Symbol != a.symbol {
 					base, _ := a.names(o.Symbol)

@@ -95,7 +95,9 @@ func (r *refusing) RoundTrip(req *http.Request) (*http.Response, error) {
 // the market left is dropped.
 func TestStrategyRangeDownloadStops(t *testing.T) {
 	pause := olderPause
-	olderPause = 20 * time.Millisecond
+	// Long enough that one rendered frame, slow under the race detector, does
+	// not outlast the pause before the test asks for a retry.
+	olderPause = time.Second
 	t.Cleanup(func() { olderPause = pause })
 	all := readmeBars(20_000, 900_000)
 	source := &refusing{}

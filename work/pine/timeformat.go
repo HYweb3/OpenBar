@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -62,9 +63,20 @@ func formatTimeLocation(zone string) (*time.Location, bool) {
 	if zone == "Local" { // the machine's zone: a script's text would differ by who runs it
 		return nil, false
 	}
+	if loc, ok := zones.Load(zone); ok {
+		return loc.(*time.Location), true
+	}
 	loc, err := time.LoadLocation(zone)
-	return loc, err == nil
+	if err != nil || zone == "" { // "" loads as UTC, but names no zone
+		return nil, false
+	}
+	zones.Store(zone, loc)
+	return loc, true
 }
+
+// zones are the zones loaded by name: a script asks for its own on every
+// bar, and each load reads the zone's file.
+var zones sync.Map
 
 // offsetZone is the zone of offset, a sign and H, HH, H:mm, HH:mm or HHmm.
 func offsetZone(offset string) (*time.Location, bool) {

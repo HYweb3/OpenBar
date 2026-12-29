@@ -65,13 +65,13 @@ func (a *application) favAt() (float32, float32) {
 }
 
 // favSpot is where the bar goes. When the docked Order Book panel narrows the
-// chart and the bar is kept near its top-right default, step it visually below
+// chart, or a tablet's screen does, and the bar is kept near its top-right default, step it visually below
 // the chart legend without mutating FavX/FavY so it returns to the top-right
-// corner once the panel closes.
+// corner once there is room.
 func (a *application) favSpot() (float32, float32) {
 	rw, rh := a.favRoom()
 	x, y := float32(a.set.FavX)*rw, float32(a.set.FavY)*rh
-	if !a.set.OrderBook && !a.set.GEX || a.set.FavY > 0.05 || a.area.W <= 0 || len(a.cells) == 0 {
+	if !a.mobile && !a.set.OrderBook && !a.set.GEX || a.set.FavY > 0.05 || a.area.W <= 0 || len(a.cells) == 0 {
 		return x, y
 	}
 	w, h := a.favSize()
@@ -203,7 +203,7 @@ func (a *application) favBar(t *ui.Theme, k palette) {
 	ui.Watch(func() placement { return placement{bar.Size().Get(), a.legendLayout.Get()} }, func(_, _ placement) { pos.Set(position()) })
 	bar.Children(func() {
 		a.dragGrip(t, k, "fav-grip", lang.T("拖动常用工具栏"), lang.T("按住拖动，右键可固定到顶栏"), favGrip, toolBtn, 17, func(dx, dy float32) { a.moveFav(dx, dy); pos.Set(position()) }).
-			ContextMenu(a.favPlaceMenu)
+			ContextMenu(a.menu(a.favPlaceMenu))
 		a.favButtons(t, k, toolBtn, toolIcon, favTradeW) // as large as the tools' column
 	})
 }
@@ -252,12 +252,12 @@ func (a *application) favButtons(t *ui.Theme, k palette, size, icon, tradeW floa
 		b.Children(func() {
 			ui.Icon(glyph).Style(s.Width(icon), s.Height(icon), s.TextColor(t.Text), s.When(on, s.TextColor(k.accent)))
 		})
-		b.ContextMenu(func(m *ui.Menu) {
+		b.ContextMenu(a.menu(func(m *ui.Menu) {
 			m.Item(lang.T("从常用工具栏移除")).OnClick(func() {
 				a.toggleFav(kind)
 			})
 			a.favPlaceMenu(m)
-		})
+		}))
 		b.OnClick(func() {
 			a.pickTool(kind)
 		})
@@ -272,7 +272,7 @@ func (a *application) favButtons(t *ui.Theme, k palette, size, icon, tradeW floa
 		ui.Icon(liveTradeIcon).Style(s.Width(icon-4), s.Height(icon-4), s.TextColor(t.Text), ink)
 		ui.Text(lang.T("交易")).Style(s.FontSize(10), s.FontWeight(600), s.TextColor(t.Text), ink, s.SingleLine(true))
 	})
-	trade.ContextMenu(a.favPlaceMenu)
+	trade.ContextMenu(a.menu(a.favPlaceMenu))
 	trade.OnClick(func() {
 		a.showRealTradingToolbar()
 		a.publishUI()
@@ -289,11 +289,11 @@ func (a *application) toolWithStar(t *ui.Theme, k palette, tl drawTool) (b ui.El
 		if fav {
 			label, icon, col = lang.T("从常用工具栏移除"), starFillIcon, s.Hex("#f0b90b")
 		}
-		b.ContextMenu(func(m *ui.Menu) {
+		b.ContextMenu(a.menu(func(m *ui.Menu) {
 			m.Item(label).OnClick(func() {
 				a.toggleFav(tl.kind)
 			})
-		})
+		}))
 		star := ui.ButtonBase().Key("star-"+tl.kind).Style(s.Position(s.Absolute), s.Top(-3), s.Right(-5), s.Width(16), s.Height(16), s.Align(s.Center), s.Justify(s.Center), s.Radius(8), s.Cursor(s.CursorPointer)).Label(label + " " + lang.T(tl.label)).Tooltip(label)
 		star.Children(func() {
 			ui.Icon(icon).Style(s.Width(11), s.Height(11), s.TextColor(col))
