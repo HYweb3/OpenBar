@@ -465,3 +465,26 @@ func TestGoogleWatch(t *testing.T) {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDesktopGoogleClient(t *testing.T) {
+	c := desktopGoogleClient(t.TempDir(), nil)
+	if c.id != googleDesktopID+googleIDSuffix || c.secret != "" {
+		t.Fatalf("default desktop client: %+v", c)
+	}
+	if c2 := desktopGoogleClient(t.TempDir(), []byte("release-secret\n")); c2.id != c.id || c2.secret != "release-secret" {
+		t.Fatalf("embedded secret: %+v", c2)
+	}
+	home := t.TempDir()
+	cfg := filepath.Join(home, ".config", "openbar-google")
+	if err := os.MkdirAll(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"installed":{"client_id":"my-id.apps.googleusercontent.com","client_secret":"my-secret"}}`
+	if err := os.WriteFile(filepath.Join(cfg, "desktop.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c3 := desktopGoogleClient(home, []byte("release-secret"))
+	if c3.id != "my-id.apps.googleusercontent.com" || c3.secret != "my-secret" {
+		t.Fatalf("personal client: %+v", c3)
+	}
+}

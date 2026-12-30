@@ -77,8 +77,32 @@ func googleClientHere() (googleClient, bool) {
 		return deviceClient(googleAndroidID), true
 	}
 	secret, _ := googleApp.ReadFile("googleapp/desktop-secret")
-	c := googleClient{id: googleDesktopID + googleIDSuffix, secret: strings.TrimSpace(string(secret))}
-	return c, c.secret != ""
+	home, _ := os.UserHomeDir()
+	return desktopGoogleClient(home, secret), true
+}
+
+// desktopGoogleClient picks the desktop OAuth client. Sign-in uses PKCE with
+// a loopback redirect, so it is offered even without a secret. A personal
+// OAuth client JSON at ~/.config/openbar-google/desktop.json (the same file
+// tools/release.go reads for its secret) overrides the ID and secret.
+func desktopGoogleClient(home string, embeddedSecret []byte) googleClient {
+	c := googleClient{id: googleDesktopID + googleIDSuffix}
+	if home != "" {
+		var f struct {
+			Installed struct {
+				ID     string `json:"client_id"`
+				Secret string `json:"client_secret"`
+			} `json:"installed"`
+		}
+		if data, err := os.ReadFile(filepath.Join(home, ".config", "openbar-google", "desktop.json")); err == nil && json.Unmarshal(data, &f) == nil && f.Installed.ID != "" {
+			c.id, c.secret = f.Installed.ID, strings.TrimSpace(f.Installed.Secret)
+			return c
+		}
+	}
+	if s := strings.TrimSpace(string(embeddedSecret)); s != "" {
+		c.secret = s
+	}
+	return c
 }
 
 // deviceClient is a phone's or a tablet's client, whose answers come to the
