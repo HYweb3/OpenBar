@@ -244,10 +244,7 @@ func strokeCurve(p *ui.Painter, x, y func(int) float32, i0, i1 int, w float32, c
 		l.flush()
 		return
 	}
-	on, off := max(4, 3*w), max(3, 2*w)
-	if style == lineDotted {
-		on, off = w, max(2, 1.6*w)
-	}
+	on, off := dashOf(style, w)
 	period := on + off
 	var phase float32
 	ax, ay := x(i0), y(i0)

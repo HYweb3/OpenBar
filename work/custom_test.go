@@ -616,6 +616,54 @@ plot(close, "Both", color = #ff0000)
 	}
 }
 
+func TestCustomIndicatorSignedAutoPrecision(t *testing.T) {
+	a, _ := customApp(t)
+	tt := newTester(a, true)
+	const src = `//@version=6
+indicator("Signed Auto Precision", overlay = false)
+plot(0.00005, "Positive")
+plot(-0.00005, "Negative")
+plot(0.0, "Zero")
+`
+	before := readClipboard
+	readClipboard = func() string { return src }
+	t.Cleanup(func() { readClipboard = before })
+	click(t, tt, "指标")
+	click(t, tt, "我的脚本")
+	click(t, tt, "从剪贴板导入")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	ind := findInd(a, "pine:Signed Auto Precision")
+	if ind == nil {
+		t.Fatal("Signed Auto Precision was not imported")
+	}
+	k, _ := kindOf(ind.Kind)
+	if k.decimals != -3 {
+		t.Fatalf("decimals = %d, want -3", k.decimals)
+	}
+	for _, want := range []string{"Positive 0.00005000", "Negative -0.00005000", "Zero 0.00"} {
+		if !tt.HasText(want) {
+			t.Errorf("legend lacks %q; texts %q", want, tt.Texts())
+		}
+	}
+	for _, tc := range []struct {
+		v    float64
+		prec int
+		want string
+	}{
+		{0.00005, -1, "0.00005000"},
+		{-0.00005, -1, "-0.00005000"},
+		{0, -1, "0.00"},
+		{0.00005, 5, "0.00005"},
+		{-0.00005, 5, "-0.00005"},
+	} {
+		if got := a.valueTextPrec(k, tc.v, tc.prec); got != tc.want {
+			t.Errorf("valueTextPrec(%v, %d) = %q, want %q", tc.v, tc.prec, got, tc.want)
+		}
+	}
+}
+
 // show_last draws a plot on the newest bars alone; bgcolor's offset draws
 // the background that many bars to the right.
 func TestCustomIndicatorShowLastAndBgOffset(t *testing.T) {

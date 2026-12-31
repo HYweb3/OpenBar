@@ -209,15 +209,21 @@ func (a *application) desktopShell(sk skin, chart func(), watchCol *ui.Signal[fl
 		symbol, interval string
 	}
 	shown := modelValue(a, func() marketSelection { cl := a.activeCell(); return marketSelection{cl, cl.symbol, cl.interval} })
-	tabCount := modelValue(a, func() int { return len(a.tabs) })
+	tabs := modelValue(a, func() string {
+		var all strings.Builder
+		for i, tb := range a.tabs {
+			all.WriteString(tb.named() + "\x00" + a.tabSymbol(i) + "\x00")
+		}
+		return all.String()
+	})
 	region(func(t *ui.Theme, k palette) {
 		type strip struct {
-			count, tab int
-			market     string
-			bar        ui.TitleBar
+			tabs string // their names and markets
+			tab  int
+			bar  ui.TitleBar
 		}
 		ui.DynamicOn(func() strip {
-			return strip{tabCount.Get(), layoutState.Get().tab, shown.Get().symbol, c.TitleBar().Get()}
+			return strip{tabs.Get(), layoutState.Get().tab, c.TitleBar().Get()}
 		}, func(state strip) { a.tabBar(t, k, state.bar) })
 	})
 	region(func(t *ui.Theme, k palette) {
@@ -710,6 +716,8 @@ func (a *application) feedTip(sym string) string {
 	m := a.feedMeta(sym)
 	src, mins := lang.T(m.Source), int(m.Delay.Minutes())
 	switch {
+	case market.IsHistory(sym):
+		return lang.T("来自本机 history 文件夹里的分钟线，不是实时行情")
 	case m.Delay > 0 && market.TwelveServes(sym):
 		return lang.F("行情来自 %s，延迟 %d 分钟：%s的免费行情都晚到，价格是交易所的真实成交。在「设置 › 数据源」填上 Twelve Data API Key 可以换成实时行情", src, mins, lateWhat(sym))
 	case m.Delay > 0:
@@ -729,6 +737,8 @@ func (a *application) streamState(t *ui.Theme, k palette) (string, mygostyle.Col
 	switch {
 	case a.err != "" && len(a.bars) == 0:
 		text, col = lang.T("加载失败"), k.down
+	case a.stream == live && market.IsHistory(a.symbol):
+		text, col = lang.T("本地历史"), k.amber
 	case a.stream == live && a.feedMeta(a.symbol).Days:
 		text, col = lang.T("日线行情"), k.amber
 	case a.stream == live && a.delay() > 0:
@@ -741,11 +751,36 @@ func (a *application) streamState(t *ui.Theme, k palette) (string, mygostyle.Col
 	return text, col
 }
 
+// marketState is streamState but for a US stock whose prices come live in the
+// regular session: 交易中, as its detail says 盘前 and 盘后 outside it (#258).
+func (a *application) marketState(t *ui.Theme, k palette) (string, mygostyle.Color) {
+	return a.marketStateOf(t, k, a.symbol)
+}
+
+// marketStateOf is marketState for a given market, so a watchlist panel can
+// describe its own symbol even while another chart is active.
+func (a *application) marketStateOf(t *ui.Theme, k palette, symbol string) (string, mygostyle.Color) {
+	if a.stream == live && len(a.bars) > 0 && market.IsUSStock(symbol) && a.delay() == 0 && market.USOpen(time.Now().Add(time.Duration(a.clock)*time.Millisecond)) {
+		return lang.T("交易中"), paletteFor(t.Dark).up
+	}
+	return a.streamState(t, k)
+}
+
 // chartArea is the charts as the layout has them.
 func (a *application) chartArea(t *ui.Theme, k palette) {
 	w := a.chartWindow
 	// Time runs left to right in every language, the prices on its right.
-	area := ui.Box().Key("chart-area").Direction(ui.LeftToRight).Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0))
+	area := ui.Box().Key("chart-area").Direction(ui.LeftToRight).Style(mygostyle.Grow(1), mygostyle.MinHeight(0))
+	if a.phone {
+		c, side := ui.Current(), modelValue(a, func() islandSide { return a.island })
+		area.Style(mygostyle.Dynamic(func() mygostyle.Attr {
+			side.Get()
+			a.edges = a.chartEdges(c)
+			return mygostyle.Margin(0, -a.edges.right, 0, -a.edges.left)
+		}))
+	} else {
+		area.Style(mygostyle.Width(mygostyle.Fill))
+	}
 	ui.Watch(area.Size().Get, func(_, _ ui.Size) { w.area = area.Bounds() })
 	// The pointer is over the charts only with nothing on top of them: a
 	// dialog's backdrop takes the hover, though the pointer is inside them.
@@ -799,18 +834,14 @@ func (a *application) cellBox(t *ui.Theme, k palette, i int, box ui.Element) {
 						a.compareAutoPct = false
 					}
 				}
-				if h := a.home(); h != a.homeShown { // more or less room on the right: resting there, follow it
-					if a.view.offset == a.homeShown {
-						a.view.offset = h
-					}
-					a.homeShown = h
-				}
+				a.followHome()
 				if cl.legendRevision != nil && (now.Logo != old.Logo || now.Title != old.Title || now.Values != old.Values || now.VolumeValue != old.VolumeValue || now.Change != old.Change || now.IndTitles != old.IndTitles || now.IndInputs != old.IndInputs || now.IndLegendValues != old.IndLegendValues) {
 					cl.legendRevision.Set(cl.legendRevision.Peek() + 1)
 				}
 				cl.repaintData()
 			})
 		})
+		a.followHome() // changed while the chart's tab was not shown
 		a.seekPending()
 
 		box.Style(mygostyle.Overflow(mygostyle.Clip)).Children(func() {
@@ -1142,7 +1173,7 @@ func (a *application) chart(t *ui.Theme, k palette) {
 		})
 	})
 	ui.Show(modelValue(a, func() bool { return cl.older }), func() {
-		ui.Text(lang.T("正在加载更早的 K 线…")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(14), mygostyle.Bottom(timeH+10), mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted)).PassThrough(true)
+		ui.Text(lang.T("正在加载更早的 K 线…")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(14+a.edges.left), mygostyle.Bottom(timeH+10), mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted)).PassThrough(true)
 	})
 }
 
@@ -1348,6 +1379,11 @@ func (a *application) chartMenu(m *ui.Menu, price float64, x, y float32) {
 	st := &a.set.Chart
 	if d := a.drawingByID(a.menuDrawing); d != nil {
 		a.stackMenu(m, d.ID)
+		owner, id, label := a.cell, d.ID, "锁定画线"
+		if d.Locked {
+			label = "解锁画线"
+		}
+		m.Item(lang.T(label)).ID("lock").OnClick(func() { a.on(owner, func() { a.toggleLock(id) }) })
 		if id := d.ID; alertable(d) {
 			m.Item(lang.T("给这条线添加警报…")).ID("line-alert").OnClick(func() { a.openLineAlert(id) })
 		}
@@ -1423,8 +1459,8 @@ func (a *application) chartMenu(m *ui.Menu, price float64, x, y float32) {
 		a.set.HideDrawings, a.sel, a.creating = !a.set.HideDrawings, 0, nil
 		a.save()
 	})
-	if n := len(a.set.Drawings[a.symbol]); n > 0 {
-		m.Item(lang.F("删除全部画线（%d）", n)).ID("clear").OnClick(a.clearDrawings)
+	if n := a.clearable(); n > 0 {
+		m.Item(lang.F("删除画线（%d）", n)).ID("clear").OnClick(a.clearDrawings)
 	}
 	m.Item(lang.T("对象树…")).ID("tree").OnClick(func() {
 		a.openTree()
@@ -1827,11 +1863,11 @@ func (a *application) watchButton(t *ui.Theme, k palette) {
 	b.OnClick(func() {
 		open.Set(!open.Peek())
 	})
-	ui.Popover(b, open, func(panel ui.Element) {
+	a.popover(b, open, func(panel ui.Element, m *menuKeys) {
 		ui.Column().Style(mygostyle.Width(200), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 			for _, o := range watchPlaces {
 				chosen := st.Watchlist == o.key
-				item := ui.Row().Key("watch-place-"+o.key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 10), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("自选列表：%s", lang.T(o.label)))
+				item := m.row(ui.Row().Key("watch-place-"+o.key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 10), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("自选列表：%s", lang.T(o.label))))
 				col := t.Text
 				switch {
 				case chosen:

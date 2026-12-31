@@ -1375,10 +1375,10 @@ func (a *application) speedButton(t *ui.Theme, k palette, tight bool) ui.Element
 	b.OnClick(func() {
 		a.setPopup(&r.menu, !r.menu)
 	})
-	ui.Popover(b, a.popup(&r.menu), func(panel ui.Element) {
+	a.popover(b, a.popup(&r.menu), func(panel ui.Element, m *menuKeys) {
 		ui.Column().Style(mygostyle.Width(96), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 			for _, s := range replaySpeeds {
-				row := ui.Row().Key("replay-speed-"+speedText(s)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(28), mygostyle.Padding(0, 10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(speedText(s))
+				row := m.row(ui.Row().Key("replay-speed-"+speedText(s)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(28), mygostyle.Padding(0, 10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(speedText(s)))
 				if a.phone {
 					row.Style(mygostyle.Height(40))
 				}

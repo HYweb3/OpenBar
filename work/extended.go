@@ -146,11 +146,14 @@ func (a *application) extCell(t *ui.Theme, k palette, sym string, w float32) {
 }
 
 // extTip is q as a tip tells it, 盘前 180.06, and how late it is when that
-// is minutes: 盘前 180.06 · 晚 15 分钟.
+// is minutes: 盘前 180.06 · 晚 15 分钟. An after-hours that ended says so.
 func (a *application) extTip(sym string, q market.ExtQuote) string {
 	tip := sessionName(q.Session) + " " + a.commaPrice(sym, q.Price)
 	if late := time.Since(time.UnixMilli(q.At)); late >= 5*time.Minute {
-		return lang.F("%s · 晚 %d 分钟", tip, int(late.Minutes()))
+		tip = lang.F("%s · 晚 %d 分钟", tip, int(late.Minutes()))
+	}
+	if q.Over(time.Now()) {
+		tip += " · " + lang.T("已结束，没有夜盘报价")
 	}
 	return tip
 }
@@ -207,7 +210,7 @@ func (a *application) drawExtended(p *ui.Painter, plot ui.Rect, axisX float32, y
 }
 
 // extDetail is the market's detail's line of its pre-market or after-hours
-// price and move: 盘后 133.63 −3.73%.
+// price and move: 盘后 133.63 −3.73%, and 已结束 once it stands still.
 func (a *application) extDetail(t *ui.Theme, k palette) {
 	q, ok := a.extQuote(a.symbol)
 	if !ok {
@@ -220,5 +223,8 @@ func (a *application) extDetail(t *ui.Theme, k palette) {
 		})
 		ui.Text(a.commaPrice(a.symbol, q.Price)).Style(mygostyle.FontSize(13.5), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.text), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
 		ui.Text(a.signedPrice(a.symbol, q.Price-q.Base)+"  "+fmt.Sprintf("%+.2f%%", q.Change()*100)).Style(mygostyle.FontSize(12.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.move(q.Change())), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
+		if q.Over(time.Now()) {
+			ui.Text(lang.T("已结束")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.MinWidth(0))
+		}
 	})
 }

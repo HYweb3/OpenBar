@@ -164,7 +164,7 @@ func (a *application) editorStatus(t *ui.Theme, k palette, ed *scriptEditor) {
 				where = lang.T("画在 K 线下方单独一栏")
 			}
 			text := lang.F("能运行 · %s", where)
-			if n := len(s.Inputs); n > 0 {
+			if n := len(s.Inputs) + len(s.Times()); n > 0 {
 				text += " · " + lang.F("%d 个参数", n)
 			}
 			if len(s.Warnings) > 0 {

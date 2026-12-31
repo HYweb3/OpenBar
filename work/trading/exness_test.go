@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -270,5 +272,86 @@ func TestExnessHistoryHasProfits(t *testing.T) {
 		if at, err := time.Parse("2006-01-02T15:04:05Z", q.Get("from")); err != nil || at.IsZero() {
 			t.Errorf("%s from %q", r.Path, q.Get("from"))
 		}
+	}
+}
+
+// The live bar and the strategies poll one account at once, each with its own
+// Client: a round of polls is one request, and an order outdates what it read.
+// Once Cloudflare answers 429 (error 1015), polls send nothing until the time
+// it asked for, while a close still goes out; then they read again (#286).
+func TestExnessPollsShareReadsAndRestWhenThrottled(t *testing.T) {
+	srv, bar := exnessClient(t)
+	strategies, err := NewClient(bar.cfg, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixMilli())
+	now := func() time.Time { return time.UnixMilli(clock.Load()) }
+	bar.now, strategies.now = now, now
+	var throttled atomic.Bool
+	answer := srv.Routes["GET /v1/trading/accounts/123456/snapshot"]
+	srv.Routes["GET /v1/trading/accounts/123456/snapshot"] = func(w http.ResponseWriter, r *http.Request) {
+		if throttled.Load() {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(429)
+			w.Write([]byte("<html>error code: 1015</html>"))
+			return
+		}
+		answer(w, r)
+	}
+	ack(srv, "DELETE /v1/trading/accounts/123456/positions/2001", "5", map[string]any{"status": "confirmed"})
+
+	ctx := context.Background()
+	// round is the requests sent by both polls, 2s after the round before.
+	round := func() (sent int, failed error) {
+		clock.Add(2000)
+		before := len(srv.Requests())
+		var wg sync.WaitGroup
+		var errs [2]error
+		for i, c := range []*Client{bar, strategies} {
+			wg.Go(func() {
+				_, be := c.Balances(ctx)
+				_, pe := c.Positions(ctx, "")
+				_, oe := c.Orders(ctx, "XAUUSD", false)
+				errs[i] = errors.Join(be, pe, oe)
+			})
+		}
+		wg.Wait()
+		return len(srv.Requests()) - before, errors.Join(errs[:]...)
+	}
+	if n, err := round(); n != 2 || err != nil {
+		t.Fatalf("the first round sent %d requests, want the account and its snapshot; %v", n, err)
+	}
+	if n, err := round(); n != 1 || err != nil {
+		t.Fatalf("a round sent %d requests, want one snapshot; %v", n, err)
+	}
+	if _, err := bar.Close(ctx, Position{ID: "2001", Symbol: "XAUUSD", Side: "long", Amount: "0.30"}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(srv.Requests())
+	if _, err := bar.Positions(ctx, ""); err != nil || len(srv.Requests()) != before+1 {
+		t.Fatalf("the positions after an order came from before it; %v", err)
+	}
+
+	throttled.Store(true)
+	until := now().Add(2*time.Second + 120*time.Second)
+	n, err := round()
+	var e *exness.Error
+	if n != 1 || !errors.As(err, &e) || !e.RetryAt.Equal(until) || strings.Contains(err.Error(), "<html>") {
+		t.Fatalf("throttled: %d requests, %v", n, err)
+	}
+	for range 30 {
+		if n, err := round(); n != 0 || err == nil {
+			t.Fatalf("a round during the throttle sent %d requests; %v", n, err)
+		}
+	}
+	throttled.Store(false)
+	if _, err := bar.Close(ctx, Position{ID: "2001", Symbol: "XAUUSD", Side: "long", Amount: "0.30"}); err != nil {
+		t.Fatalf("a close during the throttle: %v", err)
+	}
+	clock.Store(until.UnixMilli())
+	if n, err := round(); n != 1 || err != nil {
+		t.Fatalf("after the throttle: %d requests, %v", n, err)
 	}
 }

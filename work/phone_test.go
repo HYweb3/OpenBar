@@ -43,6 +43,63 @@ func TestPhoneShellOnlyOnAPhone(t *testing.T) {
 	}
 }
 
+// On its side a phone gives the tabs less of its height, their names beside
+// the icons, and the chart the rest; upright they stay as they are.
+func TestPhoneTabsOnItsSide(t *testing.T) {
+	a, tt := phoneApp(393, 759)
+	if r, _ := tt.Find("图表"); r.H < phoneTabH-1 {
+		t.Fatalf("upright the tabs are %v high", r.H)
+	}
+	tt.Resize(734, 372)
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "phone-side")
+	if r, _ := tt.Find("图表"); r.H > phoneWideH || r.H < phoneWideH-1 {
+		t.Fatalf("on its side the tabs are %v high, want %v", r.H, phoneWideH)
+	}
+	if err := tt.Click("自选"); err != nil || !a.phoneWatch {
+		t.Fatalf("the watchlist did not show: %v", err)
+	}
+}
+
+// On its side a phone's chart reaches the screen's edges, but for its price axis
+// where the island is; what reads at the left, and the header, stay inside the
+// safe area. Turned upright it is as it was.
+func TestPhoneChartReachesTheEdges(t *testing.T) {
+	a := testApp()
+	a.mobile, a.set.DrawTools = true, false
+	a.set.Paper.On = true
+	tt := ui.NewTester(func() { a.render() }, 956, 440)
+	tt.SetInsets(0, 62, 21, 62)
+	for _, c := range []struct {
+		name  string
+		side  islandSide
+		right float32
+	}{{"unknown", 0, 894}, {"left", islandLeft, 956}, {"right", islandRight, 894}} {
+		a.island = c.side
+		a.publishUI()
+		tt.Frame()
+		tt.Frame()
+		shot(t, tt, "phone-island-"+c.name)
+		if r := a.chartEl.Bounds(); r.X != 0 || r.X+r.W != c.right || a.plotW != c.right-axisW {
+			t.Errorf("island %s: the chart is at %+v, its bars %v wide, want 0 to %v", c.name, r, a.plotW, c.right)
+		}
+		if r := findBounds(t, tt, "切换品种"); r.X < 62 {
+			t.Errorf("island %s: the header is under it, at %+v", c.name, r)
+		}
+		if r := a.legendBox; r.X < 62 {
+			t.Errorf("island %s: the legend is under it, at %+v", c.name, r)
+		}
+	}
+	tt.SetInsets(62, 0, 34, 0)
+	tt.Resize(440, 956)
+	tt.Frame()
+	tt.Frame()
+	if r := a.chartEl.Bounds(); r.X != 0 || r.W != 440 {
+		t.Errorf("upright the chart is at %+v", r)
+	}
+}
+
 func TestPhoneWatchlistPicksAMarketAndShowsItsChart(t *testing.T) {
 	a, tt := phoneApp(393, 759)
 	if err := tt.Click("自选"); err != nil {
@@ -309,6 +366,53 @@ func TestPhoneTradingPagesFit(t *testing.T) {
 				t.Errorf("%s, %s: at %+v, found %v", name, label, r, ok)
 			}
 		}
+	}
+}
+
+// More starred bar sizes than an upright phone is wide scroll sideways under
+// the chart: a swipe brings the last one on, and a tap takes it.
+func TestPhoneIntervalsScrollSideways(t *testing.T) {
+	a, tt := phoneApp(393, 759)
+	a.set.FavIntervals = []string{"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "3d", "1w", "1M"}
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	last := lang.F("顶栏周期 %s", "月线")
+	r, ok := tt.Find(last)
+	if !ok || r.X+r.W <= 393 {
+		t.Fatalf("the last bar size is at %+v, found %v: the row should run past the screen", r, ok)
+	}
+	first := findBounds(t, tt, lang.F("顶栏周期 %s", "1分"))
+	if first.X < 0 {
+		t.Fatalf("the first bar size is cut off at %+v", first)
+	}
+	y := r.Y + r.H/2
+	for range 3 {
+		tt.FingerDown(ui.Point{X: 360, Y: y})
+		for x := float32(340); x >= 40; x -= 20 {
+			tt.FingerMove(ui.Point{X: x, Y: y})
+		}
+		tt.FingerUp(ui.Point{X: 40, Y: y})
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	r = findBounds(t, tt, last)
+	if r.X < 0 || r.X+r.W > 393 {
+		t.Fatalf("after swiping, the last bar size is at %+v, off a screen 393 wide", r)
+	}
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	tt.Frame()
+	if a.interval != "1M" {
+		t.Fatalf("tapped the last bar size, the chart shows %q", a.interval)
+	}
+	// A few fit, and sit in the middle as before.
+	a.set.FavIntervals = []string{"15m", "1h"}
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	m := findBounds(t, tt, lang.F("顶栏周期 %s", "15分"))
+	if m.X < 100 {
+		t.Errorf("two bar sizes start at %+v, not centred", m)
 	}
 }
 

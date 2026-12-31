@@ -219,9 +219,18 @@ func TestAxisLineThickness(t *testing.T) {
 	}
 }
 
-// A dashed line has gaps where a solid one has none.
+// A dashed line has gaps where a solid one has none, wide enough to tell them
+// apart at a pixel's width too (#293).
 func TestDashedLine(t *testing.T) {
 	c := s.Hex("#2962ff")
+	for _, w := range []float32{1, 2, 4} {
+		if on, off := dashOf(lineDashed, w); off < 3*w || off < on*0.7 {
+			t.Errorf("%g wide, dashes of %g are %g apart", w, on, off)
+		}
+		if on, off := dashOf(lineDotted, w); off < 3*on {
+			t.Errorf("%g wide, dots of %g are %g apart", w, on, off)
+		}
+	}
 	count := func(style int) (n int) {
 		tt := ui.NewTester(func() {
 			ui.Box().Style(s.Width(400), s.Height(100)).Draw(func(p *ui.Painter, r ui.Rect) {

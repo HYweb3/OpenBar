@@ -27,6 +27,7 @@ type alertPart struct {
 	Cond      string  `json:"cond"`
 	IndKind   string  `json:"indKind,omitempty"`
 	IndParams string  `json:"indParams,omitempty"`
+	IndTimes  string  `json:"indTimes,omitempty"`
 	IndSource string  `json:"indSource,omitempty"`
 	IndItem   int     `json:"indItem,omitempty"`
 	IndLabel  string  `json:"indLabel,omitempty"`
@@ -68,6 +69,11 @@ func isAlertCrossing(cond string) bool { return cond == "cross" || cond == "up" 
 
 func isAlertState(cond string) bool { return cond == "above" || cond == "below" }
 
+// inputs is what p's indicator, of kind k, works out with.
+func (p alertPart) inputs(k *indKind) []float64 {
+	return k.inputs(decodeIndParams(p.IndParams), decodeIndParams(p.IndTimes))
+}
+
 // scripted is whether p is a script's alertcondition or alert().
 func (p alertPart) scripted() bool { return p.Cond == "cond" || p.Cond == "call" }
 
@@ -88,7 +94,7 @@ func (al *priceAlert) multi() bool { return al.And[0].Cond != "" }
 
 // parts are al's conditions, its first and those that must hold with it.
 func (al *priceAlert) parts() []alertPart {
-	first := alertPart{al.Price, al.Cond, al.IndKind, al.IndParams, al.IndSource, al.IndItem, al.IndLabel, al.Drawing}
+	first := alertPart{al.Price, al.Cond, al.IndKind, al.IndParams, al.IndTimes, al.IndSource, al.IndItem, al.IndLabel, al.Drawing}
 	return append([]alertPart{first}, al.And.list()...)
 }
 
@@ -311,7 +317,7 @@ func (a *application) targetPart(sym, target string) (alertPart, bool) {
 	if ind == nil {
 		return alertPart{}, false
 	}
-	p := alertPart{IndKind: ind.Kind, IndParams: encodeIndParams(ind.Params), IndSource: ind.Source,
+	p := alertPart{IndKind: ind.Kind, IndParams: encodeIndParams(ind.Params), IndTimes: encodeIndParams(ind.Times), IndSource: ind.Source,
 		IndItem: item, IndLabel: labelOf(a.alertTargets(sym), target)}
 	if tag != "plot" {
 		p.Cond = tag

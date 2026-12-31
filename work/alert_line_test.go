@@ -268,7 +268,7 @@ func TestLineAlertDeletedLine(t *testing.T) {
 	stream(a, a.cell, a.bars, func(hear func(int, float64)) {
 		hear(0, 1000)
 		tt.RightClickAt(a.onLine(id))
-		if err := tt.ChooseMenuItem("删除全部画线（1）"); err != nil {
+		if err := tt.ChooseMenuItem("删除画线（1）"); err != nil {
 			t.Fatal(err)
 		}
 		hear(0, 1015)

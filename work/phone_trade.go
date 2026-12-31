@@ -16,8 +16,19 @@ import (
 // and its order buttons as high as a thumb needs.
 const phoneOrderH = 36
 
-func phoneDock(bar func(grip func())) {
-	ui.Column().Key("phone-dock").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(4), mygostyle.Right(4), mygostyle.Bottom(timeH+8)).PassThrough(true).Children(func() { bar(func() {}) })
+func (a *application) phoneDock(bar func(grip func())) {
+	ui.Column().Key("phone-dock").Style(mygostyle.Position(mygostyle.Absolute), a.alongFoot(), mygostyle.Bottom(timeH+8)).PassThrough(true).Children(func() { bar(func() {}) })
+}
+
+// alongFoot has a bar over a phone's chart as wide as what is around the chart,
+// which goes on past it at the sides (chartEdges).
+func (a *application) alongFoot() mygostyle.Attr {
+	c, side := ui.Current(), modelValue(a, func() islandSide { return a.island })
+	return mygostyle.Dynamic(func() mygostyle.Attr {
+		side.Get()
+		e := a.chartEdges(c)
+		return mygostyle.Of(mygostyle.Left(4+e.left), mygostyle.Right(4+e.right))
+	})
 }
 
 // tradeRow is the line of a trade bar's controls.

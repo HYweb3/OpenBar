@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,6 +128,73 @@ func TestKlineCacheReusesPagesRefreshesTailAndHonorsDeletion(t *testing.T) {
 	}
 	if tasks = rt.calls(); !reflect.DeepEqual(tasks, []int{1000}) {
 		t.Fatalf("deleted cache reused local bars; network requests = %v", tasks)
+	}
+}
+
+// A market with less history than a page (#291): once its older bars have
+// come, the next visit shows them all at once, and still asks whether there
+// are any before them.
+func TestKlineCacheShowsAShortHistoryWhole(t *testing.T) {
+	dir := t.TempDir()
+	bars := fakeBars(700, 60_000)
+	rt := &klineCacheTransport{bars: bars}
+	visit := func() (shown []market.Bar) {
+		t.Helper()
+		a := testApp()
+		a.icons.dir = dir
+		a.bin.HTTP = &http.Client{Transport: rt}
+		feed := a.barFeed("BTCUSDT")
+		first, err := initialKlines(context.Background(), feed, "BTCUSDT", "1m", firstPageBars, func(got []market.Bar) { shown = got })
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldest := first
+		if len(shown) > 0 {
+			oldest = shown
+		}
+		if _, err := feed.Klines(context.Background(), "BTCUSDT", "1m", oldest[0].T-1, fullPageBars); err != nil {
+			t.Fatal(err)
+		}
+		return shown
+	}
+	visit()
+	if shown := visit(); !reflect.DeepEqual(shown, bars) {
+		t.Fatalf("the second visit shows %d bars at once, want all %d", len(shown), len(bars))
+	}
+	if asked := rt.calls(); !reflect.DeepEqual(asked, []int{300, 1000, 3, 1000}) {
+		t.Fatalf("asked for %v bars", asked)
+	}
+}
+
+// A page asked for up to a time to come, as a replay's jump does, covers no
+// bars that have not come yet: those missed since are not taken for there.
+func TestKlineCacheCoversNoTimeToCome(t *testing.T) {
+	cache, root, key, now := policyFixture(t)
+	const minute = 60_000
+	all := make([]market.Bar, 1200)
+	for i := range all {
+		all[i] = market.Bar{T: now.UnixMilli() + int64(i-699)*minute, O: 1, H: 1, L: 1, C: 1}
+	}
+	feed := &cachedBarFeed{cache: cache, root: root, identity: key, ticket: cache.ticket(key.group()),
+		Feed: policyFeed{request: func(_ context.Context, _, _ string, end int64, limit int) ([]market.Bar, error) {
+			if end == 0 {
+				end = now.UnixMilli()
+			}
+			got := all[:sort.Search(len(all), func(i int) bool { return all[i].T > min(end, now.UnixMilli()) })]
+			return got[max(len(got)-limit, 0):], nil
+		}}}
+	ask := func(end int64, limit int) {
+		t.Helper()
+		if _, err := feed.Klines(context.Background(), key.Symbol, key.Interval, end, limit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask(now.UnixMilli()+500*minute, fullPageBars)
+	*now = now.Add(500 * time.Minute)
+	ask(0, firstPageBars)
+	snapshot, _ := cache.read(key.path(root), key)
+	if got := cachedTail(snapshot, fullPageBars); len(got) != firstPageBars {
+		t.Fatalf("shows %d bars from %d on, want the %d after the ones missed", len(got), firstBarTime(got), firstPageBars)
 	}
 }
 

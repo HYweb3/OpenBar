@@ -312,10 +312,10 @@ func (a *application) stepButton(t *ui.Theme, k palette, tight bool) ui.Element 
 	b.OnClick(func() {
 		a.setPopup(&r.stepMenu, !r.stepMenu)
 	})
-	ui.Popover(b, a.popup(&r.stepMenu), func(panel ui.Element) {
+	a.popover(b, a.popup(&r.stepMenu), func(panel ui.Element, m *menuKeys) {
 		ui.Column().Style(mygostyle.Width(150), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 			choice := func(key, text, step string) {
-				row := paperChoice(t, k, key, text, r.step == step, false)
+				row := m.row(paperChoice(t, k, key, text, r.step == step, false))
 				if a.phone {
 					row.Style(mygostyle.Height(40))
 				}

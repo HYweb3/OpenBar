@@ -140,8 +140,9 @@ func (a *application) strategyRangedResult(e strategyEntry, from, to time.Time) 
 		newest = bars[i1-1]
 	}
 	env, envKey := a.pineEnv()
+	params := e.kind.inputs(e.ind.Params, e.ind.Times)
 	key := fmt.Sprintf("%s|%s|%s|%d|%d|%d|%d|%v|%d|%p|%v|%s", a.symbol, a.interval, a.barsTag(brickSize), a.gen,
-		i0, i1, bars[0].T, newest, e.ind.ID, e.kind.script, e.ind.Params, envKey)
+		i0, i1, bars[0].T, newest, e.ind.ID, e.kind.script, params, envKey)
 	r := &a.stratRange
 	if r.cacheKey == key {
 		return r.result
@@ -149,9 +150,9 @@ func (a *application) strategyRangedResult(e strategyEntry, from, to time.Time) 
 	var res *pine.StrategyResult
 	if i0 < i1 {
 		env.TradeFrom, env.LastClosed = i0, env.LastClosed || i1 < len(bars)
-		r.vm = e.kind.script.Run(r.vm, bars[:i1], e.ind.Params, 0, env)
+		r.vm = e.kind.script.Run(r.vm, bars[:i1], params, 0, env)
 		res = r.vm.Strategy
-		r.params, r.first, r.last = slices.Clone(e.ind.Params), bars[i0].T, bars[i1-1].T
+		r.params, r.first, r.last = slices.Clone(params), bars[i0].T, bars[i1-1].T
 	}
 	r.cacheKey, r.result = key, res
 	return res
@@ -296,7 +297,7 @@ func (a *application) strategyPicker(t *ui.Theme, k palette, key, tip string, op
 		*open = !shown.Peek()
 		shown.Set(*open)
 	})
-	ui.Popover(b, shown, func(ui.Element) {
+	a.popover(b, shown, func(_ ui.Element, m *menuKeys) {
 		choices := a.strategyChoices()
 		ui.Column().Style(mygostyle.Width(300), mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
 			for _, group := range []struct {
@@ -322,7 +323,7 @@ func (a *application) strategyPicker(t *ui.Theme, k palette, key, tip string, op
 					if ch.indID == 0 {
 						name = lang.T("添加") + " · " + name
 					}
-					paperChoice(t, k, menuKey, name, ch.indID > 0 && ch.indID == currentID, false).OnClick(func() {
+					m.row(paperChoice(t, k, menuKey, name, ch.indID > 0 && ch.indID == currentID, false)).OnClick(func() {
 						*open = false
 						shown.Set(false)
 						a.chooseStrategy(ch, live)

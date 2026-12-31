@@ -258,6 +258,9 @@ func (a *application) realStatus() string {
 		return s.MappingErr
 	}
 	if s.BalanceErr != "" || s.PositionErr != "" || s.OrderErr != "" {
+		if !s.RetryAt.IsZero() {
+			return lang.F("请求太频繁被限流，交易已暂停，%s 自动重试", s.RetryAt.Local().Format("15:04:05"))
+		}
 		return lang.T("账户查询失败，交易已暂停")
 	}
 	if s.Updated.IsZero() {
@@ -282,6 +285,8 @@ func (a *application) realStatusShort() string {
 		return lang.T("查询中")
 	case s.ChartMismatch != "":
 		return lang.T("图表不符")
+	case s.MappingErr == "" && !s.RetryAt.IsZero():
+		return lang.F("限流，%s 重试", s.RetryAt.Local().Format("15:04:05"))
 	case s.MappingErr != "" || s.BalanceErr != "" || s.PositionErr != "" || s.OrderErr != "":
 		return lang.T("账户异常")
 	case s.Updated.IsZero():
@@ -397,6 +402,82 @@ func (a *application) buildRealTradingBar(t *ui.Theme, k palette, size ui.Size) 
 	a.syncRealIdentity()
 	width, _ := realBarSize(size)
 	compact := width < 900
+	barBody := func() {
+
+		tradeRegion(a, func() realAccountPillState {
+			side := ""
+			if pos := a.realAnyPosition(); pos != nil {
+				side = pos.Side
+			}
+			_, _, pnl := a.realBalance()
+			return realAccountPillState{a.realMoneyShort(), pnl, a.realTrade.ReportOpen, side}
+		}, func() { a.realAccountPill(t, k, compact) })
+		replayDivider(k, compact)
+		// The order controls always stay: leverage/account, size %, 买入 /
+		// 卖出, 止盈止损 and the hint toggle work on the account's symbol
+		// (s.Symbol) even when the chart shows a different one. When the
+		// position lives on another symbol, show only a compact 切过去
+		// button instead of replacing the whole order form.
+		a.realOrderControls(t, k, compact)
+		if a.realHasPosition() {
+			replayDivider(k, compact)
+			// When the position lives on another symbol, only 平仓 stays
+			// next to 切过去: the position's 止盈止损 is dropped here.
+			a.realPositionControls(t, k, compact)
+		}
+		if !a.realHere() {
+			replayDivider(k, compact)
+			a.replayIconButton(t, k, "real-goto", "切过去", "切到持仓的品种", replayIcon, false, true).OnClick(func() {
+				defer a.publishUI()
+				a.realGoto()
+			})
+		}
+		// The former second line, abbreviated and moved to the right of
+		// the first: a message takes precedence over the terse status. A
+		// hover tip shows the whole text above the bar, since this line
+		// is clipped to keep the toolbar on one row.
+		replayDivider(k, compact)
+		tradeRegion(a, func() realStatusState {
+			return realStatusState{a.realStatusShort(), s.Message, s.Writing || s.Querying}
+		}, func() {
+			status, ink := a.realStatusShort(), t.TextMuted
+			if s.Message != "" {
+				status, ink = s.Message, k.accent
+			}
+			realHintText(t, k, "real-status-hint", status, 10.5, 95, ink)
+			a.replayIconButton(t, k, "real-refresh", "刷新", "刷新真实账户", refreshIcon, s.Querying || s.Writing, true).OnClick(func() {
+				defer a.publishUI()
+				a.refreshRealTrading(true)
+			})
+		})
+		replayDivider(k, compact)
+		at := a.autoState()
+		tradeRegion(a, func() autoBarStatus { return autoBarStatus{at.On, at.Orders, at.LastMessage} }, func() {
+			autoLabel := lang.T("策略自动")
+			autoTip := lang.T("设置策略信号自动下单与通知")
+			if at.On {
+				autoLabel = lang.F("自动 %d", at.Orders)
+				autoTip = at.LastMessage
+			}
+			a.replayTextButton(t, k, "real-auto", autoLabel, autoTip, strategyIcon, compact, func() {
+				at.Dialog = true
+				a.publishUI()
+			})
+		})
+		a.replayIconButton(t, k, "real-off", "关闭真实交易", "关闭真实交易工具栏", clearIcon, s.Writing, compact).OnClick(func() {
+			defer a.publishUI()
+			a.stopRealTrading()
+		})
+	}
+
+	if a.phone {
+		col := ui.Column().Key("real-trading-bar").Style(mygostyle.Position(mygostyle.Absolute))
+		col.Style(a.alongFoot(), mygostyle.Bottom(timeH+8))
+		col.Style(mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.6)), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.25)})).Label(lang.T("真实交易工具栏")).Children(func() {
+			a.tradeRow().Children(func() { barBody() })
+		})
+		return
+	}
 	// Float the bar exactly like the paper/replay bars: the elastic lane puts
 	// its real width into the drag range, so it can be dropped anywhere in the
 	// window, including flush against the price and time axes. When paper
@@ -405,71 +486,7 @@ func (a *application) buildRealTradingBar(t *ui.Theme, k palette, size ui.Size) 
 		ui.Column().Key("real-trading-bar").Style(mygostyle.MaxWidth(width), mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.6)), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.25)})).Label(lang.T("真实交易工具栏")).Children(func() {
 			ui.Row().Style(mygostyle.Height(40), mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
 				grip()
-
-				tradeRegion(a, func() realAccountPillState {
-					side := ""
-					if pos := a.realAnyPosition(); pos != nil {
-						side = pos.Side
-					}
-					_, _, pnl := a.realBalance()
-					return realAccountPillState{a.realMoneyShort(), pnl, a.realTrade.ReportOpen, side}
-				}, func() { a.realAccountPill(t, k, compact) })
-				replayDivider(k, compact)
-				// The order controls always stay: leverage/account, size %, 买入 /
-				// 卖出, 止盈止损 and the hint toggle work on the account's symbol
-				// (s.Symbol) even when the chart shows a different one. When the
-				// position lives on another symbol, show only a compact 切过去
-				// button instead of replacing the whole order form.
-				a.realOrderControls(t, k, compact)
-				if a.realHasPosition() {
-					replayDivider(k, compact)
-					// When the position lives on another symbol, only 平仓 stays
-					// next to 切过去: the position's 止盈止损 is dropped here.
-					a.realPositionControls(t, k, compact)
-				}
-				if !a.realHere() {
-					replayDivider(k, compact)
-					a.replayIconButton(t, k, "real-goto", "切过去", "切到持仓的品种", replayIcon, false, true).OnClick(func() {
-						defer a.publishUI()
-						a.realGoto()
-					})
-				}
-				// The former second line, abbreviated and moved to the right of
-				// the first: a message takes precedence over the terse status. A
-				// hover tip shows the whole text above the bar, since this line
-				// is clipped to keep the toolbar on one row.
-				replayDivider(k, compact)
-				tradeRegion(a, func() realStatusState {
-					return realStatusState{a.realStatusShort(), s.Message, s.Writing || s.Querying}
-				}, func() {
-					status, ink := a.realStatusShort(), t.TextMuted
-					if s.Message != "" {
-						status, ink = s.Message, k.accent
-					}
-					realHintText(t, k, "real-status-hint", status, 10.5, 95, ink)
-					a.replayIconButton(t, k, "real-refresh", "刷新", "刷新真实账户", refreshIcon, s.Querying || s.Writing, true).OnClick(func() {
-						defer a.publishUI()
-						a.refreshRealTrading(true)
-					})
-				})
-				replayDivider(k, compact)
-				at := a.autoState()
-				tradeRegion(a, func() autoBarStatus { return autoBarStatus{at.On, at.Orders, at.LastMessage} }, func() {
-					autoLabel := lang.T("策略自动")
-					autoTip := lang.T("设置策略信号自动下单与通知")
-					if at.On {
-						autoLabel = lang.F("自动 %d", at.Orders)
-						autoTip = at.LastMessage
-					}
-					a.replayTextButton(t, k, "real-auto", autoLabel, autoTip, strategyIcon, compact, func() {
-						at.Dialog = true
-						a.publishUI()
-					})
-				})
-				a.replayIconButton(t, k, "real-off", "关闭真实交易", "关闭真实交易工具栏", clearIcon, s.Writing, compact).OnClick(func() {
-					defer a.publishUI()
-					a.stopRealTrading()
-				})
+				barBody()
 			})
 		})
 	})

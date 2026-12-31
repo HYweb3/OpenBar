@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/http"
 	"slices"
 	"time"
 
@@ -35,7 +34,7 @@ type gexState struct {
 	loading   bool
 	gen       int
 	stop      context.CancelFunc
-	fetchFn   func(ctx context.Context, currency string) ([]market.Option, error)
+	provider  market.OptionsProvider
 	pollEvery time.Duration // 0 uses gexPollInterval; <0 fetches once (for synchronous tests)
 }
 
@@ -97,24 +96,23 @@ func (a *application) syncGEX() {
 	gen := a.gex.gen
 	ctx, stop := context.WithCancel(context.Background())
 	a.gex.stop = stop
-	fetchFn, httpClient, every := a.gex.fetchFn, a.bin.HTTP, cmp.Or(a.gex.pollEvery, gexPollInterval)
-	a.spawn(func() { a.pollGEX(ctx, gen, coin, fetchFn, httpClient, every) })
+	provider, every := a.gexOptionsProvider(), cmp.Or(a.gex.pollEvery, gexPollInterval)
+	a.spawn(func() { a.pollGEX(ctx, gen, coin, provider, every) })
+}
+
+func (a *application) gexOptionsProvider() market.OptionsProvider {
+	if a.gex.provider != nil {
+		return a.gex.provider
+	}
+	return market.Deribit{HTTP: a.bin.HTTP}
 }
 
 func (a *application) pollGEX(ctx context.Context, gen int, coin string,
-	fetchFn func(context.Context, string) ([]market.Option, error), httpClient *http.Client, every time.Duration) {
+	provider market.OptionsProvider, every time.Duration) {
 	fetchOnce := func() {
-		var (
-			opts []market.Option
-			err  error
-		)
-		if fetchFn != nil {
-			opts, err = fetchFn(ctx, coin)
-		} else {
-			rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			opts, err = market.DeribitOptions(rctx, httpClient, coin)
-			cancel()
-		}
+		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		opts, err := provider.Options(rctx, coin)
+		cancel()
 		if err == nil && len(opts) == 0 {
 			err = errors.New("Deribit: no " + coin + " options")
 		}

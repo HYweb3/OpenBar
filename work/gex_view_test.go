@@ -35,11 +35,19 @@ func sampleGEXOptions(spot float64) []market.Option {
 	}
 }
 
-func gexMockApp(fetch func(ctx context.Context, coin string) ([]market.Option, error)) *application {
+type optionsProviderFunc func(context.Context, string) ([]market.Option, error)
+
+func (f optionsProviderFunc) Options(ctx context.Context, underlying string) ([]market.Option, error) {
+	return f(ctx, underlying)
+}
+
+func gexMockApp(fetch optionsProviderFunc) *application {
 	a := testApp()
 	a.set.DrawTools = false
 	a.gex.pollEvery = -1
-	a.gex.fetchFn = fetch
+	if fetch != nil {
+		a.gex.provider = fetch
+	}
 	a.spawn = func(fn func()) {
 		if a.gex.loading {
 			fn()
@@ -53,7 +61,7 @@ func TestGEXPanel(t *testing.T) {
 	var fail atomic.Bool
 	a := gexMockApp(nil)
 	spot := a.bars[len(a.bars)-1].C
-	a.gex.fetchFn = func(_ context.Context, coin string) ([]market.Option, error) {
+	a.gex.provider = optionsProviderFunc(func(_ context.Context, coin string) ([]market.Option, error) {
 		calls.Add(1)
 		if coin != "BTC" {
 			t.Errorf("fetched %q options for a BTC chart", coin)
@@ -62,7 +70,7 @@ func TestGEXPanel(t *testing.T) {
 			return nil, errors.New("deribit down")
 		}
 		return sampleGEXOptions(spot), nil
-	}
+	})
 	tt := newTester(a, true)
 	areaW := a.area.W
 
@@ -172,10 +180,10 @@ func TestGEXPollingStopsWhenClosed(t *testing.T) {
 	}
 	var calls atomic.Int32
 	a.gex.pollEvery = 10 * time.Millisecond
-	a.gex.fetchFn = func(context.Context, string) ([]market.Option, error) {
+	a.gex.provider = optionsProviderFunc(func(context.Context, string) ([]market.Option, error) {
 		calls.Add(1)
 		return sampleGEXOptions(80000), nil
-	}
+	})
 	a.toggleGEX()
 	deadline := time.After(2 * time.Second)
 	for calls.Load() < 2 || a.gex.report.currency == "" {
@@ -198,5 +206,50 @@ func TestGEXPollingStopsWhenClosed(t *testing.T) {
 	time.Sleep(40 * time.Millisecond)
 	if calls.Load() != n {
 		t.Errorf("fetched %d more times after closing", calls.Load()-n)
+	}
+}
+
+func TestGEXProviderCancellation(t *testing.T) {
+	a := testApp()
+	started := make(chan struct{})
+	finished := make(chan error, 1)
+	done := make(chan struct{})
+	a.spawn = func(fn func()) {
+		go func() {
+			defer close(done)
+			fn()
+		}()
+	}
+	a.gex.provider = optionsProviderFunc(func(ctx context.Context, _ string) ([]market.Option, error) {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("provider request has no timeout")
+		}
+		close(started)
+		<-ctx.Done()
+		finished <- ctx.Err()
+		return nil, ctx.Err()
+	})
+	a.set.GEX = true
+	a.syncGEX()
+	t.Cleanup(a.stopGEX)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("provider request did not start")
+	}
+	a.set.GEX = false
+	a.syncGEX()
+	select {
+	case err := <-finished:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("provider error = %v, want canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("closing GEX did not cancel the in-flight provider request")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("GEX polling did not stop")
 	}
 }

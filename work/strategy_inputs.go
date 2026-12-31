@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	mygostyle "github.com/egoist/mygo/style"
@@ -24,11 +25,11 @@ import (
 type strategyInput struct {
 	name  string // no two of a strategy's the same
 	value any    // as the settings show it: a float64, a bool or text
-	at    int    // its place among the kind's params, -1 for one not to be set
+	at    int    // its place among the kind's inputs, as indKind.param has it, -1 for one not to be set
 }
 
 // strategyInputs are k's inputs at params in the script's order, with those
-// not to be set, whose values vm has.
+// not to be set and the times, whose values vm has.
 func strategyInputs(k *indKind, params []float64, vm *pine.Machine) []strategyInput {
 	var fixed []pine.FixedInput
 	if vm != nil {
@@ -40,9 +41,15 @@ func strategyInputs(k *indKind, params []float64, vm *pine.Machine) []strategyIn
 		title = cmp.Or(strings.TrimSpace(lang.T(title)), lang.F("参数 %d", j+1)) // as the settings read an untitled one out
 		out, groups = append(out, strategyInput{title, value, at}), append(groups, lang.T(group))
 	}
+	times := 0
 	for j := 0; j <= len(k.params); j++ {
 		for ; len(fixed) > 0 && fixed[0].At == j; fixed = fixed[1:] {
-			add(j, -1, fixed[0].Title, fixed[0].Group, fixed[0].Fixed)
+			at := -1
+			if fixed[0].Kind == "time" {
+				at = len(k.params) + times
+				times++
+			}
+			add(j, at, fixed[0].Title, fixed[0].Group, fixed[0].Fixed)
 		}
 		if j < len(k.params) {
 			pd := k.params[j]
@@ -152,6 +159,19 @@ func (pd paramDef) read(s string, whole bool) (v float64, why string) {
 	return v, ""
 }
 
+// readTime is the time s names, as shown writes it or by one of gotoLayouts,
+// in loc unless it says UTC.
+func readTime(s string, loc *time.Location) (time.Time, bool) {
+	s = strings.Join(strings.Fields(s), " ")
+	for _, l := range append([]string{"2006-01-02 15:04 MST"}, gotoLayouts...) {
+		// A zone's name loc does not have reads as one of no offset.
+		if t, err := time.ParseInLocation(l, s, loc); err == nil && (t.Location() == loc || t.Location() == time.UTC) {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
 // csvText is text as a CSV cell no spreadsheet runs as a formula: a ' goes
 // before what starts like one, and before a ' of its own, so that
 // csvPlain gets every text back.
@@ -189,10 +209,10 @@ func strategyInputsCSV(inputs []strategyInput) []byte {
 	return buf.Bytes()
 }
 
-// loadStrategyInputs sets params, k's, by the rows of a CSV file that name
-// one of inputs. It returns how many it set and the rows it left out, with
-// why. What the file does not name stays.
-func loadStrategyInputs(data []byte, k *indKind, inputs []strategyInput, params []float64) (loaded int, skipped []string, err error) {
+// loadStrategyInputs sets the inputs of ind, a k, by the rows of a CSV file
+// that name one of inputs, its times in loc. It returns how many it set and
+// the rows it left out, with why. What the file does not name stays.
+func loadStrategyInputs(data []byte, k *indKind, inputs []strategyInput, ind *indicator, loc *time.Location) (loaded int, skipped []string, err error) {
 	data = bytes.TrimPrefix(data, []byte("\ufeff"))
 	if !utf8.Valid(data) {
 		return 0, nil, errors.New(lang.T("文件不是 UTF-8 编码，请另存为「CSV UTF-8」"))
@@ -228,11 +248,21 @@ func loadStrategyInputs(data []byte, k *indKind, inputs []strategyInput, params 
 			if value != inputs[i].value {
 				why = lang.T("OpenBar 里不能改")
 			}
+		case inputs[i].at >= len(k.params):
+			if value == inputs[i].value { // as it is: the script's own stays so
+				break
+			}
+			if t, ok := readTime(value, loc); ok {
+				ind.setTime(k, inputs[i].at-len(k.params), t.UnixMilli())
+				loaded++
+			} else {
+				why = lang.T("日期要写成 2026-12-02，或带上时间 2026-12-02 09:30")
+			}
 		default:
 			at := inputs[i].at
 			var v float64
 			if v, why = k.params[at].read(value, k.script.Inputs[at].Kind == "int"); why == "" {
-				params[at] = v
+				ind.Params[at] = v
 				loaded++
 			}
 		}
@@ -269,7 +299,8 @@ func (a *application) importStrategyInputs(kind *indKind, ind *indicator) string
 	var skipped []string
 	if err == nil {
 		inputs := strategyInputs(kind, ind.Params, a.seriesFor(ind).vm)
-		loaded, skipped, err = loadStrategyInputs(data, kind, inputs, ind.Params)
+		env, _ := a.pineEnv()
+		loaded, skipped, err = loadStrategyInputs(data, kind, inputs, ind, env.Loc)
 	}
 	if err != nil {
 		return lang.F("导入失败：%s", err)

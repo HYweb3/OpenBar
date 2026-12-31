@@ -84,8 +84,11 @@ func TestDeletePositionFromBar(t *testing.T) {
 	a, tt := drawApp(t)
 	clickTool(t, tt, "多头盈亏比")
 	clickPlot(tt, a, 300, 300)
+	if !tt.HasExactText("删除画线") {
+		t.Fatal("no delete button on the bar")
+	}
 	click(t, tt, "删除画线")
-	if len(drawings(a)) != 0 || tt.HasText("删除画线") {
+	if len(drawings(a)) != 0 || tt.HasExactText("删除画线") {
 		t.Fatalf("after delete: %+v", drawings(a))
 	}
 }

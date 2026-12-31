@@ -108,11 +108,13 @@ type application struct {
 	exMenu                                bool    // the symbol search's menu of exchanges is open
 	winW                                  float32 // the window's width in the content's DIPs, as the last frame had it
 	mobile                                bool    // on iOS or Android, taken in by finger
-	phone                                 bool    // the window is laid out as a phone's
-	phoneWatch                            bool    // a phone's screen shows the watchlist, not the chart
-	phoneDraw                             bool    // a phone's row of drawing tools is up
-	watchBand                             ui.Rect // the watchlist's band under the charts, as the last frame had it
-	clock                                 int64   // Binance's clock minus this machine's, ms
+	island                                islandSide
+	edges                                 phoneEdges // as the chart drawn has them: chartEdges
+	phone                                 bool       // the window is laid out as a phone's
+	phoneWatch                            bool       // a phone's screen shows the watchlist, not the chart
+	phoneDraw                             bool       // a phone's row of drawing tools is up
+	watchBand                             ui.Rect    // the watchlist's band under the charts, as the last frame had it
+	clock                                 int64      // Binance's clock minus this machine's, ms
 
 	// The watchlist and the search.
 	infos          map[string]market.Symbol
@@ -668,7 +670,7 @@ func (a *application) openHiddenTabs() {
 
 // shutdown cancels background scans, compare streams, order book polling, and the local API server when the window closes.
 func (a *application) shutdown() {
-	saveSettings(a.file, a.current()) // the charts' zoom is not saved as it changes
+	saveSettings(a.file, a.current()) // the charts' zoom and right margin are not saved as they change
 	if a.stopKlineCache != nil {
 		a.stopKlineCache()
 	}
@@ -841,8 +843,11 @@ func (a *application) open(sym, iv string) {
 	if sym != a.symbol { // undo stays with the market it was done on
 		a.undo, a.redo, a.lastEdit = nil, nil, ""
 	}
+	a.followHome()
 	offset := a.home()
-	if sym != a.symbol { // the room on the right stays for the next market
+	// The room on the right stays for the next market, and for a chart with no
+	// bars yet, as one the settings file brought back.
+	if sym != a.symbol || len(a.bars) == 0 {
 		offset = a.margin()
 	}
 	var replay replayState // a replay is of the market it cut, kept to another bar size of it
@@ -1516,7 +1521,7 @@ func (a *application) foundFor(query string) *foundCache {
 			in.Alias = q // found by the ticker as it was written
 			local = slices.Concat(local, []market.Instrument{in})
 		}
-		hits := searchAll(q, pairs, slices.Concat(local, a.oandaList, a.bqList, a.exnessList, a.mt5List, a.taiwan.list, a.nse.list, a.psx.list, a.moex.list, a.saudi.list, market.Dhaka), a.stocksFor(q), a.zhFound[q], math.MaxInt)
+		hits := searchAll(q, pairs, slices.Concat(local, a.oandaList, a.bqList, a.exnessList, a.mt5List, a.history().Markets(), a.taiwan.list, a.nse.list, a.psx.list, a.moex.list, a.saudi.list, market.Dhaka), a.stocksFor(q), a.zhFound[q], math.MaxInt)
 		if typed != q { // 台積電, as Taipei lists it, before New York's
 			slices.SortStableFunc(hits, func(x, y market.Ticker) int { return a.taiwanNamed(y.Symbol, typed) - a.taiwanNamed(x.Symbol, typed) })
 		}
@@ -1993,6 +1998,8 @@ func (a *application) feedOf(sym string) market.Feed {
 		return a.exnessFeed()
 	case market.IsMT5(sym):
 		return a.mt5Feed()
+	case market.IsHistory(sym):
+		return a.history()
 	case market.IsPSX(sym):
 		return a.dps
 	case market.IsMOEX(sym):
@@ -2060,8 +2067,8 @@ func (a *application) barFeed(sym string) market.Feed {
 func (a *application) barFeedFor(sym, iv string) market.Feed {
 	f := a.barFeedOf(sym)
 	// MT5's are on this computer already, and what is kept of them would
-	// outlive a change of broker or of its server time.
-	if a.icons.dir != "" && !market.IsMT5(sym) {
+	// outlive a change of broker or of its server time; so are HIST:'s.
+	if a.icons.dir != "" && !market.IsMT5(sym) && !market.IsHistory(sym) {
 		a.syncKlinePolicy()
 		a.klines.setLimitMB(a.set.KlineCacheMB)
 		source, kind, profile := a.klineProfile(sym)
@@ -2115,6 +2122,8 @@ func byFeed(names []string) (groups [][]string) {
 			return "exness"
 		case market.IsMT5(n):
 			return "mt5"
+		case market.IsHistory(n):
+			return "history"
 		case market.IsPSX(n):
 			return "psx"
 		case market.IsMOEX(n):
@@ -2453,6 +2462,16 @@ func (a *application) priceDecimals(sym string, sample float64) int {
 // home is where the newest bar rests: as many bars from the right edge as
 // the settings leave room for.
 func (a *application) home() float32 { return float32(a.set.Chart.RightBars) }
+
+// followHome moves a chart resting at the settings' margin along as it changes:
+// homeShown is that margin as the chart last had it.
+func (a *application) followHome() {
+	h := a.home()
+	if a.view.offset == a.homeShown {
+		a.view.offset = h
+	}
+	a.homeShown = h
+}
 
 // margin is the room now right of the newest bar, in bars: home's when the
 // view is back in the past, or on 分时, whose room is what its session has

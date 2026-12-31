@@ -39,6 +39,8 @@ func FeedMetaOf(id string) FeedMeta {
 		return FeedMeta{Source: "Exness"}
 	case IsMT5(id):
 		return FeedMeta{Source: "MT5"}
+	case IsHistory(id):
+		return FeedMeta{Source: "HIST"}
 	case IsPSX(id):
 		in, _ := InstrumentOf(id)
 		return FeedMeta{Source: "PSX Data Portal", Delay: in.Delay}

@@ -142,6 +142,9 @@ func scriptKind(key string, s *pine.Script, category, alias string) indKind {
 		}
 		k.params = append(k.params, pd)
 	}
+	for _, in := range s.Times() {
+		k.times = append(k.times, paramDef{name: in.Title, kind: paramTime, tip: in.Tooltip, group: in.Group, inline: in.Inline, before: in.At})
+	}
 	for _, p := range s.Plots {
 		pd := plotDef{name: p.Title, style: plotLine, width: max(p.Width, 1), hidden: p.Hidden, dynamic: p.Dynamic}
 		if !p.Dynamic {

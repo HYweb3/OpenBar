@@ -184,7 +184,7 @@ func (c *compiler) security(x *callX, sc *scope) (cx, error) {
 	// the longer bars. What it reads of this script's it reads in outer.
 	sub := &Script{Precision: -1, Format: "inherit", MaxLabels: defaultObjects, MaxLines: defaultObjects, MaxBoxes: defaultObjects, MaxPolylines: defaultObjects,
 		src: c.s.src, declared: true, Version: c.s.Version}
-	cc := &compiler{s: sub, funcs: c.funcs, methods: c.methods, types: c.types, enums: c.enums, global: &scope{vars: map[string]*variable{}},
+	cc := &compiler{s: sub, funcs: c.funcs, methods: c.methods, types: c.types, enums: c.enums, times: c.times, global: &scope{vars: map[string]*variable{}},
 		lazy: c.lazy, version: c.version, assigned: c.assigned, outer: sc, inOuter: map[string]bool{}}
 	v, err := cc.value(ex, cc.global)
 	if err != nil {

@@ -15,6 +15,7 @@ func TestDeribitOptions(t *testing.T) {
 		w.Write([]byte(`{"result":[
 			{"instrument_name":"BTC-10DEC26-90000-C","open_interest":12.5,"mark_iv":48.2,"underlying_price":90100.5,"estimated_delivery_price":90050},
 			{"instrument_name":"BTC-27MAR27-60000-P","open_interest":300,"mark_iv":61,"underlying_price":91000,"estimated_delivery_price":90050},
+			{"instrument_name":"BTC-27MAR27-60000d5-C","open_interest":0,"mark_iv":25,"underlying_price":91000},
 			{"instrument_name":"BTC-PERPETUAL","open_interest":1,"mark_iv":50,"underlying_price":90000},
 			{"instrument_name":"BTC-10DEC26-abc-C","open_interest":1,"mark_iv":50,"underlying_price":90000},
 			{"instrument_name":"BTC-31FOO26-90000-C","open_interest":1,"mark_iv":50,"underlying_price":90000},
@@ -28,7 +29,8 @@ func TestDeribitOptions(t *testing.T) {
 	deribitREST = srv.URL
 	defer func() { deribitREST = was }()
 
-	got, err := DeribitOptions(context.Background(), srv.Client(), "BTC")
+	var provider OptionsProvider = Deribit{HTTP: srv.Client()}
+	got, err := provider.Options(context.Background(), "BTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +40,7 @@ func TestDeribitOptions(t *testing.T) {
 	want := []Option{
 		{Strike: 90000, Expiry: time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC), Call: true, OI: 12.5, IV: 0.482, Underlying: 90100.5, Index: 90050},
 		{Strike: 60000, Expiry: time.Date(2027, 3, 27, 8, 0, 0, 0, time.UTC), Call: false, OI: 300, IV: 0.61, Underlying: 91000, Index: 90050},
+		{Strike: 60000.5, Expiry: time.Date(2027, 3, 27, 8, 0, 0, 0, time.UTC), Call: true, OI: 0, IV: 0.25, Underlying: 91000},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d options, want %d: %+v", len(got), len(want), got)
@@ -58,7 +61,7 @@ func TestDeribitOptionsError(t *testing.T) {
 	was := deribitREST
 	deribitREST = srv.URL
 	defer func() { deribitREST = was }()
-	if _, err := DeribitOptions(context.Background(), srv.Client(), "DOGE"); err == nil {
+	if _, err := (Deribit{HTTP: srv.Client()}).Options(context.Background(), "DOGE"); err == nil {
 		t.Fatal("want an error for Deribit's error answer")
 	}
 }

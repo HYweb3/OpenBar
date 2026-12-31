@@ -195,7 +195,7 @@ func (a *application) syncedSlot() (int, bool) {
 	if i, ok := barAt(bars, a.cross.t, iv); ok {
 		return i, true
 	}
-	return int(math.Floor(float64(indexAt(bars, a.cross.t, iv)))), true
+	return int(math.Floor(float64(indexAtSched(bars, a.cross.t, iv, a.schedule())))), true
 }
 
 // legendBar is the bar the legend reads out: the one under the crosshair,
@@ -222,12 +222,16 @@ func barAt(bars []market.Bar, t, ivMs int64) (int, bool) {
 // timeAt is the time at a bar, fractional: as far between two bars as it
 // is, before the first or after the newest as many bars' lengths.
 func timeAt(bars []market.Bar, i float32, ivMs int64) int64 {
+	return timeAtSched(bars, i, ivMs, market.Schedule{})
+}
+
+func timeAtSched(bars []market.Bar, i float32, ivMs int64, sched market.Schedule) int64 {
 	n := len(bars)
 	switch {
 	case i <= 0:
-		return bars[0].T + int64(float64(i)*float64(ivMs))
+		return sched.Step(bars[0].T, float64(i), ivMs)
 	case i >= float32(n-1):
-		return bars[n-1].T + int64(float64(i-float32(n-1))*float64(ivMs))
+		return sched.Step(bars[n-1].T, float64(i-float32(n-1)), ivMs)
 	}
 	j := int(i)
 	return bars[j].T + int64(float64(i-float32(j))*float64(bars[j+1].T-bars[j].T))
@@ -235,12 +239,16 @@ func timeAt(bars []market.Bar, i float32, ivMs int64) int64 {
 
 // indexAt is the bar at time t, fractional: timeAt's inverse.
 func indexAt(bars []market.Bar, t, ivMs int64) float32 {
+	return indexAtSched(bars, t, ivMs, market.Schedule{})
+}
+
+func indexAtSched(bars []market.Bar, t, ivMs int64, sched market.Schedule) float32 {
 	n := len(bars)
 	switch {
 	case t <= bars[0].T:
-		return float32(float64(t-bars[0].T) / float64(ivMs))
+		return float32(sched.Offset(bars[0].T, t, ivMs))
 	case t >= bars[n-1].T:
-		return float32(n-1) + float32(float64(t-bars[n-1].T)/float64(ivMs))
+		return float32(n-1) + float32(sched.Offset(bars[n-1].T, t, ivMs))
 	}
 	j := sort.Search(n, func(k int) bool { return bars[k].T > t }) - 1
 	return float32(j) + float32(float64(t-bars[j].T)/float64(bars[j+1].T-bars[j].T))
@@ -260,7 +268,7 @@ func (a *application) syncTime() {
 	a.clampView(&v, a.plotW, n)
 	_, to := v.span(a.plotW, n)
 	newest := to >= n-1
-	edge := timeAt(srcBars, v.right(n), a.intervalMs())
+	edge := timeAtSched(srcBars, v.right(n), a.intervalMs(), a.schedule())
 	renko := a.set.Chart.Type == "renko"
 	for _, c := range a.cells[:a.shownCells()] {
 		if c == src || len(c.bars) == 0 || c.plotW <= 0 {
@@ -282,7 +290,7 @@ func (a *application) syncTime() {
 			case newest:
 				a.view.offset = a.home()
 			default:
-				a.view.offset = indexAt(bars, edge, a.intervalMs()) - float32(m-1)
+				a.view.offset = indexAtSched(bars, edge, a.intervalMs(), a.schedule()) - float32(m-1)
 			}
 			a.clampView(&a.view, a.plotW, m)
 		})
@@ -581,12 +589,12 @@ func (a *application) layoutButton(t *ui.Theme, k palette) {
 		a.setPopup(&a.layoutMenu, !a.layoutMenu)
 		a.tabsSub = false // the ways a new tab starts are asked for again
 	})
-	ui.Popover(b, open, func(panel ui.Element) { a.layoutChoices(t, k) })
+	a.popover(b, open, func(panel ui.Element, m *menuKeys) { a.layoutChoices(t, k, m) })
 }
 
 // layoutChoices are the layout menu: TradingView's layouts by how many
 // charts they show, and what the charts sync.
-func (a *application) layoutChoices(t *ui.Theme, k palette) {
+func (a *application) layoutChoices(t *ui.Theme, k palette, m *menuKeys) {
 	id := a.layoutID()
 	ui.Column().Style(mygostyle.Padding(6, 4), mygostyle.Gap(2)).Children(func() {
 		for n, kinds := range layoutKinds {
@@ -595,8 +603,8 @@ func (a *application) layoutChoices(t *ui.Theme, k palette) {
 				for _, lk := range kinds {
 					root, _ := layoutOf(lk.id)
 					chosen := lk.id == id
-					b := ui.ButtonBase().Key("layout-"+lk.id).Style(mygostyle.Width(34), mygostyle.Height(28), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).
-						Label(lang.F("布局 %s", lk.id))
+					b := m.row(ui.ButtonBase().Key("layout-"+lk.id).Style(mygostyle.Width(34), mygostyle.Height(28), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).
+						Label(lang.F("布局 %s", lk.id)))
 					switch {
 					case chosen:
 						b.Style(mygostyle.Background(k.chosen))
@@ -648,8 +656,8 @@ func (a *application) layoutChoices(t *ui.Theme, k palette) {
 				a.joinReplays()
 			}).Key("sync-回放").Tooltip(lang.T("回放一个图表，其他品种的图表也一起回放到同一时间"))
 		})
-		a.tabsMenu(t, k)
-		a.workspaces(t, k)
+		a.tabsMenu(t, k, m)
+		a.workspaces(t, k, m)
 	})
 }
 

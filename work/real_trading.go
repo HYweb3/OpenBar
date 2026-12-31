@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"candle/exness"
 	"candle/lang"
 	"candle/market"
 	"candle/trading"
@@ -180,6 +181,7 @@ type realTradingState struct {
 	Orders, History                                                                    []trading.Order
 	BalanceErr, PositionErr, OrderErr, HistoryErr, Message, MappingErr, ChartMismatch  string
 	Updated, HistoryAt, LeverageAt                                                     time.Time
+	RetryAt                                                                            time.Time   // when a throttled account query may be sent again; zero when not throttled
 	Pending                                                                            *realAction // manual order awaiting confirmation
 	AutoPending                                                                        *realAction // strategy order awaiting submission; never shares the manual dialog
 	Editing                                                                            *trading.Position
@@ -488,6 +490,7 @@ func (a *application) bindRealIdentity(id realIdentity) {
 	s.BalanceErr = ""
 	s.PositionErr = ""
 	s.OrderErr = ""
+	s.RetryAt = time.Time{}
 	s.HistoryErr = ""
 	s.MappingErr = ""
 	s.ChartMismatch = ""
@@ -688,6 +691,10 @@ func (a *application) refreshRealTrading(history bool) {
 			s.BalanceErr = realError(be)
 			s.PositionErr = realError(pe)
 			s.OrderErr = realError(oe)
+			s.RetryAt = time.Time{}
+			if e := (*exness.Error)(nil); errors.As(errors.Join(be, pe, oe), &e) {
+				s.RetryAt = e.RetryAt
+			}
 			if be == nil {
 				s.Balances = balances
 			}

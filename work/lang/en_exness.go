@@ -30,6 +30,9 @@ func init() {
 		"Exness API 密钥与 Gateway 设置": "Exness API key and Gateway setup",
 
 		// Exness's public error codes.
+		"%s（%s 后可重试）":                       "%s (retry after %s)",
+		"请求太频繁被限流，交易已暂停，%s 自动重试":            "Rate-limited: too many requests. Trading paused; retrying at %s",
+		"限流，%s 重试":                          "Rate-limited, retry %s",
 		"交易平台限流，请稍后再试":                      "The trading platform is throttling requests; try again later",
 		"Exness 服务暂时不可用，请稍后再试":              "Exness is temporarily unavailable; try again later",
 		"Exness 内部错误，请稍后再试或联系 Exness 支持":    "Exness internal error; try again later or contact Exness Support",

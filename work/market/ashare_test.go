@@ -212,6 +212,7 @@ func TestAShareMixedQuotesAndWatch(t *testing.T) {
 				fmt.Fprint(w, `{"data":{"diff":[{"f12":"600795","f13":1,"f2":7,"f18":8}]}}`)
 			}))
 			defer east.Close()
+			defer eastGates.Delete(east.URL) // a later server may get this port, and would be left to rest
 			tc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/q=hk00700":

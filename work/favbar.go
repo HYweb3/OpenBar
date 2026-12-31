@@ -242,7 +242,7 @@ func (a *application) favButtons(t *ui.Theme, k palette, size, icon, tradeW floa
 			continue
 		}
 		b := ui.ButtonBase().Key("fav-"+kind).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(5), s.Cursor(s.CursorPointer)).
-			Label(lang.F("常用 %s", lang.T(tl.label))).Tooltip(lang.T(tl.label))
+			Label(lang.F("常用 %s", lang.T(tl.label))).Tooltip(a.toolTip(tl))
 		on := func() bool { return selected.Get() == kind }
 		b.Style(s.Hover(s.Background(k.hover)), s.When(on, s.Background(k.chosen)))
 		glyph := tl.icon
@@ -283,7 +283,7 @@ func (a *application) favButtons(t *ui.Theme, k palette, size, icon, tradeW floa
 // is on it, a star that puts it on the bar of favorites or takes it off.
 func (a *application) toolWithStar(t *ui.Theme, k palette, tl drawTool) (b ui.Element) {
 	ui.Box().Key("tool-wrap-"+tl.kind).Group().Style(s.Width(toolBtn), s.Height(toolBtn), s.NoShrink(true)).Children(func() {
-		b = toolButton(t, k, "tool-"+tl.kind, tl.label, tl.icon, a.tool == tl.kind)
+		b = toolButton(t, k, "tool-"+tl.kind, tl.label, tl.icon, a.tool == tl.kind).Tooltip(a.toolTip(tl))
 		fav := a.isFav(tl.kind)
 		label, icon, col := lang.T("加入常用工具栏"), starIcon, t.TextMuted
 		if fav {

@@ -342,12 +342,12 @@ func (a *application) clockButton(t *ui.Theme, k palette, zone, replay *ui.Signa
 	ui.Watch(replay.Get, func(_, _ string) { b.Repaint() })
 	ui.Watch(open.Get, func(v, _ bool) { a.zoneMenu = v; b.Repaint() })
 	b.OnClick(func() { open.Set(!open.Peek()) })
-	ui.Popover(b, open, func(panel ui.Element) {
+	a.popover(b, open, func(panel ui.Element, m *menuKeys) {
 		now := c.Now()
 		ui.Column().Style(mygostyle.Width(220), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 			for _, o := range timeZones {
 				chosen := zone.Peek() == o.key
-				row := ui.Row().Key("zone-"+o.key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 10), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T(o.label))
+				row := m.row(ui.Row().Key("zone-"+o.key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 10), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T(o.label)))
 				ink := t.Text
 				if chosen {
 					row.Style(mygostyle.Background(k.chosen))

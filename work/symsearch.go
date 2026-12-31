@@ -313,7 +313,7 @@ func (a *application) exchangeMenu(t *ui.Theme, k palette, field ui.Element) {
 		under := b.Bounds()
 		return max(c.Size().Get().Height-under.Y-under.H-16, 160)
 	}
-	ui.Popover(b, open, func(panel ui.Element) {
+	a.popover(b, open, func(panel ui.Element, m *menuKeys) {
 		ui.ScrollView().Key("exchange-list").Style(mygostyle.Width(200), mygostyle.MaxHeight(room)).Children(func() {
 			item := func(key, label string) {
 				on := a.set.SearchExchange == key
@@ -322,8 +322,8 @@ func (a *application) exchangeMenu(t *ui.Theme, k palette, field ui.Element) {
 				if key != "" {
 					name = lang.F("交易所：%s", lang.T(label))
 				}
-				r := ui.ButtonBase().Key("exchange-"+key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 10, 0, 10), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).
-					Label(name).AccessSelected(on)
+				r := m.row(ui.ButtonBase().Key("exchange-"+key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(32), mygostyle.Padding(0, 10, 0, 10), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).
+					Label(name).AccessSelected(on))
 				r.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 				r.Children(func() {
 					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
@@ -595,10 +595,11 @@ func (a *application) symbolSearch(t *ui.Theme, k palette) {
 
 // navShortcuts are the keys that go through the watchlist and open the
 // symbol search, as TradingView's: Space and ↓ show the next market on the
-// chart, Shift+Space and ↑ the one before; ⌘1 to ⌘9 a tab; ⌘K, or a letter or 0 typed,
+// chart, Shift+Space and ↑ the one before; ⌘1 to ⌘9 a tab, Ctrl+PageUp and
+// Ctrl+PageDown the one beside; ⌘K, or a letter or 0 typed,
 // opens the search with it, and a digit 1 to 9 the box switching the bar
 // size (ivQuick), which hands a stock's code on to the search. None of them is taken from a dialog, from text
-// being typed or from a drawing being drawn, moved or edited.
+// being typed, from a menu or from a drawing being drawn, moved or edited.
 func (a *application) navShortcuts() {
 	state := modelValue(a, func() [2]bool {
 		return [2]bool{a.modalOpen(), a.naming.what != "" || a.tplNaming || a.wsNaming || a.sel != 0 || a.creating != nil || a.drag != dragNone}
@@ -620,14 +621,27 @@ func (a *application) navShortcuts() {
 					}
 				})
 			}
+			keyPrevTab.on(func() { a.stepTab(-1) })
+			keyNextTab.on(func() { a.stepTab(1) })
 		}
 		if block[1] {
 			return
 		}
-		keyNextSymbol.on(func() { a.stepWatch(1) })
-		keyPrevSymbol.on(func() { a.stepWatch(-1) })
+		step := func(by int) {
+			if m := a.chartWindow.menu; m != nil {
+				m.step(by)
+				return
+			}
+			a.stepWatch(by)
+		}
+		keyNextSymbol.on(func() { step(1) })
+		keyPrevSymbol.on(func() { step(-1) })
 		typed := func(mods ui.Modifiers, key ui.Key, s string) {
-			ui.Shortcut(mods, key, func() { a.openSymSearch(s) })
+			ui.Shortcut(mods, key, func() {
+				if a.chartWindow.menu == nil {
+					a.openSymSearch(s)
+				}
+			})
 		}
 		for _, k := range keyTypeSearch.keys {
 			s := string(rune('a' + int(k.Key-ui.KeyA)))
@@ -637,7 +651,11 @@ func (a *application) navShortcuts() {
 		typed(0, ui.Key0, "0")
 		for _, k := range keyTypeIv.keys {
 			d := string(rune('0' + int(k.Key-ui.Key0)))
-			ui.Shortcut(k.Mods, k.Key, func() { a.openIntervalQuick(d) })
+			ui.Shortcut(k.Mods, k.Key, func() {
+				if a.chartWindow.menu == nil {
+					a.openIntervalQuick(d)
+				}
+			})
 		}
 	})
 }

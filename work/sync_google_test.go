@@ -227,20 +227,67 @@ func TestGoogleAccountButton(t *testing.T) {
 	}
 }
 
-// A phone has no tabs: the account is in its sync settings.
+// A phone also keeps the Google account button at the top right of its chart
+// and watchlist headers, while settings still holds the sync page.
 func TestGoogleOnPhone(t *testing.T) {
 	noSyncDelay(t)
 	a, tt := phoneApp(393, 759)
 	g := newFakeGoogle(t).machine()
 	a.syncer, a.openBrowser, a.file, a.spawn = g.syncer, g.openBrowser, g.file, g.spawn
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+
+	// Chart header: account button sits at top right, right of 更多功能, with 指标 folded to icon-only.
+	shot(t, tt, "phone-chart-header")
+	acct := findBounds(t, tt, "谷歌账号")
+	more := findBounds(t, tt, "更多功能")
+	ind := findBounds(t, tt, "指标")
+	sym := findBounds(t, tt, "切换品种")
+	if acct.X < more.X+more.W-1 || acct.X+acct.W > 393 || acct.Y > phoneHeadH {
+		t.Fatalf("chart header account at %+v (more %+v, symbol %+v)", acct, more, sym)
+	}
+	if sym.X+sym.W > ind.X {
+		t.Fatalf("symbol button %+v overlaps right controls %+v", sym, ind)
+	}
+	if ind.W > 40 {
+		t.Fatalf("portrait phone indicators button is %v wide (expected icon-only <= 40)", ind.W)
+	}
+
+	// Tap top-right account button to sign in directly from the chart screen.
+	click(t, tt, "谷歌账号")
+	shot(t, tt, "phone-account-popover-out")
+	signIn := findBounds(t, tt, "用谷歌账号登录")
+	if signIn.X < 0 || signIn.X+signIn.W > 393 {
+		t.Fatalf("phone account popover overflows screen: button %+v", signIn)
+	}
+	click(t, tt, "用谷歌账号登录")
+	if !tt.HasText("me@example.com") {
+		t.Fatalf("signed in from phone header: %v", tt.Texts())
+	}
+	shot(t, tt, "phone-account-popover-in")
+
+	// Watchlist header: account button sits at top right too.
+	a.setPopup(&a.accountMenu, false)
+	a.showPhoneWatch(true)
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "phone-watchlist-header")
+	wAcct := findBounds(t, tt, "谷歌账号")
+	wCols := findBounds(t, tt, "自选列表的列")
+	if wAcct.X < wCols.X+wCols.W-1 || wAcct.X+wAcct.W > 393 || wAcct.Y > phoneHeadH {
+		t.Fatalf("watchlist header account at %+v (columns %+v)", wAcct, wCols)
+	}
+	if wAcct.X != acct.X || wAcct.Y-acct.Y > 1 || acct.Y-wAcct.Y > 1 {
+		t.Fatalf("account button jumps between chart %+v and watchlist %+v", acct, wAcct)
+	}
+
+	// Sync settings page still shows the signed-in Google account on phone.
 	a.openSettingsPage("同步")
 	tt.Frame()
-	shot(t, tt, "google-phone-out")
-	click(t, tt, "用谷歌账号登录")
 	if !tt.HasText("me@example.com") || tt.HasText("同步设置…") {
-		t.Fatalf("signed in: %v", tt.Texts())
+		t.Fatalf("sync settings on phone: %v", tt.Texts())
 	}
-	shot(t, tt, "google-phone-in")
 }
 
 // Two machines signed in to one Google account share their setup, the

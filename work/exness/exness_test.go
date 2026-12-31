@@ -11,6 +11,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"candle/exness"
 	"candle/exness/exnesstest"
@@ -118,4 +119,41 @@ func hasHan(s string) bool {
 		}
 	}
 	return false
+}
+
+// An endpoint's own quota holds back that endpoint's reads only; a throttle of
+// the platform holds back every read and stream of the host, until the
+// retry_after it gives.
+func TestThrottleScopes(t *testing.T) {
+	srv := exnesstest.New(t)
+	at := time.Now()
+	c := &exness.Client{HTTP: srv.Client(), Creds: srv.Creds(), Now: func() time.Time { return at }}
+	srv.Routes["GET /candles"] = exnesstest.JSON(429, map[string]any{"code": 3015, "error_message": "REQUEST_RATE_LIMIT"})
+	srv.Routes["GET /account"] = exnesstest.JSON(200, map[string]any{})
+	get := func(path string) (sent int, err error) {
+		before := len(srv.Requests())
+		_, err = c.Do(t.Context(), "GET", path, nil, "")
+		return len(srv.Requests()) - before, err
+	}
+	get("/candles?count=1")
+	if n, err := get("/candles?count=2"); n != 0 || err == nil {
+		t.Fatalf("throttled candles: sent %d, %v", n, err)
+	}
+	if n, err := get("/account"); n != 1 || err != nil {
+		t.Fatalf("the candles' quota held back the account: sent %d, %v", n, err)
+	}
+
+	until := at.Add(5 * time.Minute).UTC().Truncate(time.Second)
+	srv.Routes["GET /account"] = exnesstest.JSON(429, map[string]any{"code": 1003, "error_message": "AUTH_RATE_LIMIT", "retry_after": until.Format(time.RFC3339)})
+	get("/account")
+	at = until.Add(-time.Second)
+	before := len(srv.Requests())
+	_, err := c.Dial(t.Context(), "/ws/ticks")
+	if n, _ := get("/candles"); n != 0 || err == nil || len(srv.Requests()) != before {
+		t.Fatalf("a throttled host was asked again: %v", err)
+	}
+	at = until
+	if n, _ := get("/account"); n != 1 {
+		t.Fatal("still held back after retry_after")
+	}
 }

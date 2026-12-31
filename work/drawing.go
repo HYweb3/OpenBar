@@ -107,6 +107,7 @@ var drawTools = []drawTool{
 	{"hline", "水平线", 1, svg("<path d='M1.5 8h4.6M9.9 8h4.6'/><circle cx='8' cy='8' r='1.6'/>")},
 	{"hray", "水平射线", 1, svg("<circle cx='3.5' cy='8' r='1.6'/><path d='M5.3 8h9.2'/>")},
 	{"vline", "垂直线", 1, svg("<path d='M8 1.5v4.6M8 9.9v4.6'/><circle cx='8' cy='8' r='1.6'/>")},
+	{"cross", "十字线|画线", 1, svg("<path d='M1.5 8h4.6M9.9 8h4.6M8 1.5v4.6M8 9.9v4.6'/><circle cx='8' cy='8' r='1.6'/>")},
 	{"channel", "平行通道", 3, svg("<path d='M2 9.5 9.5 2M6.5 14 14 6.5'/><path d='M4.5 11.5l7-7' stroke-dasharray='1.4 1.8'/>")},
 	{"rect", "矩形", 2, svg("<rect x='2.5' y='4' width='11' height='8' rx='1'/>")},
 	{"rotrect", "旋转矩形", 3, svg("<path d='M2.5 9.5 8.5 3.5l5 5-6 6z'/>")},
@@ -118,6 +119,8 @@ var drawTools = []drawTool{
 	{"fib", "斐波那契回撤", 2, svg("<path d='M2 3h12M2 6h12M2 8.5h12M2 13h12'/>")},
 	{"fib_ext", "斐波那契趋势扩展", 3, svg("<path d='M2 13.5 5 8l2.5 3.5' stroke-dasharray='1.4 1.6'/><path d='M7.5 11.5H14M7.5 8.5H14M7.5 5.5H14M7.5 2.5H14'/>")},
 	{"fib_channel", "斐波那契通道", 3, svg("<path d='M2 7.5 7.5 2M2 11 11 2M2 14.5 14.5 2M5.5 14.5 14.5 5.5'/>")},
+	{"fib_time", "斐波那契时间周期", 2, svg("<path d='M3 2v12M6 2v12M9.5 2v12M14 2v12'/><path d='M3 11 6 5' stroke-dasharray='1.4 1.6'/>")},
+	{"fib_time_ext", "斐波那契趋势时间", 3, svg("<path d='M1.5 4 4 12l3-5' stroke-dasharray='1.4 1.6'/><path d='M7 2v12M10 2v12M14 2v12'/>")},
 	{"gann_box", "江恩箱", 2, svg("<rect x='2.5' y='2.5' width='11' height='11'/><path d='M2.5 13.5 13.5 2.5M2.5 2.5l11 11M8 2.5v11M2.5 8h11' stroke-width='.8'/>")},
 	{"avwap", "锚定 VWAP", 1, svg("<circle cx='3' cy='11.5' r='1.7' fill='currentColor'/><path d='M4.5 10.6C7 9.6 10 8 14 5.5'/><path d='M5 8.2C7.8 6.8 10.8 5 14 2.5' stroke-dasharray='1.6 1.8' stroke-width='1.1'/><path d='M5 13C7.8 12.2 10.8 10.8 14 8.6' stroke-dasharray='1.6 1.8' stroke-width='1.1'/>")},
 	{"vprange", "固定范围成交量分布", 2, svg("<path d='M2.5 2v12M13.5 2v12'/><path d='M4.5 4.5h4M4.5 7h7M4.5 9.5h5M4.5 12h2.5'/>")},
@@ -180,6 +183,26 @@ func fibPrice(d *drawing, v float64) float64 {
 	return zero + (one-zero)*v
 }
 
+// isFibTime reports whether kind's Fibonacci levels are times, drawn down
+// the chart, not prices.
+func isFibTime(kind string) bool { return kind == "fib_time" || kind == "fib_time_ext" }
+
+// fibTimeX is how far across the level v of d is, counted in bars, so that
+// it goes on past the last one along the market's trading hours: a time
+// zone's 0 is its first point and its 1 the second; the trend-based one's 0
+// is its third, and its 1 as many bars on as from its first to its second.
+func fibTimeX(m mapper, d *drawing, v float64) float32 {
+	zero, one := m.idx(d.Pts[0].T), m.idx(d.Pts[1].T)
+	if d.Kind == "fib_time_ext" {
+		from := m.idx(d.Pts[2].T)
+		zero, one = from, from+one-zero
+	}
+	if d.Reverse {
+		zero, one = one, zero
+	}
+	return m.v.xf(float32(zero+(one-zero)*v), m.w, len(m.bars))
+}
+
 // spanX is how far across a box or a retracement from x0 to x1 runs: to
 // left or right where it extends that way.
 func spanX(d *drawing, left, right, x0, x1 float32) (float32, float32) {
@@ -196,12 +219,13 @@ func spanX(d *drawing, left, right, x0, x1 float32) (float32, float32) {
 // mapper turns anchors into places on a plot and back, as a frame lays the
 // chart out. x and y are relative to the top left of its pane's plot.
 type mapper struct {
-	v    view
-	w, h float32
-	bars []market.Bar
-	iv   int64 // the bar size, ms
-	sc   prices
-	ax   axis
+	v     view
+	w, h  float32
+	bars  []market.Bar
+	iv    int64 // the bar size, ms
+	sched market.Schedule
+	sc    prices
+	ax    axis
 
 	// An indicator's pane: its ID, its top in the chart, and what it shows
 	// on a bar; zero for the candles'.
@@ -211,7 +235,8 @@ type mapper struct {
 }
 
 // idx is the bar at time t, fractional: between bars it is where t falls
-// between their opening times, and past either end it counts bar sizes.
+// between their opening times, and past either end it projects along the
+// market's trading schedule (or counts bar sizes for 24/7 markets).
 func (m mapper) idx(t int64) float64 {
 	n := len(m.bars)
 	i := sort.Search(n, func(i int) bool { return m.bars[i].T >= t })
@@ -219,9 +244,9 @@ func (m mapper) idx(t int64) float64 {
 	case i < n && m.bars[i].T == t:
 		return float64(i)
 	case i == n:
-		return float64(n-1) + float64(t-m.bars[n-1].T)/float64(m.iv)
+		return float64(n-1) + m.sched.Offset(m.bars[n-1].T, t, m.iv)
 	case i == 0:
-		return float64(t-m.bars[0].T) / float64(m.iv)
+		return m.sched.Offset(m.bars[0].T, t, m.iv)
 	}
 	a, b := m.bars[i-1].T, m.bars[i].T
 	return float64(i-1) + float64(t-a)/float64(b-a)
@@ -232,9 +257,9 @@ func (m mapper) timeAt(f float64) int64 {
 	n := len(m.bars)
 	switch {
 	case f >= float64(n-1):
-		return m.bars[n-1].T + int64(math.Round((f-float64(n-1))*float64(m.iv)))
+		return m.sched.Step(m.bars[n-1].T, f-float64(n-1), m.iv)
 	case f <= 0:
-		return m.bars[0].T + int64(math.Round(f*float64(m.iv)))
+		return m.sched.Step(m.bars[0].T, f, m.iv)
 	}
 	i := int(math.Floor(f))
 	a, b := m.bars[i].T, m.bars[i+1].T
@@ -382,6 +407,8 @@ func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 		return x >= x0-tol && math.Abs(float64(y-y0)) <= float64(tol)
 	case "vline":
 		return math.Abs(float64(x-x0)) <= float64(tol)
+	case "cross":
+		return math.Abs(float64(y-y0)) <= float64(tol) || math.Abs(float64(x-x0)) <= float64(tol)
 	case "avwap":
 		return a.hitAVWAP(m, d, x, y)
 	case "text", "arrow_up", "arrow_down":
@@ -447,13 +474,16 @@ func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 		_, ys := m.xy(d.Pts[2])
 		x3, _ := m.xy(d.Pts[3])
 		return inside(x0, y1, x3, ys)
-	case "fib", "fib_ext":
+	case "fib", "fib_ext", "fib_time", "fib_time_ext":
 		for _, pt := range d.Pts[1:] {
 			x1, y1 = m.xy(pt)
 			if fibTrendOn(d) && near(x0, y0, x1, y1) {
 				return true
 			}
 			x0, y0 = x1, y1
+		}
+		if isFibTime(d.Kind) {
+			return slices.ContainsFunc(shownLevels(d), func(lv fibLevel) bool { return abs32(x-fibTimeX(m, d, lv.V)) <= tol })
 		}
 		l, r := fibSpan(m, d, 0, m.w)
 		if x < l-tol || x > r+tol {
@@ -850,6 +880,10 @@ func (a *application) drawOne(p *ui.Painter, plot ui.Rect, m mapper, k palette, 
 		strokeLine(p, x0, plot.Y, x0, plot.Y+plot.H, w, col, style)
 		lineText(p, d, x0, plot.Y+plot.H, x0, plot.Y, textColor(d, col))
 		return
+	case "cross":
+		strokeLine(p, left, y0, right, y0, w, col, style)
+		strokeLine(p, x0, plot.Y, x0, plot.Y+plot.H, w, col, style)
+		return
 	case "avwap":
 		a.drawAVWAP(p, plot, m, k, d)
 		return
@@ -946,6 +980,8 @@ func (a *application) drawOne(p *ui.Painter, plot ui.Rect, m mapper, k palette, 
 		l.flush()
 	case "fib", "fib_ext":
 		a.drawFib(p, plot, m, d, col, w)
+	case "fib_time", "fib_time_ext":
+		a.drawFibTime(p, plot, m, d, col, w)
 	case "fib_channel":
 		a.drawFibChannel(p, plot, m, d, x0, y0, x1, y1, col, w)
 	case "gann_box":
@@ -1035,13 +1071,7 @@ func (a *application) drawFib(p *ui.Painter, plot ui.Rect, m mapper, d *drawing,
 			p.Fill(ui.Rect{X: l, Y: min(ya, yb), W: r - l, H: float32(math.Abs(float64(yb - ya)))}, colOf(on[i]).Alpha(fibOpacity(d)), 0)
 		}
 	}
-	if fibTrendOn(d) {
-		for i := range d.Pts[1:] {
-			x0, y0 := m.xy(d.Pts[i])
-			x1, y1 := m.xy(d.Pts[i+1])
-			strokeLine(p, plot.X+x0, plot.Y+y0, plot.X+x1, plot.Y+y1, 1, col.Alpha(0.6), lineDashed)
-		}
-	}
+	drawFibTrend(p, plot, m, d, col)
 	dec := a.drawingDecimals(d, d.Pts[0].P)
 	for _, lv := range on {
 		ly, c := yOf(lv), colOf(lv)
@@ -1055,6 +1085,63 @@ func (a *application) drawFib(p *ui.Painter, plot ui.Rect, m mapper, d *drawing,
 			label(p, r-4, ly-fibSize(d)*0.75, sp, alignEnd)
 		} else {
 			label(p, l+4, ly-fibSize(d)*0.75, sp, alignStart)
+		}
+	}
+}
+
+// drawFibTrend draws the dashed line through a retracement's, an
+// extension's or a time zone's points, where it shows.
+func drawFibTrend(p *ui.Painter, plot ui.Rect, m mapper, d *drawing, col mygostyle.Color) {
+	if !fibTrendOn(d) {
+		return
+	}
+	for i := range d.Pts[1:] {
+		x0, y0 := m.xy(d.Pts[i])
+		x1, y1 := m.xy(d.Pts[i+1])
+		strokeLine(p, plot.X+x0, plot.Y+y0, plot.X+x1, plot.Y+y1, 1, col.Alpha(0.6), lineDashed)
+	}
+}
+
+// drawFibTime draws a Fibonacci time zone or a trend-based one: a line down
+// the whole pane at each level, the bands between them, and their labels
+// along the bottom, each that has room beside the last.
+func (a *application) drawFibTime(p *ui.Painter, plot ui.Rect, m mapper, d *drawing, col mygostyle.Color, w float32) {
+	drawFibTrend(p, plot, m, d, col)
+	if d == a.creating && a.stage < len(d.Pts)-1 {
+		return
+	}
+	on := shownLevels(d)
+	xOf := func(lv fibLevel) float32 { return fibTimeX(m, d, lv.V) }
+	if backOn(d) {
+		for i := 1; i < len(on); i++ {
+			xa, xb := xOf(on[i-1]), xOf(on[i])
+			l, r := max(min(xa, xb), 0), min(max(xa, xb), plot.W)
+			if r > l {
+				p.Fill(ui.Rect{X: plot.X + l, Y: plot.Y, W: r - l, H: plot.H}, levelColor(d, on[i], col).Alpha(fibOpacity(d)), 0)
+			}
+		}
+	}
+	slices.SortStableFunc(on, func(a, b fibLevel) int { return cmp.Compare(xOf(a), xOf(b)) }) // left to right
+	size, end := fibSize(d), float32(math.Inf(-1))
+	for _, lv := range on {
+		x, c := xOf(lv), levelColor(d, lv, col)
+		if x < 0 || x > plot.W {
+			continue
+		}
+		strokeLine(p, plot.X+x, plot.Y, plot.X+x, plot.Y+plot.H, w, c, d.Style)
+		text := levelName(d, lv.V)
+		if text == "" {
+			continue
+		}
+		sp := span(text, size, c, 0)
+		tw, _ := paintTextSize(p, 0, sp)
+		l := x + 4
+		if d.LabelSide == 0 {
+			l = x - 4 - tw
+		}
+		if l >= end+4 {
+			label(p, plot.X+l, plot.Y+plot.H-size, sp, alignStart)
+			end = l + tw
 		}
 	}
 }

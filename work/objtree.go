@@ -193,6 +193,8 @@ func (a *application) drawingPlace(d *drawing, value string) string {
 		return lang.F("%d 个点", len(d.Pts))
 	case d.Kind == "vline":
 		return a.set.Chart.crossTime(d.Pts[0].T, a.intervalMs())
+	case d.Kind == "cross":
+		return value + " · " + a.set.Chart.crossTime(d.Pts[0].T, a.intervalMs())
 	case d.Kind == "avwap":
 		bars, _ := a.displayBars()
 		if _, pts := computeAnchoredVWAP(bars, d.Pts[0].T); len(pts) > 0 {

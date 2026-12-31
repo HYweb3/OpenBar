@@ -223,6 +223,7 @@ func TestAShareStrictQuoteEmptyAndError(t *testing.T) {
 					}
 				}))
 				defer srv.Close()
+				defer eastGates.Delete(srv.URL) // a later server may get this port, and would be left to rest
 				address := newTDXTestServer(t, func([]byte) []byte {
 					if source != AShareTDX {
 						t.Error("quote crossed to TDX")

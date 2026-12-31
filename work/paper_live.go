@@ -276,7 +276,7 @@ func (a *application) buildPaperBar(t *ui.Theme, k palette, compact bool) {
 		a.floatingBar(t, k, "paper", &a.set.PaperBarX, &a.set.PaperBarY, lang.T("拖动模拟交易工具栏"), build)
 	}
 	if a.phone {
-		bar = phoneDock
+		bar = a.phoneDock
 	}
 	bar(func(grip func()) {
 		ui.Column().Key("paper-bar").Style(mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.25)})).Label(lang.T("模拟交易")).Children(func() {
@@ -378,7 +378,7 @@ func (a *application) paperMenuButton[V ui.StringValue](t *ui.Theme, k palette, 
 		}
 		shown.Set(*open)
 	})
-	ui.Popover(b, shown, func(ui.Element) { menu() })
+	a.popover(b, shown, func(_ ui.Element, m *menuKeys) { menu() })
 }
 
 // paperChoice is a row of a menu of the bar's, checked when chosen.

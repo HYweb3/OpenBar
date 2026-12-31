@@ -354,40 +354,41 @@ func lookOf(m *application) string {
 	return strings.Join(out, " | ")
 }
 
-// Every machine shows the same charts: a market, a bar size, indicators, a
-// layout and tabs changed on either are the other's.
+// Every machine shows the same charts: a market, indicators, a layout and tabs
+// changed on either are the other's, while each keeps the bar sizes of the
+// charts it has.
 func TestSyncCharts(t *testing.T) {
 	noSyncDelay(t)
 	dir := t.TempDir()
 	a, b := syncMachine(t, dir), syncMachine(t, dir)
 	ema := indicator{ID: 1, Kind: "ema"}
 	rsi := indicator{ID: 2, Kind: "rsi"}
-	step := func(from, to *application, want string, change func()) {
+	step := func(from, to *application, wantFrom, wantTo string, change func()) {
 		t.Helper()
 		change()
 		from.save()
 		to.pullSync()
-		if x, y := lookOf(from), lookOf(to); x != want || y != want {
-			t.Fatalf("changed to %q, the other %q, want %q", x, y, want)
+		if x, y := lookOf(from), lookOf(to); x != wantFrom || y != wantTo {
+			t.Fatalf("changed to %q, want %q; the other %q, want %q", x, wantFrom, y, wantTo)
 		}
 	}
-	step(a, b, "s ETHUSDT@4h *0", func() { a.open("ETHUSDT", "4h") })
-	step(b, a, "s ETHUSDT@4h+ema+rsi *0", func() { b.indicators = fixIndicators([]indicator{ema, rsi}) })
-	step(a, b, "s ETHUSDT@4h+rsi *0", func() { a.indicators = fixIndicators([]indicator{rsi}) })
-	step(b, a, "2h ETHUSDT@4h+rsi SOLUSDT@1h+rsi *1", func() {
+	step(a, b, "s ETHUSDT@4h *0", "s ETHUSDT@1h *0", func() { a.open("ETHUSDT", "4h") })
+	step(b, a, "s ETHUSDT@1h+ema+rsi *0", "s ETHUSDT@4h+ema+rsi *0", func() { b.indicators = fixIndicators([]indicator{ema, rsi}) })
+	step(a, b, "s ETHUSDT@4h+rsi *0", "s ETHUSDT@1h+rsi *0", func() { a.indicators = fixIndicators([]indicator{rsi}) })
+	step(b, a, "2h ETHUSDT@1h+rsi SOLUSDT@15m+rsi *1", "2h ETHUSDT@4h+rsi SOLUSDT@15m+rsi *1", func() {
 		b.setLayout("2h")
 		b.setActive(1)
-		b.open("SOLUSDT", "1h")
+		b.open("SOLUSDT", "15m")
 	})
-	step(a, b, "2h ETHUSDT@4h+rsi SOLUSDT@1h+rsi | s BTCUSDT@1h *0", func() {
+	step(a, b, "2h ETHUSDT@4h+rsi SOLUSDT@15m+rsi | s BTCUSDT@1h *0", "2h ETHUSDT@1h+rsi SOLUSDT@15m+rsi | s BTCUSDT@1h *0", func() {
 		a.addTab(tabSettings{Charts: []chartSettings{{Symbol: "BTCUSDT", Interval: "1h"}}})
 	})
-	step(b, a, "s BTCUSDT@1h | 2h ETHUSDT@4h+rsi SOLUSDT@1h+rsi *1", func() {
+	step(b, a, "s BTCUSDT@1h | 2h ETHUSDT@1h+rsi SOLUSDT@15m+rsi *1", "s BTCUSDT@1h | 2h ETHUSDT@4h+rsi SOLUSDT@15m+rsi *1", func() {
 		b.moveTab(1, 0)
 		b.showTab(1)
 	})
-	step(a, b, "2h ETHUSDT@4h+rsi SOLUSDT@1h+rsi *1", func() { a.closeTab(0) })
-	step(b, a, "s ETHUSDT@4h+rsi *0", func() { b.setLayout("") })
+	step(a, b, "2h ETHUSDT@4h+rsi SOLUSDT@15m+rsi *1", "2h ETHUSDT@1h+rsi SOLUSDT@15m+rsi *1", func() { a.closeTab(0) })
+	step(b, a, "s ETHUSDT@1h+rsi *0", "s ETHUSDT@4h+rsi *0", func() { b.setLayout("") })
 	if len(a.feeds) != 1 || len(b.feeds) != 1 {
 		t.Errorf("%d and %d markets still followed for one chart", len(a.feeds), len(b.feeds))
 	}
@@ -453,7 +454,7 @@ func TestSyncLeavesTheZoom(t *testing.T) {
 		what string
 		do   func()
 	}{
-		{"a market", func() { a.open("ETHUSDT", "4h") }},
+		{"a market", func() { a.open("ETHUSDT", "1h") }},
 		{"indicators", func() { a.indicators = fixIndicators([]indicator{{ID: 2, Kind: "rsi"}}) }},
 		{"a tab not shown", func() { a.on(a.tabs[1].cells[0], func() { a.open("XRPUSDT", "1h") }); a.showTab(1); a.showTab(0) }},
 		{"a layout", func() { a.setLayout("2h") }},
@@ -481,30 +482,206 @@ func TestSyncLeavesTheZoom(t *testing.T) {
 	}
 }
 
-// A chart on 分时 that another machine puts on other bars goes back to the zoom
-// it had here, on the tab shown and on one that is not.
+// A chart new to a machine comes on the bar size it has where it was made: a
+// tab added, a chart more in a layout, and all of them on a machine that
+// joins, the first tab's too, whose ID every machine has.
+func TestSyncStartsOnTheOthersInterval(t *testing.T) {
+	noSyncDelay(t)
+	dir := t.TempDir()
+	a, b := syncMachine(t, dir), syncMachine(t, dir)
+	want := func(when string, m *application, looks string) {
+		t.Helper()
+		if got := lookOf(m); got != looks {
+			t.Errorf("%s: %q, want %q", when, got, looks)
+		}
+	}
+	a.addTab(tabSettings{Charts: []chartSettings{{Symbol: "SOLUSDT", Interval: "1d"}}})
+	a.save()
+	b.pullSync()
+	want("a tab added", b, "s BTCUSDT@1h | s SOLUSDT@1d *0")
+	a.setLayout("2h")
+	a.setActive(1)
+	a.open("ETHUSDT", "1w")
+	a.save()
+	b.pullSync()
+	want("a chart added", b, "s BTCUSDT@1h | 2h SOLUSDT@1d ETHUSDT@1w *1")
+
+	a.showTab(0)
+	a.open("BTCUSDT", "4h")
+	a.showTab(1)
+	a.save()
+	b.pullSync()
+	want("a bar size changed", b, "s BTCUSDT@1h | 2h SOLUSDT@1d ETHUSDT@1w *1")
+	c := syncMachine(t, dir)
+	want("a machine joining", c, "s BTCUSDT@4h | 2h SOLUSDT@1d ETHUSDT@1w *1")
+	c.open(c.symbol, "5m")
+	b.pullSync()
+	a.pullSync()
+	want("its own after", c, "s BTCUSDT@4h | 2h SOLUSDT@1d ETHUSDT@5m *1")
+	want("b's own", b, "s BTCUSDT@1h | 2h SOLUSDT@1d ETHUSDT@1w *1")
+}
+
+// A machine that joins with the same charts keeps its bar sizes while a
+// replay is on them.
+func TestSyncJoiningLeavesAReplay(t *testing.T) {
+	noSyncDelay(t)
+	dir := t.TempDir()
+	a, b := syncMachine(t, dir), syncMachine(t, "")
+	a.open(a.symbol, "4h")
+	b.replay.active = true
+	share(b, dir)
+	if b.interval != "1h" || !b.replay.active {
+		t.Errorf("on %s, replay %v", b.interval, b.replay.active)
+	}
+}
+
+// Each machine keeps its own bar size: changing it leaves the folder's tabs
+// as they are, and what comes from the other leaves it, on the tab shown, on
+// one that is not, and for the next start too. An older version's bar size in
+// the folder is ignored as well.
+func TestSyncLeavesTheInterval(t *testing.T) {
+	noSyncDelay(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, syncFile)
+	a, b := syncMachine(t, dir), syncMachine(t, dir)
+	a.addTab(tabSettings{Charts: []chartSettings{{Symbol: "SOLUSDT", Interval: "1h"}}})
+	b.pullSync()
+	a.showTab(0)
+	b.pullSync()
+	a.pullSync()
+
+	tabs := func() map[string]syncItem {
+		t.Helper()
+		doc, _, err := parseSync([]byte(readText(t, file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		maps.DeleteFunc(doc.Items, func(key string, _ syncItem) bool { return !strings.HasPrefix(key, tabPrefix) })
+		return doc.Items
+	}
+	held := tabs()
+	noTabInterval := func(raw string) {
+		t.Helper()
+		var doc syncDoc
+		if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+			t.Fatal(err)
+		}
+		for k, it := range doc.Items {
+			if !strings.HasPrefix(k, tabPrefix) {
+				continue
+			}
+			var tab struct{ Charts []map[string]any }
+			if err := json.Unmarshal(it.V, &tab); err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range tab.Charts {
+				if _, has := c["Interval"]; has {
+					t.Errorf("%s has a bar size: %s", k, it.V)
+				}
+			}
+		}
+	}
+	a.open(a.symbol, "4h")
+	if !sameItems(tabs(), held) {
+		t.Error("changing the bar size alone changed the folder's tabs")
+	}
+	noTabInterval(readText(t, file))
+	b.open(b.symbol, "15m")
+	b.on(b.tabs[1].cells[0], func() { b.open("SOLUSDT", "5m") })
+	b.indicators = fixIndicators([]indicator{{ID: 1, Kind: "ema"}})
+	b.save()
+	a.pullSync()
+	b.series[1] = &series{}
+	noTabInterval(readText(t, file))
+
+	// An older version writes a different bar size into the folder.
+	var doc syncDoc
+	if err := json.Unmarshal([]byte(readText(t, file)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	key := tabPrefix + idName(a.tabs[0].ID)
+	var older map[string]any
+	if err := json.Unmarshal(doc.Items[key].V, &older); err != nil {
+		t.Fatal(err)
+	}
+	older["Charts"].([]any)[0].(map[string]any)["Interval"] = "1d"
+	v, _ := json.Marshal(older)
+	doc.Items[key] = syncItem{v, doc.Items[key].T + 1}
+	data, _ := json.Marshal(doc)
+	write(t, file, string(data))
+	b.replay.active = true
+	theirs, _, _ := parseSync(data)
+	if b.keepsCharts(tabsIn(theirs.Items), theirs.Items) {
+		t.Error("a bar size of its own has the charts wait")
+	}
+	b.replay.active = false
+	b.pullSync()
+	if b.interval != "15m" || b.series[1] == nil {
+		t.Errorf("older version's bar size changed b to %s (series kept: %v)", b.interval, b.series[1] != nil)
+	}
+	if got := readText(t, file); got != string(data) {
+		t.Error("ignoring an older version's bar size rewrote the folder")
+	}
+
+	intervals := func(when string) {
+		t.Helper()
+		if a.cells[0].interval != "4h" || b.cells[0].interval != "15m" || b.tabs[1].cells[0].interval != "5m" {
+			t.Errorf("%s: a on %s, b on %s and %s behind", when, a.cells[0].interval, b.cells[0].interval, b.tabs[1].cells[0].interval)
+		}
+	}
+	for _, step := range []struct {
+		what string
+		do   func()
+	}{
+		{"a market", func() { a.open("ETHUSDT", "4h") }},
+		{"indicators", func() { a.indicators = fixIndicators([]indicator{{ID: 2, Kind: "rsi"}}) }},
+		{"a tab not shown", func() { a.on(a.tabs[1].cells[0], func() { a.open("XRPUSDT", "30m") }); a.showTab(1); a.showTab(0) }},
+		{"a layout", func() { a.setLayout("2h") }},
+	} {
+		step.do()
+		a.save()
+		b.pullSync()
+		intervals(step.what)
+	}
+	b.shutdown()
+	loaded := loadSettings(b.file)
+	if x, y := loaded.Tabs[0].Charts[0].Interval, loaded.Tabs[1].Charts[0].Interval; x != "15m" || y != "5m" {
+		t.Errorf("saved as %s, and %s behind", x, y)
+	}
+
+	c, d := syncMachine(t, ""), t.TempDir()
+	syncMachine(t, d)
+	c.open(c.symbol, "4h")
+	c.chooseSyncDir(d)
+	if c.syncer.asks {
+		t.Error("asked which setup to use for a bar size alone")
+	}
+}
+
+// A chart on 分时 keeps its zoom across another machine's market change and
+// goes back to that zoom on other bars here, on the tab shown and on one that
+// is not.
 func TestSyncFromIntradayLeavesTheZoom(t *testing.T) {
 	noSyncDelay(t)
 	dir := t.TempDir()
 	a, b := syncMachine(t, dir), syncMachine(t, dir)
 	a.addTab(tabSettings{Charts: []chartSettings{{Symbol: "SOLUSDT", Interval: "1h"}}})
 	b.pullSync()
-	both := func(iv string) {
-		for i := range a.tabs {
-			a.showTab(i)
-			a.open(a.symbol, iv)
-		}
-		b.pullSync()
-	}
 	b.tabs[0].cells[0].view.spacing, b.tabs[1].cells[0].view.spacing = 20, 5
-	both(intradayKey)
-	for _, tab := range b.tabs { // as each fits its session
+	for _, tab := range b.tabs {
+		b.on(tab.cells[0], func() { b.open(b.symbol, intradayKey) })
+		tab.cells[0].view.spacing = 0.5 // as each fits its session
+	}
+	a.open("ETHUSDT", "4h")
+	a.on(a.tabs[1].cells[0], func() { a.open("XRPUSDT", "4h") })
+	a.save()
+	b.pullSync()
+	for _, tab := range b.tabs {
 		if tab.cells[0].interval != intradayKey {
 			t.Fatalf("on %s", tab.cells[0].interval)
 		}
-		tab.cells[0].view.spacing = 0.5
+		b.on(tab.cells[0], func() { b.open(b.symbol, "1h") })
 	}
-	both("1h")
 	for i, want := range []float32{20, 5} {
 		c := b.tabs[i].cells[0]
 		if c.interval != "1h" || c.view.spacing != want || b.current().Tabs[i].Charts[0].Spacing != want {
@@ -530,6 +707,54 @@ func TestSyncKeepsTheRightMargin(t *testing.T) {
 			t.Errorf("from %v: %v on %s, want %v on %s", c.was, b.view.offset, b.symbol, c.want, c.sym)
 		}
 	}
+}
+
+// A tab's name goes to the other machine, and so does taking it off; the list
+// beside it stays each machine's own, and a tab changed on a version without
+// names keeps the name here.
+func TestSyncTabNames(t *testing.T) {
+	noSyncDelay(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, syncFile)
+	a, b := syncMachine(t, dir), syncMachine(t, dir)
+	a.addDeck("Mine", nil, nil)
+	b.pullSync()
+	held := readText(t, file)
+	b.showDeck("Mine")
+	a.showDeck("")
+	if readText(t, file) != held {
+		t.Error("the list picked went to the folder")
+	}
+	step := func(when, want string) {
+		t.Helper()
+		b.pullSync()
+		a.pullSync()
+		if x, y := a.tabLabel(0), b.tabLabel(0); x != want || y != want || a.set.ActiveDeck != "" || b.set.ActiveDeck != "Mine" {
+			t.Fatalf("%s: the tab is %q and %q, want %q, on the lists %q and %q", when, x, y, want, a.set.ActiveDeck, b.set.ActiveDeck)
+		}
+	}
+	a.nameTab(a.tabs[0], "Swing")
+	step("named", "Swing")
+
+	doc, _, _ := parseSync([]byte(readText(t, file)))
+	key := tabPrefix + idName(a.tabs[0].ID)
+	var older map[string]any
+	if err := json.Unmarshal(doc.Items[key].V, &older); err != nil {
+		t.Fatal(err)
+	}
+	delete(older, "Name")
+	older["Charts"].([]any)[0].(map[string]any)["Symbol"] = "ETHUSDT"
+	v, _ := json.Marshal(older)
+	doc.Items[key] = syncItem{v, doc.Items[key].T + 1}
+	data, _ := json.Marshal(doc)
+	write(t, file, string(data))
+	step("a market changed on an older version", "Swing")
+	if a.symbol != "ETHUSDT" || b.symbol != "ETHUSDT" {
+		t.Fatalf("on %s and %s", a.symbol, b.symbol)
+	}
+
+	a.nameTab(a.tabs[0], "")
+	step("the name taken off", "ETH")
 }
 
 // With the order bar open no other machine changes the market under it, nor

@@ -23,7 +23,7 @@ const readme = `# OpenBar 自定义指标
 ## 支持什么
 
 - 声明：indicator(title, shorttitle, overlay, format, precision)。study() 也认。
-- 输入（会出现在指标设置里，用户能改）：input.int、input.float（minval、maxval、step、options）、input.bool、input.source、input.string（带 options 是下拉框）、input.color，以及 input()。
+- 输入（会出现在指标设置里，用户能改）：input.int、input.float（minval、maxval、step、options）、input.bool、input.source、input.string（带 options 是下拉框）、input.color、input.time（日期和时间，按交易所的时区），以及 input()。
 - 语法：变量、var / varip、:= 和 += -= *= /=、if / else if / else、for i = a to b by s、while、break / continue、switch（有值和无值两种）、if 和 switch 当表达式用、三元 ?:、历史引用 x[n]、自定义函数（单行和多行，可以返回 [a, b]）、[a, b] = f() 解构、类型写法（float x = na）、一行写几条（a = 0, b = 0）。
 - 数组：var array<float> a = array.new<float>()（也认 float[] a、array.new_float、array.from），a.push(x) 这样的方法写法，for x in a 和 for [i, x] in a；函数有 new_* from size get set push pop shift unshift insert remove clear first last indexof lastindexof includes min max sum avg median stdev variance range sort reverse fill copy concat slice，下标可以是负数（从尾数）。slice 给的是一份拷贝，改它不影响原数组。元素可以是数、颜色、真假、画的对象、chart.point 和自定义类型的对象，不能是文字。
 - 数据：open high low close volume hl2 hlc3 ohlc4 hlcc4 time time_close bar_index last_bar_index，barstate.*、syminfo.mintick / ticker、timeframe.period / isintraday / isdaily…、timeframe.change("D")、time("D")、year month dayofmonth dayofweek hour minute（按交易所时区：加密货币是 UTC，美股纽约，期货芝加哥，外汇伦敦）。

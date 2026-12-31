@@ -392,21 +392,32 @@ func fillPieces(p *ui.Painter, x, top, bottom func(int) float32, i0, i1 int, c m
 	flush()
 }
 
-// outline draws r's edges one device pixel (px) wide, inside it.
-func outline(p *ui.Painter, r ui.Rect, px float32, c mygostyle.Color) {
-	if r.W <= 2*px || r.H <= 2*px {
+// candleBorder is how wide box's border is drawn: as its wick, stroke, but
+// thinner where that would fill a small one, as white and black candles differ
+// by their insides alone. A doji is a line, with no inside.
+func candleBorder(box ui.Rect, stroke, px float32) float32 {
+	if box.H <= stroke {
+		return stroke
+	}
+	room := math.Round(float64(min(box.W, box.H)/px)) - 1 // a pixel left inside
+	return max(min(stroke, float32(math.Floor(room/2))*px), px)
+}
+
+// outline draws r's edges w DIPs wide, inside it.
+func outline(p *ui.Painter, r ui.Rect, w float32, c mygostyle.Color) {
+	if r.W <= 2*w || r.H <= 2*w {
 		p.Fill(r, c, 0)
 		return
 	}
 	if c.A == 255 {
-		p.Border(r, c, px, 0)
+		p.Border(r, c, w, 0)
 		return
 	}
 	// The two translucent edges at each corner overlap.
-	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: px, H: r.H}, c, 0)
-	p.Fill(ui.Rect{X: r.X + r.W - px, Y: r.Y, W: px, H: r.H}, c, 0)
-	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: px}, c, 0)
-	p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - px, W: r.W, H: px}, c, 0)
+	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, c, 0)
+	p.Fill(ui.Rect{X: r.X + r.W - w, Y: r.Y, W: w, H: r.H}, c, 0)
+	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: w}, c, 0)
+	p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - w, W: r.W, H: w}, c, 0)
 }
 
 func pctText(v float64, d int) string {
@@ -820,7 +831,7 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 	if plot.H > 0 {
 		a.shown = sc
 	}
-	dm := mapper{v: v, w: plot.W, h: plot.H, bars: bars, iv: a.intervalMs(), sc: sc, ax: ax}
+	dm := mapper{v: v, w: plot.W, h: plot.H, bars: bars, iv: a.intervalMs(), sched: a.schedule(), sc: sc, ax: ax}
 	y := func(price float64) float32 { return plot.Y + sc.y(price, ax) }
 	priceAt := func(py float32) float64 { return sc.at(py-plot.Y, ax) }
 	last := bars[n-1]
@@ -1197,7 +1208,7 @@ func (a *application) drawCrosshair(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 				label(p, axisX, cy, span(priceText(pr), size+0.5, k.onLabel, 0), alignStart)
 			}
 		}
-		ts := span(st.crossTime(timeAt(bars, float32(i), ivMs), ivMs), size+0.5, k.onLabel, 0)
+		ts := span(st.crossTime(timeAtSched(bars, float32(i), ivMs, m.sched), ivMs), size+0.5, k.onLabel, 0)
 		w, _ := paintTextSize(p, 0, ts)
 		bx := min(max(cx-w/2-8, plot.X), plot.X+plot.W-w-16)
 		p.Fill(ui.Rect{X: bx, Y: bottom + 3, W: w + 16, H: timeH - 6}, k.label, 2)
@@ -1322,7 +1333,7 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 			}
 			t, bt := snap(y(max(b.O, b.C))), snap(y(min(b.O, b.C)))
 			cx := strokeCenter(xc, stroke, px)
-			box := ui.Rect{X: cx - bodyW/2, Y: t, W: bodyW, H: max(bt-t, px)}
+			box := ui.Rect{X: cx - bodyW/2, Y: t, W: bodyW, H: max(bt-t, stroke)}
 			if st.Wick {
 				p.Line(cx, snap(y(b.H)), cx, box.Y, stroke, wick)
 				p.Line(cx, box.Y+box.H, cx, snap(y(b.L)), stroke, wick)
@@ -1331,7 +1342,7 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 				p.Fill(box, body, 0)
 			}
 			if edged {
-				outline(p, box, px, edge)
+				outline(p, box, candleBorder(box, stroke, px), edge)
 			}
 			i = j + 1
 		}
@@ -1368,7 +1379,7 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 			xc := plot.X + v.x(i, plot.W, n)
 			left, right := snap(xc-v.spacing/2), snap(xc+v.spacing/2)
 			t, bt := snap(y(max(b.O, b.C))), snap(y(min(b.O, b.C)))
-			box := ui.Rect{X: left, Y: t, W: max(right-left, px), H: max(bt-t, px)}
+			box := ui.Rect{X: left, Y: t, W: max(right-left, px), H: max(bt-t, stroke)}
 			if st.RenkoWicks {
 				cx := strokeCenter(mid(xc), stroke, px)
 				p.Line(cx, snap(y(b.H)), cx, box.Y, stroke, wick)
@@ -1378,7 +1389,7 @@ func (a *application) drawBars(p *ui.Painter, plot ui.Rect, k palette, bars []ma
 				p.Fill(box, body, 0)
 			}
 			if st.Borders {
-				outline(p, box, px, edge)
+				outline(p, box, candleBorder(box, stroke, px), edge)
 			}
 		}
 	case "bars":
@@ -1491,10 +1502,10 @@ func suffix(quote string) string {
 // volumeCap is the volume the bars' volume stands up to: the bars' largest,
 // unless that is more than volCapTimes their 95th percentile, as a burst of
 // trade in a quiet night makes it. Then the cap is there, so the rest still
-// read; on liquid markets the largest of 110 bars runs 2 to 5 times that
-// percentile, so the cap seldom bites.
+// read. A busy hour among quiet ones runs to 5 or 10 times that percentile,
+// more the further out the chart zooms, and keeps its proportions (#287).
 func volumeCap(bars []market.Bar) float64 {
-	const volCapTimes = 4
+	const volCapTimes = 12
 	vols := make([]float64, len(bars))
 	for i, b := range bars {
 		vols[i] = b.V

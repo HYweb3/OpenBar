@@ -44,6 +44,7 @@ type Script struct {
 	Warnings     []*Error // what OpenBar skips
 
 	fixed             []fixedInput
+	ntime             int // how many of fixed are an input.time
 	late              func() *Script
 	globalTail        bool
 	lastHistory       bool
@@ -91,18 +92,36 @@ type Input struct {
 }
 
 // fixedInput is an input.time, input.session, input.symbol or
-// input.text_area: not to be set, so not one of Inputs.
+// input.text_area: not one of Inputs, whose values are kept by their place.
 type fixedInput struct {
 	in   Input
 	at   int // how many of Inputs come before it
 	text func(*Machine) string
+	time func(*Machine) float64 // an input.time's value
 }
 
-// FixedInput is an input that is not to be set: Fixed is its value as text,
-// a time in the exchange's zone, and At how many of Inputs come before it.
+// FixedInput is an input left out of Inputs: Fixed is its value as text, a
+// time in the exchange's zone, and At how many of Inputs come before it.
+// Only one of Kind "time" can be set: see Times. Time is its value.
 type FixedInput struct {
 	Input
-	At int
+	At   int
+	Time float64
+}
+
+// DefaultTime is the value of an input.time left as the script has it.
+const DefaultTime = math.MinInt64
+
+// Times are the script's input.time's. Run takes their values, in
+// milliseconds, after those of Inputs.
+func (s *Script) Times() []FixedInput {
+	var out []FixedInput
+	for _, f := range s.fixed {
+		if f.time != nil {
+			out = append(out, FixedInput{Input: f.in, At: f.at})
+		}
+	}
+	return out
 }
 
 // FixedInputs are the inputs the script leaves out of Inputs, as the last
@@ -114,7 +133,11 @@ func (m *Machine) FixedInputs() []FixedInput {
 	var out []FixedInput
 	for _, f := range m.s.fixed {
 		f.in.Fixed = f.text(m)
-		out = append(out, FixedInput{f.in, f.at})
+		in := FixedInput{Input: f.in, At: f.at}
+		if f.time != nil {
+			in.Time = f.time(m)
+		}
+		out = append(out, in)
 	}
 	return out
 }
@@ -436,7 +459,8 @@ func (m *Machine) sameCalendar(env Env) (same bool) {
 // Runs counts m's runs: its drawings stay as they are between two.
 func (m *Machine) Runs() uint64 { return m.generation }
 
-// Run works the script out on bars with the inputs given, from bar from on:
+// Run works the script out on bars with the inputs given, those of Inputs
+// and then of Times, from bar from on:
 // the bars before it must be those m ran on last. A nil machine, or one of
 // another script, starts again from the first bar.
 func (s *Script) Run(m *Machine, bars []market.Bar, inputs []float64, from int, env Env) (out *Machine) {
@@ -774,12 +798,16 @@ func (m *Machine) history(slot, k int) float64 {
 
 // setInputs retains the effective values independently of caller mutations.
 func (m *Machine) setInputs(s *Script, in []float64) bool {
-	same := len(m.inputs) == len(s.Inputs)
+	n := len(s.Inputs) + s.ntime
+	same := len(m.inputs) == n
 	if !same {
-		m.inputs = make([]float64, len(s.Inputs))
+		m.inputs = make([]float64, n)
 	}
-	for j, d := range s.Inputs {
-		v := d.Def
+	for j := range n {
+		v := float64(DefaultTime)
+		if j < len(s.Inputs) {
+			v = s.Inputs[j].Def
+		}
 		if j < len(in) && !math.IsNaN(in[j]) {
 			v = in[j]
 		}

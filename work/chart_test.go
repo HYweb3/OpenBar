@@ -212,7 +212,7 @@ func TestDecimals(t *testing.T) {
 			t.Errorf("decimals(%v) = %d, want %d", tick, got, want)
 		}
 	}
-	for p, want := range map[float64]int{79703: 2, 2.31: 4, 0.0000041: 10, 0: 2} {
+	for p, want := range map[float64]int{79703: 2, 2.31: 4, 0.0000041: 10, 0: 2, -0.00005: 9, -79703: 2} {
 		if got := autoDecimals(p); got != want {
 			t.Errorf("autoDecimals(%v) = %d, want %d", p, got, want)
 		}
@@ -280,5 +280,62 @@ func TestVolumeSurgeLeavesTheRestReadable(t *testing.T) {
 	}
 	if cols < 200 {
 		t.Fatalf("the volume shows in %d columns; under the surge the other bars are squashed flat", cols)
+	}
+}
+
+// TestVolumeKeepsProportionAcrossZooms: a busy hour after a quiet stretch
+// keeps its bars' true proportions however far out the chart zooms, on every
+// screen scale, not its tallest ones cut level as more quiet bars come in
+// sight (#287).
+func TestVolumeKeepsProportionAcrossZooms(t *testing.T) {
+	a := testApp()
+	n := len(a.bars)
+	for i := range a.bars {
+		a.bars[i].V = 8 + float64(i%5)*4
+	}
+	// The volumes of the issue's screenshot.
+	busy := []float64{42, 14, 9, 48, 122, 161, 97, 47, 39, 33, 46, 28, 48, 13, 15, 17, 14, 31}
+	for i, v := range busy {
+		a.bars[n-len(busy)+i].V = v
+	}
+	top := n - len(busy) + 5
+	tt := newTester(a, true)
+	tt.MoveTo(testPoint(1319, 819))
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		tt.SetScale(scale)
+		for _, spacing := range []float32{24, 11, 8, 5, 3} {
+			frame := func(volume bool) *image.RGBA {
+				a.set.Chart.Volume = volume
+				a.view.spacing = spacing
+				a.cell.repaintData()
+				tt.Frame()
+				tt.Frame()
+				return tt.Image()
+			}
+			on, off := frame(true), frame(false)
+			m := a.mapper()
+			height := func(i int) float64 {
+				x, _ := win(a, m.v.x(i, m.w, n), 0)
+				h := 0
+				for y := on.Bounds().Min.Y; y < on.Bounds().Max.Y; y++ {
+					if px := int(x * scale); on.RGBAAt(px, y) != off.RGBAAt(px, y) {
+						h++
+					}
+				}
+				return float64(h)
+			}
+			tallest := height(top)
+			for _, i := range []int{top - 1, top + 1} {
+				if got, want := height(i)/tallest, a.bars[i].V/a.bars[top].V; math.Abs(got-want) > 0.04 {
+					t.Errorf("scale %v, spacing %v: bar %d stands %.2f of the tallest, traded %.2f of it", scale, spacing, i-top, got, want)
+				}
+			}
+			if spacing == 3 && scale == 1.25 {
+				a.set.Chart.Volume = true
+				a.cell.repaintData()
+				tt.Frame()
+				shot(t, tt, "volume-zoom")
+			}
+		}
 	}
 }

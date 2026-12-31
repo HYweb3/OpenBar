@@ -69,7 +69,7 @@ func (a *application) intervalBar(t *ui.Theme, k palette) {
 		under := b.Bounds()
 		return max(wh-under.Y-under.H-16, 160)
 	}
-	ui.Popover(b, open, func(panel ui.Element) {
+	a.popover(b, open, func(panel ui.Element, m *menuKeys) {
 		ui.Column().Style(mygostyle.Width(212), mygostyle.MaxHeight(room)).Children(func() {
 			ui.ScrollView().Key("iv-list").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Grow(1), mygostyle.MinHeight(0)).Children(func() {
 				ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(4)).Children(func() {
@@ -83,7 +83,7 @@ func (a *application) intervalBar(t *ui.Theme, k palette) {
 								group = iv.group
 								heading(group)
 							}
-							a.intervalRow(t, k, iv)
+							a.intervalRow(t, k, m, iv)
 						}
 					})
 				})
@@ -192,10 +192,10 @@ func (a *application) intervalChip(t *ui.Theme, k palette, iv interval) {
 // on the top bar's row or takes it off, the menu staying open; one of the
 // user's own has an × that deletes it. The last starred stays: the row
 // keeps one.
-func (a *application) intervalRow(t *ui.Theme, k palette, iv interval) {
+func (a *application) intervalRow(t *ui.Theme, k palette, m *menuKeys, iv interval) {
 	chosen := iv.key == a.interval
 	starred := slices.Contains(a.set.FavIntervals, iv.key)
-	row := ui.Row().Key("iv-row-"+iv.key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.Padding(mygostyle.Pad(0, 4, 0, 10).Logical()), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(iv.name())
+	row := m.row(ui.Row().Key("iv-row-"+iv.key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.Padding(mygostyle.Pad(0, 4, 0, 10).Logical()), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(iv.name()))
 	col := t.Text
 	switch {
 	case chosen:

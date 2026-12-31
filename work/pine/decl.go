@@ -110,7 +110,7 @@ func compileIndicator(c *compiler, a []cx, x *callX) (cx, error) {
 func inputFn(kind string) *bfn {
 	params := []string{"defval", "title", "minval", "maxval", "step", "options", "tooltip", "type", "display", "group", "inline"}
 	switch kind {
-	case "bool", "color", "source", "fixed", "fixedNum":
+	case "bool", "color", "source", "fixed", "time":
 		params = []string{"defval", "title", "tooltip", "display", "group", "inline"}
 	case "string", "timeframe", "enum":
 		params = []string{"defval", "title", "options", "tooltip", "display", "group", "inline"}
@@ -173,18 +173,12 @@ func inputFn(kind string) *bfn {
 			}
 		}
 		switch k {
-		case "fixed", "fixedNum":
+		case "fixed", "time":
 			switch {
 			case k == "fixed" && def.k == kStr:
 				c.s.fixed = append(c.s.fixed, fixedInput{in: in, at: len(c.s.Inputs), text: def.s})
-			case k == "fixedNum" && def.k == kFloat:
-				c.s.fixed = append(c.s.fixed, fixedInput{in: in, at: len(c.s.Inputs), text: func(m *Machine) string {
-					v := def.f(m)
-					if math.IsNaN(v) {
-						return "na"
-					}
-					return time.UnixMilli(int64(v)).In(m.env.Loc).Format("2006-01-02 15:04 MST")
-				}})
+			case k == "time" && def.k == kFloat:
+				return c.timeInput(in, def, x.t), nil
 			}
 			if def.konst {
 				if def.k == kStr {
@@ -288,6 +282,51 @@ func inputFn(kind string) *bfn {
 		v.simple = true
 		return v, nil
 	}}
+}
+
+// timeInput is the input.time called at t: the time set, else def, worked
+// out as the script has it.
+func (c *compiler) timeInput(in Input, def cx, t token) cx {
+	n, ok := c.times[t]
+	switch {
+	case c.outer == nil:
+		n = c.s.ntime
+		c.times[t] = n
+		c.s.ntime++
+	case !ok: // written in request.security's expression: not in the settings
+		return def
+	}
+	set := func(m *Machine) (float64, bool) {
+		m = m.root()
+		v := m.inputs[len(m.s.Inputs)+n]
+		return v, v != DefaultTime
+	}
+	v := def
+	v.konst = false
+	v.f = func(m *Machine) float64 {
+		if v, ok := set(m); ok {
+			return v
+		}
+		return def.f(m)
+	}
+	if def.hist != nil {
+		v.hist = func(m *Machine, k int) float64 {
+			if v, ok := set(m); ok && k <= m.i {
+				return v
+			}
+			return def.hist(m, k)
+		}
+	}
+	if c.outer == nil {
+		c.s.fixed = append(c.s.fixed, fixedInput{in: in, at: len(c.s.Inputs), time: v.f, text: func(m *Machine) string {
+			v := v.f(m)
+			if math.IsNaN(v) {
+				return "na"
+			}
+			return time.UnixMilli(int64(v)).In(m.env.Loc).Format("2006-01-02 15:04 MST")
+		}})
+	}
+	return v
 }
 
 func sourceIdx(v float64) int { return min(max(int(v), 0), len(Sources)-1) }

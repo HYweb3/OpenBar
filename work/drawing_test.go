@@ -168,7 +168,7 @@ func TestDrawTrendLineByClicks(t *testing.T) {
 	if a.tool != "" || a.creating != nil || a.sel != ds[0].ID {
 		t.Fatalf("after drawing: tool %q, creating %v, selected %d", a.tool, a.creating != nil, a.sel)
 	}
-	if !tt.HasText("删除画线") {
+	if !tt.HasExactText("删除画线") {
 		t.Fatal("no bar for the selected drawing")
 	}
 	// Beside the bar, across the top of the plot, the pointer reaches the chart.
@@ -444,17 +444,67 @@ func TestDrawingsAreKeptByMarket(t *testing.T) {
 	os.Remove(a.file)
 }
 
-func TestTrashAsksTwice(t *testing.T) {
+// The bin opens a menu of what to remove (#298). A locked drawing stays,
+// unless the menu says locked ones go too, and 撤销 brings back what went.
+func TestTrashMenu(t *testing.T) {
 	a, tt := drawApp(t)
-	clickTool(t, tt, "水平线")
-	clickPlot(tt, a, 300, 200)
-	click(t, tt, "删除全部画线")
-	if len(drawings(a)) != 1 {
-		t.Fatal("one click on the bin deleted the drawings")
+	a.indicators = fixIndicators([]indicator{{ID: 1, Kind: "ema"}, {ID: 2, Kind: "rsi"}})
+	choose := func(label string) {
+		t.Helper()
+		click(t, tt, "删除画线或指标")
+		click(t, tt, label)
 	}
-	click(t, tt, "删除全部画线")
-	if len(drawings(a)) != 0 {
-		t.Fatal("two clicks on the bin left the drawings")
+	left := func(when string, ids []int64, inds int) {
+		t.Helper()
+		var got []int64
+		for _, d := range drawings(a) {
+			got = append(got, d.ID)
+		}
+		if !slices.Equal(got, ids) || len(a.indicators) != inds {
+			t.Fatalf("%s: drawings %v and %d indicators, want %v and %d", when, got, len(a.indicators), ids, inds)
+		}
+	}
+	draw := func() {
+		a.setDrawings(sampleDrawings(a)[:3])
+		drawings(a)[1].Locked = true
+		a.publishUI()
+		tt.Frame()
+	}
+
+	draw()
+	choose("删除画线（2）")
+	left("drawings", []int64{2}, 2)
+	a.undoDrawings()
+	left("undone", []int64{1, 2, 3}, 2)
+	choose("删除指标（2）")
+	left("indicators", []int64{1, 2, 3}, 0)
+
+	a.indicators = fixIndicators([]indicator{{ID: 1, Kind: "ema"}})
+	draw()
+	choose("删除画线（2）和指标（1）")
+	left("both", []int64{2}, 0)
+	choose("总是删除锁定的画线")
+	left("the switch alone", []int64{2}, 0)
+	choose("删除画线（1）")
+	left("with locked ones", nil, 0)
+}
+
+// A right-click on a drawing locks it, and then unlocks it.
+func TestDrawingMenuLocks(t *testing.T) {
+	a, tt := drawApp(t)
+	clickTool(t, tt, "趋势线")
+	clickPlot(tt, a, 300, 200)
+	clickPlot(tt, a, 500, 260)
+	id := drawings(a)[0].ID
+	for _, locked := range []bool{true, false} {
+		tt.RightClickAt(a.onLine(id))
+		label := map[bool]string{true: "锁定画线", false: "解锁画线"}[locked]
+		if err := tt.ChooseMenuItem(label); err != nil {
+			t.Fatal(err)
+		}
+		if drawings(a)[0].Locked != locked {
+			t.Fatalf("%s left it locked: %v", label, !locked)
+		}
 	}
 }
 
@@ -481,8 +531,11 @@ func sampleDrawings(a *application) []drawing {
 		{ID: 10, Kind: "text", Pts: []point{pt(n-84, lo)}, Width: 2, Text: "这里是支撑"},
 		{ID: 11, Kind: "avwap", Pts: []point{pt(n-55, (b[n-55].H+b[n-55].L+b[n-55].C)/3)}, Width: 2, Color: hx("#2962ff"), BandMult: 1, Back: triOn, Opacity: 0.1},
 		{ID: 12, Kind: "path", Pts: []point{pt(n-40, lo), pt(n-34, hi), pt(n-28, mid)}, Width: 2, Color: hx("#e91e63")},
+		{ID: 16, Kind: "cross", Pts: []point{pt(n-66, mid)}, Width: 1, Style: lineDashed},
 		withLevels(drawing{ID: 13, Kind: "fib_channel", Pts: []point{pt(n-80, lo), pt(n-60, mid), pt(n-75, hi)}, Width: 1}),
 		withLevels(drawing{ID: 15, Kind: "fib_ext", Pts: []point{pt(n-24, lo), pt(n-14, mid), pt(n-8, lo)}, Width: 1, ExtR: true}),
+		withLevels(drawing{ID: 17, Kind: "fib_time", Pts: []point{pt(n-90, lo), pt(n-84, mid)}, Width: 1, LabelSide: 1}),
+		withLevels(drawing{ID: 18, Kind: "fib_time_ext", Pts: []point{pt(n-30, lo), pt(n-22, hi), pt(n-18, mid)}, Width: 1, LabelSide: 1}),
 		withLevels(drawing{ID: 14, Kind: "gann_box", Pts: []point{pt(n-26, lo), pt(n-12, mid)}, Width: 1}),
 	}
 }
@@ -601,5 +654,108 @@ func TestDateRanges(t *testing.T) {
 		}
 		click(t, tt, "画线设置")
 		shot(t, tt, "range-settings-"+tc.kind)
+	}
+}
+
+// Drawing future predictions on a non-24h market (such as SSE:000001) must
+// project timestamps along real trading sessions so incoming bars on the next
+// trading day never crush the drawing into a vertical line inside the
+// overnight gap.
+func TestFutureDrawingSurvivesNon24hSessionOpen(t *testing.T) {
+	sh, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	at := func(s string) int64 {
+		tm, err := time.ParseInLocation("2006-01-02 15:04", s, sh)
+		if err != nil {
+			t.Fatalf("parse %q: %v", s, err)
+		}
+		return tm.UnixMilli()
+	}
+	sseDayBars := func(day string, ivMin int, price float64) []market.Bar {
+		var out []market.Bar
+		for _, sess := range [][2]string{{"09:30", "11:30"}, {"13:00", "15:00"}} {
+			start, end := at(day+" "+sess[0]), at(day+" "+sess[1])
+			for cur := start; cur < end; cur += int64(ivMin) * 60_000 {
+				out = append(out, market.Bar{T: cur, O: price, H: price + 30, L: price - 30, C: price + 1, V: 1000})
+			}
+		}
+		return out
+	}
+
+	a := testApp()
+	a.set.Magnet = false
+	a.symbol, a.interval = "SSE:000001", "30m"
+	a.bars = append(sseDayBars("2026-12-25", 30, 3550), sseDayBars("2026-12-28", 30, 3555)...)
+	oldLast := len(a.bars) - 1
+	a.view = view{spacing: 12, offset: 30}
+	tt := newTester(a, true)
+
+	// Draw a 3-point future prediction path at +6, +18, +24 bars past 12/28 14:30.
+	mBefore := a.mapper()
+	xAtBar := func(idx int) float32 { return mBefore.v.x(idx, mBefore.w, len(mBefore.bars)) }
+	x6, x18, x24 := xAtBar(oldLast+6), xAtBar(oldLast+18), xAtBar(oldLast+24)
+
+	if slot, hoverT := a.hoverSlot(x6); slot != oldLast+6 || hoverT != at("2026-12-29 13:30") {
+		t.Fatalf("hoverSlot(+6) = (%d, %s), want (%d, 2026-12-29 13:30)",
+			slot, time.UnixMilli(hoverT).In(sh).Format("2006-01-02 15:04"), oldLast+6)
+	}
+
+	clickTool(t, tt, "路径")
+	tt.Advance(time.Second)
+	clickPlot(tt, a, x6, mBefore.y(3565))
+	tt.Advance(time.Second)
+	clickPlot(tt, a, x18, mBefore.y(3540))
+	tt.Advance(time.Second)
+	clickPlot(tt, a, x24, mBefore.y(3552))
+	tt.RightClickAt(testPoint(win(a, x6, mBefore.y(3552))))
+	tt.Frame()
+
+	ds := drawings(a)
+	if len(ds) != 1 || ds[0].Kind != "path" || len(ds[0].Pts) != 3 {
+		t.Fatalf("drew %+v, want 3-point path", ds)
+	}
+	wantTimes := []string{"2026-12-29 13:30", "2026-12-31 10:00", "2026-12-31 14:30"}
+	for i, w := range wantTimes {
+		if ds[0].Pts[i].T != at(w) {
+			t.Fatalf("pt[%d].T = %s, want %s", i, time.UnixMilli(ds[0].Pts[i].T).In(sh).Format("2006-01-02 15:04"), w)
+		}
+	}
+
+	// Next trading day opens: 12/29 bars arrive through 13:30 (6 new 30m bars).
+	nextDay := sseDayBars("2026-12-29", 30, 3560)[:6] // 09:30..13:30
+	a.bars = append(a.bars, nextDay...)
+	a.publishUI()
+	tt.Frame()
+
+	mAfter := a.mapper()
+	for i, wantIdx := range []float64{float64(oldLast + 6), float64(oldLast + 18), float64(oldLast + 24)} {
+		if got := mAfter.idx(ds[0].Pts[i].T); math.Abs(got-wantIdx) > 1e-6 {
+			t.Fatalf("after 12/29 open: pt[%d] idx = %v, want %v", i, got, wantIdx)
+		}
+	}
+	if spanX := mAfter.x(ds[0].Pts[2].T) - mAfter.x(ds[0].Pts[0].T); math.Abs(float64(spanX-18*mAfter.v.spacing)) > 0.5 {
+		t.Fatalf("after 12/29 open: path horizontal span = %v DIPs, want %v (collapsed?)", spanX, 18*mAfter.v.spacing)
+	}
+
+	// Switch to 5m chart through 12/29 13:30 (as in the bug report screenshot):
+	// future points remain spaced across 12/29..12/31 instead of collapsing.
+	a.interval = "5m"
+	bars5m := append(sseDayBars("2026-12-28", 5, 3555), sseDayBars("2026-12-29", 5, 3560)[:31]...) // through 13:30
+	a.bars = bars5m
+	a.view = view{spacing: 8, offset: 120}
+	a.publishUI()
+	tt.Frame()
+
+	m5 := a.mapper()
+	last5 := float64(len(bars5m) - 1) // 2026-12-29 13:30
+	// Remaining 5m bars on 12/29 after 13:30: 13:35..14:55 = 17 bars.
+	// Full 12/30: 48 bars. 12/31 09:30..10:00: 7 bars (09:30,35,40,45,50,55,10:00). Total = 72 bars.
+	// 12/31 10:05..14:30: 17 morning + 19 afternoon = 36 bars -> total 108 bars.
+	for i, wantIdx := range []float64{last5, last5 + 72, last5 + 108} {
+		if got := m5.idx(ds[0].Pts[i].T); math.Abs(got-wantIdx) > 1e-6 {
+			t.Fatalf("5m view: pt[%d] idx = %v, want %v", i, got, wantIdx)
+		}
 	}
 }

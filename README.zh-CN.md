@@ -75,6 +75,7 @@ OpenBar 在同一个全局搜索框（<kbd>⌘K</kbd> 或直接打字）和自�
 | **孟加拉达卡证券交易所** | `DSEBD:GP`、`DSEBD:BEXIMCO`、`DSEBD:DSEX`、`DSEBD:DS30` | [DSE Intelligence](https://stockchartbd.com/developers.php) 公开接口，数据源自 dsebd.org | 408 只股票和基金，以及 DSEX、DS30、DSES、CDSET 指数，塔卡计价；只有日线、周线、月线，从 2024 年 8 月开始，更新可能比交易所晚几小时到一天 |
 | **Exness 差价合约** | `EXNESS:XAUUSD`、`EXNESS:EURUSD`、`EXNESS:BTCUSD` | 你自己的 Exness 账户（Exness Trader API 1.0.2） | K 线最小 1 秒（`S1`/`S5`/`S15`），签名 WebSocket 实时 bid 报价；在「交易所 API」里配置账户 |
 | **MetaTrader 5** | `MT5:EURUSD`、`MT5:US30.cash`、`MT5:#AAPL` | 你自己的券商，经同一台 Windows 电脑上的 MT5 终端 | 券商的全部品种，MT5 自己的 K 线和实时 bid 报价；[要运行一个小的桥接程序](#metatrader-5) |
+| **本地历史** | `HIST:NQ`、`HIST:EURUSD` | [你自己的分钟线文件](#本地历史)，放在本机 | 文件有多早，图表和回放就能到多早；更长的周期都由分钟线合成。不是实时行情 |
 
 <details>
 <summary>展开查看各数据源细节、代理规则与缓存目录</summary>
@@ -120,7 +121,7 @@ OpenBar 在同一个全局搜索框（<kbd>⌘K</kbd> 或直接打字）和自�
 - **Pine Script v5/v6 与 `strategy()` 回测引擎**：支持从剪贴板导入、在自带高亮编辑器中编写，或将 `.pine` 文件放入本机 `indicators/` 文件夹实现每 1.5 秒热重载。按 <kbd>Alt+B</kbd> 打开**策略回测报告**：无未来函数（下根开盘成交）、O(1) 增量实时 tick 快照、按加仓 ID 独立平仓、双区权益与回撤曲线、点击成交明细跳转到对应 K 线并在图上圈出这笔交易，选定的回测区间在报告、参数弹窗和图表标记里一致，内置双均线交叉策略与超级趋势策略。
 
 ### 4. 30 种画线工具、锚定 VWAP、测量尺与对象树
-- **完整画线与样式弹窗**：趋势线、射线、水平线、水平射线、垂直线、平行通道、8 控点矩形、斐波那契回撤与三点的趋势扩展（每档可开关/改色/反转）、**锚定 VWAP（AVWAP）**（可拖拽锚点、±Nσ 标准差通道与右侧价格轴标签）、价格区间、日期区间、日期和价格区间、文字、向上/向下箭头、带指引线标注气泡、自由画笔，以及**多头/空头盈亏比**（按账户资金和风险比例自动算开仓数量与目标/止损盈亏）。主图和指标副图（RSI、MACD 等）都能画，副图里的画线按该指标的数值定位。所有画线锚点按时间戳保存，跨周期自动对齐，支持悬停直接拖端点、刚画完即拖不误触发设置、磁吸、常用工具栏置顶与「存为默认」。放置锚点或拖动控点时，按住 macOS 的 ⌘ 或 Windows 的 Ctrl 可临时切换磁吸。
+- **完整画线与样式弹窗**：趋势线、射线、水平线、水平射线、垂直线、十字线、平行通道、8 控点矩形、斐波那契回撤与三点的趋势扩展（每档可开关/改色/反转）、斐波那契时间周期与三点的趋势时间、**锚定 VWAP（AVWAP）**（可拖拽锚点、±Nσ 标准差通道与右侧价格轴标签）、价格区间、日期区间、日期和价格区间、文字、向上/向下箭头、带指引线标注气泡、自由画笔，以及**多头/空头盈亏比**（按账户资金和风险比例自动算开仓数量与目标/止损盈亏）。主图和指标副图（RSI、MACD 等）都能画，副图里的画线按该指标的数值定位。所有画线锚点按时间戳保存，跨周期自动对齐，支持悬停直接拖端点、刚画完即拖不误触发设置、磁吸、常用工具栏置顶与「存为默认」。放置锚点或拖动控点时，按住 macOS 的 ⌘ 或 Windows 的 Ctrl 可临时切换磁吸。
 - **测量尺与对象树**：左栏尺子图标或光标模式下 <kbd>Shift</kbd>+点击/拖拽即刻测量涨跌幅、K 线数、时长与累计成交量；左栏集成「保持绘图模式」「锁定全部画线」与**对象树**（<kbd>Alt+O</kbd> 或右键打开，在一个弹窗里集中控制当前图表的指标、画线顺序/显隐/锁定与警报）。主图指标和 K 线谁盖住谁也在这里调，或右键指标图例里的「视觉顺序」。
 
 ### 5. 后台桌面价格警报与 41 种多图布局
@@ -170,7 +171,7 @@ Binance 永续入场单的保护单在成交后另行提交。待保护记录保
 
 ## OpenBar 与 TradingView 桌面版对比
 
-| 对比维度 | OpenBar（v0.20.13） | TradingView 桌面版（免费档） |
+| 对比维度 | OpenBar（v0.20.16） | TradingView 桌面版（免费档） |
 |---|---|---|
 | **底层架构与体积** | Go + MyGo 原生编译（DMG 5.5 MB / ZIP 7.2 MB） | Electron / Chromium 封装，体积与内存占用较大 |
 | **账号与订阅费用** | MIT 开源免费，看图免登录、免 API Key、无广告 | 需注册账号，多项核心功能需按月付费订阅 |
@@ -202,13 +203,13 @@ Binance 永续入场单的保护单在成交后另行提交。待保护记录保
 
 ## 下载安装与快速开始
 
-到 [GitHub Releases](https://github.com/margbug01/OpenBar/releases/latest) 下载最新版本（`v0.20.13`）：
+到 [GitHub Releases](https://github.com/margbug01/OpenBar/releases/latest) 下载最新版本（`v0.20.16`）：
 
-- **macOS 13 及以上**：Apple 芯片下载 `OpenBar-v0.20.13-macos-arm64.dmg`，Intel 下载 `OpenBar-v0.20.13-macos-amd64.dmg`，将 `OpenBar.app` 拖进「应用程序」再打开。
-- **Windows 10 / 11（x64）**：下载 `OpenBar-v0.20.13-windows-x64.zip`，解压到有写入权限的文件夹（如桌面或 `D:\OpenBar`，勿放 `Program Files` 以免影响自动更新），双击 `OpenBar.exe` 即可运行。
-- **安卓 8 及以上（64 位，测试版）**：下载 `OpenBar-v0.20.13-android-arm64.apk` 直接安装。不会自动更新，新版本下载后覆盖安装，设置和数据都在。
-- **iPhone / iPad（iOS 17 及以上，测试版）**：`OpenBar-v0.20.13-ios-unsigned.ipa` 没有签名，不能直接点开安装，要用 AltStore、Sideloadly 这类工具以你自己的 Apple 账号签名后装上。免费账号的签名 7 天到期，要重新签一次。不会自动更新。
-- **Linux（x64，GTK 4.14 及以上）**：安装 `OpenBar-v0.20.13-linux-amd64.deb`（Debian 13+、Ubuntu 24.04+）或 `OpenBar-v0.20.13-linux-amd64.rpm`（Fedora、openSUSE），会自动装好 GTK 并提供 `openbar` 命令；Arch Linux 下载 `PKGBUILD` 后运行 `makepkg -si`；也可以运行 `curl -fsSL https://github.com/margbug01/OpenBar/releases/latest/download/install.sh | sh` 装到当前用户的 `~/.local`，这样应用内更新可用。deb / rpm / PKGBUILD 安装的版本不在应用内更新，随新的安装包升级。
+- **macOS 13 及以上**：Apple 芯片下载 `OpenBar-v0.20.16-macos-arm64.dmg`，Intel 下载 `OpenBar-v0.20.16-macos-amd64.dmg`，将 `OpenBar.app` 拖进「应用程序」再打开。
+- **Windows 10 / 11（x64）**：下载 `OpenBar-v0.20.16-windows-x64.zip`，解压到有写入权限的文件夹（如桌面或 `D:\OpenBar`，勿放 `Program Files` 以免影响自动更新），双击 `OpenBar.exe` 即可运行。
+- **安卓 8 及以上（64 位，测试版）**：下载 `OpenBar-v0.20.16-android-arm64.apk` 直接安装。不会自动更新，新版本下载后覆盖安装，设置和数据都在。
+- **iPhone / iPad（iOS 17 及以上，测试版）**：`OpenBar-v0.20.16-ios-unsigned.ipa` 没有签名，不能直接点开安装，要用 AltStore、Sideloadly 这类工具以你自己的 Apple 账号签名后装上。免费账号的签名 7 天到期，要重新签一次。不会自动更新。
+- **Linux（x64，GTK 4.14 及以上）**：安装 `OpenBar-v0.20.16-linux-amd64.deb`（Debian 13+、Ubuntu 24.04+）或 `OpenBar-v0.20.16-linux-amd64.rpm`（Fedora、openSUSE），会自动装好 GTK 并提供 `openbar` 命令；Arch Linux 下载 `PKGBUILD` 后运行 `makepkg -si`；也可以运行 `curl -fsSL https://github.com/margbug01/OpenBar/releases/latest/download/install.sh | sh` 装到当前用户的 `~/.local`，这样应用内更新可用。deb / rpm / PKGBUILD 安装的版本不在应用内更新，随新的安装包升级。
 - **界面语言与自动更新**：默认随系统语言自动切换简体中文、繁體中文或 English（「设置 › 外观 › 语言」可手动改，另有测试中的西班牙语和阿拉伯语（界面从右到左），没翻到的显示英文）。软件启动及每 12 小时自动检查 GitHub 新版，支持在「设置 › 关于」一键校验签名并增量更新重启。
 
 ### MetaTrader 5
@@ -221,6 +222,24 @@ OpenBar 通过一个只读的 Python 小程序 [`mt5_bridge.py`](tools/mt5_bridg
 4. 在 OpenBar 里按 `Ctrl+K`，「交易所」选 **MT5**，再选品种。
 
 程序会从实时报价读出券商的服务器时间；休市时读不到，就用上次记住的，没有则按 UTC+2/+3（美国夏令时）算。K 线和 MT5 差几个小时的话，用 `--server-tz` 指定：`ny`（UTC+2/+3，美国夏令时）、`eu`（UTC+2/+3，欧洲夏令时）或固定时差如 `3`、`0`。
+
+### 本地历史
+
+想回放得比免费数据源更早，可以把自己的分钟线放进 `settings.json` 旁边的 `history` 文件夹（位置见「配置与缓存位置」），每个品种一个文件夹，每个月（UTC）一个文件：
+
+```
+history/NQ/2026-10.csv
+history/NQ/2026-11.csv.gz
+history/NQ/2026-12.part.csv
+```
+
+一行是一分钟：开盘时间（Unix 毫秒）、开、高、低、收、成交量，从旧到新，没有表头。没有成交的分钟可以不写。文件可以用 gzip 压缩；还没走完的月份可以命名为 `.part`，有整月的文件时以整月的为准。
+
+```
+1793629800000,25811.25,25816.5,25809,25814.75,412
+```
+
+搜 `NQ` 或 `HIST`，选 `HIST:NQ`。所有品种都和 CME 一样，从纽约时间 18:00 开始算一天。OpenBar 只读取这些文件；请确认数据来源允许你这样使用。
 
 ### 从源码编译
 
@@ -259,6 +278,7 @@ macOS 去掉 `-skip-dmg` 会一并打包 DMG；未配 Apple 开发者证书时�
 | **搜索与自选** | <kbd>⌘K</kbd> / 点品种名 / 直接打字 | 打开全局品种搜索弹窗；<kbd>Space</kbd>/<kbd>↓</kbd>/<kbd>↑</kbd> 在自选里顺序切标 |
 | **自选栏布局** | 拖自选栏左沿 / 顶栏自选按钮 | 调整自选栏宽度 / 切换右侧、图表下方多列或隐藏；点行左侧彩旗丝带打标并筛选 |
 | **画线与编辑** | 顶栏「画图」/ 双击画线 / <kbd>Esc</kbd> 或画图时右键 | 展开或收起左栏 / 打开画线设置 / 退出工具与取消选中；支持 <kbd>⌘Z</kbd>/<kbd>⇧⌘Z</kbd>、<kbd>⌘C</kbd>/<kbd>⌘V</kbd>、<kbd>Delete</kbd> |
+| **线条工具** | <kbd>Alt+T</kbd> / <kbd>Alt+H</kbd> / <kbd>Alt+V</kbd> / <kbd>Alt+C</kbd>（macOS 为 <kbd>⌥</kbd>） | 选用趋势线、水平线、垂直线、十字线，与 TradingView 一致；可在设置中修改。市场热力图改为 <kbd>Alt+M</kbd> |
 | **测量与对象树** | <kbd>Shift</kbd>+点击或拖拽 / <kbd>Alt+O</kbd> | 临时测量涨跌幅、K 线数、时长与成交量 / 打开对象树统一管理指标、画线与警报 |
 | **警报与回放** | <kbd>Alt+A</kbd> / 价格轴悬浮 `⊕` / 顶栏「回放」 | 添加与管理价格警报 / 选点切入 K 线回放与模拟下单（<kbd>Shift+→</kbd> 步进、<kbd>Shift+←</kbd> 退一步） |
 | **回测与扫描** | <kbd>Alt+B</kbd> / <kbd>Alt+S</kbd> | 打开策略回测报告（权益、回撤、成交明细）/ 打开自选技术扫描器 |
@@ -417,9 +437,9 @@ CME 实时行情需要交易所付费授权，公开免费源（Yahoo、TradingV
 图标母版位于 [docs/icon.svg](docs/icon.svg) 与 [docs/icon-macos.svg](docs/icon-macos.svg)。改版本或图标后重新生成两份 `.syso`：
 
 ```powershell
-go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon assets/icon.png --manifest gui --product-name OpenBar --file-description "OpenBar K 线图" --product-version 0.20.13 --file-version 0.20.13 --original-filename OpenBar.exe
+go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon assets/icon.png --manifest gui --product-name OpenBar --file-description "OpenBar K 线图" --product-version 0.20.16 --file-version 0.20.16 --original-filename OpenBar.exe
 cd cmd/candleshim
-go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon ../../assets/icon.png --manifest gui --product-name OpenBar --file-description "OpenBar（原 Candle）" --product-version 0.20.13 --file-version 0.20.13 --original-filename Candle.exe
+go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --icon ../../assets/icon.png --manifest gui --product-name OpenBar --file-description "OpenBar（原 Candle）" --product-version 0.20.16 --file-version 0.20.16 --original-filename Candle.exe
 ```
 
 重新生成 macOS 图标：
@@ -456,18 +476,18 @@ go run tools/macicon.go docs/icon-android.svg work/assets/icon-android.png
 3. 生成或编辑 [`CHANGELOG.md`](CHANGELOG.md) 顶部的 `## <版本>` 说明：
 
    ```sh
-   openbar-release changelog 0.20.13
+   openbar-release changelog 0.20.16
    ```
 
 4. 一键测试、改版本号、提交打 tag 并发布：
 
    ```sh
    # 本机全并行签名构建 + 并发上传（私钥不出本机）
-   openbar-release cut 0.20.13 -mode local
+   openbar-release cut 0.20.16 -mode local
 
    # 或仅推送 tag，由 GitHub Actions (.github/workflows/release.yml) 各平台并行构建发布
    # （需先在仓库 Secrets 配置 MYGO_UPDATER_PRIVATE_KEY）
-   openbar-release cut 0.20.13 -mode tag
+   openbar-release cut 0.20.16 -mode tag
    ```
 
 分步调用同样支持：`openbar-release bump <版本>`、`openbar-release build`、`openbar-release upload -publish`。私钥默认读取 `$HOME/Library/Application Support/mygo/update-keys/Candle/mygo-update.key`（权限 600，绝不提交到仓库），也可通过 `MYGO_UPDATER_PRIVATE_KEY` 传入；公钥配置在 `work/mygo.json` 的 `updates.publicKey`。

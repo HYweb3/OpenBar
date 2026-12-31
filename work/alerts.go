@@ -47,6 +47,7 @@ type priceAlert struct {
 	Fired       string  `json:"fired,omitempty"` // the list's markets a once-only alert has fired on
 	IndKind     string  `json:"indKind,omitempty"`
 	IndParams   string  `json:"indParams,omitempty"`
+	IndTimes    string  `json:"indTimes,omitempty"` // as IndParams, the times set
 	IndSource   string  `json:"indSource,omitempty"`
 	IndItem     int     `json:"indItem,omitempty"`
 	IndLabel    string  `json:"indLabel,omitempty"`
@@ -473,11 +474,14 @@ func (a *application) evalIndAlertSeries(al *priceAlert, i int, kind *indKind, b
 	p := al.parts()[i]
 	s := a.indAlertSeries[al.ID][i]
 	var params []float64
-	if s == nil {
-		params = decodeIndParams(p.IndParams)
+	switch {
+	case s == nil:
+		params = p.inputs(kind)
 		s = &series{}
 		a.indAlertSeries[al.ID][i] = s
-	} else {
+	case p.IndTimes != "": // past the params, which the script may have more of by now
+		params = p.inputs(kind)
+	default:
 		params = s.params
 	}
 	var env pine.Env
@@ -1263,7 +1267,7 @@ func (a *application) submitAlert() {
 		}
 		al := priceAlert{
 			Symbol: f.symbol, Interval: a.interval, Cond: p.Cond,
-			IndKind: p.IndKind, IndParams: p.IndParams, IndSource: p.IndSource,
+			IndKind: p.IndKind, IndParams: p.IndParams, IndTimes: p.IndTimes, IndSource: p.IndSource,
 			IndItem: p.IndItem, IndLabel: p.IndLabel,
 		}
 		if !p.scripted() {
@@ -1596,15 +1600,15 @@ func (a *application) plusButton(k palette) func(float32, float32, bool) {
 			a.plus.menu = on
 		}
 	})
-	ui.Popover(b, open, func(panel ui.Element) {
+	a.popover(b, open, func(panel ui.Element, m *menuKeys) {
 		price, sym := a.plus.price, cl.symbol
 		ui.Column().Style(mygostyle.Width(240), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 			text := a.commaPrice(sym, price)
-			menuItem(k, "plus-alert", alarmIcon, lang.F("在 %s 添加警报", text)).OnClick(func() {
+			m.row(menuItem(k, "plus-alert", alarmIcon, lang.F("在 %s 添加警报", text))).OnClick(func() {
 				open.Set(false)
 				a.on(cl, func() { a.addAlert(priceAlert{Symbol: sym, Price: price, Cond: "cross", Once: true}) })
 			})
-			menuItem(k, "plus-hline", hlineIcon, lang.F("在 %s 画水平线", text)).OnClick(func() { open.Set(false); a.on(cl, func() { a.addHLine(price) }) })
+			m.row(menuItem(k, "plus-hline", hlineIcon, lang.F("在 %s 画水平线", text))).OnClick(func() { open.Set(false); a.on(cl, func() { a.addHLine(price) }) })
 		})
 	})
 	return func(hx, hy float32, over bool) {

@@ -331,9 +331,9 @@ func (a *application) drawStylePage(t *ui.Theme, k palette, d *drawing) {
 		a.triCheck(key("读数"), "显示读数（价格、涨跌、盈亏、盈亏比）", &d.Stats, true)
 		return
 	case hasLevels(d.Kind):
-		if d.Kind == "fib" {
+		if d.Kind == "fib" || d.Kind == "fib_time" {
 			a.triCheck(key("趋势线"), "趋势线（两点之间的虚线）", &d.Trend, true)
-		} else if d.Kind == "fib_ext" {
+		} else if d.Kind == "fib_ext" || d.Kind == "fib_time_ext" {
 			a.triCheck(key("趋势线"), "趋势线（三点之间的虚线）", &d.Trend, true)
 		}
 		lineRow("档位线")
@@ -375,7 +375,7 @@ func (a *application) drawStylePage(t *ui.Theme, k palette, d *drawing) {
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(40), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
 			onValue := ui.NewSignal(on)
 			ui.Checkbox(onValue, lang.T("背景")).OnChange(func() { d.Back = triOf(onValue.Peek()) }).OnChange(a.previewDrawing).Key(key("背景")).Label(lang.T("背景")).Style(mygostyle.Width(150), mygostyle.NoShrink(true))
-			if d.Kind == "fib" || d.Kind == "fib_ext" || d.Kind == "fib_channel" || d.Kind == "avwap" {
+			if d.Kind == "fib" || d.Kind == "fib_ext" || d.Kind == "fib_channel" || isFibTime(d.Kind) || d.Kind == "avwap" {
 				o := strconv.FormatFloat(float64(fibOpacity(d)), 'f', -1, 32)
 				a.dropdown("背景不透明度", opacities, o, func(v string) { d.Opacity, _ = strconv.ParseFloat(v, 64) }).Style(mygostyle.Width(96), mygostyle.MinWidth(96)).Tooltip(lang.T("不透明度"))
 			} else {
@@ -387,7 +387,7 @@ func (a *application) drawStylePage(t *ui.Theme, k palette, d *drawing) {
 		a.triCheck(key("中线"), "中线", &d.Mid, d.Kind == "channel")
 	}
 	if hasLabels(d.Kind) {
-		name := map[string]string{"hline": "价格标签（价格轴上）", "hray": "价格标签（价格轴上）", "vline": "时间标签（时间轴上）", "avwap": "价格标签（价格轴上）"}[d.Kind]
+		name := map[string]string{"hline": "价格标签（价格轴上）", "hray": "价格标签（价格轴上）", "vline": "时间标签（时间轴上）", "cross": "价格和时间标签（坐标轴上）", "avwap": "价格标签（价格轴上）"}[d.Kind]
 		if name == "" {
 			name = "坐标轴标签（各点的价格和时间）"
 		}
@@ -401,11 +401,13 @@ func (a *application) drawStylePage(t *ui.Theme, k palette, d *drawing) {
 	}
 }
 
-// fibSettings are a retracement's, an extension's, a Fibonacci channel's and
-// a Gann box's: their levels, how they read, and which way they run.
+// fibSettings are a retracement's, an extension's, a Fibonacci channel's, a
+// time tool's and a Gann box's: their levels, how they read, and which way they run.
 func (a *application) fibSettings(t *ui.Theme, k palette, d *drawing, key func(string) string) {
 	a.boolCheck(key("反转"), "反转（0 和 1 对调）", &d.Reverse)
-	a.triCheck(key("价格"), "显示价格", &d.Stats, true)
+	if !isFibTime(d.Kind) {
+		a.triCheck(key("价格"), "显示价格", &d.Stats, true)
+	}
 	row("档位文字", func() {
 		a.dropdown("档位文字", levelTexts, strconv.Itoa(d.LevelText), func(v string) { d.LevelText, _ = strconv.Atoi(v) }).Style(mygostyle.Width(110), mygostyle.MinWidth(110))
 		a.dropdown("标签位置", labelSides, strconv.Itoa(d.LabelSide), func(v string) { d.LabelSide, _ = strconv.Atoi(v) }).Style(mygostyle.Width(96), mygostyle.MinWidth(96)).Tooltip(lang.T("标签在左边还是右边"))
@@ -424,7 +426,7 @@ func (a *application) fibSettings(t *ui.Theme, k palette, d *drawing, key func(s
 		cols = 1
 	}
 	half := (len(d.Levels) + cols - 1) / cols
-	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(18)).Children(func() {
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(18), mygostyle.Align(mygostyle.Start)).Children(func() {
 		for col0 := range cols {
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
 				for i := col0 * half; i < min((col0+1)*half, len(d.Levels)); i++ {
@@ -561,7 +563,7 @@ func pointNames(d *drawing) (names []string, price, when []bool) {
 		return []string{lang.T("时间")}, []bool{false}, []bool{true}
 	case "avwap":
 		return []string{lang.T("锚点")}, []bool{false}, []bool{true}
-	case "hray", "text", "arrow_up", "arrow_down":
+	case "hray", "cross", "text", "arrow_up", "arrow_down":
 		return []string{lang.T("位置")}, []bool{true}, []bool{true}
 	case "callout":
 		return []string{lang.T("指向"), lang.T("文字框")}, []bool{true, true}, []bool{true, true}

@@ -25,6 +25,7 @@ func TestFeedBadge(t *testing.T) {
 		{"BTCUSDT", "实时", "Live", "实时行情，来自 Binance"},
 		{"SSE:600795", "实时", "Live", "实时行情，来自 自动（东方财富 / 腾讯 / 通达信）"},
 		{"SHFE:au", "实时", "Live", "实时行情，来自 信易科技（天勤）"},
+		{"HIST:NQ", "本地历史", "Local history", "来自本机 history 文件夹里的分钟线，不是实时行情"},
 		{"CME:NQ", "延迟 10 分钟", "Delayed 10m", "行情来自 Yahoo Finance，延迟 10 分钟：CME 期货的免费行情都晚到，价格是交易所的真实成交"},
 		{"XETR:SAP", "延迟 15 分钟", "Delayed 15m", "行情来自 Yahoo Finance，延迟 15 分钟：Xetra股票的免费行情都晚到，价格是交易所的真实成交。在「设置 › 数据源」填上 Twelve Data API Key 可以换成实时行情"},
 		{"TSE:7203", "延迟 20 分钟", "Delayed 20m", "行情来自 Yahoo Finance，延迟 20 分钟：东京证券交易所股票的免费行情都晚到，价格是交易所的真实成交。在「设置 › 数据源」填上 Twelve Data API Key 可以换成实时行情"},

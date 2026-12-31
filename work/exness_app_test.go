@@ -123,3 +123,46 @@ func TestExnessChartRouting(t *testing.T) {
 		t.Fatal("a Binance account traded an Exness chart")
 	}
 }
+
+// Throttled by Exness, the live bar says so and when it asks again, asks
+// nothing before that, and trades again by itself after (#286).
+func TestExnessThrottleShowsOnLiveBarAndRecovers(t *testing.T) {
+	srv := exnesstest.New(t)
+	creds := srv.Creds()
+	srv.Routes["GET /v1/configuration/accounts/123456/account"] = exnesstest.JSON(200, map[string]any{"settings": map[string]any{"currency": "USD", "leverage": "1:500"}})
+	throttled := true
+	srv.Routes["GET /v1/trading/accounts/123456/snapshot"] = func(w http.ResponseWriter, _ *http.Request) {
+		if throttled {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, "<html>error code: 1015</html>")
+			return
+		}
+		fmt.Fprint(w, `{"orders":[],"positions":[],"account_state":{"balance":"100","equity":"100","used_margin":"0"}}`)
+	}
+	a := testApp()
+	a.bin.HTTP = srv.Client()
+	a.spawn = func(fn func()) { fn() }
+	a.symbol = "EXNESS:XAUUSD"
+	a.trading.Profiles = []trading.Config{{ID: "e", Default: true, Exchange: trading.Exness, Market: trading.Perpetual, Gateway: creds.Gateway, AccountID: creds.AccountID, APIKey: creds.APIKey, Secret: creds.Secret}}
+	a.realTrade.On = true
+	tt := newTester(a, false)
+	a.refreshRealTrading(false)
+	a.publishUI()
+	tt.Frame()
+	at := a.realTrade.RetryAt.Local().Format("15:04:05")
+	if !tt.HasText("限流，"+at+" 重试") || a.realStatus() != "请求太频繁被限流，交易已暂停，"+at+" 自动重试" || a.realCanWrite() {
+		t.Fatalf("throttled: %q, texts %v", a.realStatus(), tt.Texts())
+	}
+	sent := len(srv.Requests())
+	a.refreshRealTrading(false)
+	if n := len(srv.Requests()) - sent; n != 0 {
+		t.Fatalf("polled %d times during the throttle", n)
+	}
+	throttled = false
+	time.Sleep(time.Until(a.realTrade.RetryAt))
+	a.refreshRealTrading(false)
+	if !a.realCanWrite() || !a.realTrade.RetryAt.IsZero() {
+		t.Fatalf("after the throttle: %q", a.realStatus())
+	}
+}

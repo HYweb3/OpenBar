@@ -382,18 +382,14 @@ func mcpGEX(ctx context.Context, a *application, raw json.RawMessage) (any, erro
 		return nil, err
 	}
 	var r gexReport
-	var fetch func(context.Context, string) ([]market.Option, error)
+	var provider market.OptionsProvider
 	coin := args.Coin
 	err := a.callMain(ctx, func() {
 		coin = cmp.Or(coin, a.gexCoin(a.activeCell().symbol), "BTC")
 		if a.gex.coin == coin && a.gex.report.spot > 0 {
 			r = a.gex.report
 		}
-		fetch = a.gex.fetchFn
-		if fetch == nil {
-			hc := a.bin.HTTP
-			fetch = func(ctx context.Context, c string) ([]market.Option, error) { return market.DeribitOptions(ctx, hc, c) }
-		}
+		provider = a.gexOptionsProvider()
 	})
 	if err != nil {
 		return nil, err
@@ -402,7 +398,7 @@ func mcpGEX(ctx context.Context, a *application, raw json.RawMessage) (any, erro
 		return nil, fmt.Errorf("coin %q: BTC or ETH", coin)
 	}
 	if r.spot <= 0 {
-		opts, err := fetch(ctx, coin)
+		opts, err := provider.Options(ctx, coin)
 		if err != nil {
 			return nil, err
 		}

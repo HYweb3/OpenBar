@@ -82,6 +82,7 @@ func TestPalmLeavesThePensStroke(t *testing.T) {
 			t.Helper()
 			had := len(a.set.Drawings["BTCUSDT"])
 			tt.Advance(3 * time.Second)
+			a.putDown()
 			a.pickTool("brush")
 			tt.Frame()
 			first()

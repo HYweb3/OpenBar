@@ -168,6 +168,7 @@ func TestAdjustmentPreservesAutoRouting(t *testing.T) {
 						fmt.Fprint(w, `{"data":{"klines":["2026-10-29,20,21,22,19,8"]}}`)
 					}))
 					defer east.Close()
+					defer eastGates.Delete(east.URL) // a later server may get this port, and would be left to rest
 					tcServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						tcCalls.Add(1)
 						if !strings.HasSuffix(r.URL.Query().Get("param"), ","+tc.fq) || eastCalls.Load() == 0 {
@@ -246,6 +247,7 @@ func TestUnsupportedAdjustmentRequestsRaw(t *testing.T) {
 							}
 						}))
 						defer srv.Close()
+						defer eastGates.Delete(srv.URL) // a later server may get this port, and would be left to rest
 						e := Eastmoney{AShareSource: source, Adjustment: adjustment, HTTP: srv.Client(), His: srv.URL, Tencent: srv.URL}
 						got, err := e.Klines(context.Background(), sym, interval, 0, 2)
 						if err != nil || len(got) != 1 || got[0].O != 5 || got[0].C != 6 {
@@ -303,6 +305,7 @@ func TestAdjustmentStreaming(t *testing.T) {
 					fmt.Fprintf(w, `{"data":{"klines":["2026-10-29,%g,%g,%g,%g,8"]}}`, tc.open, tc.open+1, tc.open+2, tc.open-1)
 				}))
 				defer east.Close()
+				defer eastGates.Delete(east.URL) // a later server may get this port, and would be left to rest
 				tcServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					tcCalls.Add(1)
 					if !strings.HasSuffix(r.URL.Query().Get("param"), ","+tc.fq) {

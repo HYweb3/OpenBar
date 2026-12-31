@@ -269,3 +269,114 @@ bgcolor(color.rgb(0, 255, 255), offset = 26)
 		t.Error("the prices do not fit the plot's value at bar last+26")
 	}
 }
+
+// paneScript shows src in a pane of its own and gives its chart, drawn, and
+// where a bar and a value of it are in the window.
+func paneScript(t *testing.T, src string) (*application, *ui.Tester, func(i int, v float64) (x, y float32)) {
+	t.Helper()
+	a, dir := customApp(t)
+	write(t, filepath.Join(dir, "steps.pine"), src)
+	files, _ := readScripts(dir, nil)
+	a.takeScripts(files, true)
+	k, _ := kindOf("pine:steps")
+	a.addIndicator(k)
+	ind := findInd(a, "pine:steps")
+	tt := newTester(a, true)
+	tt.MoveTo(testPoint(1319, 819))
+	return a, tt, func(i int, v float64) (float32, float32) {
+		m := a.mapper()
+		_, panes := a.layout(a.boxH - timeH)
+		pv := a.paneView(ind.ID)
+		return win(a, m.v.x(i, m.w, len(m.bars)), panes[0].y+pv.shown.y(v, pv.ax))
+	}
+}
+
+// TestStepLineCentersOnBars: a step runs from halfway to the bar before to
+// halfway to the one after, in its own bar's color, and so does one alone
+// between bars without a value (#289).
+func TestStepLineCentersOnBars(t *testing.T) {
+	a, tt, at := paneScript(t, `//@version=6
+indicator("Steps")
+up = bar_index % 2 == 0
+plot(up ? 10 : -10, "steps", up ? #00ff00 : #ff0000, style = plot.style_stepline)
+plot(bar_index % 4 == 1 ? 5 : na, "alone", #0000ff, style = plot.style_steplinebr)
+plot(bar_index % 4 == 1 ? -5 : na, "held", #ff00ff, style = plot.style_stepline)
+`)
+	a.view.spacing = 20
+	a.cell.repaintData()
+	tt.Frame()
+	tt.Frame()
+	img := tt.Image()
+	green, red := color.RGBA{0, 255, 0, 255}, color.RGBA{255, 0, 0, 255}
+	blue, pink := color.RGBA{0, 0, 255, 255}, color.RGBA{255, 0, 255, 255}
+	i := len(a.bars) - 11 // 589: it steps down, and has the lone value
+	for _, tc := range []struct {
+		bars float32 // from bar i
+		v    float64
+		c    color.RGBA
+		want bool
+	}{
+		{-0.6, 10, green, true}, {-0.4, 10, green, false},
+		{-0.6, -10, red, false}, {-0.4, -10, red, true}, {0.4, -10, red, true}, {0.6, -10, red, false},
+		{0.4, 10, green, false}, {0.6, 10, green, true},
+		{-0.6, 5, blue, false}, {-0.4, 5, blue, true}, {0.4, 5, blue, true}, {0.6, 5, blue, false},
+		{2, -5, pink, true},
+	} {
+		x, y := at(i, tc.v)
+		x += tc.bars * a.view.spacing
+		got := false
+		for yy := int(y) - 1; yy <= int(y)+1; yy++ {
+			p := img.RGBAAt(int(x), yy)
+			near := func(a, b uint8) bool { return max(a, b)-min(a, b) < 130 }
+			got = got || near(p.R, tc.c.R) && near(p.G, tc.c.G) && near(p.B, tc.c.B)
+		}
+		if got != tc.want {
+			t.Errorf("%v bars from the bar, at %v: %v drawn %v, want %v", tc.bars, tc.v, tc.c, got, tc.want)
+		}
+	}
+	shot(t, tt, "pine-steps")
+}
+
+// TestColumnsFillTheBarSpacing: columns stand a pixel apart on every screen
+// scale and close up, still drawn, where bars are under two pixels (#289).
+func TestColumnsFillTheBarSpacing(t *testing.T) {
+	a, tt, at := paneScript(t, `//@version=6
+indicator("Columns")
+plot(10, "columns", #0000ff, style = plot.style_columns)
+`)
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		tt.SetScale(scale)
+		for _, spacing := range []float32{20, 7.3, 4, 0.5} {
+			a.view.spacing = spacing
+			a.cell.repaintData()
+			tt.Frame()
+			tt.Frame()
+			img := tt.Image()
+			n := len(a.bars)
+			x0, y := at(n-21, 5)
+			x1, _ := at(n-1, 5)
+			columns, gaps, gap := 0, 0, 0
+			for x := int(x0 * scale); x <= int(x1*scale); x++ {
+				if p := img.RGBAAt(x, int(y*scale)); p.B > 250 && p.R < 5 && p.G < 5 {
+					gap = 0
+					continue
+				}
+				gap++
+				gaps++
+				if gap == 1 {
+					columns++
+				}
+				if gap > 1 {
+					t.Fatalf("scale %v, spacing %v: a gap wider than a pixel at %d", scale, spacing, x)
+				}
+			}
+			want := 20
+			if spacing*scale < 2 {
+				want = 0
+			}
+			if columns != want || gaps != want {
+				t.Errorf("scale %v, spacing %v: %d gaps among 21 columns, want %d", scale, spacing, columns, want)
+			}
+		}
+	}
+}

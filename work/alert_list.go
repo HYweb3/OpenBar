@@ -385,7 +385,7 @@ func (kid *listKid) fires(j listJob, bars []market.Bar, closed bool, now time.Ti
 			kid.series[i] = &series{}
 		}
 		key := strconv.FormatBool(closed) + fmt.Sprint(j.env.Tick)
-		kid.series[i].update(j.kinds[i], decodeIndParams(parts[i].IndParams), parts[i].IndSource, bars, 1, j.env, key, nil)
+		kid.series[i].update(j.kinds[i], parts[i].inputs(j.kinds[i]), parts[i].IndSource, bars, 1, j.env, key, nil)
 		return kid.series[i]
 	}
 	broken := func(i int) bool { return j.kinds[i] == nil || j.kinds[i].broken != "" }

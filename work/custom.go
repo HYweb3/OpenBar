@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"candle/lang"
+	"candle/market"
 	"candle/pine"
 )
 
@@ -123,6 +124,14 @@ func errorText(src string, err error) string {
 		return lang.F("第 %d 行：%s", pine.Line(src, e.Start), e.Msg)
 	}
 	return err.Error()
+}
+
+// history reads the minutes the user keeps in history, beside the settings.
+func (a *application) history() market.History {
+	if a.file == "" {
+		return market.History{}
+	}
+	return market.History{Dir: filepath.Join(filepath.Dir(a.file), "history")}
 }
 
 func (a *application) indicatorsDir() string {
@@ -393,8 +402,8 @@ func (a *application) writeStatus() {
 	}{Updated: time.Now().Format(time.RFC3339), Files: map[string]entry{}}
 	for _, k := range customList() {
 		e := entry{Key: k.key, Title: k.name, OK: k.broken == "", Error: k.broken, Overlay: !k.pane}
-		for _, p := range k.params {
-			e.Inputs = append(e.Inputs, p.name)
+		for _, j := range k.order() {
+			e.Inputs = append(e.Inputs, k.param(j).name)
 		}
 		for _, p := range k.plots {
 			e.Plots = append(e.Plots, p.name)

@@ -67,7 +67,7 @@ func (a *application) drawingColorControl(t *ui.Theme, k palette, key string, cu
 		})
 		ui.Effect(func() { color.Get(); chip.Repaint() })
 	})
-	ui.Popover(button, open, func(panel ui.Element) {
+	a.popover(button, open, func(panel ui.Element, m *menuKeys) {
 		panel.Style(s.Width(302), s.MinWidth(302), s.Padding(14), s.Gap(12), s.Radius(6), s.Background(k.field), s.BorderColor(k.line))
 		custom := ui.NewSignal(false)
 		customBefore := hexColor(color.Peek())

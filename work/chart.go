@@ -431,9 +431,10 @@ func decimals(tick float64) int {
 }
 
 // autoDecimals guesses, from a price, the decimals of a market whose step is
-// not known yet: about five significant digits, two to ten decimals.
+// not known yet: about five significant digits, two to ten decimals. A value
+// below zero, as an indicator's, takes as many as the same above it.
 func autoDecimals(p float64) int {
-	if p <= 0 {
+	if p = math.Abs(p); p == 0 {
 		return 2
 	}
 	return min(max(4-int(math.Floor(math.Log10(p))), 2), 10)

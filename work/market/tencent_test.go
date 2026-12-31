@@ -24,6 +24,7 @@ func hangUp(t *testing.T) *httptest.Server {
 		c.Close()
 	}))
 	t.Cleanup(srv.Close)
+	t.Cleanup(func() { eastGates.Delete(srv.URL) }) // a later server may get this port, and would be left to rest
 	return srv
 }
 

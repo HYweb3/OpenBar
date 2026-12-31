@@ -21,7 +21,7 @@ func TestGEXLive(t *testing.T) {
 	hc := &http.Client{Transport: tr, Timeout: 30 * time.Second}
 	for _, coin := range []string{"BTC", "ETH"} {
 		start := time.Now()
-		opts, err := market.DeribitOptions(context.Background(), hc, coin)
+		opts, err := (market.Deribit{HTTP: hc}).Options(context.Background(), coin)
 		if err != nil {
 			t.Fatal(err)
 		}

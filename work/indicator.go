@@ -71,6 +71,7 @@ type paramDef struct {
 	tip               string
 	quiet             bool   // a script's input whose display leaves it out of the legend
 	group, inline     string // a script's input's group, and the line it shares with others of its inline
+	before            int    // a paramTime's: how many of the kind's params come before it
 }
 
 // What a parameter is.
@@ -82,6 +83,7 @@ const (
 	paramFixed     // a script's text input without choices: not set
 	paramNumChoice // a number, one of opts, keyed by its text
 	paramLevel     // a pane's dashed level; set in the dialog, not listed in the legend
+	paramTime      // a script's input.time, one of the kind's times
 )
 
 // plevel is a horizontal level across a pane, editable like a number.
@@ -95,7 +97,8 @@ type indKind struct {
 	alias            string // more words the search finds it by
 	pane             bool   // drawn in a pane of its own, else over the candles
 	params           []paramDef
-	presets          []float64 // first params, one per instance, so that MA comes as MA5, MA10…
+	times            []paramDef // a script's input.time's, apart from params, whose saved values go by place
+	presets          []float64  // first params, one per instance, so that MA comes as MA5, MA10…
 	plots            []plotDef
 	state            int       // arrays of working values kept after the plots'
 	levels           []float64 // dashed lines across the pane
@@ -240,6 +243,7 @@ type indicator struct {
 	ID      int64
 	Kind    string
 	Params  []float64
+	Times   []float64       `json:",omitempty"` // by input.time, in ms, pine.DefaultTime for the script's own; nil, all so
 	Colors  []hexColor      // by plot; unset, the kind's
 	Downs   []hexColor      // by plot, a bar plot's second color
 	Widths  []float64       // by plot
@@ -280,6 +284,50 @@ type indicator struct {
 	// it where it strays.
 	NoScale bool `json:",omitempty"`
 	Behind  bool `json:",omitempty"` // drawn under the candles, sent there by 视觉顺序 (stack.go)
+}
+
+// param is the input at place j: one of params, or past them one of times.
+func (k *indKind) param(j int) paramDef {
+	if j < len(k.params) {
+		return k.params[j]
+	}
+	return k.times[j-len(k.params)]
+}
+
+// order are the places of k's inputs in the order its script has them.
+func (k *indKind) order() []int {
+	var out []int
+	n := 0
+	for j := 0; j <= len(k.params); j++ {
+		for ; n < len(k.times) && k.times[n].before == j; n++ {
+			out = append(out, len(k.params)+n)
+		}
+		if j < len(k.params) {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+// inputs is what k works out with: params, and past them the times set.
+func (k *indKind) inputs(params, times []float64) []float64 {
+	if len(times) == 0 {
+		return params
+	}
+	out := make([]float64, len(k.params), len(k.params)+len(times))
+	for j, pd := range k.params {
+		out[j] = pd.def
+	}
+	copy(out, params)
+	return append(out, times...)
+}
+
+// setTime sets input.time n of k to ms.
+func (ind *indicator) setTime(k *indKind, n int, ms int64) {
+	for len(ind.Times) < len(k.times) {
+		ind.Times = append(ind.Times, pine.DefaultTime)
+	}
+	ind.Times[n] = float64(ms)
 }
 
 // switches are the places of k's parameters that are on or off, a script's
@@ -455,6 +503,7 @@ const (
 	defaultPaneHeight = 0.2
 	maxLineWidth      = 4
 	maxOffset         = 500
+	maxTime           = 8.64e15 // ms from 1970, the furthest a date is, as TradingView's
 )
 
 // fix fits what a damaged or older file holds to the kind, and reports
@@ -514,6 +563,17 @@ func (ind *indicator) fix() bool {
 		}
 	}
 	ind.Params = ps
+	ts, set := make([]float64, len(k.times)), false
+	for n := range ts {
+		ts[n] = pine.DefaultTime
+		if n < len(ind.Times) && math.Abs(ind.Times[n]) <= maxTime {
+			ts[n], set = ind.Times[n], true
+		}
+	}
+	ind.Times = nil
+	if set {
+		ind.Times = ts
+	}
 	cs, ds, ws := make([]hexColor, len(k.plots)), make([]hexColor, len(k.plots)), make([]float64, len(k.plots))
 	for j := range k.plots {
 		if j < len(ind.Colors) {
@@ -597,6 +657,7 @@ func fixIndicators(list []indicator) []indicator {
 
 func cloneIndicator(ind indicator) indicator {
 	ind.Params, ind.Colors, ind.Downs, ind.Widths = slices.Clone(ind.Params), slices.Clone(ind.Colors), slices.Clone(ind.Downs), slices.Clone(ind.Widths)
+	ind.Times = slices.Clone(ind.Times)
 	ind.PlotOff, ind.Hide, ind.Styles = slices.Clone(ind.PlotOff), maps.Clone(ind.Hide), slices.Clone(ind.Styles)
 	ind.HideOn, ind.ShapeLocs, ind.ShapeColors = slices.Clone(ind.HideOn), slices.Clone(ind.ShapeLocs), slices.Clone(ind.ShapeColors)
 	ind.DrawColors = maps.Clone(ind.DrawColors)

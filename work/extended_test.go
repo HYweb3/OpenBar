@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"candle/lang"
 	"candle/market"
 )
 
@@ -141,4 +142,46 @@ func axisHas(tt *ui.Tester, a *application, col s.Color) bool {
 		}
 	}
 	return false
+}
+
+// In the regular session a US stock's detail says the market is open, not that
+// its prices are live (#258); the top bar still tells of the feed. Outside the
+// session, while reconnecting and for a market that never closes, the detail
+// says how the prices come, as before.
+func TestDetailSaysMarketOpen(t *testing.T) {
+	lang.Set("en")
+	t.Cleanup(func() { lang.Set("") })
+	noon := time.Date(2026, 12, 29, 17, 0, 0, 0, time.UTC) // in New York
+	for _, c := range []struct {
+		name, sym string
+		at        time.Time
+		stream    int
+		want      string
+		lives     int // the top bar's Live, and the detail's
+	}{
+		{"open", "US:SPY", noon, live, "Market open", 1},
+		{"night", "US:SPY", noon.Add(12 * time.Hour), live, "Live", 2},
+		{"Christmas", "US:SPY", noon.AddDate(0, 0, -4), live, "Live", 2},
+		{"reconnecting", "US:SPY", noon, reconnecting, "Reconnecting", 0},
+		{"crypto", "BTCUSDT", noon, live, "Live", 2},
+	} {
+		a := yahooApp(c.sym, "15m", 900_000)
+		a.spawn = func(func()) {}
+		a.set.Chart.WatchDetail = true
+		a.stream = c.stream
+		a.clock = time.Until(c.at).Milliseconds()
+		tt := newTester(a, true)
+		lives := 0
+		for _, s := range tt.Texts() {
+			if s == "Live" {
+				lives++
+			}
+		}
+		if !tt.HasText(c.want) || lives != c.lives || c.want != "Market open" && tt.HasText("Market open") {
+			t.Errorf("%s: %d Live, want %d and %q in %v", c.name, lives, c.lives, c.want, tt.Texts())
+		}
+		if c.name == "open" {
+			shot(t, tt, "detail-market-open")
+		}
+	}
 }

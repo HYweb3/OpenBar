@@ -142,9 +142,10 @@ func TestBrush(t *testing.T) {
 	tt.Release(testPoint(x+240, y-float32(math.Sin(6))*60))
 	tt.Frame()
 	ds := drawings(a)
-	if len(ds) != 1 || ds[0].Kind != "brush" || len(ds[0].Pts) < 25 || a.tool != "" {
-		t.Fatalf("drew %+v, tool %q", ds, a.tool)
+	if len(ds) != 1 || ds[0].Kind != "brush" || len(ds[0].Pts) < 25 {
+		t.Fatalf("drew %+v", ds)
 	}
+	press(tt, 0, ui.KeyEscape)
 	m := a.mapper()
 	px, py := m.xy(ds[0].Pts[10])
 	if hit, _ := a.hitDrawing(m, px, py+3); hit == nil || hit.Kind != "brush" {
@@ -183,6 +184,30 @@ func TestBrush(t *testing.T) {
 	got := loadSettings(a.file).Drawings["BTCUSDT"]
 	if len(got) != 2 || got[0].ID != 2 || len(got[0].Pts) != 3 || got[1].ID != 3 || !got[1].Locked || got[1].Hidden || got[1].Width != 2 {
 		t.Fatalf("loaded %+v", got)
+	}
+}
+
+// The brush stays in hand stroke after stroke (#277), with 保持绘图模式 off,
+// till Escape puts it down or another tool is taken up; the others draw one
+// and go back to the cursor.
+func TestBrushStaysInHand(t *testing.T) {
+	a, tt := drawApp(t)
+	clickTool(t, tt, "画笔")
+	for i := range 3 {
+		dragPlot(tt, a, 250, 260+40*float32(i), 120, 20)
+		if n := len(drawings(a)); n != i+1 || a.tool != "brush" {
+			t.Fatalf("after stroke %d: %d drawings, tool %q", i+1, n, a.tool)
+		}
+	}
+	press(tt, 0, ui.KeyEscape)
+	if a.tool != "" || a.sel != 0 || len(drawings(a)) != 3 {
+		t.Fatalf("Escape left tool %q, selection %d, %d drawings", a.tool, a.sel, len(drawings(a)))
+	}
+	clickTool(t, tt, "画笔")
+	clickTool(t, tt, "水平线")
+	clickPlot(tt, a, 500, 200)
+	if ds := drawings(a); len(ds) != 4 || ds[3].Kind != "hline" || a.tool != "" {
+		t.Fatalf("a line after the brush: %+v, tool %q", ds, a.tool)
 	}
 }
 
@@ -666,7 +691,7 @@ func TestWave4TopBarFits(t *testing.T) {
 func TestToolColumnFits(t *testing.T) {
 	a := testApp()
 	tt := newTester(a, false)
-	for _, label := range []string{"光标", "趋势线", "画笔", "斐波那契回撤", "多头盈亏比", "文字", "测量", "常用工具栏", "磁吸", "保持绘图模式", "锁定全部画线", "隐藏画线", "对象树", "删除全部画线"} {
+	for _, label := range []string{"光标", "趋势线", "画笔", "斐波那契回撤", "多头盈亏比", "文字", "测量", "常用工具栏", "磁吸", "保持绘图模式", "锁定全部画线", "隐藏画线", "对象树", "删除画线或指标"} {
 		if r, ok := tt.Find(label); !ok || r.H < toolBtn || r.Y+r.H > 820 || r.X > toolsW { // a box clipped by the column is short
 			t.Errorf("%s at %+v", label, r)
 		}

@@ -21,7 +21,8 @@ type strategyPick struct {
 }
 
 func (a *application) strategyPickOf(ind *indicator, tr pine.StrategyTrade) *strategyPick {
-	return &strategyPick{ind.ID, a.symbol, a.interval, slices.Clone(ind.Params), tr}
+	kind, _ := kindOf(ind.Kind)
+	return &strategyPick{ind.ID, a.symbol, a.interval, slices.Clone(kind.inputs(ind.Params, ind.Times)), tr}
 }
 
 // pickStrategyTrade rings the trade pick on the chart, or none for nil.
@@ -33,7 +34,10 @@ func (a *application) pickStrategyTrade(pick *strategyPick) {
 
 func (a *application) strategyTradePicked(ind *indicator, tr pine.StrategyTrade) bool {
 	p := a.stratPick
-	if p == nil || p.ind != ind.ID || p.sym != a.symbol || p.iv != a.interval || !slices.Equal(p.params, ind.Params) {
+	if p == nil || p.ind != ind.ID || p.sym != a.symbol || p.iv != a.interval {
+		return false
+	}
+	if kind, _ := kindOf(ind.Kind); !slices.Equal(p.params, kind.inputs(ind.Params, ind.Times)) {
 		return false
 	}
 	is := p.trade

@@ -143,6 +143,9 @@ type compiler struct {
 	outer   *scope
 	preRun  []func(*Machine)
 	inOuter map[string]bool
+	// times are the places among Script.Times of the input.time's calls: one
+	// compiled again for request.security has the value of the script's.
+	times map[token]int
 }
 
 var versionRE = regexp.MustCompile(`//\s*@version\s*=\s*(\d+)`)
@@ -181,7 +184,7 @@ func Compile(src string) (*Script, error) {
 	if v := versionRE.FindStringSubmatch(src); v != nil {
 		s.Version, _ = strconv.Atoi(v[1])
 	}
-	c := &compiler{s: s, funcs: map[string]*funcS{}, methods: map[string][]*funcS{}, types: map[string]*udt{}, enums: map[string]*enumT{},
+	c := &compiler{s: s, funcs: map[string]*funcS{}, methods: map[string][]*funcS{}, types: map[string]*udt{}, enums: map[string]*enumT{}, times: map[token]int{},
 		global: &scope{vars: map[string]*variable{}}, lazy: s.Version >= 6, version: s.Version}
 	for name, f := range preludeFuncs() {
 		c.funcs[name] = f

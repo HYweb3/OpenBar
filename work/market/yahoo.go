@@ -207,6 +207,9 @@ func InstrumentOf(id string) (Instrument, bool) {
 	if in, ok := cnFutureOf(id); ok {
 		return in, true
 	}
+	if in, ok := historyOf(id); ok {
+		return in, true
+	}
 	if i := slices.IndexFunc(Forex, func(f Instrument) bool { return f.ID == id }); i >= 0 {
 		return Forex[i], true
 	}
@@ -322,6 +325,44 @@ func halfDay(n time.Time) bool {
 		return d == 24 && wd >= time.Monday && wd <= time.Thursday
 	}
 	return false
+}
+
+// usHoliday is whether New York's stock exchanges are closed all of n's day
+// for a holiday. One on a Sunday is kept on Monday, one on a Saturday on
+// Friday, but for New Year's Day, whose Friday trades.
+func usHoliday(n time.Time) bool {
+	y, m, d := n.Date()
+	wd := n.Weekday()
+	on := func(month time.Month, day int) bool {
+		return m == month && (d == day || d == day+1 && wd == time.Monday || d == day-1 && wd == time.Friday)
+	}
+	// Good Friday is two days before Easter (the anonymous Gregorian computus).
+	a, b, c := y%19, y/100, y%100
+	h := (19*a + b - b/4 - (b-(b+8)/25+1)/3 + 15) % 30
+	l := (32 + 2*(b%4) + 2*(c/4) - h - c%4) % 7
+	e := h + l - 7*((a+11*h+22*l)/451) + 114
+	if m == time.April || m == time.March {
+		friday := time.Date(y, time.Month(e/31), e%31-1, 0, 0, 0, 0, time.UTC)
+		return m == friday.Month() && d == friday.Day()
+	}
+	switch wd {
+	case time.Monday:
+		if m == time.January && d >= 15 && d <= 21 || m == time.February && d >= 15 && d <= 21 || m == time.May && d >= 25 || m == time.September && d <= 7 {
+			return true // Martin Luther King's, Washington's, Memorial and Labor Day
+		}
+	case time.Thursday:
+		if m == time.November && d >= 22 && d <= 28 {
+			return true // Thanksgiving
+		}
+	}
+	return on(time.January, 1) || on(time.June, 19) || on(time.July, 4) || on(time.December, 25)
+}
+
+// USOpen is whether New York's stock exchanges are in their regular session
+// at now.
+func USOpen(now time.Time) bool {
+	n := now.In(newYork)
+	return n.Weekday() != time.Saturday && n.Weekday() != time.Sunday && !usHoliday(n) && USSession(now.UnixMilli()) == SessionRegular
 }
 
 // IsUSStock is whether id is a stock or an ETF listed in New York.
@@ -1388,6 +1429,19 @@ func (q ExtQuote) Live(now time.Time) bool {
 	open := time.UnixMilli(rthStart(now.UnixMilli()))
 	weekday := n.Weekday() != time.Saturday && n.Weekday() != time.Sunday
 	return !weekday || now.Before(open) || !at.Before(open)
+}
+
+// Over is whether q is of an after-hours that has ended at now, at 20:00 in
+// New York, 17:00 on a half day: its price stands still till the pre-market,
+// whatever trades overnight, which neither source has.
+func (q ExtQuote) Over(now time.Time) bool {
+	n := now.In(newYork)
+	opens, ends := 16*time.Hour, 20*time.Hour
+	if halfDay(n) {
+		opens, ends = 13*time.Hour, 17*time.Hour
+	}
+	clock := time.Duration(sinceMidnight(now.UnixMilli())) * time.Millisecond
+	return q.Session == SessionPost && (n.Weekday() == time.Saturday || n.Weekday() == time.Sunday || clock < opens || clock >= ends)
 }
 
 // Extended is the pre-market or after-hours prices of the US stocks ids at

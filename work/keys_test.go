@@ -32,7 +32,7 @@ func TestKeysPageListsEveryShortcut(t *testing.T) {
 	tt := newTester(a, false)
 	openKeysPage(t, tt)
 	for c := range cmdCount {
-		if !tt.HasText(commands[c].name) || !tt.HasText(commands[c].def.String()) {
+		if !tt.HasText(lang.T(commands[c].name)) || !tt.HasText(commands[c].def.String()) {
 			t.Errorf("no row for %s with %s", commands[c].name, commands[c].def)
 		}
 	}
@@ -137,7 +137,7 @@ func TestKeysReset(t *testing.T) {
 	}
 
 	record(t, tt, a, cmdAlerts, altJ)
-	record(t, tt, a, cmdNotes, ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyM})
+	record(t, tt, a, cmdNotes, ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyU})
 	click(t, tt, lang.T("恢复默认"))
 	if len(a.set.Keys) != 0 || !tt.HasText(commands[cmdAlerts].def.String()) {
 		t.Fatalf("after 恢复默认 keys %v", a.set.Keys)
@@ -172,5 +172,48 @@ func TestKeysShots(t *testing.T) {
 			tt.Frame()
 			shot(t, tt, "keys-fixed-"+name)
 		}
+	}
+}
+
+// The lines' keys, TradingView's, take up their tools (#280): a second press
+// keeps the tool in hand, one typing a text leaves it, and a key the user
+// gave another command before stays that one's.
+func TestLineToolKeys(t *testing.T) {
+	a, tt := drawApp(t)
+	for i, c := range []struct {
+		key  ui.Key
+		kind string
+	}{{ui.KeyT, "trend"}, {ui.KeyH, "hline"}, {ui.KeyV, "vline"}, {ui.KeyC, "cross"}} {
+		press(tt, ui.Alt, c.key)
+		press(tt, ui.Alt, c.key)
+		if a.tool != c.kind {
+			t.Fatalf("Alt+%v twice: tool %q, want %s", c.key, a.tool, c.kind)
+		}
+		clickPlot(tt, a, 300+40*float32(i), 200)
+		if c.kind == "trend" {
+			clickPlot(tt, a, 500, 260)
+		}
+		if ds := drawings(a); len(ds) != i+1 || ds[i].Kind != c.kind {
+			t.Fatalf("Alt+%v drew %+v", c.key, ds)
+		}
+	}
+
+	clickTool(t, tt, "文字")
+	clickPlot(tt, a, 600, 400)
+	if !tt.Focused("文字内容") {
+		t.Fatal("the text just drawn does not take the keys")
+	}
+	press(tt, ui.Alt, ui.KeyT)
+	if a.tool != "" || a.selected() == nil {
+		t.Fatalf("Alt+T while typing took up %q", a.tool)
+	}
+
+	set := defaultSettings()
+	set.Keys = keyBinds{"alerts": ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyT}}
+	b := testAppFrom(set)
+	tb := newTester(b, true)
+	press(tb, ui.Alt, ui.KeyT)
+	if !b.alertsOpen || b.tool != "" || b.toolKey("trend") != "" {
+		t.Fatalf("Alt+T bound to the alerts: open %v, tool %q, the trend line's key %q", b.alertsOpen, b.tool, b.toolKey("trend"))
 	}
 }

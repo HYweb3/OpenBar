@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"candle/exness"
@@ -72,8 +74,52 @@ type exnessSnapshot struct {
 	} `json:"account_state"`
 }
 
+// exnessReads is what was last read of an account, kept across Clients: each
+// poll makes its own, and the live bar's and the strategies' run at once.
+type exnessReads struct {
+	mu     sync.Mutex   // held over a request, so that reads at once share its answer
+	writes atomic.Int64 // grows with each write, which outdates the snapshot
+
+	snapshot       exnessSnapshot
+	snapshotErr    error
+	snapshotAt     time.Time
+	snapshotWrites int64
+
+	account   exnessAccount
+	accountAt time.Time
+}
+
+var exnessAccounts sync.Map // *exnessReads by credentials
+
+func (c *Client) exnessReads() *exnessReads {
+	r, _ := exnessAccounts.LoadOrStore(exnessCreds(c.cfg), &exnessReads{})
+	return r.(*exnessReads)
+}
+
+// exnessSnapshotLife is how long a snapshot answers for: the balances, the
+// positions and the orders of one poll are one request, the next poll's
+// another.
+const exnessSnapshotLife = time.Second
+
+// exnessSnapshot is the account as a poll reads it, up to exnessSnapshotLife
+// old but never from before a write.
 func (c *Client) exnessSnapshot(ctx context.Context) (exnessSnapshot, error) {
-	api := c.exness()
+	r := c.exnessReads()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	writes := r.writes.Load()
+	if r.snapshotWrites == writes && c.now().Sub(r.snapshotAt) < exnessSnapshotLife {
+		return r.snapshot, r.snapshotErr
+	}
+	s, err := readExnessSnapshot(ctx, c.exness())
+	// Exness's refusal answers the whole poll too; a request cut short does not.
+	if apiErr := (*exness.Error)(nil); err == nil || errors.As(err, &apiErr) {
+		r.snapshot, r.snapshotErr, r.snapshotAt, r.snapshotWrites = s, err, c.now(), writes
+	}
+	return s, err
+}
+
+func readExnessSnapshot(ctx context.Context, api *exness.Client) (exnessSnapshot, error) {
 	var s exnessSnapshot
 	body, err := api.Do(ctx, "GET", api.Account("/v1/trading", "/snapshot"), nil, "")
 	if err != nil {
@@ -92,7 +138,14 @@ type exnessAccount struct {
 	} `json:"settings"`
 }
 
-func (c *Client) exnessAccount(ctx context.Context) (exnessAccount, error) {
+// exnessAccount is the account's settings, read up to age ago.
+func (c *Client) exnessAccount(ctx context.Context, age time.Duration) (exnessAccount, error) {
+	r := c.exnessReads()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.accountAt.IsZero() && c.now().Sub(r.accountAt) < age {
+		return r.account, nil
+	}
 	api := c.exness()
 	var a exnessAccount
 	body, err := api.Do(ctx, "GET", api.Account("/v1/configuration", "/account"), nil, "")
@@ -102,13 +155,14 @@ func (c *Client) exnessAccount(ctx context.Context) (exnessAccount, error) {
 	if err := json.Unmarshal(body, &a); err != nil {
 		return a, errors.New(lang.T("Exness 返回的账户信息无法解析"))
 	}
+	r.account, r.accountAt = a, c.now()
 	return a, nil
 }
 
 // exnessBalances is the account in its currency: equity, free and used
 // margin on its row, and the balance of realized results on a second.
 func (c *Client) exnessBalances(ctx context.Context) ([]Balance, error) {
-	acct, err := c.exnessAccount(ctx)
+	acct, err := c.exnessAccount(ctx, 24*time.Hour) // for its currency, which never changes
 	if err != nil {
 		return nil, err
 	}
@@ -285,11 +339,13 @@ func (c *Client) exnessHistoryPage(ctx context.Context, path, symbol string, ite
 }
 
 // exnessWrite sends a write with idem as its idempotency key, then follows
-// its operation until it is done or exnessWait passes: a rejection comes
-// back as its public error, a write that may have reached Exness without an
-// answer as UnknownOutcome.
+// its operation until it is done, exnessWait passes or Exness throttles: a
+// rejection comes back as its public error, a write that may have reached
+// Exness without an answer as UnknownOutcome.
 func (c *Client) exnessWrite(ctx context.Context, method, path string, body any, idem string) (string, error) {
 	api := c.exness()
+	api.Urgent = true
+	defer c.exnessReads().writes.Add(1)
 	raw, err := api.Do(ctx, method, path, body, idem)
 	if err != nil {
 		var apiErr *exness.Error
@@ -324,7 +380,9 @@ func (c *Client) exnessWrite(ctx context.Context, method, path string, body any,
 				}
 			}
 		}
-		if !c.now().Before(deadline) {
+		apiErr := (*exness.Error)(nil)
+		throttled := errors.As(err, &apiErr) && !apiErr.RetryAt.IsZero()
+		if throttled || !c.now().Before(deadline) {
 			return "pending", nil
 		}
 		select {
@@ -370,10 +428,12 @@ func (c *Client) exnessCancel(ctx context.Context, o Order) error {
 	return err
 }
 
-// exnessPosition is the open position p names: by its ID, else the one of
-// its market and side.
+// exnessFind is the open position p names: by its ID, else the one of its
+// market and side. An order waits on it, so it is read anew, throttled or not.
 func (c *Client) exnessFind(ctx context.Context, p Position) (Position, exnessSnapshot, error) {
-	s, err := c.exnessSnapshot(ctx)
+	api := c.exness()
+	api.Urgent = true
+	s, err := readExnessSnapshot(ctx, api)
 	if err != nil {
 		return Position{}, s, err
 	}
@@ -447,7 +507,7 @@ func (c *Client) exnessProtect(ctx context.Context, p Position, stopLoss, takePr
 }
 
 func (c *Client) exnessLeverages(ctx context.Context, symbol string) ([]LeverageSetting, error) {
-	acct, err := c.exnessAccount(ctx)
+	acct, err := c.exnessAccount(ctx, 10*time.Second) // the strategies ask with every poll
 	if err != nil {
 		return nil, err
 	}

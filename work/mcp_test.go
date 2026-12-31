@@ -199,7 +199,7 @@ func TestMCP(t *testing.T) {
 	onMain(func() { a.activeCell().fp = nil })
 
 	onMain(func() {
-		a.gex.fetchFn = func(context.Context, string) ([]market.Option, error) { return sampleGEXOptions(80_000), nil }
+		a.gex.provider = optionsProviderFunc(func(context.Context, string) ([]market.Option, error) { return sampleGEXOptions(80_000), nil })
 	})
 	g, bad, text := c.tool("gex_report", map[string]any{"coin": "BTC"})
 	if bad || g["coin"] != "BTC" || g["indexPrice"] == 0.0 || len(g["levels"].([]any)) == 0 {

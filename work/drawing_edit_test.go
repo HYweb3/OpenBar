@@ -7,11 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"candle/market"
 )
 
 func press(tt *ui.Tester, mods ui.Modifiers, k ui.Key) {
@@ -782,4 +785,184 @@ func TestDrawingVisibilityGridAndFitHeight(t *testing.T) {
 	if r1.Y != r2.Y || r2.X <= r1.X {
 		t.Fatalf("1分 %v and 3分 %v are not on the same row", r1, r2)
 	}
+}
+
+// The cross line, under the lines (#280): one click for a line across at its
+// price and one down at its time, both on the axes; a press on either takes
+// it and drags the two together, and it is kept as it is.
+func TestCrossLine(t *testing.T) {
+	a := savedApp(t)
+	a.set.Magnet = false
+	tt := newTester(a, false)
+	click(t, tt, "更多线条工具")
+	if key := commands[cmdCross].def.String(); !tt.HasText(key) {
+		t.Errorf("the menu does not show %s", key)
+	}
+	click(t, tt, "十字线")
+	clickPlot(tt, a, 400, 250)
+	ds := drawings(a)
+	if len(ds) != 1 || ds[0].Kind != "cross" || len(ds[0].Pts) != 1 || a.tool != "" || a.set.LineTool != "cross" {
+		t.Fatalf("drew %+v, tool %q", ds, a.tool)
+	}
+	d := cloneDrawing(ds[0])
+	m := a.mapper()
+	x0, y0 := m.xy(d.Pts[0])
+	accent := paletteFor(false).accent
+	tt.MoveTo(testPoint(1319, 819))
+	tt.Frame()
+	ink := func(x, y, w, h float32) int {
+		wx, wy := win(a, x, y)
+		return inkIn(tt, ui.Rect{X: wx, Y: wy, W: w, H: h}, accent)
+	}
+	if across, down := ink(100, y0-1, 40, 3), ink(x0-1, 400, 3, 40); across < 40 || down < 40 {
+		t.Errorf("%d pixels across, %d down", across, down)
+	}
+	if price, when := ink(a.plotW+2, y0-9, 6, 18), ink(x0-20, a.plotH+4, 40, 4); price < 50 || when < 50 {
+		t.Errorf("on the axes: %d pixels of its price, %d of its time", price, when)
+	}
+	for _, at := range [][2]float32{{100, y0 + 3}, {x0 + 3, 450}} {
+		if hit, _ := a.hitDrawing(m, at[0], at[1]); hit == nil || hit.ID != d.ID {
+			t.Errorf("no cross at %v", at)
+		}
+	}
+	if hit, _ := a.hitDrawing(m, x0+40, y0+40); hit != nil {
+		t.Error("a press between its lines took it")
+	}
+
+	tt.Advance(time.Second)
+	dragPlot(tt, a, x0, 450, 5*a.view.spacing, 30)
+	got := drawings(a)[0].Pts[0]
+	if bars := m.idx(got.T) - m.idx(d.Pts[0].T); math.Abs(bars-5) > 1e-6 || got.P >= d.Pts[0].P {
+		t.Fatalf("dragged by its line down: %v bars, %v from %v", bars, got.P, d.Pts[0].P)
+	}
+	if place := a.drawingSummary(&drawings(a)[0]); !strings.Contains(place, " · ") {
+		t.Errorf("the object tree says %q", place)
+	}
+	a.openDrawing(d.ID)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, "价格和时间标签（坐标轴上）")
+	click(t, tt, "确认")
+	if kept := loadSettings(a.file).Drawings["BTCUSDT"]; len(kept) != 1 || kept[0].Kind != "cross" || kept[0].Pts[0] != got || kept[0].Labels != triOff {
+		t.Fatalf("kept %+v", kept)
+	}
+}
+
+// The two Fibonacci times, under 斐波那契回撤 (#276): a time zone's lines
+// down stand at the Fibonacci numbers of its first span, the trend-based
+// one's at shares of the span from A to B on from C, past the last bar too.
+// A press on a line takes it, 反转 runs it the other way, a level turned off
+// neither shows nor takes a press, and it is kept as it is.
+func TestFibTimes(t *testing.T) {
+	const n = 10 // the bars of its span
+	for _, c := range []struct {
+		label, kind string
+		at          []int // its points, in bars back from the last
+		levels      map[float64]string
+	}{
+		{"斐波那契时间周期", "fib_time", []int{44, 44 - n}, map[float64]string{0: "#787b86", 2: "#2962ff", 3: "#2962ff", 5: "#2962ff"}},
+		{"斐波那契趋势时间", "fib_time_ext", []int{60, 60 - n, 24}, map[float64]string{0: "#787b86", 1: "#089981", 2: "#2962ff", 3: "#f23645"}},
+	} {
+		t.Run(c.kind, func(t *testing.T) {
+			a := savedApp(t)
+			a.set.Magnet = false
+			a.view = view{spacing: 8, offset: 20}
+			tt := newTester(a, false)
+			last := len(a.bars) - 1
+			xAt := func(back float64) float32 { return a.mapper().v.xf(float32(float64(last)-back), a.plotW, len(a.bars)) }
+			click(t, tt, "更多斐波那契工具")
+			click(t, tt, c.label)
+			for i, back := range c.at {
+				clickPlot(tt, a, xAt(float64(back)), 250+30*float32(i))
+			}
+			ds := drawings(a)
+			if len(ds) != 1 || ds[0].Kind != c.kind || len(ds[0].Pts) != len(c.at) || a.tool != "" || a.set.FibTool != c.kind {
+				t.Fatalf("drew %+v, tool %q", ds, a.tool)
+			}
+			id := ds[0].ID
+			tt.MoveTo(testPoint(1319, 819))
+			tt.Frame()
+			takes := func(back float64) bool {
+				hit, _ := a.hitDrawing(a.mapper(), xAt(back)+2, 450)
+				return hit != nil && hit.ID == id
+			}
+			ink := func(back float64, color string) int {
+				x, y := win(a, xAt(back), 440)
+				return inkIn(tt, ui.Rect{X: x - 1, Y: y, W: 3, H: 40}, mygostyle.Hex(color))
+			}
+			zero := float64(c.at[len(c.at)-1])
+			if c.kind == "fib_time" {
+				zero = float64(c.at[0])
+			}
+			for v, color := range c.levels {
+				back := zero - v*n
+				if got := ink(back, color); got < 30 {
+					t.Errorf("%d pixels of level %v's %s %v bars back", got, v, color, back)
+				}
+				if !takes(back) {
+					t.Errorf("a press on level %v missed", v)
+				}
+			}
+			if takes(zero - 2.8*n) {
+				t.Error("a press between its lines took it")
+			}
+
+			a.openDrawing(id)
+			tt.Frame()
+			tt.Frame()
+			if tt.HasText("显示价格") || !tt.HasText("添加档位") {
+				t.Error("its settings show prices, or no levels")
+			}
+			click(t, tt, "反转（0 和 1 对调）")
+			click(t, tt, "档位 1 显示")
+			click(t, tt, "确认")
+			if back := zero - n + 2*n; !takes(back) { // 0 is where 1 was, 2 as far the other way
+				t.Errorf("reversed, level 2 is not %v bars back", back)
+			}
+			if takes(zero - n) {
+				t.Error("a level turned off takes a press")
+			}
+			kept := loadSettings(a.file).Drawings["BTCUSDT"]
+			if len(kept) != 1 || kept[0].Kind != c.kind || !kept[0].Reverse || !kept[0].Levels[0].Off || !equalPts(kept[0].Pts, drawings(a)[0].Pts) {
+				t.Fatalf("kept %+v", kept)
+			}
+		})
+	}
+}
+
+// A time zone drawn past the last bar of a market that closes keeps its
+// lines on the bars to come as the next day opens (#276, as #267).
+func TestFibTimeKeepsToTradingHours(t *testing.T) {
+	day := func(d int) (out []market.Bar) { // Shanghai's 30m bars
+		for _, open := range []time.Duration{90 * time.Minute, 5 * time.Hour} {
+			for i := range 4 {
+				at := time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC).Add(open + time.Duration(i)*30*time.Minute)
+				out = append(out, market.Bar{T: at.UnixMilli(), O: 3550, H: 3580, L: 3520, C: 3551, V: 1000})
+			}
+		}
+		return out
+	}
+	a := testApp()
+	a.symbol, a.interval = "SSE:000001", "30m"
+	a.bars = append(day(25), day(28)...)
+	a.view = view{spacing: 12, offset: 30}
+	tt := newTester(a, true)
+	last := len(a.bars) - 1
+	xAt := func(i int) float32 { m := a.mapper(); return m.v.x(i, m.w, len(m.bars)) }
+	clickTool(t, tt, "斐波那契时间周期")
+	clickPlot(tt, a, xAt(last-1), 200)
+	clickPlot(tt, a, xAt(last+3), 240)
+	check := func(when string) {
+		t.Helper()
+		for _, i := range []int{last - 1, last + 3, last + 7, last + 11, last + 19} { // 0, 1, 2, 3, 5
+			if hit, _ := a.hitDrawing(a.mapper(), xAt(i), 400); hit == nil {
+				t.Errorf("%s: no line on bar %d past the last", when, i-last)
+			}
+		}
+	}
+	check("as drawn")
+	a.bars = append(a.bars, day(29)[:6]...)
+	a.publishUI()
+	tt.Frame()
+	check("the next day")
 }

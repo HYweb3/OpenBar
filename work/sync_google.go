@@ -662,24 +662,35 @@ func accountFace(t *ui.Theme, k palette, email string, size float32) {
 	})
 }
 
-// accountButton, at the right of the tabs, is the Google account the setup
-// syncs through: a click shows it, or signs in. A red dot says it has trouble.
+// accountButton, at the top right of the tabs (or of a phone's chart and
+// watchlist headers), is the Google account the setup syncs through: a click
+// shows it, or signs in. A red dot says it has trouble.
 func (a *application) accountButton(t *ui.Theme, k palette) {
 	status := modelValue(a, a.googleStatusNow)
 	open := a.popup(&a.accountMenu)
-	b := ui.ButtonBase().Key("account").Style(s.Width(32), s.Height(32), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(16), s.Margin(0, 10, 4+(tabHeight-4-32)/2, 0), s.Cursor(s.CursorPointer), popupButtonStyle(k, open.Get)).
+	size, dotInset := float32(32), float32(3)
+	margin := s.Margin(0, 10, 4+(tabHeight-4-32)/2, 0)
+	if a.phone {
+		size, dotInset = 36, 4
+		margin = s.Margin(0)
+	}
+	b := ui.ButtonBase().Key("account").Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(size/2), margin, s.Cursor(s.CursorPointer), popupButtonStyle(k, open.Get)).
 		Label(lang.T("谷歌账号")).Tooltip(func() string { return cmp.Or(status.Get().email, lang.T("谷歌账号")) })
 	b.Children(func() {
 		ui.DynamicOn(status.Get, func(st googleStatus) {
 			accountFace(t, k, st.email, 24)
 			if st.trouble != "" {
-				ui.Box().Style(s.Position(s.Absolute), s.Right(3), s.Top(3), s.Width(8), s.Height(8), s.Radius(4), s.Background(k.down))
+				ui.Box().Style(s.Position(s.Absolute), s.Right(dotInset), s.Top(dotInset), s.Width(8), s.Height(8), s.Radius(4), s.Background(k.down))
 			}
 		})
 	})
 	b.OnClick(func() { a.setPopup(&a.accountMenu, !a.accountMenu) })
-	ui.Popover(b, open, func(ui.Element) {
-		ui.Column().Style(s.Width(320), s.Padding(16)).Children(func() {
+	a.popover(b, open, func(_ ui.Element, m *menuKeys) {
+		w := float32(320)
+		if a.phone && a.winW > 0 {
+			w = min(w, a.winW-24)
+		}
+		ui.Column().Style(s.Width(w), s.Padding(16)).Children(func() {
 			ui.DynamicOn(status.Get, func(st googleStatus) {
 				if st.email == "" {
 					ui.Text(lang.T("谷歌账号")).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(t.Text), s.Padding(0, 0, 6, 0))

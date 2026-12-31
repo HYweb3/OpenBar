@@ -133,6 +133,9 @@ type Client struct {
 	HTTP  *http.Client
 	Creds Credentials
 	Now   func() time.Time // nil: time.Now
+	// Urgent sends reads even while a throttle holds them back: those an
+	// order waits on. Writes always go out.
+	Urgent bool
 }
 
 const userAgent = "OpenBar"
@@ -151,11 +154,57 @@ func WSSubprotocol() string { return wsSubprotocol }
 // discovery is rate limited, so each is asked for once a run.
 var accessPoints sync.Map
 
-func (c *Client) now() int64 {
-	if c.Now != nil {
-		return c.Now().UnixMilli()
+// throttles are when what Exness throttled may be asked for again: a whole
+// host, or one endpoint of it for one key. Every Client shares them, as the
+// charts and the account share the limits.
+var throttles sync.Map
+
+func (c *Client) endpoint(base, method, path string) string {
+	path, _, _ = strings.Cut(path, "?")
+	return c.Creds.APIKey + " " + method + " " + base + path
+}
+
+// held is the error of a read of an endpoint still throttled, nil when it
+// may be sent. Exness asks clients to wait a throttle out, not to retry into it.
+func (c *Client) held(base, method, path string) error {
+	if c.Urgent || method != http.MethodGet {
+		return nil
 	}
-	return time.Now().UnixMilli()
+	for _, key := range []string{base, c.endpoint(base, method, path)} {
+		if e, ok := throttles.Load(key); ok && c.now().Before(e.(*Error).RetryAt) {
+			return e.(*Error)
+		}
+	}
+	return nil
+}
+
+// refused reads an error reply, and notes until when a 429 holds reads back:
+// the endpoint for its own quota, else (the platform's, or Cloudflare's 1015
+// in front of it) the host.
+func (c *Client) refused(base, method, path string, res *http.Response, data []byte) error {
+	e := parseError(res.StatusCode, data)
+	if e.Status != http.StatusTooManyRequests {
+		return e
+	}
+	key, rest := base, time.Minute
+	if e.Name == "REQUEST_RATE_LIMIT" {
+		key, rest = c.endpoint(base, method, path), 10*time.Second
+	}
+	if s, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && s > 0 {
+		rest = time.Duration(s) * time.Second
+	}
+	if at := c.now().Add(rest); at.After(e.RetryAt) {
+		e.RetryAt = at
+	}
+	throttles.Store(key, e)
+	return e
+}
+
+func (c *Client) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
 }
 
 func (c *Client) http() *http.Client {
@@ -232,13 +281,16 @@ func (c *Client) send(ctx context.Context, base, method, path string, body []byt
 	if err != nil {
 		return nil, err
 	}
+	if err := c.held(base, method, path); err != nil {
+		return nil, err
+	}
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
 		// A fresh timestamp on every try: that is the whole point of the retry.
-		for k, v := range Sign(key, c.Creds.APIKey, idem, method, path, body, c.now()) {
+		for k, v := range Sign(key, c.Creds.APIKey, idem, method, path, body, c.now().UnixMilli()) {
 			req.Header[k] = v
 		}
 		req.Header.Set("User-Agent", userAgent)
@@ -257,7 +309,7 @@ func (c *Client) send(ctx context.Context, base, method, path string, body []byt
 		if res.StatusCode/100 == 2 {
 			return data, nil
 		}
-		reply := parseError(res.StatusCode, data)
+		reply := c.refused(base, method, path, res, data)
 		var apiErr *Error
 		if !errors.As(reply, &apiErr) || apiErr.Name != "AUTH_INVALID_SIGNATURE" ||
 			!staleSignature(apiErr.Description) || attempt >= signatureRetries {
@@ -294,6 +346,9 @@ func (c *Client) Dial(ctx context.Context, path string) (*websocket.Conn, error)
 	if err != nil {
 		return nil, err
 	}
+	if err := c.held(ap, http.MethodGet, path); err != nil {
+		return nil, err
+	}
 	u := "wss" + strings.TrimPrefix(strings.TrimPrefix(ap, "https"), "http")
 	if strings.HasPrefix(ap, "http://") { // a test server
 		u = "ws" + strings.TrimPrefix(ap, "http")
@@ -302,7 +357,7 @@ func (c *Client) Dial(ctx context.Context, path string) (*websocket.Conn, error)
 		// A fresh timestamp on every try: a slow route can age the signature
 		// past Exness's window before the handshake arrives (the same stale
 		// signature the REST send() re-signs).
-		h := Sign(key, c.Creds.APIKey, "", http.MethodGet, path, nil, c.now())
+		h := Sign(key, c.Creds.APIKey, "", http.MethodGet, path, nil, c.now().UnixMilli())
 		h.Set("User-Agent", userAgent)
 		// Exness's streams answer the 101 handshake with
 		// Sec-WebSocket-Protocol: exness-ws-protocol. coder/websocket rejects
@@ -321,7 +376,7 @@ func (c *Client) Dial(ctx context.Context, path string) (*websocket.Conn, error)
 		reply := err
 		if res != nil && res.Body != nil {
 			data, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
-			reply = parseError(res.StatusCode, data)
+			reply = c.refused(ap, http.MethodGet, path, res, data)
 		}
 		var apiErr *Error
 		if !errors.As(reply, &apiErr) || apiErr.Name != "AUTH_INVALID_SIGNATURE" ||
@@ -345,6 +400,7 @@ type Error struct {
 	Code        int
 	Name        string
 	Description string
+	RetryAt     time.Time // when a throttled request may be sent again; zero for other errors
 }
 
 func (e *Error) Error() string {
@@ -355,6 +411,12 @@ func (e *Error) Error() string {
 	if text == "" && e.Status != 0 {
 		text = http.StatusText(e.Status)
 	}
+	if !e.RetryAt.IsZero() {
+		if e.Name == "" { // the page of the network in front of the API
+			text = Message("SYSTEM_RATE_LIMIT")
+		}
+		text = lang.F("%s（%s 后可重试）", text, e.RetryAt.Local().Format("15:04:05"))
+	}
 	if e.Name == "" {
 		return fmt.Sprintf("Exness HTTP %d: %s", e.Status, text)
 	}
@@ -363,12 +425,13 @@ func (e *Error) Error() string {
 
 // parseError reads an error reply: {code, error_message, description}, or
 // a page from the network in front of the API.
-func parseError(status int, data []byte) error {
+func parseError(status int, data []byte) *Error {
 	var got struct {
 		Code         int    `json:"code"`
 		ErrorCode    int    `json:"error_code"`
 		ErrorMessage string `json:"error_message"`
 		Description  string `json:"description"`
+		RetryAfter   any    `json:"retry_after"` // AUTH_RATE_LIMIT's, a UTC time
 	}
 	if json.Unmarshal(data, &got) != nil {
 		text := strings.TrimSpace(string(data))
@@ -377,7 +440,11 @@ func parseError(status int, data []byte) error {
 		}
 		return &Error{Status: status, Description: text}
 	}
-	return &Error{Status: status, Code: max(got.Code, got.ErrorCode), Name: got.ErrorMessage, Description: got.Description}
+	e := &Error{Status: status, Code: max(got.Code, got.ErrorCode), Name: got.ErrorMessage, Description: got.Description}
+	if s, ok := got.RetryAfter.(string); ok {
+		e.RetryAt, _ = time.Parse(time.RFC3339, s)
+	}
+	return e
 }
 
 // Message is what a public error name means, in the language shown; "" for
@@ -395,6 +462,7 @@ var messages = map[string]string{
 	"SYSTEM_RATE_LIMIT":                     "交易平台限流，请稍后再试",
 	"SYSTEM_TEMPORARY_UNAVAILABLE":          "Exness 服务暂时不可用，请稍后再试",
 	"SYSTEM_INTERNAL_ERROR":                 "Exness 内部错误，请稍后再试或联系 Exness 支持",
+	"AUTH_RATE_LIMIT":                       "请求太频繁，已超出 API 配额",
 	"AUTH_INVALID_API_KEY":                  "API Key 无效、已过期或与账户不匹配",
 	"AUTH_INVALID_SIGNATURE":                "签名无效：请检查私钥是否与 API Key 对应、本机时间是否准确",
 	"AUTH_PERMISSION_DENIED":                "API Key 没有这个账户、来源 IP 或操作的权限",

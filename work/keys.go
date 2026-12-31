@@ -35,6 +35,10 @@ const (
 	cmdScreener
 	cmdWatch
 	cmdResetChart
+	cmdTrend
+	cmdHLine
+	cmdVLine
+	cmdCross
 	cmdCount
 )
 
@@ -53,17 +57,47 @@ var commands [cmdCount]command
 func init() {
 	commands = [cmdCount]command{
 		cmdSearch:     {"search", "搜索品种", ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyK}, func(a *application) { a.openSymSearch("") }},
-		cmdNewTab:     {"new-tab", "新建标签", ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyT}, func(a *application) { a.setPopup(&a.tabMenu, true) }},
+		cmdNewTab:     {"new-tab", "克隆当前标签", ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyT}, (*application).cloneTab},
 		cmdAlerts:     {"alerts", "价格警报", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyA}, func(a *application) { a.openAlerts(0) }},
 		cmdStrategy:   {"strategy", "策略回测", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyB}, func(a *application) { a.openStrategyTester(0) }},
 		cmdOrderBook:  {"order-book", "盘口深度", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyD}, (*application).toggleOrderBook},
 		cmdGoto:       {"goto", "转到日期", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyG}, (*application).openGoto},
 		cmdNotes:      {"notes", "交易笔记", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyN}, (*application).openNotes},
-		cmdMarketMap:  {"market-map", "市场热力图", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyH}, (*application).openMarketMap},
+		cmdMarketMap:  {"market-map", "市场热力图", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyM}, (*application).openMarketMap},
 		cmdTree:       {"tree", "对象树", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyO}, (*application).openTree},
 		cmdScreener:   {"screener", "技术扫描器", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyS}, (*application).openScreener},
 		cmdWatch:      {"watch", "加入或移出自选", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyW}, (*application).toggleWatchCurrent},
 		cmdResetChart: {"reset-chart", "重置图表", ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyR}, (*application).resetView},
+		// The lines' keys are TradingView's.
+		cmdTrend: {"draw-trend", "趋势线", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyT}, func(a *application) { a.takeTool("trend") }},
+		cmdHLine: {"draw-hline", "水平线", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyH}, func(a *application) { a.takeTool("hline") }},
+		cmdVLine: {"draw-vline", "垂直线", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyV}, func(a *application) { a.takeTool("vline") }},
+		cmdCross: {"draw-cross", "十字线|画线", ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyC}, func(a *application) { a.takeTool("cross") }},
+	}
+}
+
+// toolCmds are the commands taking up a drawing tool, by the tool's kind.
+var toolCmds = map[string]cmdID{"trend": cmdTrend, "hline": cmdHLine, "vline": cmdVLine, "cross": cmdCross}
+
+// toolKey writes the key that takes up the drawing tool kind, "" for none.
+func (a *application) toolKey(kind string) string {
+	if c, ok := toolCmds[kind]; ok {
+		return a.keyOf(c).String()
+	}
+	return ""
+}
+
+// toolTip is a drawing tool's name with its key, kept to the key bound now.
+func (a *application) toolTip(tl drawTool) func() string {
+	return modelValue(a, func() string { return withKey(lang.T(tl.label), a.toolKey(tl.kind)) }).Get
+}
+
+// takeTool takes up a drawing tool by its key: never puts it down, as a
+// second press or the key held would, nor in the middle of a drag or while
+// text is typed, where Windows and Linux hand Alt and a letter on.
+func (a *application) takeTool(kind string) {
+	if a.tool != kind && a.drag == dragNone && !a.typing() && !ui.Current().FocusTakesText() {
+		a.pickTool(kind)
 	}
 }
 
@@ -94,10 +128,16 @@ func (b *keyBinds) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// keyOf is the key that runs c now.
+// keyOf is the key that runs c now: none when the user gave its default to
+// another command, as before c had it.
 func (a *application) keyOf(c cmdID) ui.KeyShortcut {
 	if k, ok := a.set.Keys[commands[c].id]; ok {
 		return k
+	}
+	for _, k := range a.set.Keys {
+		if k == commands[c].def {
+			return ui.KeyShortcut{}
+		}
 	}
 	return commands[c].def
 }
@@ -118,7 +158,7 @@ func (a *application) bindKey(c cmdID, k ui.KeyShortcut) {
 func (a *application) commandShortcuts() {
 	for c := range cmdCount {
 		if c == cmdNewTab && a.chartWindow != a.mainWindow() {
-			continue // its menu hangs off the main window's tabs
+			continue // the tabs are the main window's
 		}
 		if k := a.keyOf(c); !k.IsZero() {
 			ui.Shortcut(k.Mods, k.Key, func() { commands[c].run(a) })
@@ -178,11 +218,23 @@ func keyRange(mods ui.Modifiers, first, last ui.Key) []ui.KeyShortcut {
 	return ks
 }
 
+// tabKeys are the keys to the tab beside: Ctrl and page everywhere, and on the
+// Mac, whose keyboards may lack that, ⌥⌘ and arrow.
+func tabKeys(page, arrow ui.Key) []ui.KeyShortcut {
+	ks := []ui.KeyShortcut{chord(ui.Ctrl, page)}
+	if runtime.GOOS == "darwin" {
+		ks = append(ks, chord(ui.Cmd|ui.Alt, arrow))
+	}
+	return ks
+}
+
 var (
 	keyZoomIn     = fixedKey{name: "放大", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.KeyEqual), chord(ui.Cmd|ui.Shift, ui.KeyEqual)}}
 	keyZoomOut    = fixedKey{name: "缩小", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.KeyMinus)}}
 	keyZoomReset  = fixedKey{name: "实际大小", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.Key0)}}
 	keyShowTab    = fixedKey{name: "切换到第 1–8 个标签，9 为最后一个", keys: keyRange(ui.Cmd, ui.Key1, ui.Key9), span: true}
+	keyPrevTab    = fixedKey{name: "上一个标签", keys: tabKeys(ui.KeyPageUp, ui.KeyLeft)}
+	keyNextTab    = fixedKey{name: "下一个标签", keys: tabKeys(ui.KeyPageDown, ui.KeyRight)}
 	keySettings   = fixedKey{name: "设置…", keys: []ui.KeyShortcut{chord(ui.Cmd, ui.KeyComma)}}
 	keyNextSymbol = fixedKey{name: "下一个品种", keys: []ui.KeyShortcut{chord(0, ui.KeySpace), chord(0, ui.KeyDown)}}
 	keyPrevSymbol = fixedKey{name: "上一个品种", keys: []ui.KeyShortcut{chord(ui.Shift, ui.KeySpace), chord(0, ui.KeyUp)}}
@@ -214,7 +266,7 @@ type fixedGroup struct {
 var fixedKeys []fixedGroup
 
 func init() {
-	window := []fixedKey{keyZoomIn, keyZoomOut, keyZoomReset, keyShowTab}
+	window := []fixedKey{keyZoomIn, keyZoomOut, keyZoomReset, keyShowTab, keyPrevTab, keyNextTab}
 	if runtime.GOOS == "darwin" {
 		// The menu shows redo as the Mac writes it.
 		keyRedo.keys[0], keyRedo.keys[1] = keyRedo.keys[1], keyRedo.keys[0]
@@ -246,7 +298,7 @@ func (a *application) keysPage(t *ui.Theme, k palette) {
 	for c := range cmdCount {
 		cmd := commands[c]
 		keyRow(cmd.name, func() {
-			bound := modelValue(a, func() bool { return a.keyOf(c) != cmd.def })
+			bound := modelValue(a, func() bool { _, ok := a.set.Keys[cmd.id]; return ok })
 			ui.Show(bound.Get, func() {
 				ui.Button(lang.T("重置")).Label(lang.F("恢复「%s」的默认快捷键", lang.T(cmd.name))).OnClick(func() {
 					a.bindKey(c, cmd.def)

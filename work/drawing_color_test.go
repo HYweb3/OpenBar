@@ -164,7 +164,8 @@ func TestDrawingColorOpacity(t *testing.T) {
 			t.Fatal("editing opacity closed the palette")
 		}
 	}
-	click(t, tt, lang.T("不透明度"))
+	field := findBounds(t, tt, percent)
+	tt.ClickAt(testPoint(field.X-60, field.Y+field.H/2)) // the slider, whose caption has its name
 	for _, tc := range []struct {
 		key ui.Key
 		a   uint8

@@ -72,7 +72,8 @@ type settings struct {
 	Folded   []string `json:",omitempty"`
 	// Flags are the colored flags on the watchlist's markets, by market:
 	// a key of flagColors. WatchDecks are the watchlists of the user's own
-	// sections, ActiveDeck the one shown, "" for Watch by market.
+	// sections, ActiveDeck the one shown, "" for Watch by market. It is the
+	// tab shown's: see tabSettings.Deck.
 	Flags      map[string]string `json:",omitempty"`
 	WatchDecks []watchDeck       `json:",omitempty"`
 	ActiveDeck string            `json:",omitempty"`
@@ -119,6 +120,8 @@ type settings struct {
 	// kept for when it is off. Both are switched in the column of tools.
 	StayDrawing  bool `json:",omitzero"`
 	LockDrawings bool `json:",omitzero"`
+	// ClearLocked has the bin remove the drawings with a lock of their own too.
+	ClearLocked bool `json:",omitzero"`
 
 	// DrawDefaults are how the tools draw, by kind: the look a drawing of
 	// the kind was last given, not its points.
@@ -310,8 +313,10 @@ type autoRunState struct {
 
 // chartSettings are a chart's: its market, its bars, its indicators and its comparisons.
 type chartSettings struct {
-	Symbol     string
-	Interval   string
+	Symbol string
+	// Interval is the bar size shown; it is this machine's own: see
+	// intervalPrefix.
+	Interval   string `json:",omitempty"`
 	Indicators []indicator
 	Compares   []compareSpec `json:",omitempty"`
 	// IndCollapsed folds away the rows of the indicators over the candles;
@@ -322,6 +327,11 @@ type chartSettings struct {
 	// Spacing is the zoom, how many DIPs a bar takes; 0 for the default. It is
 	// this machine's own: see tabItem.
 	Spacing float32 `json:",omitempty"`
+	// Offset is the room right of the newest bar, in bars, as the chart was
+	// left; nil for the settings' own margin (Chart.RightBars), which is not
+	// the same as 0, the newest bar at the right edge. Like Spacing it is
+	// this machine's own: see tabItem.
+	Offset *float32 `json:",omitempty"`
 }
 
 // tabSettings are a tab of the chart area: a layout with its charts, the
@@ -337,6 +347,14 @@ type tabSettings struct {
 	Active int
 	Sync   syncSettings
 	Splits [][]float64 `json:",omitempty"`
+	// Name is what the user calls the tab, nil if never named and "" for its
+	// name taken off again: a machine of before the names syncs none, which
+	// leaves the one here.
+	Name *string `json:",omitempty"`
+	// Deck is the watchlist the tab shows, "" for the one by market and nil in
+	// a file from before each tab had its own. It is this machine's own: see
+	// tabItem.
+	Deck *string `json:",omitempty"`
 }
 
 // savedSettings are what the file holds: the settings, and the active
@@ -553,6 +571,9 @@ func (cs *chartSettings) fix() {
 	cs.Compares = fixCompares(cs.Compares, cs.Symbol)
 	if cs.Spacing != 0 {
 		cs.Spacing = min(max(cs.Spacing, minSpacing), fpMaxSpacing)
+	}
+	if cs.Offset != nil && *cs.Offset < 0 {
+		cs.Offset = nil // a view of the past opens at the newest bar
 	}
 }
 

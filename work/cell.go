@@ -30,6 +30,8 @@ type cell struct {
 	// The chart. gen counts the symbol and interval switches: an answer for
 	// an earlier one arrives with an older gen and is dropped.
 	symbol, interval string
+	schedKey         scheduleKey
+	schedCache       market.Schedule
 	bars             []market.Bar
 	feedPage         *feedPage // shared live history; replay cuts and older pages are private
 	view             view
@@ -81,8 +83,7 @@ type cell struct {
 	editText       bool
 	textPick       choice[string]
 	textBox        map[int64]ui.Rect // texts as the last frame drew them
-	trashArmed     time.Time
-	barFor         int64 // the drawing the bar showed last frame
+	barFor         int64             // the drawing the bar showed last frame
 	pricePick      choice[float64]
 	accountPick    choice[float64]
 	riskPick       choice[float64]
@@ -151,10 +152,14 @@ func newCell(cs chartSettings, st style) *cell {
 		})
 	}
 	zoom := cmp.Or(cs.Spacing, defaultView().spacing)
+	offset := float32(st.RightBars)
+	if cs.Offset != nil {
+		offset = *cs.Offset
+	}
 	return &cell{
 		symbol: cs.Symbol, interval: cs.Interval, indicators: cs.Indicators, compares: compares,
 		indCollapsed: cs.IndCollapsed, compareAutoPct: cs.CompareAutoPct,
-		view: view{spacing: zoom, offset: float32(st.RightBars)}, awayZoom: zoom,
+		view: view{spacing: zoom, offset: offset}, awayZoom: zoom,
 		scaleMode: st.Scale, homeShown: float32(st.RightBars),
 		barDirtyFrom: -1,
 		series:       map[int64]*series{}, paneViews: map[int64]*paneView{}, textBox: map[int64]ui.Rect{},
@@ -198,8 +203,16 @@ func (c *cell) saved() chartSettings {
 	if spacing == defaultView().spacing {
 		spacing = 0
 	}
+	// The room dragged open right of the newest bar is kept with the zoom. A
+	// chart resting at the settings' margin goes on following it; a view of the
+	// past, and 分时, whose room is what its session has left to trade, open there.
+	var offset *float32
+	if c.interval != intradayKey && c.view.offset >= 0 && c.view.offset != c.homeShown {
+		o := c.view.offset
+		offset = &o
+	}
 	return chartSettings{Symbol: c.symbol, Interval: c.interval, Indicators: c.indicators, Compares: compares,
-		IndCollapsed: c.indCollapsed, CompareAutoPct: c.compareAutoPct, Spacing: spacing}
+		IndCollapsed: c.indCollapsed, CompareAutoPct: c.compareAutoPct, Spacing: spacing, Offset: offset}
 }
 
 // on runs fn with c as the cell, as for building, drawing or handling it.

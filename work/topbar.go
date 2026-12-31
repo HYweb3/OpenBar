@@ -68,13 +68,13 @@ func (a *application) chartTypeButton(t *ui.Theme, k palette) {
 	b.OnClick(func() {
 		a.setPopup(&a.typeMenu, !a.typeMenu)
 	})
-	ui.Popover(b, open, func(panel ui.Element) {
+	a.popover(b, open, func(panel ui.Element, m *menuKeys) {
 		ui.Column().Style(s.Width(184), s.Padding(4), s.Gap(2)).Children(func() {
 			_, hasTrades := a.tradesOf(a.symbol)
 			for _, o := range chartTypes {
 				chosen := st.Type == o.key
 				off := o.key == "footprint" && !hasTrades
-				row := ui.Row().Key("chart-type-"+o.key).Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(lang.T(o.label))
+				row := m.row(ui.Row().Key("chart-type-"+o.key).Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(lang.T(o.label)))
 				col := t.Text
 				switch {
 				case off:
@@ -173,7 +173,7 @@ func (a *application) toolsButton(t *ui.Theme, k palette) {
 	b.OnClick(func() {
 		a.setPopup(&a.toolsMenu, !a.toolsMenu)
 	})
-	ui.Popover(b, open, func(panel ui.Element) {
+	a.popover(b, open, func(panel ui.Element, m *menuKeys) {
 		type toolItem struct {
 			key, label, shortcut string
 			icon                 *ui.SVG
@@ -204,7 +204,7 @@ func (a *application) toolsButton(t *ui.Theme, k palette) {
 				if it.sepBefore {
 					ui.Box().Style(s.Height(1), s.Margin(2, 6), s.Background(k.line))
 				}
-				row := ui.Row().Key(it.key).Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(lang.T(it.label))
+				row := m.row(ui.Row().Key(it.key).Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(lang.T(it.label)))
 				ink := t.Text
 				switch {
 				case it.active:
@@ -286,17 +286,17 @@ func (a *application) snapshotButton(t *ui.Theme, k palette) {
 	b.OnClick(func() {
 		a.setPopup(&a.shotMenu, !a.shotMenu)
 	})
-	ui.Popover(b, open, func(panel ui.Element) {
+	a.popover(b, open, func(panel ui.Element, m *menuKeys) {
 		ui.Column().Style(s.Width(212), s.Padding(4), s.Gap(2)).Children(func() {
-			menuItem(k, "shot-copy", copyIcon, lang.T("复制图表图片")).OnClick(func() {
+			m.row(menuItem(k, "shot-copy", copyIcon, lang.T("复制图表图片"))).OnClick(func() {
 				a.setPopup(&a.shotMenu, false)
 				a.post(a.copySnapshot)
 			})
-			menuItem(k, "shot-save", saveIcon, lang.T("保存图表图片…")).OnClick(func() {
+			m.row(menuItem(k, "shot-save", saveIcon, lang.T("保存图表图片…"))).OnClick(func() {
 				a.setPopup(&a.shotMenu, false)
 				a.post(a.saveSnapshot)
 			})
-			menuItem(k, "shot-csv", csvIcon, lang.T("导出 CSV 数据…")).OnClick(func() {
+			m.row(menuItem(k, "shot-csv", csvIcon, lang.T("导出 CSV 数据…"))).OnClick(func() {
 				a.setPopup(&a.shotMenu, false)
 				a.post(a.exportCSV)
 			})

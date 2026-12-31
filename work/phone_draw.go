@@ -103,7 +103,7 @@ func (a *application) phoneDrawRow(t *ui.Theme, k palette) {
 						if armed {
 							a.clearDrawings()
 						}
-						armed = !armed && len(a.set.Drawings[a.symbol]) > 0
+						armed = !armed && a.clearable() > 0
 						a.publishUI()
 					})
 				})

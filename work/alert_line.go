@@ -84,7 +84,7 @@ func (a *application) alertLine(al *priceAlert) (l alertLine, why string) {
 	st := &a.set.Chart
 	a.on(c, func() {
 		bars, _ := a.displayBarsOf(a.live())
-		l.m = mapper{bars: bars, iv: a.intervalMs(), ax: axis{log: st.Scale == "log"}}
+		l.m = mapper{bars: bars, iv: a.intervalMs(), sched: a.schedule(), ax: axis{log: st.Scale == "log"}}
 	})
 	l.bar = alertBar{c.interval + " " + st.Type, l.m.bars[len(l.m.bars)-1].T}
 	var ok bool

@@ -159,7 +159,7 @@ func (a *application) apiDrawingMetrics(d *drawing) *apiDrawingMetrics {
 		if !isRange(d.Kind) {
 			out.Line = drawingLineMetrics(m, d.Pts[0], d.Pts[1])
 		}
-	case d.Kind == "hline" || d.Kind == "hray":
+	case d.Kind == "hline" || d.Kind == "hray" || d.Kind == "cross":
 		bars, _ := a.displayBars()
 		t := d.Pts[0].T
 		if len(bars) > 0 {
@@ -269,15 +269,15 @@ func drawingStyleApplicable(kind, field string) bool {
 	case "back":
 		return hasBack(kind)
 	case "fill":
-		return hasBack(kind) && kind != "fib" && kind != "fib_ext" && kind != "fib_channel" && kind != "avwap" && !isRange(kind)
+		return hasBack(kind) && kind != "fib" && kind != "fib_ext" && kind != "fib_channel" && !isFibTime(kind) && kind != "avwap" && !isRange(kind)
 	case "opacity":
-		return kind == "fib" || kind == "fib_ext" || kind == "fib_channel" || kind == "avwap"
+		return kind == "fib" || kind == "fib_ext" || kind == "fib_channel" || isFibTime(kind) || kind == "avwap"
 	case "mid":
 		return hasMid(kind)
 	case "labels":
 		return hasLabels(kind)
 	case "stats":
-		return kind == "trend" || kind == "ray" || isRange(kind) || hasLevels(kind) || isPosition(kind)
+		return kind == "trend" || kind == "ray" || isRange(kind) || hasLevels(kind) && !isFibTime(kind) || isPosition(kind)
 	case "startHead", "endHead":
 		return kind == "path"
 	case "color2":
@@ -290,7 +290,7 @@ func drawingStyleApplicable(kind, field string) bool {
 	case "priceLevels", "timeLevels", "diagonals":
 		return kind == "gann_box"
 	case "trend":
-		return kind == "fib" || kind == "fib_ext"
+		return kind == "fib" || kind == "fib_ext" || isFibTime(kind)
 	case "bandMult":
 		return kind == "avwap"
 	}
@@ -350,11 +350,11 @@ func describeDrawingStyleSchema(schema map[string]any) {
 		"style":       "Line style: 0=solid, 1=dashed, 2=dotted.",
 		"extL":        "Extends the shape or line to the left.",
 		"extR":        "Extends to the right; a ray always extends right even when false.",
-		"back":        "Background switch: 0=tool default, 1=on, 2=off. Text defaults off; other supported tools default on.",
+		"back":        "Background switch: 0=tool default, 1=on, 2=off. Text and fib_time default off; other supported tools default on.",
 		"fill":        "Background color including alpha; empty uses the primary color with the tool's default opacity.",
 		"opacity":     "Fibonacci or VWAP band opacity in [0,1]; 0 uses 0.1.",
 		"mid":         "Middle line: 0=tool default (channel on, rectangle off), 1=on, 2=off.",
-		"labels":      "Axis labels: 0=tool default (hline/hray/vline/avwap on), 1=on, 2=off.",
+		"labels":      "Axis labels: 0=tool default (hline/hray/vline/cross/avwap on), 1=on, 2=off.",
 		"stats":       "Readouts: 0=tool default (trend/ray off, other supported tools on), 1=on, 2=off.",
 		"startHead":   "Path start arrowhead: 0=default off, 1=on, 2=off.",
 		"endHead":     "Path end arrowhead: 0=default on, 1=on, 2=off.",

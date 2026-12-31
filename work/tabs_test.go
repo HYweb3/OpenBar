@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"os"
@@ -850,5 +851,358 @@ func TestQuickTabCopiesStrategyAndCharts(t *testing.T) {
 	}
 	if c := a.cells[1]; c.symbol != "ETHUSDT" || c.interval != "5m" {
 		t.Fatalf("quick tab lost a chart: %s %s", c.symbol, c.interval)
+	}
+}
+
+// Each tab shows the watchlist it was left on, its markets' quotes followed
+// from then, and starts there again; a file from before that has every tab on
+// the one list. Renamed, a list is followed by every tab, one in a window of its
+// own too, and deleted, its tabs go to the list by market.
+func TestTabsKeepTheirWatchlist(t *testing.T) {
+	mine := watchDeck{Name: "Mine", Groups: []watchGroup{{Name: "Main", Symbols: []string{"ADAUSDT"}}}}
+	set := defaultSettings()
+	set.WatchDecks, set.ActiveDeck = []watchDeck{mine}, "Mine"
+	for _, sym := range []string{"BTCUSDT", "ETHUSDT", "SOLUSDT"} {
+		set.Tabs = append(set.Tabs, tabSettings{Charts: []chartSettings{{Symbol: sym, Interval: "1h"}}})
+	}
+	set.Charts = set.Tabs[0].Charts
+	old := filepath.Join(t.TempDir(), "settings.json")
+	if err := saveSettings(old, set); err != nil {
+		t.Fatal(err)
+	}
+	a := testAppFrom(loadSettings(old))
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	lists := func(a *application, when string, want ...string) {
+		t.Helper()
+		was := a.set.Tab
+		for i, w := range want {
+			a.showTab(i)
+			if a.set.ActiveDeck != w || w != "" && (a.deck() == nil || a.deck().Name != w) {
+				t.Errorf("%s: tab %d shows the list %q, want %q", when, i, a.set.ActiveDeck, w)
+			}
+		}
+		a.showTab(was)
+	}
+	lists(a, "from an older file", "Mine", "Mine", "Mine")
+
+	a.showTab(1)
+	a.showDeck("")
+	followed := false
+	a.stopWatch = func() { followed = true }
+	a.showTab(0)
+	if !followed || !slices.Equal(a.watchedSymbols(), []string{"ADAUSDT"}) {
+		t.Errorf("back on the first tab, quotes followed again: %v, of %v", followed, a.watchedSymbols())
+	}
+	lists(a, "one switched", "Mine", "", "Mine")
+	lists(testAppFrom(loadSettings(a.file)), "started again", "Mine", "", "Mine")
+
+	a.openTabInWindow(2)
+	a.showTab(1)
+	a.showDeck("Mine")
+	a.startNaming("deck-rename", "Mine")
+	a.naming.text = "Swing"
+	a.commitName()
+	a.dockWindow(a.windows[1])
+	lists(a, "the list renamed", "Swing", "Swing", "Swing")
+	a.showTab(1)
+	a.showDeck("")
+	a.addTab(tabSettings{})
+	lists(a, "a new tab", "Swing", "", "Swing", "")
+	a.deleteDeck("Swing")
+	lists(a, "the list deleted", "", "", "", "")
+}
+
+// A tab is named from its menu, whichever is shown and with the watchlist
+// folded away: the name is over its market on the strip and in the layout
+// menu, goes with the tab to a window and back, and is kept in the file. An
+// empty one takes it off.
+func TestTabNamed(t *testing.T) {
+	a := testApp()
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	tt := newTester(a, true)
+	quickTab(a)
+	a.open("ETHUSDT", "1h")
+	a.foldWatch(true)
+	tt.Frame()
+	name := func(label, text string) {
+		t.Helper()
+		rightClick(t, tt, "显示标签 "+label)
+		choose(t, tt, "重命名标签…")
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.Key(0, ui.KeyBackspace)
+		tt.Type(text)
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		tt.Frame()
+	}
+	name("BTC", "Swing")
+	named := func() (n int) {
+		for _, s := range tt.Texts() {
+			if s == "Swing" {
+				n++
+			}
+		}
+		return n
+	}
+	if _, ok := tt.Find("显示标签 Swing"); !ok || a.set.Tab != 1 || named() != 1 {
+		t.Fatalf("the tab behind is not called Swing: %v", tt.Texts())
+	}
+	click(t, tt, "选择布局")
+	if named() != 2 {
+		t.Fatalf("the layout menu lacks the name: %v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	a.openTabInWindow(0)
+	a.dockWindow(a.windows[1])
+	tt.Frame()
+	if b := testAppFrom(loadSettings(a.file)); b.tabLabel(0) != "ETH" || b.tabLabel(1) != "Swing" {
+		t.Fatalf("started again: %q and %q", b.tabLabel(0), b.tabLabel(1))
+	}
+	name("Swing", "")
+	if _, ok := tt.Find("显示标签 BTC"); !ok || tt.HasText("Swing") {
+		t.Fatalf("the name is still there: %v", tt.Texts())
+	}
+}
+
+// Ctrl+PageUp and Ctrl+PageDown show the tab beside, around the strip's ends,
+// and on the Mac ⌥⌘← and ⌥⌘→ too.
+func TestTabKeysStepAround(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	quickTab(a)
+	quickTab(a)
+	tt.Frame()
+	for i := range keyNextTab.keys {
+		for _, step := range []struct {
+			key  ui.KeyShortcut
+			want int
+		}{{keyNextTab.keys[i], 0}, {keyNextTab.keys[i], 1}, {keyPrevTab.keys[i], 0}, {keyPrevTab.keys[i], 2}} {
+			tt.Key(step.key.Mods, step.key.Key)
+			tt.Frame()
+			if a.set.Tab != step.want {
+				t.Fatalf("%s shows tab %d, want %d", step.key, a.set.Tab, step.want)
+			}
+		}
+	}
+}
+
+// TestTabNameShots saves named and unnamed tabs, light and dark, shown and not,
+// wide and at their narrowest, to look at: CANDLE_SHOTS names the folder.
+func TestTabNameShots(t *testing.T) {
+	if os.Getenv("CANDLE_SHOTS") == "" {
+		t.Skip("CANDLE_SHOTS names no folder")
+	}
+	for _, dark := range []bool{false, true} {
+		for _, narrow := range []bool{false, true} {
+			a := testApp()
+			tt := newTester(a, dark)
+			tt.SetScale(2)
+			names := []string{"", "波段长线观察", "Swing gjpqy", "تداول يومي", "A very long name for a tab"}
+			if narrow {
+				names = append(names, names...)
+				names = append(names, "")
+			}
+			for i, name := range names {
+				if i > 0 {
+					quickTab(a)
+					a.open(a.set.Watch[i%5], "1h")
+				}
+				if name != "" {
+					a.nameTab(a.tabs[i], name)
+				}
+			}
+			theme := map[bool]string{false: "light", true: "dark"}[dark]
+			size := map[bool]string{false: "", true: "-narrow"}[narrow]
+			for _, i := range []int{0, 1, 2} {
+				a.showTab(i)
+				tt.Frame()
+				tt.Frame()
+				shot(t, tt, fmt.Sprintf("tab-names-%s%s-%d", theme, size, i))
+			}
+			rightClick(t, tt, "显示标签 Swing gjpqy")
+			choose(t, tt, "重命名标签…")
+			shot(t, tt, "tab-naming-"+theme+size)
+		}
+	}
+}
+
+// TestNewTabKeyClonesTheTab: with the keyboard on the watchlist, ⌘T puts a
+// copy of the tab shown right after it, sharing nothing with it (#290).
+func TestNewTabKeyClonesTheTab(t *testing.T) {
+	a := layoutApp("2h", [2]string{"ETHUSDT", "5m"})
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	a.set.WatchDecks = []watchDeck{{Name: "Mine", Groups: []watchGroup{{Name: "Main", Symbols: []string{"BTCUSDT", "SOLUSDT"}}}}}
+	tt := newTester(a, true)
+	quickTab(a)
+	a.showTab(0)
+	a.showDeck("Mine")
+	a.nameTab(a.tabs[0], "Swing")
+	root := tabLayoutOf("2h").root
+	a.setSplit(root, []float64{0.7, 0.3})
+	ema, _ := kindOf("ema")
+	a.cells[0].indicators = []indicator{newIndicator(ema, 1, nil)}
+	tt.Frame()
+	click(t, tt, "BTC/USDT")
+	old, last := a.tabs[0], a.tabs[1]
+
+	k := a.keyOf(cmdNewTab)
+	press(tt, k.Mods, k.Key)
+	if len(a.tabs) != 3 || a.set.Tab != 1 || a.tabs[0] != old || a.tabs[2] != last || a.tabMenu || a.modalOpen() {
+		t.Fatalf("%d tabs, showing %d, menu %v, dialog %v; want the copy second of 3", len(a.tabs), a.set.Tab, a.tabMenu, a.modalOpen())
+	}
+	if a.set.Layout != "2h" || len(a.cells) != 2 || a.cells[0].symbol != "BTCUSDT" || a.cells[1].symbol != "ETHUSDT" || a.cells[1].interval != "5m" ||
+		len(a.cells[0].indicators) != 1 || a.set.ActiveDeck != "Mine" || a.set.Splits["2h"][0][0] != 0.7 {
+		t.Fatalf("the copy: layout %q, %d charts, list %q, splits %v", a.set.Layout, len(a.cells), a.set.ActiveDeck, a.set.Splits)
+	}
+	if a.tabLabel(0) != "Swing" || a.tabLabel(1) != "BTC" {
+		t.Fatalf("named %q and %q", a.tabLabel(0), a.tabLabel(1))
+	}
+
+	a.cells[0].indicators[0].Params[0] = 99
+	a.setSplit(root, []float64{0.4, 0.6})
+	a.showDeck("")
+	a.open("SOLUSDT", "4h")
+	a.save()
+	was := old.cells[0]
+	if was.symbol != "BTCUSDT" || was.interval != "1h" || was.indicators[0].Params[0] == 99 || old.Splits[0][0] != 0.7 || *old.Deck != "Mine" {
+		t.Fatalf("the copy changed the tab it was made from: %s %s %v %v", was.symbol, was.interval, was.indicators[0].Params, old.Splits)
+	}
+
+	saved := loadSettings(a.file)
+	if len(saved.Tabs) != 3 || saved.Tab != 1 || saved.Tabs[0].Charts[0].Symbol != "BTCUSDT" || saved.Tabs[1].Charts[0].Symbol != "SOLUSDT" || saved.Tabs[0].ID == saved.Tabs[1].ID {
+		t.Fatalf("the file has %d tabs, showing %d: %+v", len(saved.Tabs), saved.Tab, saved.Tabs)
+	}
+	for _, step := range []struct {
+		key  ui.KeyShortcut
+		want int
+	}{{keyPrevTab.keys[0], 0}, {keyNextTab.keys[0], 1}, {keyNextTab.keys[0], 2}} {
+		press(tt, step.key.Mods, step.key.Key)
+		if a.set.Tab != step.want {
+			t.Fatalf("%s shows tab %d, want %d", step.key, a.set.Tab, step.want)
+		}
+	}
+	tt.KeyRepeat(k.Mods, k.Key)
+	if len(a.tabs) != 3 {
+		t.Fatalf("the key held made %d tabs", len(a.tabs))
+	}
+}
+
+// TestMenuTakesTheKeys: a menu opened with the keyboard on the watchlist takes
+// ↑, ↓, Enter and Escape, the list under it staying where it is until the menu
+// closes and gives the keyboard back (#290).
+func TestMenuTakesTheKeys(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	click(t, tt, "ETH/USDT")
+	stays := func(how string) {
+		t.Helper()
+		if a.symbol != "ETHUSDT" {
+			t.Fatalf("%s: the watchlist went to %s", how, a.symbol)
+		}
+	}
+
+	click(t, tt, "新建标签")
+	press(tt, 0, ui.KeyDown)
+	stays("↓ in the + menu")
+	if !tt.Focused("全新空白图表") {
+		t.Fatal("↓ does not take the menu's first row")
+	}
+	press(tt, 0, ui.KeyDown)
+	press(tt, 0, ui.KeyDown)
+	press(tt, 0, ui.KeyUp)
+	stays("↑ in the + menu")
+	shot(t, tt, "menu-focus")
+	if !tt.Focused("快速创建") {
+		t.Fatal("↑ from the first row does not go round to the last")
+	}
+	// Local behavior: Enter on 快速创建 clones the shown tab at once
+	// (with its saved-layout strategy restored), rather than asking for a
+	// market in the quick-create search.
+	before := len(a.tabs)
+	press(tt, 0, ui.KeyEnter)
+	if a.tabMenu || a.symSearch || len(a.tabs) != before+1 {
+		t.Fatalf("Enter: menu %v, search %v, tabs %d -> %d", a.tabMenu, a.symSearch, before, len(a.tabs))
+	}
+	stays("Enter on 快速创建")
+	press(tt, 0, ui.KeyEscape)
+
+	for _, m := range []struct {
+		button string
+		open   *bool
+	}{{"新建标签", &a.tabMenu}, {"切换周期", &a.ivMenu}, {"工具", &a.toolsMenu}, {"图表类型", &a.typeMenu}, {"选择布局", &a.layoutMenu}, {"自选列表的位置", &a.watchMenu}, {"图表截图", &a.shotMenu}} {
+		click(t, tt, m.button)
+		for _, k := range []ui.Key{ui.KeyDown, ui.KeyDown, ui.KeyUp, ui.KeyUp, ui.KeyUp} {
+			press(tt, 0, k)
+			stays(m.button)
+		}
+		if !*m.open {
+			t.Fatalf("%s: the arrows closed it", m.button)
+		}
+		press(tt, 0, ui.KeyEscape)
+		if *m.open {
+			t.Fatalf("%s: Escape leaves it open", m.button)
+		}
+		stays(m.button)
+	}
+
+	// Rows that come as the menu shows take their place among the others.
+	click(t, tt, "选择布局")
+	click(t, tt, "点开选空白或沿用当前标签")
+	// The local Enter above cloned a tab, so the menu's last rows are one
+	// per tab: step up past each of them and then to 快速创建.
+	for range len(a.tabs) + 1 {
+		press(tt, 0, ui.KeyUp)
+	}
+	if !tt.Focused("快速创建") {
+		t.Fatal("↑ from the menu's last row, the tab's, does not go to the one over it")
+	}
+	press(tt, 0, ui.KeyEscape)
+
+	// Starred, the menu's rows are made anew: ↓ goes on from the one starred.
+	click(t, tt, "切换周期")
+	click(t, tt, "把2小时放到顶栏")
+	press(tt, 0, ui.KeyDown)
+	stays("↓ after a star")
+	if !tt.Focused("4小时") {
+		t.Fatal("after a star ↓ does not go to the row below")
+	}
+	press(tt, 0, ui.KeyS)
+	if a.symSearch {
+		t.Fatal("a letter typed over the menu opens the search")
+	}
+	press(tt, 0, ui.KeyEscape)
+
+	press(tt, 0, ui.KeyDown)
+	if a.symbol == "ETHUSDT" {
+		t.Fatal("the menus closed, ↓ no longer steps the watchlist")
+	}
+}
+
+// TestDialogKeysLeaveTheWatchlist: every dialog a key opens holds ↑, ↓ and
+// Enter, and Escape closes it (#290).
+func TestDialogKeysLeaveTheWatchlist(t *testing.T) {
+	for _, c := range []cmdID{cmdSearch, cmdAlerts, cmdStrategy, cmdGoto, cmdNotes, cmdMarketMap, cmdTree, cmdScreener} {
+		t.Run(commands[c].id, func(t *testing.T) {
+			a := testApp()
+			tt := newTester(a, true)
+			click(t, tt, "ETH/USDT")
+			k := a.keyOf(c)
+			press(tt, k.Mods, k.Key)
+			if !a.modalOpen() {
+				t.Fatalf("%s opened nothing", k)
+			}
+			for _, key := range []ui.Key{ui.KeyDown, ui.KeyDown, ui.KeyUp} {
+				press(tt, 0, key)
+			}
+			if a.symbol != "ETHUSDT" {
+				t.Fatalf("the watchlist went to %s", a.symbol)
+			}
+			press(tt, 0, ui.KeyEscape)
+			if a.modalOpen() {
+				t.Fatal("Escape leaves it open")
+			}
+		})
 	}
 }

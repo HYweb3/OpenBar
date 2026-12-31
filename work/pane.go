@@ -225,7 +225,7 @@ func (a *application) seriesFor(ind *indicator) *series {
 	// Keep the local incremental revision path (barRev/dirtyFrom) so a small
 	// tick does not rerun every script. The author's history recovery still
 	// applies when a script reaches past the cached bars.
-	s.updateRev(k, ind.Params, ind.Source, bars, a.gen, env, key, a.barRev, a.dirtyDisplayFrom(a.barDirtyFrom, bars), a)
+	s.updateRev(k, k.inputs(ind.Params, ind.Times), ind.Source, bars, a.gen, env, key, a.barRev, a.dirtyDisplayFrom(a.barDirtyFrom, bars), a)
 	if k.script != nil && !k.script.IsStrategy && s.vm != nil {
 		if err, ok := s.vm.Err.(*pine.RunError); ok && err.ArrayIndexOutOfBounds && err.Bar == len(bars)-1 {
 			a.recoverPineHistory()
@@ -886,5 +886,5 @@ func (a *application) hoverSlot(x float32) (int, int64) {
 	v := a.view
 	a.clampView(&v, a.plotW, n)
 	slot := int(math.Round(float64(v.index(x, a.plotW, n))))
-	return slot, timeAt(bars, float32(slot), a.intervalMs())
+	return slot, timeAtSched(bars, float32(slot), a.intervalMs(), a.schedule())
 }

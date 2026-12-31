@@ -988,7 +988,7 @@ func (a *application) chartStrategy(run *autoTradeRuntime) (*pine.Script, []floa
 	for i := range cl.indicators {
 		if ind := &cl.indicators[i]; ind.ID == run.IndID {
 			if k, ok := kindOf(ind.Kind); ok {
-				return k.script, ind.Params
+				return k.script, k.inputs(ind.Params, ind.Times)
 			}
 		}
 	}

@@ -199,6 +199,7 @@ func main() {
 			}
 		})
 		a.start()
+		watchIsland(func(side islandSide) { a.post(func() { a.island = side; a.publishUI() }) })
 	})
 	if err := mygo.App.Run(); err != nil {
 		os.Exit(1)

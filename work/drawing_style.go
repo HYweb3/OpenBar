@@ -98,6 +98,25 @@ func defaultFibLevels() []fibLevel {
 	}
 }
 
+// fibTimeLevels are a time zone's, as TradingView's: the Fibonacci numbers.
+func fibTimeLevels() []fibLevel {
+	out := []fibLevel{{V: 0, C: hx("#787b86")}}
+	for a, b := 1.0, 2.0; a < 100; a, b = b, a+b {
+		out = append(out, fibLevel{V: a, C: hx("#2962ff")})
+	}
+	return out
+}
+
+// fibTimeExtLevels are a trend-based time's, as TradingView's.
+func fibTimeExtLevels() []fibLevel {
+	return []fibLevel{
+		{0, hx("#787b86"), false}, {0.382, hx("#f23645"), false}, {0.5, hx("#ff9800"), true},
+		{0.618, hx("#4caf50"), false}, {1, hx("#089981"), false}, {1.382, hx("#00bcd4"), false},
+		{1.618, hx("#787b86"), false}, {2, hx("#2962ff"), false}, {2.382, hx("#9c27b0"), false},
+		{2.618, hx("#e91e63"), false}, {3, hx("#f23645"), false},
+	}
+}
+
 func hx(s string) hexColor { return hexColor(mygostyle.Hex(s)) }
 
 // legacyFib are the levels of a retracement drawn before they could be
@@ -111,14 +130,14 @@ func legacyFib() []fibLevel {
 	return out
 }
 
-// fibLevels are d's levels: as set, else a Gann box's own, a retracement's
+// fibLevels are d's levels: as set, else a Gann box's or a time tool's own, a retracement's
 // as before they could be.
 func fibLevels(d *drawing) []fibLevel {
 	switch {
 	case len(d.Levels) > 0:
 		return d.Levels
-	case d.Kind == "gann_box":
-		return gannLevels()
+	case d.Kind == "gann_box" || isFibTime(d.Kind):
+		return builtinDrawing(d.Kind).Levels
 	}
 	return legacyFib()
 }
@@ -126,7 +145,7 @@ func fibLevels(d *drawing) []fibLevel {
 // hasLevels reports whether a drawing of kind is drawn at levels its
 // settings list.
 func hasLevels(kind string) bool {
-	return kind == "fib" || kind == "fib_ext" || kind == "fib_channel" || kind == "gann_box"
+	return kind == "fib" || kind == "fib_ext" || kind == "fib_channel" || kind == "gann_box" || isFibTime(kind)
 }
 
 // oneColor reports whether d's levels take its color: as set, and for a
@@ -140,8 +159,8 @@ func lineWidth(d *drawing) float32 { return float32(max(d.Width, 1)) }
 func extends(d *drawing) (left, right bool) { return d.ExtL, d.ExtR || d.Kind == "ray" }
 
 // backOn reports whether d's background shows: a box's, a channel's and a
-// retracement's unless turned off, a text's when turned on.
-func backOn(d *drawing) bool { return d.Back.on(d.Kind != "text") }
+// retracement's unless turned off, a text's and a time zone's when turned on.
+func backOn(d *drawing) bool { return d.Back.on(d.Kind != "text" && d.Kind != "fib_time") }
 
 // backColor is d's background as set, else its line's color, faint.
 func backColor(d *drawing, line mygostyle.Color) mygostyle.Color {
@@ -164,10 +183,10 @@ func fibOpacity(d *drawing) float32 {
 func midOn(d *drawing) bool { return d.Mid.on(d.Kind == "channel") }
 
 // labelsOn reports whether d shows where it is on the axes: the price of a
-// horizontal line and the time of a vertical one unless turned off, the
+// horizontal line, the time of a vertical one and both of a cross unless turned off, the
 // prices and times of the points of others when turned on.
 func labelsOn(d *drawing) bool {
-	return d.Labels.on(d.Kind == "hline" || d.Kind == "hray" || d.Kind == "vline" || d.Kind == "avwap")
+	return d.Labels.on(d.Kind == "hline" || d.Kind == "hray" || d.Kind == "vline" || d.Kind == "cross" || d.Kind == "avwap")
 }
 
 // statsOn reports whether d reads out what it measures: a trend line's
@@ -175,7 +194,7 @@ func labelsOn(d *drawing) bool {
 // prices unless turned off.
 func statsOn(d *drawing) bool { return d.Stats.on(d.Kind != "trend" && d.Kind != "ray") }
 
-// fibTrendOn reports whether a retracement or an extension shows the line
+// fibTrendOn reports whether a retracement, an extension or a time tool shows the line
 // through its points.
 func fibTrendOn(d *drawing) bool { return d.Trend.on(true) }
 
@@ -230,8 +249,8 @@ func hasBack(kind string) bool {
 }
 func hasMid(kind string) bool { return kind == "channel" || kind == "rect" }
 func hasLabels(kind string) bool {
-	return kind == "trend" || kind == "ray" || kind == "hline" || kind == "hray" || kind == "vline" || kind == "rect" || kind == "avwap" ||
-		kind == "fib_ext" || kind == "fib_channel" || kind == "gann_box"
+	return kind == "trend" || kind == "ray" || kind == "hline" || kind == "hray" || kind == "vline" || kind == "cross" || kind == "rect" || kind == "avwap" ||
+		kind == "fib_ext" || kind == "fib_channel" || kind == "gann_box" || isFibTime(kind)
 }
 func hasText(kind string) bool {
 	_, arrow := arrowKind(kind)
@@ -290,6 +309,10 @@ func builtinDrawing(kind string) drawing {
 		d.Width, d.Levels = 1, defaultFibLevels()
 	case "fib_ext": // its levels are targets, for the bars to come
 		d.Width, d.Levels, d.ExtR = 1, defaultFibLevels(), true
+	case "fib_time": // its labels right of its lines
+		d.Width, d.Levels, d.LabelSide = 1, fibTimeLevels(), 1
+	case "fib_time_ext":
+		d.Width, d.Levels, d.LabelSide = 1, fibTimeExtLevels(), 1
 	case "gann_box":
 		d.Width, d.Levels = 1, gannLevels()
 	case "avwap":
@@ -372,9 +395,9 @@ func strokeLine(p *ui.Painter, x0, y0, x1, y1, w float32, c mygostyle.Color, sty
 func dashOf(style int, w float32) (on, off float32) {
 	switch style {
 	case lineDashed:
-		return max(4, 3*w), max(3, 2*w)
+		return 4*w + 2, 3*w + 2
 	case lineDotted:
-		return w, max(2, 1.6*w)
+		return w, 3*w + 1
 	}
 	return 0, 0
 }
